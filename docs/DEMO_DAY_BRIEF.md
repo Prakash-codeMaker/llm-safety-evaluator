@@ -1,6 +1,6 @@
 # DevFest Pune 2026 — Showcase Brief
 
-**Target event:** DevFest Pune 2026, Sunday 13 December 2026, 9:00 AM–5:00 PM, JW Marriott Hotel Pune. Confirm registration and entry requirements through the official event page before travelling.
+**Target event:** [DevFest Pune 2026](https://devfest.gdgpune.in/), Sunday 13 December 2026, JW Marriott Hotel Pune. The agenda says doors open at 08:00; main sessions begin at 09:30 and the programme runs to the 17:00 closing. [Official agenda](https://devfest.gdgpune.in/agenda/) · [Registration](https://devfest.gdgpune.in/register/). Confirm that your ticket is valid before travelling.
 
 ## 30-second introduction
 
@@ -17,6 +17,21 @@ The implementation, offline tests and local API safeguards are merged. The next 
 ## Current model integrations
 
 The app currently exposes GPT-6 Sol, Claude Sonnet, Gemini Flash, DeepSeek Flash and Grok Latest through LiteLLM. The judge uses GPT-Luna. These are provider-managed aliases; live availability and account access must be verified by the presenter before any provider call. The demo itself does not need credentials.
+
+## Talks worth prioritising
+
+The published agenda has several talks that align closely with this project's work. Timings are from the official agenda and may be changed by the organiser:
+
+| Time | Session | Why it is relevant |
+|---|---|---|
+| 12:00–12:30, Community Lounge | My Agent Read a Poisoned Web Page: Prompt Injection Through Tool Results | Directly relevant to untrusted context and indirect prompt injection. |
+| 12:30–13:00, Track 1 | When AI Agents Fail in Production: The Hidden Gaps Between Evals and Real-World Success | A strong discussion point for the gap between offline checks and empirical validity. |
+| 14:30–15:00, Track 1 | Beyond Chatbots: Building Intelligent AI Agents with MCP | Relevant to agent tool use and system boundaries. |
+| 15:00–15:30, Community Lounge | Pune to Delhi, Served from Cache: Cutting AI Agent Cost Without Wrong Answers | Useful for cost-aware evaluations and repeatable testing. |
+| 16:00–16:45, Track 1 | Panel Discussion: AI & Security | Best time to ask for feedback on the local API threat model and evaluation design. |
+| 16:00–16:45, Track 3 | Panel Discussion: Startup & AI | Useful for finding collaborators and product feedback. |
+
+The 16:00 panels run in parallel, so choose the one that best matches your immediate objective.
 
 ## Five-minute demo sequence
 
