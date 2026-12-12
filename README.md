@@ -175,6 +175,7 @@ The first-party code, documentation and synthetic examples are licensed under **
 - [DevFest Pune showcase brief](docs/DEMO_DAY_BRIEF.md)
 - [Showcase FAQ](docs/SHOWCASE_FAQ.md)
 - [Open-source release checklist](docs/OPEN_SOURCE_RELEASE_CHECKLIST.md)
+- [GitHub repository settings checklist](docs/GITHUB_REPOSITORY_SETTINGS.md)
 
 ## Repository layout
 
