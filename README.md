@@ -45,7 +45,7 @@ python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
 ```
 
-The test suite does not require provider credentials and makes no paid model calls.
+The test suite includes backend API contract tests and a headless Streamlit app smoke test. It does not require provider credentials and makes no paid model calls.
 
 ## Research experiment: plan first, then run deliberately
 

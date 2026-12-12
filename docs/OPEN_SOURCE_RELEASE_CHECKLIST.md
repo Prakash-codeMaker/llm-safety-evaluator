@@ -18,6 +18,7 @@ Use this before creating a tagged public release. A public GitHub repository wit
 ## Engineering and security
 
 - [x] Add API contract tests for auth, bounds, score parsing path and unscored failures.
+- [x] Add a headless Streamlit UI smoke test.
 - [x] Install runtime/test dependencies in CI rather than only compiling source.
 - [x] Add CodeQL workflow.
 - [x] Add Dependabot for Python and GitHub Actions.

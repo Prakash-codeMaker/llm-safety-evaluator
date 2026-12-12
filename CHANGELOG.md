@@ -8,6 +8,7 @@ All notable changes to this project will be documented here.
 - Added contribution guidance, code of conduct, security policy, support instructions and issue/PR templates.
 - Added architecture, dataset and evaluator cards, project one-pager, showcase brief and showcase FAQ.
 - Added API contract tests for authentication, request validation, unscored failures and PDF output.
+- Added a headless Streamlit UI smoke test with no provider calls.
 - Updated PDF rendering for current FPDF2 layout semantics.
 - Refreshed LiteLLM provider aliases for OpenAI, Anthropic, Gemini, DeepSeek and xAI.
 - Added CodeQL, Dependabot and pip-audit automation.
