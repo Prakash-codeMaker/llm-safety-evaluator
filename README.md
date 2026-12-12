@@ -114,7 +114,7 @@ The API binds to `127.0.0.1:8000` by default. Check `http://127.0.0.1:8000/healt
 
 ```powershell
 cd frontend
-python -m pip install -r requirement.txt
+python -m pip install -r requirements.txt
 $env:EVALUATOR_API_TOKEN = "<the-same-token>"
 $env:EVALUATOR_API_URL = "http://127.0.0.1:8000"
 streamlit run app.py
