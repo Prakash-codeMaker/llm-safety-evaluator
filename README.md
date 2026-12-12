@@ -2,6 +2,7 @@
 
 [![Tests](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml)
+[![Secret scan](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/secret-scan.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/secret-scan.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 

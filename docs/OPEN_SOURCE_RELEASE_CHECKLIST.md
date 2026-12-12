@@ -21,10 +21,12 @@ Use this before creating a tagged public release. A public GitHub repository wit
 - [x] Add CodeQL workflow.
 - [x] Add Dependabot for Python and GitHub Actions.
 - [x] Add pip-audit job.
+- [x] Add full-history secret scanning in CI.
 - [ ] Review and resolve any dependency-audit findings before a stable release.
 - [ ] Run the application locally on a clean machine and capture a reproducible demo.
 - [ ] Review secret handling, request-size limits, rate limiting and deployment model before any network exposure.
-- [ ] Add branch protection requiring tests and review before accepting outside contributions.
+- [ ] Enable GitHub private vulnerability reporting in repository settings.
+- [ ] Add branch protection requiring tests, secret scan and review before accepting outside contributions.
 
 ## Research evidence
 
