@@ -12,7 +12,7 @@ For network-support workflows, how do full-context prompting, deterministic fiel
 
 ## Current artefact
 
-The public branch \`research-grade-evaluation\` adds a Python harness that:
+The public branch \`research/human-annotation-methodology\` adds a Python harness that:
 - constructs paired full, redacted, and minimal context conditions;
 - uses synthetic subscriber canaries rather than real customer data;
 - randomises the complete case/condition call schedule with a recorded seed;
