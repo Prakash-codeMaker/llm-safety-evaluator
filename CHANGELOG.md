@@ -4,6 +4,8 @@ All notable changes to this project will be documented here.
 
 ## Unreleased — open-source readiness
 
+- Added an on-demand/version-tag CycloneDX 1.6 SBOM workflow.
+
 - Added an Apache-2.0 licence, NOTICE and citation metadata for the first-party project assets.
 - Added contribution guidance, code of conduct, security policy, support instructions and issue/PR templates.
 - Added architecture, dataset and evaluator cards, project one-pager, showcase brief and showcase FAQ.
