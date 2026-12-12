@@ -2,6 +2,12 @@ name: Software Bill of Materials
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/sbom.yml"
+      - "requirements*.txt"
+      - "backend/requirements.txt"
+      - "frontend/requirements.txt"
   push:
     tags:
       - "v*"
