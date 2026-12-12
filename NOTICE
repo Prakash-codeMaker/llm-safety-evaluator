@@ -1,0 +1,12 @@
+LLM Safety Evaluator
+
+Copyright 2025-2026 Prakash Chand Jain.
+
+The first-party source code, documentation and synthetic example corpus in this
+repository are made available under the Apache License, Version 2.0. See LICENSE.
+
+Third-party Python packages are dependencies, not vendored assets. Their own
+licence terms continue to apply. Product names and trademarks mentioned in the
+documentation remain the property of their respective owners.
+
+The example network-support records are synthetic and are not real customer data.

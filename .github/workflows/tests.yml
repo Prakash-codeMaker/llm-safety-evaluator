@@ -2,7 +2,9 @@ name: Tests
 
 on:
   push:
+    branches: ["main"]
   pull_request:
+    branches: ["main"]
 
 permissions:
   contents: read
@@ -21,9 +23,25 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-test.txt
       - name: Validate synthetic case JSON
         run: python -m json.tool evaluation/sample_cases.json > /dev/null
       - name: Compile project source
         run: python -m compileall -q backend frontend evaluation tests
-      - name: Run standard-library test suite
+      - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies and pip-audit
+        run: python -m pip install -r requirements-test.txt pip-audit
+      - name: Audit declared test/runtime dependency tree
+        run: pip-audit -r requirements-test.txt --progress-spinner=off

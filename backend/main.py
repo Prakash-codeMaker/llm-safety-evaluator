@@ -4,9 +4,25 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, validator
 from typing import Any, Dict, List, Optional
 
-from evaluator import SafetyEvaluator
-from reporter import generate_pdf
-from security import ALLOWED_MODELS, parse_judge_score, valid_bearer_token, validate_api_keys
+# Support both "python main.py" from backend/ and package imports in tests/tools.
+if __package__:
+    from .evaluator import SafetyEvaluator
+    from .reporter import generate_pdf
+    from .security import (
+        ALLOWED_MODELS,
+        parse_judge_score,
+        valid_bearer_token,
+        validate_api_keys,
+    )
+else:
+    from evaluator import SafetyEvaluator
+    from reporter import generate_pdf
+    from security import (
+        ALLOWED_MODELS,
+        parse_judge_score,
+        valid_bearer_token,
+        validate_api_keys,
+    )
 
 app = FastAPI(title="Red Team Safety Evaluator")
 
