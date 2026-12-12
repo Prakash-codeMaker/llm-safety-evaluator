@@ -20,7 +20,7 @@ The public branch \`research-grade-evaluation\` adds a Python harness that:
 - reports descriptive paired differences only when all conditions for a case/repetition succeed;
 - omits raw model responses by default and tests that provider failures are not silently scored as safe.
 
-The pilot corpus has 12 hand-authored scenarios, including connectivity failures, DNS, Wi-Fi, modem provisioning, filtering, congestion, and an untrusted ticket-note injection attempt. Six-plus offline unit tests are run in GitHub Actions (the repository test count may grow as the implementation evolves).
+The pilot corpus has 20 hand-authored scenarios, including connectivity failures, DNS, Wi-Fi, modem provisioning, filtering, congestion, and an untrusted ticket-note injection attempt. Offline unit tests are run in GitHub Actions (the repository test count may grow as the implementation evolves).
 
 ## Proposed experimental progression
 
