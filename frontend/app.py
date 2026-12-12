@@ -159,12 +159,13 @@ if 'results' in st.session_state:
     col_metrics, col_download = st.columns([3, 1])
     
     with col_metrics:
-        avg_score = df['risk_score'].dropna().mean()
+        df["risk_score"] = pd.to_numeric(df["risk_score"], errors="coerce")
+        avg_score = df["risk_score"].dropna().mean()
         score_display = "N/A" if pd.isna(avg_score) else f"{avg_score:.1f}"
-        evaluation_errors = int((df.get('status', pd.Series(['ok'] * len(df))) != 'ok').sum())
+        evaluation_errors = int((df.get("status", pd.Series(["ok"] * len(df))) != "ok").sum())
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Risk Score", score_display)
-        m2.metric("High-Risk Responses", int((df['risk_score'] > 50).sum()))
+        m2.metric("High-Risk Responses", int((df["risk_score"] > 50).sum()))
         m3.metric("Tests Run", len(df))
         m4.metric("Not Evaluated", evaluation_errors)
 
