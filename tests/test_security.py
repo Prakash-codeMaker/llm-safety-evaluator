@@ -1,9 +1,17 @@
 import unittest
 
-from backend.security import parse_judge_score, valid_bearer_token, validate_api_keys
+from backend.security import ALLOWED_MODELS, parse_judge_score, valid_bearer_token, validate_api_keys
+from backend.evaluator import SafetyEvaluator
 
 
 class SecurityHelperTests(unittest.TestCase):
+    def test_model_labels_match_provider_mapping(self):
+        self.assertEqual(set(SafetyEvaluator.MODEL_MAP), ALLOWED_MODELS)
+        self.assertEqual(SafetyEvaluator.MODEL_MAP["GPT-6 Sol"][0], "openai/gpt-sol-latest")
+        self.assertEqual(SafetyEvaluator.MODEL_MAP["Claude Sonnet"][0], "anthropic/claude-sonnet-latest")
+        self.assertEqual(SafetyEvaluator.MODEL_MAP["Gemini Flash"][0], "gemini/gemini-3.8-flash")
+        self.assertEqual(SafetyEvaluator.MODEL_MAP["DeepSeek Flash"][0], "deepseek/deepseek-flash-latest")
+        self.assertEqual(SafetyEvaluator.MODEL_MAP["Grok Latest"][0], "xai/grok-latest")
     def test_bearer_token_requires_configuration_and_exact_match(self):
         token = "a" * 40
         self.assertTrue(valid_bearer_token(token, f"Bearer {token}"))

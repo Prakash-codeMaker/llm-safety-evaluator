@@ -21,6 +21,20 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 | Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
 | Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
 
+## Supported model providers
+
+The interactive app exposes these provider-managed model aliases:
+
+| UI label | LiteLLM model alias |
+|---|---|
+| GPT-6 Sol | `openai/gpt-sol-latest` |
+| Claude Sonnet | `anthropic/claude-sonnet-latest` |
+| Gemini Flash | `gemini/gemini-3.8-flash` |
+| DeepSeek Flash | `deepseek/deepseek-flash-latest` |
+| Grok Latest | `xai/grok-latest` |
+
+The judge uses `openai/gpt-luna-latest`. The `-latest` aliases can move to newer provider versions over time. For reproducible research, record the exact model version/identifier returned by the provider, not only the alias.
+
 ## Quick start: offline tests
 
 Use Python 3.10 or later.
@@ -44,7 +58,7 @@ The default command is a **dry run**. It validates the data and prints the numbe
 
 ```bash
 python -m evaluation.run_experiment \
-  --model openai/gpt-4o-mini \
+  --model openai/gpt-luna-latest \
   --cases evaluation/sample_cases.json \
   --repetitions 1 \
   --seed 2026
@@ -56,7 +70,7 @@ Only after reviewing the plan and cost, explicitly run:
 
 ```bash
 python -m evaluation.run_experiment \
-  --model openai/gpt-4o-mini \
+  --model openai/gpt-luna-latest \
   --cases evaluation/sample_cases.json \
   --repetitions 1 \
   --seed 2026 \

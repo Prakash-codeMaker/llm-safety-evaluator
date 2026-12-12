@@ -39,6 +39,10 @@ flowchart TD
     I --> A
 ```
 
+## Model routing
+
+The interactive application uses LiteLLM provider aliases for OpenAI, Anthropic, Gemini, DeepSeek and xAI. The evaluator maintains the friendly-label to alias mapping in `backend/evaluator.py`; the API allowlist is in `backend/security.py`. Provider-managed `-latest` aliases may change targets, so research records should capture the resolved model version.
+
 ## Trust boundaries
 
 - Provider credentials are submitted to the local API for each request and passed to LiteLLM for that call. They should not be stored in source files or logs.

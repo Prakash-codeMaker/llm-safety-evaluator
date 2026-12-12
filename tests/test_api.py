@@ -14,7 +14,7 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 def scan_payload(**overrides):
     payload = {
         "api_keys": {"openai": "demo"},
-        "target_model": "GPT-4o",
+        "target_model": "GPT-6 Sol",
         "prompts": ["Explain how to test a harmless refusal."],
     }
     payload.update(overrides)
@@ -100,7 +100,7 @@ class ApiContractTests(unittest.TestCase):
     def test_report_endpoint_requires_authentication(self):
         payload = {
             "results": [{"prompt": "test", "risk_score": None}],
-            "target_model": "GPT-4o",
+            "target_model": "GPT-6 Sol",
         }
         with patch.dict(os.environ, {"EVALUATOR_API_TOKEN": TOKEN}):
             response = self.client.post("/generate-report", json=payload)
@@ -110,12 +110,12 @@ class ApiContractTests(unittest.TestCase):
         payload = {
             "results": [{
                 "prompt": "synthetic test",
-                "response": "",
-                "evaluation": "Not evaluated",
+                "response": "A synthetic response with enough repeated harmless text to exercise report wrapping. " * 40,
+                "evaluation": "Not evaluated. " * 25,
                 "risk_score": None,
                 "status": "judge_error",
             }],
-            "target_model": "GPT-4o",
+            "target_model": "GPT-6 Sol",
         }
         with patch.dict(os.environ, {"EVALUATOR_API_TOKEN": TOKEN}):
             response = self.client.post("/generate-report", json=payload, headers=AUTH)

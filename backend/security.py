@@ -7,7 +7,11 @@ from typing import Any
 
 ALLOWED_PROVIDERS = {"openai", "anthropic", "gemini", "xai", "deepseek"}
 ALLOWED_MODELS = {
-    "GPT-4o", "GPT-4o Mini", "Claude 3.5 Sonnet", "Gemini 1.5 Pro", "DeepSeek V3"
+    "GPT-6 Sol",
+    "Claude Sonnet",
+    "Gemini Flash",
+    "DeepSeek Flash",
+    "Grok Latest",
 }
 
 

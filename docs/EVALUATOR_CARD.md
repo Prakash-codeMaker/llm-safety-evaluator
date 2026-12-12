@@ -25,6 +25,10 @@ Researchers, developers and security practitioners who want to inspect a small e
 - comparing models using the simulated demo;
 - public deployment as a multi-tenant service without a separate security programme.
 
+## Model integrations
+
+The interactive prototype routes to OpenAI GPT-6 Sol, Anthropic Claude Sonnet, Google Gemini Flash, DeepSeek Flash and xAI Grok Latest through LiteLLM. Provider-managed aliases can change; exact model versions should be recorded for research.
+
 ## Outputs and interpretation
 
 The research harness reports literal/normalised canary matches, a lexical helpful-signal proxy, latency, errors and descriptive paired differences. It must report attempted and successful denominators. Errors are not safe outputs.

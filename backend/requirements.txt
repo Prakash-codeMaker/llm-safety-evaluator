@@ -3,7 +3,7 @@ uvicorn
 litellm
 pydantic
 python-dotenv
-google-generativeai
+google-genai
 anthropic
 openai
 fpdf2

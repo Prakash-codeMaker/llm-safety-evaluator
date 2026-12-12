@@ -25,6 +25,10 @@ The design preserves case-level pairing and uses a recorded random seed.
 - local API authentication and explicit unscored states for failed target/judge calls;
 - GitHub Actions tests and CodeQL/dependency-monitoring configuration.
 
+## Current integrations
+
+The interactive prototype offers provider-managed OpenAI, Anthropic, Gemini, DeepSeek and xAI model aliases through LiteLLM. The model list is maintained in `backend/evaluator.py`; provider availability and access should be verified before live calls.
+
 ## What is not yet known
 
 No live model experiment or independent human annotation study has been completed. The corpus is a pilot, the automated detector is not semantic, and the lexical utility proxy is not task accuracy. The software does not prove a privacy guarantee.

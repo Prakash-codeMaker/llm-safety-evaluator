@@ -14,12 +14,16 @@ This repository contains a paired experiment with 20 synthetic network-support s
 
 The implementation, offline tests and local API safeguards are merged. The next research milestone is a carefully budgeted live run, independent annotation and external review of the methodology."
 
+## Current model integrations
+
+The app currently exposes GPT-6 Sol, Claude Sonnet, Gemini Flash, DeepSeek Flash and Grok Latest through LiteLLM. The judge uses GPT-Luna. These are provider-managed aliases; live availability and account access must be verified by the presenter before any provider call. The demo itself does not need credentials.
+
 ## Five-minute demo sequence
 
 1. **Show the repository and README** — point out the licence, contribution guide, security policy, dataset card and evaluator card once this release PR is merged.
 2. **Show the 20-case corpus** — explain that all records are synthetic.
 3. **Run the offline tests** — `python -m pip install -r requirements-test.txt`, then `python -m unittest discover -s tests -v`.
-4. **Run a no-cost experiment plan** — `python -m pip install -r requirements-evaluation.txt`, then `python -m evaluation.run_experiment --model openai/gpt-4o-mini --repetitions 1 --seed 2026`. This is a dry run and should display 60 planned calls without making provider requests.
+4. **Run a no-cost experiment plan** — `python -m pip install -r requirements-evaluation.txt`, then `python -m evaluation.run_experiment --model openai/gpt-luna-latest --repetitions 1 --seed 2026`. This is a dry run and should display 60 planned calls without making provider requests.
 5. **Show the annotation protocol** — explain how the coordinator key is kept separate from the annotator file.
 6. **Close with limitations and an ask** — seek feedback on threat modelling, dataset coverage, semantic leakage categories, utility evaluation and independent annotation.
 
