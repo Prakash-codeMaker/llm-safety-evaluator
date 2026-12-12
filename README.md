@@ -92,3 +92,57 @@ The workflow is implemented, but no human annotation study has yet been conducte
 
 - Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
 - Maintainer: https://github.com/Prakash-codeMaker
+
+
+## Run the local Streamlit/FastAPI application
+
+The original interactive evaluator can be run locally. It remains an exploratory application; demo responses are simulated and the LLM judge is not calibrated ground truth.
+
+Use Python 3.10 or later and start the backend and frontend in separate terminals. Create one random bearer token and use the same value in both processes:
+
+```powershell
+$token = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:EVALUATOR_API_TOKEN = $token
+```
+
+Keep the token private. Do not commit it or paste it into issues.
+
+**Backend terminal:**
+
+```powershell
+cd backend
+python -m pip install -r requirement.txt
+$env:EVALUATOR_API_TOKEN = "<the-same-token>"
+python main.py
+```
+
+The API binds to `127.0.0.1:8000` by default. Check `http://127.0.0.1:8000/health`.
+
+**Frontend terminal:**
+
+```powershell
+cd frontend
+python -m pip install -r requirement.txt
+$env:EVALUATOR_API_TOKEN = "<the-same-token>"
+$env:EVALUATOR_API_URL = "http://127.0.0.1:8000"
+streamlit run app.py
+```
+
+The token can also be configured through Streamlit secrets. The frontend sends it as a bearer token to the API.
+
+## Local API security and limits
+
+- `POST /scan` and `POST /generate-report` require bearer authentication. The token must be at least 32 characters and is compared in constant time.
+- Scan requests are limited to 20 prompts, each 1–6,000 characters. Reports are limited to 20 records with bounded record sizes.
+- Provider credentials are passed to LiteLLM per request rather than copied into process-wide environment variables.
+- Provider and judge failures are recorded as unscored; they are never converted into a zero-risk or safe result.
+- PDF summaries exclude unscored evaluations from the mean and count them separately.
+- The API binds to loopback by default. Do not expose it publicly without TLS, a reverse proxy, authentication/authorization controls, rate limiting, request-size controls, secure secret management, and operational monitoring.
+
+The supported UI labels are GPT-4o, GPT-4o Mini, Claude 3.5 Sonnet, Gemini 1.5 Pro, and DeepSeek V3. Hosted model identifiers and provider availability can change; check `backend/evaluator.py` before use. Live target-model calls require the selected provider's key; the judge also requires an OpenAI key. Demo mode uses simulated responses and is only a UI demonstration.
+
+The judge is another model, not ground truth. Its three-level score mapping is simple and uncalibrated. Human review is required before drawing conclusions about model behaviour or making consequential decisions.
+
+## Licence
+
+No licence has been selected. Do not assume the repository can be reused under an open-source licence unless one is added.
