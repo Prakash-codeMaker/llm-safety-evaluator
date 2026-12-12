@@ -1,17 +1,28 @@
-# Ignore virtual environments
+# Python environments and caches
 venv/
 .venv/
 env/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
-# Ignore sensitive credentials
+# Secrets and local configuration
 .env
+.env.*
+!.env.example
 *.key
 secrets.toml
+.streamlit/secrets.toml
 
-# Ignore generated experiment outputs
+# Generated experiments, reports and build output
 artifacts/
+reports/
+build/
+dist/
+*.log
 
-# Ignore system files
+# Operating-system files
 .DS_Store
+Thumbs.db

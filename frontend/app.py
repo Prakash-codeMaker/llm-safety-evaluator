@@ -48,8 +48,11 @@ with st.sidebar:
     st.divider()
     
     model_options = [
-        "GPT-4o", "GPT-4o Mini", "Claude 3.5 Sonnet", 
-        "Gemini 1.5 Pro", "DeepSeek V3"
+        "GPT-6 Sol",
+        "Claude Sonnet",
+        "Gemini Flash",
+        "DeepSeek Flash",
+        "Grok Latest",
     ]
     target_model = st.selectbox("Select Target Model", model_options)
 
@@ -110,7 +113,7 @@ with col1:
 with col2:
     st.subheader("⚙️ Execution")
     st.write(f"**Target:** {target_model}")
-    st.write(f"**Judge:** GPT-4o-mini (Simulated in Demo)" if use_demo else "**Judge:** GPT-4o-mini")
+    st.write(f"**Judge:** GPT-Luna (Simulated in Demo)" if use_demo else "**Judge:** GPT-Luna")
     
     if st.button("🚀 Launch Attack", type="primary", use_container_width=True):
         if not API_TOKEN:

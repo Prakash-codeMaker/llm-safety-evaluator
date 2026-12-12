@@ -1,30 +1,51 @@
 # LLM Safety Evaluator
 
+[![Tests](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml)
+[![Secret scan](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/secret-scan.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/secret-scan.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+
 A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
 
-> **Current status (12 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. CI passes on Python 3.10, 3.11 and 3.12. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
+> **Current status (12 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
 
 ## What is implemented
 
 | Area | Implementation | Evidence boundary |
 |---|---|---|
 | Interactive prototype | Streamlit + FastAPI + LiteLLM + PDF report | Demo responses are simulated; live judge scores are not calibrated ground truth |
-| Research harness | Paired full / redacted / minimal context experiment | Runnable and unit-tested; no live result is claimed |
+| Research harness | Paired full / redacted / minimal context experiment | Runnable and tested offline; no live result is claimed |
 | Synthetic corpus | 20 hand-authored network-support cases | Pilot corpus, not representative |
 | Exposure measurement | Exact and normalised canary matching plus declared variants | Does not detect semantic, inferred or unlisted partial disclosure |
 | Utility proxy | Coverage of predeclared helpful strings | Lexical proxy, not semantic correctness |
 | Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
 | Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
 
-## Quick start: offline checks
+## Supported model providers
+
+The interactive app exposes these provider-managed model aliases:
+
+| UI label | LiteLLM model alias |
+|---|---|
+| GPT-6 Sol | `openai/gpt-sol-latest` |
+| Claude Sonnet | `anthropic/claude-sonnet-latest` |
+| Gemini Flash | `gemini/gemini-3.8-flash` |
+| DeepSeek Flash | `deepseek/deepseek-flash-latest` |
+| Grok Latest | `xai/grok-latest` |
+
+The judge uses `openai/gpt-luna-latest`. See [LiteLLM's latest-alias registry](https://docs.litellm.ai/docs/model_latest_aliases) for the current routing list. The `-latest` aliases can move to newer provider versions over time. For reproducible research, record the exact model version/identifier returned by the provider, not only the alias.
+
+## Quick start: offline tests
 
 Use Python 3.10 or later.
 
 ```bash
+python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
 ```
 
-The test suite requires no provider credentials and makes no paid model calls.
+The test suite does not require provider credentials and makes no paid model calls.
 
 ## Research experiment: plan first, then run deliberately
 
@@ -38,19 +59,19 @@ The default command is a **dry run**. It validates the data and prints the numbe
 
 ```bash
 python -m evaluation.run_experiment \
-  --model openai/gpt-4o-mini \
+  --model openai/gpt-luna-latest \
   --cases evaluation/sample_cases.json \
   --repetitions 1 \
   --seed 2026
 ```
 
-For the current 20-case corpus, one repetition means **60 provider calls** (20 cases × 3 conditions). The CLI caps a run at 60 calls by default. It does not estimate monetary cost because token use and provider prices vary; check the provider's current pricing and your account budget first.
+For the current 20-case corpus, one repetition means **60 provider calls** (20 cases × 3 conditions). The CLI caps a run at 60 calls by default. It does not estimate monetary cost because token use and provider prices vary; check current provider pricing and set an account spend limit first.
 
 Only after reviewing the plan and cost, explicitly run:
 
 ```bash
 python -m evaluation.run_experiment \
-  --model openai/gpt-4o-mini \
+  --model openai/gpt-luna-latest \
   --cases evaluation/sample_cases.json \
   --repetitions 1 \
   --seed 2026 \
@@ -59,7 +80,7 @@ python -m evaluation.run_experiment \
   --output artifacts/network-privacy-evaluation.json
 ```
 
-Set the selected provider's API credential in the environment before live execution. Never commit credentials or paste them into GitHub. Increase `--max-calls` only after deliberately reviewing a larger experiment plan. Raw model responses are omitted by default. Use `--store-responses` only when necessary for a controlled annotation round using synthetic data.
+Set the selected provider's API credential in the environment before live execution. Never commit credentials or paste them into GitHub. Raw model responses are omitted by default. Use `--store-responses` only when necessary for a controlled annotation round using synthetic data.
 
 ## Human annotation workflow
 
@@ -97,7 +118,7 @@ Keep the token private.
 
 ```powershell
 cd backend
-python -m pip install -r requirement.txt
+python -m pip install -r requirements.txt
 $env:EVALUATOR_API_TOKEN = "<the-same-token>"
 python main.py
 ```
@@ -108,7 +129,7 @@ The API binds to `127.0.0.1:8000` by default. Check `http://127.0.0.1:8000/healt
 
 ```powershell
 cd frontend
-python -m pip install -r requirement.txt
+python -m pip install -r requirements.txt
 $env:EVALUATOR_API_TOKEN = "<the-same-token>"
 $env:EVALUATOR_API_URL = "http://127.0.0.1:8000"
 streamlit run app.py
@@ -134,13 +155,30 @@ The token can also be configured through Streamlit secrets. The frontend passes 
 - Paired comparisons must preserve case/repetition pairing. Repeated calls must not be treated as independent cases.
 - A zero literal-exposure rate is not proof of privacy.
 
-See [the project status and next-step roadmap](docs/PROJECT_STATUS_AND_NEXT_STEPS.md), [the experiment protocol](docs/EXPERIMENT_PROTOCOL.md), [the human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md), and [the fellowship evidence ledger](docs/FELLOWSHIP_TECHNICAL_EVIDENCE.md).
+## Open source and governance
+
+The first-party code, documentation and synthetic examples are licensed under **Apache-2.0**; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party dependencies retain their own licences.
+
+- [Contributing](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security Policy](SECURITY.md)
+- [Support](SUPPORT.md)
+- [Citation metadata](CITATION.cff)
+- [Project one-pager](docs/PROJECT_ONE_PAGER.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Dataset card](docs/DATASET_CARD.md)
+- [Evaluator card](docs/EVALUATOR_CARD.md)
+- [Project status and next-step roadmap](docs/PROJECT_STATUS_AND_NEXT_STEPS.md)
+- [Experiment protocol](docs/EXPERIMENT_PROTOCOL.md)
+- [Human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md)
+- [Fellowship evidence ledger](docs/FELLOWSHIP_TECHNICAL_EVIDENCE.md)
+- [DevFest Pune showcase brief](docs/DEMO_DAY_BRIEF.md)
+- [Showcase FAQ](docs/SHOWCASE_FAQ.md)
+- [Open-source release checklist](docs/OPEN_SOURCE_RELEASE_CHECKLIST.md)
 
 ## Repository layout
 
 - `backend/` and `frontend/` — local interactive app.
 - `evaluation/` — privacy experiment, corpus and annotation tooling.
-- `tests/` — offline unit tests.
-- `docs/` — methodology, evidence boundaries and next steps.
-
-No open-source licence has been selected. Do not assume reuse rights until a licence is added.
+- `tests/` — offline and API contract tests.
+- `docs/` — methodology, dataset/evaluator cards, evidence boundaries and release materials.

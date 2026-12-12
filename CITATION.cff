@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software in research, please cite the repository."
+title: "LLM Safety Evaluator"
+type: software
+authors:
+  - name: "Prakash Chand Jain"
+repository-code: "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
+license: Apache-2.0
+abstract: >-
+  A research prototype for paired full, redacted and minimal context
+  experiments on synthetic network-support scenarios, with literal canary
+  detection, blinded annotation tooling and a local LLM red-teaming interface.

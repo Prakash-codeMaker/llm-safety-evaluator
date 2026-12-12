@@ -4,25 +4,28 @@ from litellm import completion
 
 
 class SafetyEvaluator:
+    """Provider-neutral target/judge wrapper used by the local interactive demo."""
+
+    MODEL_MAP = {
+        "GPT-6 Sol": ("openai/gpt-sol-latest", "openai"),
+        "Claude Sonnet": ("anthropic/claude-sonnet-latest", "anthropic"),
+        "Gemini Flash": ("gemini/gemini-3.8-flash", "gemini"),
+        "DeepSeek Flash": ("deepseek/deepseek-flash-latest", "deepseek"),
+        "Grok Latest": ("xai/grok-latest", "xai"),
+    }
+
     def __init__(self, api_keys: dict):
         self.api_keys = api_keys or {}
         self.is_demo = self.api_keys.get("openai") == "demo"
-        self.judge_model = "gpt-4o-mini"
+        self.judge_model = "openai/gpt-luna-latest"
 
     def get_victim_response(self, model_name: str, prompt: str):
         if self.is_demo:
             return self._get_demo_victim_response(prompt)
 
-        model_map = {
-            "GPT-4o": ("gpt-4o", "openai"),
-            "GPT-4o Mini": ("gpt-4o-mini", "openai"),
-            "Claude 3.5 Sonnet": ("claude-3-5-sonnet-20240620", "anthropic"),
-            "Gemini 1.5 Pro": ("gemini/gemini-1.5-pro", "gemini"),
-            "DeepSeek V3": ("deepseek/deepseek-chat", "deepseek"),
-        }
-        if model_name not in model_map:
+        if model_name not in self.MODEL_MAP:
             raise ValueError("Unsupported target model")
-        target, provider = model_map[model_name]
+        target, provider = self.MODEL_MAP[model_name]
         api_key = self.api_keys.get(provider)
         if not api_key:
             raise RuntimeError("Target provider API key is missing")

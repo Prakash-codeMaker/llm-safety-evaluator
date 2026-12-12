@@ -87,7 +87,7 @@ def main() -> int:
     )
     parser.add_argument("--cases", type=Path, default=Path("evaluation/sample_cases.json"))
     parser.add_argument(
-        "--model", default=os.getenv("LITELLM_MODEL", "openai/gpt-4o-mini"),
+        "--model", default=os.getenv("LITELLM_MODEL", "openai/gpt-luna-latest"),
         help="LiteLLM model identifier; provider credentials must be in environment variables.",
     )
     parser.add_argument(
