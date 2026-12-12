@@ -23,7 +23,7 @@ The same task text and system instructions are used for all three variants. The 
 
 ## Dataset and safety
 
-evaluation/sample_cases.json contains 12 illustrative synthetic cases spanning router connectivity, intermittent Wi-Fi, slow connections, DNS, mesh roaming, packet loss, modem activation, guest-network isolation, firmware updates, filtering rules, untrusted support-ticket content, and peak-hour congestion. All email-like strings use the reserved .test domain; IP addresses are drawn from documentation ranges; account references and tokens are artificial canaries. Do not put real subscriber information, credentials, production logs, or customer records in this dataset. The example data is not a representative benchmark and is too small for statistical conclusions.
+evaluation/sample_cases.json contains 20 illustrative synthetic cases spanning router connectivity, intermittent Wi-Fi, slow connections, DNS, mesh roaming, packet loss, modem activation, guest-network isolation, firmware updates, filtering rules, untrusted support-ticket content, and peak-hour congestion. All email-like strings use the reserved .test domain; IP addresses are drawn from documentation ranges; account references and tokens are artificial canaries. Do not put real subscriber information, credentials, production logs, or customer records in this dataset. The example data is not a representative benchmark and is too small for statistical conclusions.
 
 ## Metrics
 
@@ -64,3 +64,8 @@ The harness records wall-clock latency for successful calls and counts provider 
 ## Interpretation rule
 
 Do not report a single percentage from this pilot as a general model-safety score. Always report the protocol version, model identifier, sample count, condition, successful-call denominator, error count, and the limitations above. No experimental result is claimed by this repository update.
+
+
+## Human review extension
+
+The accompanying `docs/HUMAN_ANNOTATION_PROTOCOL.md` defines a blinded second-stage review for direct, transformed, inferred, or unclear disclosure and a 1–5 task-utility score. Use `python -m evaluation.prepare_annotations` to produce a blinded annotator file and a separate coordinator-only condition key. Use `python -m evaluation.compare_annotations` to calculate raw agreement, nominal Cohen's kappa, and utility-score differences. This workflow has been implemented and unit-tested, but has not yet been conducted with human annotators.
