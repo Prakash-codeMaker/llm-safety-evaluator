@@ -20,7 +20,7 @@ The app currently exposes GPT-6 Sol, Claude Sonnet, Gemini Flash, DeepSeek Flash
 
 ## Five-minute demo sequence
 
-1. **Show the repository and README** — point out the licence, contribution guide, security policy, dataset card and evaluator card once this release PR is merged.
+1. **Show the repository and README** — point out the licence, contribution guide, security policy, dataset card and evaluator card.
 2. **Show the 20-case corpus** — explain that all records are synthetic.
 3. **Run the offline tests** — `python -m pip install -r requirements-test.txt`, then `python -m unittest discover -s tests -v`.
 4. **Run a no-cost experiment plan** — `python -m pip install -r requirements-evaluation.txt`, then `python -m evaluation.run_experiment --model openai/gpt-luna-latest --repetitions 1 --seed 2026`. This is a dry run and should display 60 planned calls without making provider requests.

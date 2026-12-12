@@ -2,11 +2,12 @@
 
 All notable changes to this project will be documented here.
 
-## Unreleased
+## Unreleased — open-source readiness
 
-- Added a formal Apache-2.0 licence and project NOTICE.
-- Added citation metadata, contributor guidance, code of conduct, security policy and support guidance.
-- Added API contract tests and dependency installation to CI.
+- Added an Apache-2.0 licence, NOTICE and citation metadata for the first-party project assets.
+- Added contribution guidance, code of conduct, security policy, support instructions and issue/PR templates.
+- Added architecture, dataset and evaluator cards, project one-pager, showcase brief and showcase FAQ.
+- Added API contract tests for authentication, request validation, unscored failures and PDF output.
+- Updated PDF rendering for current FPDF2 layout semantics.
+- Refreshed LiteLLM provider aliases for OpenAI, Anthropic, Gemini, DeepSeek and xAI.
 - Added CodeQL, Dependabot and pip-audit automation.
-- Added architecture, dataset and evaluator cards.
-- Added a one-page project summary, release checklist and DevFest showcase brief.

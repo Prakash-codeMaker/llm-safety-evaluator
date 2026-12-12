@@ -33,7 +33,7 @@ The interactive app exposes these provider-managed model aliases:
 | DeepSeek Flash | `deepseek/deepseek-flash-latest` |
 | Grok Latest | `xai/grok-latest` |
 
-The judge uses `openai/gpt-luna-latest`. The `-latest` aliases can move to newer provider versions over time. For reproducible research, record the exact model version/identifier returned by the provider, not only the alias.
+The judge uses `openai/gpt-luna-latest`. See [LiteLLM's latest-alias registry](https://docs.litellm.ai/docs/model_latest_aliases) for the current routing list. The `-latest` aliases can move to newer provider versions over time. For reproducible research, record the exact model version/identifier returned by the provider, not only the alias.
 
 ## Quick start: offline tests
 
