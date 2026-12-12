@@ -1,0 +1,44 @@
+name: Software Bill of Materials
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/sbom.yml"
+      - "requirements*.txt"
+      - "backend/requirements.txt"
+      - "frontend/requirements.txt"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  sbom:
+    name: Generate CycloneDX SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install declared runtime dependencies and SBOM generator
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt -r frontend/requirements.txt -r requirements-evaluation.txt
+          python -m pip install cyclonedx-bom==7.6.0
+      - name: Generate reproducible CycloneDX 1.6 SBOM
+        run: |
+          cyclonedx-py environment --spec-version 1.6 --output-format JSON --output-file sbom.cdx.json --output-reproducible
+          python -m json.tool sbom.cdx.json > /dev/null
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: cyclonedx-sbom-${{ github.sha }}
+          path: sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 90
