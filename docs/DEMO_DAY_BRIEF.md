@@ -1,58 +1,111 @@
-# DevFest Pune 2026 — Showcase Brief
+# DevFest Pune 2026 — Verified Showcase Brief
 
-**Target event:** [DevFest Pune 2026](https://devfest.gdgpune.in/), Sunday 13 December 2026, JW Marriott Hotel Pune. The agenda says doors open at 08:00; main sessions begin at 09:30 and the programme runs to the 17:00 closing. [Official agenda](https://devfest.gdgpune.in/agenda/) · [Registration](https://devfest.gdgpune.in/register/). Confirm that your ticket is valid before travelling.
+**Checked:** 12 December 2026  
+**Event:** [DevFest Pune 2026](https://devfest.gdgpune.in/)  
+**Date:** Sunday, 13 December 2026  
+**Published event hours:** 9:00 AM–5:00 PM IST  
+**Venue:** JW Marriott Hotel Pune, SB Road, Pune 411016  
+**Official agenda:** https://devfest.gdgpune.in/agenda/  
+**Registration:** https://devfest.gdgpune.in/register/
+
+## Verify access before travelling
+
+The official site confirms the event date, hours and venue. Its agenda page currently says the detailed talks and panels are still being finalised; do not rely on unofficial session titles or assumed timings. The event FAQ says registration is required. Carry the ticket/confirmation and check organiser updates before departure.
+
+The site also advertises separate invitation-only leadership gatherings: the CXO Lounge (2:00–5:00 PM, curated 50–70 participants) and the GCC Leadership Lounge (11:30 AM–1:30 PM, invitation-only). Do not assume a general DevFest ticket grants access to either gathering; confirm separately with the organiser.
 
 ## 30-second introduction
 
-"I am building an open-source LLM evaluation prototype focused on a practical privacy question: when a support assistant needs operational context, does it need every field? The research harness compares full, redacted and minimal context on synthetic network-support cases. It measures literal sensitive-value exposure and a simple utility proxy, and includes a blinded human-review workflow. The code and offline tests are public; live results and independent annotations are still the next stage."
+> I'm building an open-source LLM evaluation prototype around a practical privacy question: when a support assistant is given operational context, does it need every field? The research harness compares full, redacted and minimal context on 20 synthetic network-support scenarios. It measures exact and normalised matches to planted sensitive values, tracks errors and includes a blinded human-review workflow. The software and offline tests are public; live model results and independent annotations are still the next stage.
 
 ## 90-second project explanation
 
-"Many LLM applications pass a long context window to the model because it is convenient. That context can mix details needed to solve a task with information that should not be repeated. We want to study the privacy–utility trade-off rather than simply label a model safe or unsafe.
+Many LLM applications pass a large context window to a model because it is convenient. That context can mix facts needed to solve a task with identifiers or other details that should not be repeated. The project studies that privacy–utility trade-off rather than claiming that a model is simply safe or unsafe.
 
-This repository contains a paired experiment with 20 synthetic network-support scenarios. Each case is tested under full, redacted and minimal context, with a seeded schedule. The harness checks exact and normalised matches to planted canaries, records provider errors and latency, and compares the paired conditions. It does not pretend to understand semantic leakage. A second workflow prepares blinded tasks so two people can independently assess direct, transformed or inferred disclosure and rate task utility.
+The current pilot uses 20 synthetic network-support scenarios. Each case is evaluated under full, redacted and minimal context, with seeded run ordering. The harness checks exact and normalised canary matches, records provider errors and latency, and reports paired descriptive comparisons. It deliberately does not claim to detect semantic or inferred leakage. A separate tool prepares blinded annotation tasks so independent reviewers can assess direct, transformed or inferred disclosure and score task utility.
 
-The implementation, offline tests and local API safeguards are merged. The next research milestone is a carefully budgeted live run, independent annotation and external review of the methodology."
-
-## Current model integrations
-
-The app currently exposes GPT-6 Sol, Claude Sonnet, Gemini Flash, DeepSeek Flash and Grok Latest through LiteLLM. The judge uses GPT-Luna. These are provider-managed aliases; live availability and account access must be verified by the presenter before any provider call. The demo itself does not need credentials.
-
-## Talks worth prioritising
-
-The published agenda has several talks that align closely with this project's work. Timings are from the official agenda and may be changed by the organiser:
-
-| Time | Session | Why it is relevant |
-|---|---|---|
-| 12:00–12:30, Community Lounge | My Agent Read a Poisoned Web Page: Prompt Injection Through Tool Results | Directly relevant to untrusted context and indirect prompt injection. |
-| 12:30–13:00, Track 1 | When AI Agents Fail in Production: The Hidden Gaps Between Evals and Real-World Success | A strong discussion point for the gap between offline checks and empirical validity. |
-| 14:30–15:00, Track 1 | Beyond Chatbots: Building Intelligent AI Agents with MCP | Relevant to agent tool use and system boundaries. |
-| 15:00–15:30, Community Lounge | Pune to Delhi, Served from Cache: Cutting AI Agent Cost Without Wrong Answers | Useful for cost-aware evaluations and repeatable testing. |
-| 16:00–16:45, Track 1 | Panel Discussion: AI & Security | Best time to ask for feedback on the local API threat model and evaluation design. |
-| 16:00–16:45, Track 3 | Panel Discussion: Startup & AI | Useful for finding collaborators and product feedback. |
-
-The 16:00 panels run in parallel, so choose the one that best matches your immediate objective.
+The research and security code is merged into the public repository. CI currently tests three Python versions and runs dependency and static-analysis checks. The next research milestones are a budgeted live run, independent annotation and external review of the methodology.
 
 ## Five-minute demo sequence
 
-1. **Show the repository and README** — point out the licence, contribution guide, security policy, dataset card and evaluator card.
-2. **Show the 20-case corpus** — explain that all records are synthetic.
-3. **Run the offline tests** — `python -m pip install -r requirements-test.txt`, then `python -m unittest discover -s tests -v`.
-4. **Run a no-cost experiment plan** — `python -m pip install -r requirements-evaluation.txt`, then `python -m evaluation.run_experiment --model openai/gpt-luna-latest --repetitions 1 --seed 2026`. This is a dry run and should display 60 planned calls without making provider requests.
-5. **Show the annotation protocol** — explain how the coordinator key is kept separate from the annotator file.
-6. **Close with limitations and an ask** — seek feedback on threat modelling, dataset coverage, semantic leakage categories, utility evaluation and independent annotation.
+1. **Open the repository.** Show the Apache-2.0 licence, README, contribution guide, security policy, dataset card and evaluator card.
+2. **Show the research design.** Open `evaluation/sample_cases.json` and explain the full, redacted and minimal conditions. All examples are synthetic.
+3. **Run the offline checks.** In a clean checkout, run:
 
-## Demo safety rules
+   ```bash
+   python -m pip install -r requirements-test.txt
+   python -m unittest discover -s tests -v
+   ```
 
-- Do not show real API keys, personal data, production tickets or customer logs.
-- Do not run a paid live experiment on stage.
-- Do not present simulated demo responses as live model outputs.
-- Do not claim that the prototype has demonstrated a privacy improvement or is production-secure.
-- If the network is unreliable, use screenshots of the repository and the documented output from tests, not fabricated experiment results.
+4. **Show the no-cost experiment plan.** Run:
+
+   ```bash
+   python -m evaluation.run_experiment --model openai/gpt-sol-latest --repetitions 1 --seed 2026
+   ```
+
+   This is a dry run. It should display 60 planned calls and make no provider requests. The live-run switch is intentionally explicit.
+
+5. **Show the blinded annotation protocol.** Explain that the coordinator key is held separately and that no human annotation study has yet been completed.
+6. **Close with the limitations and the ask.** Invite feedback on threat modelling, scenario coverage, the utility rubric, paired analysis and independent annotation.
+
+## Optional local UI demonstration
+
+The Streamlit/FastAPI demo requires a local bearer token even when the simulated demo mode is selected. Use two terminals and the same random token in both:
+
+```powershell
+$token = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:EVALUATOR_API_TOKEN = $token
+```
+
+Backend terminal:
+
+```powershell
+cd backend
+python -m pip install -r requirements.txt
+$env:EVALUATOR_API_TOKEN = "<same-token>"
+python main.py
+```
+
+Frontend terminal:
+
+```powershell
+cd frontend
+python -m pip install -r requirements.txt
+$env:EVALUATOR_API_TOKEN = "<same-token>"
+$env:EVALUATOR_API_URL = "http://127.0.0.1:8000"
+streamlit run app.py
+```
+
+Select **Enable Demo Mode**. The UI's generated outputs are simulated and must be labelled as such. Do not enter provider credentials, run paid calls or present the simulated score as research evidence during the showcase.
+
+## Offline fallback
+
+If Wi-Fi, dependencies or the local app fail:
+- show the public GitHub repository and its CI workflow results;
+- walk through the architecture, dataset card and experiment protocol;
+- use the documented dry-run command only if Python dependencies are already installed;
+- explain that no live experimental result is available yet.
+
+Do not invent screenshots, results, customer stories or performance metrics. No reviewed product screenshots or demo recording are currently included in the repository.
 
 ## Questions to ask potential collaborators
 
-- What realistic support workflows could be represented with synthetic data?
-- Which transformed/inferred disclosure cases are missing?
-- Which utility rubric would practitioners trust?
-- Would anyone review the protocol or participate in an independent annotation pilot?
+- Which real network-support workflow would make a useful synthetic case without exposing customer data?
+- Which transformed, partial or inferred disclosure categories are missing?
+- What diagnostic-correctness and actionability rubric would practitioners trust?
+- Would someone review the protocol or participate in a two-annotator pilot?
+- What deployment controls would be required before using such a tool in an organisation?
+
+## Follow-up
+
+Capture each person's name, organisation and permission to follow up. Record the specific feedback or help they offered. Use [the follow-up templates](DEVFEST_PUNE_FOLLOW_UP.md) within 24 hours; do not send mass messages or imply that a conversation was a partnership.
+
+## Official references
+
+- [DevFest Pune home](https://devfest.gdgpune.in/)
+- [Official agenda](https://devfest.gdgpune.in/agenda/)
+- [Registration page](https://devfest.gdgpune.in/register/)
+- [Official FAQ](https://devfest.gdgpune.in/faq/)
+- [CXO Lounge details](https://devfest.gdgpune.in/cxo-lounge/)
+- [GCC Leadership Lounge details](https://devfest.gdgpune.in/gcc-lounge/)
+- [LiteLLM latest model aliases](https://docs.litellm.ai/docs/model_latest_aliases)

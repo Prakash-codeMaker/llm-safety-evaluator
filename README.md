@@ -184,3 +184,15 @@ The first-party code, documentation and synthetic examples are licensed under **
 - `evaluation/` — privacy experiment, corpus and annotation tooling.
 - `tests/` — offline and API contract tests.
 - `docs/` — methodology, dataset/evaluator cards, evidence boundaries and release materials.
+
+
+## DevFest Pune showcase assets
+
+For the 13 December 2026 Pune showcase, see:
+- [Verified demo brief and five-minute walkthrough](docs/DEMO_DAY_BRIEF.md)
+- [Seven-slide pitch source](docs/DEVFEST_PUNE_PITCH_DECK.md)
+- [Permission-based follow-up templates](docs/DEVFEST_PUNE_FOLLOW_UP.md)
+- [50-point open-source and event readiness audit](docs/50_POINT_LAUNCH_READINESS.md)
+- [Asset provenance and licence scope](docs/ASSET_PROVENANCE.md)
+
+The event's official agenda currently lists the date and venue but says detailed session timings are still being finalised. Check the organiser's site on the day; this repository does not claim a speaking slot.

@@ -1,6 +1,8 @@
 # GitHub Repository Settings — Final Maintainer Checklist
 
-This document covers settings that cannot be changed by editing files in the repository. Use it after reviewing the public release PR.
+This document covers settings that cannot be changed by editing files in the repository.
+
+**Live audit: 12 December 2026.** The repository's GitHub API returned an empty ruleset list. The current About description is still the legacy text describing an automated compliance/auditing platform, and the repository has no discoverability topics configured. The integration could not verify private vulnerability reporting. Treat these settings as outstanding until the owner completes and rechecks them in GitHub.
 
 ## 1. Repository About section
 
@@ -33,13 +35,13 @@ Do not add `benchmark` or `production-ready` as topics until the corresponding e
 
 In **Settings → Security**, enable GitHub's Private vulnerability reporting feature if the option is available. The repository's `SECURITY.md` already tells reporters not to post vulnerabilities publicly.
 
-Confirm the setting by checking that the repository displays a private vulnerability reporting route in its Security tab. The Gitleaks workflow is not a replacement for a private disclosure channel.
+Confirm the setting by checking that the repository displays a private vulnerability reporting route in its Security tab. The Gitleaks workflow is not a replacement for a private disclosure channel. **Current status:** not verified through the connected repository API; treat as outstanding.
 
 ## 3. Protect the main branch
 
 In **Settings → Rules → Rulesets** (or Branches → Branch protection rules), create a rule targeting `main`.
 
-Recommended settings:
+Recommended settings (none were returned by the rulesets API during the 12 December 2026 audit):
 - Require a pull request before merging.
 - Require the following checks to pass:
   - `unit-tests (3.10)`
@@ -79,3 +81,13 @@ Do not describe the 20-case pilot as a validated benchmark, or claim that contex
 ## 6. Optional presentation polish
 
 A GitHub social-preview image and project website can help discovery, but they are optional. Only use first-party or properly licensed graphics. Do not delay the technical release for decorative branding.
+
+## 7. Final metadata values to paste
+
+**Repository description:**
+
+> Open-source research pilot for LLM privacy evaluation: paired context ablation, blinded human-review tooling, and a local LLM red-teaming demo.
+
+**Topics:** `llm-evaluation`, `llm-privacy`, `ai-safety`, `red-teaming`, `prompt-injection`, `reproducible-research`, `python`, `fastapi`, `streamlit`, `litellm`.
+
+Do not describe the project as a certified compliance platform, validated benchmark or production-ready service.
