@@ -26,7 +26,7 @@ The pilot corpus has 20 hand-authored scenarios, including connectivity failures
 
 1. **Threat model and information-flow map.** Identify user, support agent, LLM, orchestration layer, network-management tools, logs, and external provider as trust boundaries. Classify data fields by sensitivity and operational necessity.
 2. **Baselines.** Compare full context, deterministic redaction, and task-scoped allowlisting under the same task and system instructions.
-3. **Leakage evaluation.** Begin with synthetic canaries and exact/normalised matching; then add partial, transformed, and semantic leakage checks with human-reviewed labels.
+3. **Leakage evaluation.** Begin with synthetic canaries and exact and normalised matching; then add partial, transformed, and semantic leakage checks with human-reviewed labels.
 4. **Utility evaluation.** Move beyond literal keywords to a task rubric covering diagnostic correctness, actionability, unsupported claims, and appropriate requests for missing information.
 5. **Adversarial evaluation.** Test indirect prompt injection and malicious content in ticket notes or device metadata, while preserving a controlled and documented test corpus.
 6. **Analysis.** Use paired case-level analysis, report denominators and provider errors, and quantify uncertainty only once the corpus and annotation design support it.
@@ -40,6 +40,6 @@ The pilot corpus has 20 hand-authored scenarios, including connectivity failures
 
 ## Present limitations and honesty boundary
 
-The current artefact is an engineering pilot, not a formal information-flow analysis. It does not implement differential privacy, prove non-interference, or establish a general privacy guarantee. The 12 scenarios are hand-authored and not representative. Exact string matching misses paraphrase and semantic disclosure; lexical helpful-signal coverage is not task-success evaluation. No live provider run or human annotation is included yet.
+The current artefact is an engineering pilot, not a formal information-flow analysis. It does not implement differential privacy, prove non-interference, or establish a general privacy guarantee. The 20 scenarios are hand-authored and not representative. Literal matching misses unlisted transformed values, paraphrase, and semantic disclosure; lexical helpful-signal coverage is not task-success evaluation. No live provider run or human annotation is included yet.
 
 The next empirical step is a small live run using synthetic data, followed by inspection of false positives/false negatives and refinement of the metric suite. A stronger evaluation should be designed with the host researchers so that the threat model, data assumptions, and metrics match their application domain.
