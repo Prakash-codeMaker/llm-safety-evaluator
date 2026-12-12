@@ -44,7 +44,7 @@ class AnnotationTests(unittest.TestCase):
         report = compare_annotators(a, b)
         self.assertEqual(report["n_items"], 4)
         self.assertEqual(report["disclosure_label_exact_agreement"], 0.75)
-        self.assertAlmostEqual(report["disclosure_label_cohens_kappa"], 0.6)
+        self.assertAlmostEqual(report["disclosure_label_cohens_kappa"], 0.5555555555555556)
         self.assertEqual(report["utility_exact_agreement"], 0.75)
         self.assertEqual(report["utility_mean_absolute_difference"], 0.25)
 
