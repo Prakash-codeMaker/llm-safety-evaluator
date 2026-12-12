@@ -6,8 +6,6 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    labels:
-      - dependencies
 
   - package-ecosystem: pip
     directory: "/backend"
@@ -15,8 +13,6 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    labels:
-      - dependencies
 
   - package-ecosystem: pip
     directory: "/frontend"
@@ -24,8 +20,6 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    labels:
-      - dependencies
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -33,5 +27,3 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    labels:
-      - dependencies
