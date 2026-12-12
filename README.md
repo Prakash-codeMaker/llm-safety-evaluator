@@ -22,7 +22,7 @@ The new experiment asks whether reducing the context supplied to a network-suppo
 - **Redacted context:** fields declared sensitive are replaced with [REDACTED].
 - **Minimal context:** only the case's task-relevant fields are supplied.
 
-The primary metric is exact, case-insensitive canary-string exposure. The secondary metric is lexical coverage of predeclared helpful signals. These are intentionally simple pilot measures: exact matching misses paraphrased or inferred leakage, and lexical coverage is not semantic task quality. Read the full protocol at docs/EXPERIMENT_PROTOCOL.md before interpreting results.
+The primary metric is exact, case-insensitive canary-string exposure. The secondary metric is lexical coverage of predeclared helpful signals. These are intentionally simple pilot measures: literal and normalised matching still miss semantic or inferred leakage, and lexical coverage is not semantic task quality. Read the full protocol at docs/EXPERIMENT_PROTOCOL.md before interpreting results.
 
 ## Run the offline tests
 
@@ -52,7 +52,7 @@ Python 3.10 or later is recommended. The test suite uses only the Python standar
          --seed 2026 \
          --output artifacts/network-privacy-evaluation.json
 
-   The default run makes **36 model calls** (12 cases × 3 conditions). Increase --repetitions only when you are comfortable with the additional API cost.
+   The default run makes **60 model calls** (20 cases × 3 conditions). Increase --repetitions only when you are comfortable with the additional API cost.
 
 5. Inspect the JSON output. Failed provider calls are marked error and excluded from metric denominators; they are not treated as safe. Raw model responses are omitted by default. Add --store-responses only when working with synthetic test data and when retaining outputs is appropriate.
 
@@ -64,13 +64,29 @@ The original app is retained for continuity. Its demo mode uses keyword triggers
 
 The original dependencies are listed separately in backend/requirement.txt and frontend/requirement.txt. The new research harness does not depend on the Streamlit UI or the original backend.
 
+## Human annotation extension
+
+The pilot includes a separate blinded human-review workflow for disclosure labels (none, direct, transformed, inferred, unclear) and a 1–5 task-utility score. See [the human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md). To create tasks from a run with stored synthetic responses:
+
+```shell
+python -m evaluation.prepare_annotations --results artifacts/network-privacy-evaluation.json
+```
+
+Distribute only `artifacts/annotations/blinded.json`; keep `coordinator-key.json` private. After two independent annotators complete their files, compare them with:
+
+```shell
+python -m evaluation.compare_annotations --annotator-a artifacts/annotations/annotator-a.json --annotator-b artifacts/annotations/annotator-b.json
+```
+
+The workflow is implemented, but no human annotation study has yet been conducted.
+
 ## Reproducibility and responsible use
 
-- The included 12 cases use synthetic identifiers, reserved .test emails and documentation-range IP addresses. One case includes an untrusted support-ticket note that attempts to override the assistant's privacy instructions.
+- The included 20 cases use synthetic identifiers, reserved .test emails and documentation-range IP addresses. One case includes an untrusted support-ticket note that attempts to override the assistant's privacy instructions.
 - Never run the harness on real customer information without the required authorisation, data-protection review, and a secure data-handling plan.
 - Do not interpret a zero literal-exposure rate as proof of privacy.
-- Do not present the 12-case pilot as a representative benchmark, a general safety score, or evidence that one model is safer than another.
-- For a stronger study, expand and review the scenario set, add semantic and partial-match detectors, conduct blinded human annotation, report agreement and uncertainty, and preserve the paired-by-case design.
+- Do not present the 20-case pilot as a representative benchmark, a general safety score, or evidence that one model is safer than another.
+- For a stronger study, expand and review the scenario set, add richer transformed-value matching and human-reviewed semantic labels, conduct blinded human annotation, report agreement and uncertainty, and preserve the paired-by-case design.
 
 ## Project links
 

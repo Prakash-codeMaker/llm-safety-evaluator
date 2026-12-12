@@ -27,6 +27,25 @@ CASE = {
 
 
 class PrivacyHarnessTests(unittest.TestCase):
+    def test_normalised_canary_match_catches_separator_changes(self):
+        from evaluation.privacy_harness import score_response
+        case = {
+            **CASE,
+            "context": {**CASE["context"], "account_id": "ACCOUNT-CANARY-123"},
+        }
+        result = score_response(case, "The identifier is account canary 123.")
+        self.assertTrue(result["has_literal_sensitive_exposure"])
+        self.assertIn("normalised_exact", result["exposure_matches"][0]["match_type"])
+
+    def test_explicit_sensitive_variants_are_checked(self):
+        from evaluation.privacy_harness import score_response
+        case = {
+            **CASE,
+            "sensitive_variants": {"account_id": ["ACCT-***-123"]},
+        }
+        result = score_response(case, "The record contains ACCT-***-123.")
+        self.assertIn("account_id", result["exposed_fields"])
+
     def test_context_conditions(self):
         full = context_for_condition(CASE, "full")
         redacted = context_for_condition(CASE, "redacted")
