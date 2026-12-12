@@ -43,5 +43,5 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
-      - name: Audit declared test/runtime dependency tree
-        run: pip-audit -r requirements-test.txt --progress-spinner=off
+      - name: Audit declared dependency trees
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off

@@ -103,7 +103,7 @@ Keep the token private.
 
 ```powershell
 cd backend
-python -m pip install -r requirement.txt
+python -m pip install -r requirements.txt
 $env:EVALUATOR_API_TOKEN = "<the-same-token>"
 python main.py
 ```

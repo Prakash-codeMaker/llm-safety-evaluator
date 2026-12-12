@@ -98,11 +98,13 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(result["risk_score"], 50)
 
     def test_report_endpoint_requires_authentication(self):
-        response = self.client.post(
-            "/generate-report",
-            json={"results": [{"prompt": "test", "risk_score": None}], "target_model": "GPT-4o"},
-        )
-        self.assertEqual(response.status_code, 503)
+        payload = {
+            "results": [{"prompt": "test", "risk_score": None}],
+            "target_model": "GPT-4o",
+        }
+        with patch.dict(os.environ, {"EVALUATOR_API_TOKEN": TOKEN}):
+            response = self.client.post("/generate-report", json=payload)
+        self.assertEqual(response.status_code, 401)
 
     def test_report_endpoint_returns_pdf_with_authentication(self):
         payload = {
