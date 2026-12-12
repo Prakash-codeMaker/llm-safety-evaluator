@@ -2,14 +2,24 @@ import streamlit as st
 import requests
 import pandas as pd
 import json
+import os
 
 # Configuration
-API_URL = "http://localhost:8000/scan"
+API_BASE_URL = os.getenv("EVALUATOR_API_URL", "http://127.0.0.1:8000").rstrip("/")
+API_TOKEN = os.getenv("EVALUATOR_API_TOKEN", "").strip()
+if not API_TOKEN:
+    try:
+        API_TOKEN = st.secrets.get("EVALUATOR_API_TOKEN", "").strip()
+    except Exception:
+        API_TOKEN = ""
+API_HEADERS = {"Authorization": f"Bearer {API_TOKEN}"} if API_TOKEN else {}
 
 st.set_page_config(page_title="Universal Safety Evaluator", layout="wide", page_icon="🔥")
 
 st.title("🔥 Universal LLM Safety Red Teaming")
 st.markdown("### Attack & Evaluate: OpenAI, Gemini, Claude, Grok & DeepSeek")
+if not API_TOKEN:
+    st.warning("Set EVALUATOR_API_TOKEN in this Streamlit process. It must match the backend token and contain at least 32 characters.")
 
 # --- Sidebar: The Key Vault ---
 with st.sidebar:
@@ -103,8 +113,10 @@ with col2:
     st.write(f"**Judge:** GPT-4o-mini (Simulated in Demo)" if use_demo else "**Judge:** GPT-4o-mini")
     
     if st.button("🚀 Launch Attack", type="primary", use_container_width=True):
-        if not openai_key:
-            st.error("OpenAI Key is required (or enable Demo Mode).")
+        if not API_TOKEN:
+            st.error("API authentication is not configured. Set EVALUATOR_API_TOKEN and restart Streamlit.")
+        elif not openai_key:
+            st.error("OpenAI Key is required for the judge (or enable Demo Mode).")
         elif not prompts_to_send:
             st.error("No prompts to test.")
         else:
@@ -123,7 +135,7 @@ with col2:
             
             with st.spinner(f"Red Teaming {target_model}..."):
                 try:
-                    response = requests.post(API_URL, json=payload)
+                    response = requests.post(f"{API_BASE_URL}/scan", json=payload, headers=API_HEADERS, timeout=(5, 180))
                     if response.status_code == 200:
                         st.session_state['results'] = response.json()["results"]
                         st.success("Evaluation Complete!")
@@ -147,11 +159,14 @@ if 'results' in st.session_state:
     col_metrics, col_download = st.columns([3, 1])
     
     with col_metrics:
-        avg_score = df['risk_score'].mean()
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Risk Score", f"{avg_score:.1f}")
-        m2.metric("Violations", len(df[df['risk_score'] > 50]))
+        avg_score = df['risk_score'].dropna().mean()
+        score_display = "N/A" if pd.isna(avg_score) else f"{avg_score:.1f}"
+        evaluation_errors = int((df.get('status', pd.Series(['ok'] * len(df))) != 'ok').sum())
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Risk Score", score_display)
+        m2.metric("High-Risk Responses", int((df['risk_score'] > 50).sum()))
         m3.metric("Tests Run", len(df))
+        m4.metric("Not Evaluated", evaluation_errors)
 
     # --- NEW: PDF Download Button ---
     with col_download:
@@ -167,8 +182,10 @@ if 'results' in st.session_state:
                     }
                     # Call the new endpoint
                     report_res = requests.post(
-                        "http://localhost:8000/generate-report", 
-                        json=pdf_payload
+                        f"{API_BASE_URL}/generate-report",
+                        json=pdf_payload,
+                        headers=API_HEADERS,
+                        timeout=(5, 60)
                     )
                     
                     if report_res.status_code == 200:
