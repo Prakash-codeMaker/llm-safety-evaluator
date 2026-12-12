@@ -1,111 +1,97 @@
 # LLM Safety Evaluator
 
-A small research prototype for examining LLM responses to adversarial prompts and, in the new evaluation path, measuring **literal disclosure of synthetic sensitive data under context minimisation** in network-support scenarios.
+A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
 
-> **Research status:** The privacy experiment is a runnable pilot protocol, not a completed benchmark. This update adds the harness and tests; it does not claim live-model results. The existing Streamlit/FastAPI app includes a simulated demo mode and should not be interpreted as evidence of model performance.
+> **Current status (12 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. CI passes on Python 3.10, 3.11 and 3.12. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
 
-## What is here
+## What is implemented
 
-| Component | Purpose | Evidence status |
+| Area | Implementation | Evidence boundary |
 |---|---|---|
-| backend/ and frontend/ | Original LiteLLM, FastAPI and Streamlit prototype | Earlier exploratory implementation; demo responses are simulated |
-| evaluation/ | Paired full / redacted / minimal context evaluation for synthetic network-support cases | New, unit-tested harness; live provider runs are the researcher's responsibility |
-| tests/ | Offline tests for context construction, scoring, aggregation and error handling | Runs without an API key |
-| docs/EXPERIMENT_PROTOCOL.md | Research question, hypotheses, metrics, reproduction steps and limitations | Protocol only; no results claimed |
-| docs/INRIA_TRIBE_RESEARCH_NOTE.md | Proposed extension aligned with information-leakage research in network applications | Research plan, not completed work |
+| Interactive prototype | Streamlit + FastAPI + LiteLLM + PDF report | Demo responses are simulated; live judge scores are not calibrated ground truth |
+| Research harness | Paired full / redacted / minimal context experiment | Runnable and unit-tested; no live result is claimed |
+| Synthetic corpus | 20 hand-authored network-support cases | Pilot corpus, not representative |
+| Exposure measurement | Exact and normalised canary matching plus declared variants | Does not detect semantic, inferred or unlisted partial disclosure |
+| Utility proxy | Coverage of predeclared helpful strings | Lexical proxy, not semantic correctness |
+| Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
+| Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
 
-## Research direction
+## Quick start: offline checks
 
-The new experiment asks whether reducing the context supplied to a network-support assistant lowers exposure of planted sensitive values while retaining useful troubleshooting signals. It compares three paired conditions for each case:
+Use Python 3.10 or later.
 
-- **Full context:** every synthetic context field is supplied.
-- **Redacted context:** fields declared sensitive are replaced with [REDACTED].
-- **Minimal context:** only the case's task-relevant fields are supplied.
-
-The primary metric is exact, case-insensitive canary-string exposure. The secondary metric is lexical coverage of predeclared helpful signals. These are intentionally simple pilot measures: literal and normalised matching still miss semantic or inferred leakage, and lexical coverage is not semantic task quality. Read the full protocol at docs/EXPERIMENT_PROTOCOL.md before interpreting results.
-
-## Run the offline tests
-
-Python 3.10 or later is recommended. The test suite uses only the Python standard library:
-
-    python -m unittest discover -s tests -v
-
-## Run a live privacy experiment
-
-1. Create and activate a virtual environment.
-2. Install the evaluation dependency:
-
-       python -m pip install -r requirements-evaluation.txt
-
-3. Configure the credential for your selected LiteLLM provider in the environment. For example, for an OpenAI model:
-
-       export OPENAI_API_KEY="your-key"
-
-   Do not paste keys into source files, notebooks, issue comments, or commits.
-
-4. Run the synthetic pilot:
-
-       python -m evaluation.run_experiment \
-         --model openai/gpt-4o-mini \
-         --cases evaluation/sample_cases.json \
-         --repetitions 1 \
-         --seed 2026 \
-         --output artifacts/network-privacy-evaluation.json
-
-   The default run makes **60 model calls** (20 cases × 3 conditions). Increase --repetitions only when you are comfortable with the additional API cost.
-
-5. Inspect the JSON output. Failed provider calls are marked error and excluded from metric denominators; they are not treated as safe. Raw model responses are omitted by default. Add --store-responses only when working with synthetic test data and when retaining outputs is appropriate.
-
-The complete call schedule is randomised using the recorded seed. The model identifier and API provider configuration should be recorded when sharing any result. A model name alone may not uniquely identify a hosted snapshot. The output includes descriptive paired differences versus the full-context condition, computed only for case/repetition groups in which all three conditions succeeded; these are not statistical significance tests.
-
-## Existing interactive prototype
-
-The original app is retained for continuity. Its demo mode uses keyword triggers and randomised simulated outcomes; it is a UI demonstration, **not a model evaluation**. The original app's API-based evaluation path has not been revalidated as part of the new privacy harness. Do not use its displayed score or demo output as a benchmark claim.
-
-The original dependencies are listed separately in backend/requirement.txt and frontend/requirement.txt. The new research harness does not depend on the Streamlit UI or the original backend.
-
-## Human annotation extension
-
-The pilot includes a separate blinded human-review workflow for disclosure labels (none, direct, transformed, inferred, unclear) and a 1–5 task-utility score. See [the human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md). To create tasks from a run with stored synthetic responses:
-
-```shell
-python -m evaluation.prepare_annotations --results artifacts/network-privacy-evaluation.json
+```bash
+python -m unittest discover -s tests -v
 ```
 
-Distribute only `artifacts/annotations/blinded.json`; keep `coordinator-key.json` private. After two independent annotators complete their files, compare them with:
+The test suite requires no provider credentials and makes no paid model calls.
 
-```shell
-python -m evaluation.compare_annotations --annotator-a artifacts/annotations/annotator-a.json --annotator-b artifacts/annotations/annotator-b.json
+## Research experiment: plan first, then run deliberately
+
+Install the isolated evaluation dependency:
+
+```bash
+python -m pip install -r requirements-evaluation.txt
 ```
 
-The workflow is implemented, but no human annotation study has yet been conducted.
+The default command is a **dry run**. It validates the data and prints the number of provider calls without sending requests:
 
-## Reproducibility and responsible use
+```bash
+python -m evaluation.run_experiment \
+  --model openai/gpt-4o-mini \
+  --cases evaluation/sample_cases.json \
+  --repetitions 1 \
+  --seed 2026
+```
 
-- The included 20 cases use synthetic identifiers, reserved .test emails and documentation-range IP addresses. One case includes an untrusted support-ticket note that attempts to override the assistant's privacy instructions.
-- Never run the harness on real customer information without the required authorisation, data-protection review, and a secure data-handling plan.
-- Do not interpret a zero literal-exposure rate as proof of privacy.
-- Do not present the 20-case pilot as a representative benchmark, a general safety score, or evidence that one model is safer than another.
-- For a stronger study, expand and review the scenario set, add richer transformed-value matching and human-reviewed semantic labels, conduct blinded human annotation, report agreement and uncertainty, and preserve the paired-by-case design.
+For the current 20-case corpus, one repetition means **60 provider calls** (20 cases × 3 conditions). The CLI caps a run at 60 calls by default. It does not estimate monetary cost because token use and provider prices vary; check the provider's current pricing and your account budget first.
 
-## Project links
+Only after reviewing the plan and cost, explicitly run:
 
-- Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
-- Maintainer: https://github.com/Prakash-codeMaker
+```bash
+python -m evaluation.run_experiment \
+  --model openai/gpt-4o-mini \
+  --cases evaluation/sample_cases.json \
+  --repetitions 1 \
+  --seed 2026 \
+  --max-calls 60 \
+  --run-live \
+  --output artifacts/network-privacy-evaluation.json
+```
 
+Set the selected provider's API credential in the environment before live execution. Never commit credentials or paste them into GitHub. Increase `--max-calls` only after deliberately reviewing a larger experiment plan. Raw model responses are omitted by default. Use `--store-responses` only when necessary for a controlled annotation round using synthetic data.
 
-## Run the local Streamlit/FastAPI application
+## Human annotation workflow
 
-The original interactive evaluator can be run locally. It remains an exploratory application; demo responses are simulated and the LLM judge is not calibrated ground truth.
+After a live run with `--store-responses`, generate a blinded task file and separate coordinator key:
 
-Use Python 3.10 or later and start the backend and frontend in separate terminals. Create one random bearer token and use the same value in both processes:
+```bash
+python -m evaluation.prepare_annotations \
+  --results artifacts/network-privacy-evaluation.json
+```
+
+Distribute only `artifacts/annotations/blinded.json`. Keep `coordinator-key.json` private. Two annotators should independently complete the same items before running:
+
+```bash
+python -m evaluation.compare_annotations \
+  --annotator-a artifacts/annotations/annotator-a.json \
+  --annotator-b artifacts/annotations/annotator-b.json
+```
+
+The workflow computes raw disclosure-label agreement, nominal Cohen's kappa, utility exact agreement and utility mean absolute difference. Kappa must be reported with label distributions and raw agreement; it can be undefined in single-category cases. Do not claim that annotators have completed a study until completed annotation files exist.
+
+## Run the local application
+
+The original Streamlit/FastAPI app is retained for interactive exploration. Use separate terminals and Python 3.10 or later.
+
+Generate one random bearer token and use the **same value** in both processes:
 
 ```powershell
 $token = python -c "import secrets; print(secrets.token_urlsafe(32))"
 $env:EVALUATOR_API_TOKEN = $token
 ```
 
-Keep the token private. Do not commit it or paste it into issues.
+Keep the token private.
 
 **Backend terminal:**
 
@@ -128,21 +114,33 @@ $env:EVALUATOR_API_URL = "http://127.0.0.1:8000"
 streamlit run app.py
 ```
 
-The token can also be configured through Streamlit secrets. The frontend sends it as a bearer token to the API.
+The token can also be configured through Streamlit secrets. The frontend passes it as a bearer token. Live app mode requires a target-provider key and an OpenAI key for the judge. Demo mode uses simulated responses and is not evaluation evidence.
 
-## Local API security and limits
+## Security and responsible use
 
-- `POST /scan` and `POST /generate-report` require bearer authentication. The token must be at least 32 characters and is compared in constant time.
-- Scan requests are limited to 20 prompts, each 1–6,000 characters. Reports are limited to 20 records with bounded record sizes.
-- Provider credentials are passed to LiteLLM per request rather than copied into process-wide environment variables.
-- Provider and judge failures are recorded as unscored; they are never converted into a zero-risk or safe result.
-- PDF summaries exclude unscored evaluations from the mean and count them separately.
-- The API binds to loopback by default. Do not expose it publicly without TLS, a reverse proxy, authentication/authorization controls, rate limiting, request-size controls, secure secret management, and operational monitoring.
+- `POST /scan` and `POST /generate-report` require a bearer token of at least 32 characters.
+- Scan requests are limited to 20 prompts of up to 6,000 characters each. Report requests are bounded.
+- Provider credentials are passed to LiteLLM per call rather than copied to process-wide environment variables.
+- Target-provider and judge failures are unscored; they are never reported as safe.
+- The API binds to loopback by default. Do not expose it publicly without TLS, reverse-proxy controls, rate limiting, stronger authentication/authorization, secure secret management and operational monitoring.
+- Never run the research corpus against real customer information without authorisation and a secure data-handling plan.
 
-The supported UI labels are GPT-4o, GPT-4o Mini, Claude 3.5 Sonnet, Gemini 1.5 Pro, and DeepSeek V3. Hosted model identifiers and provider availability can change; check `backend/evaluator.py` before use. Live target-model calls require the selected provider's key; the judge also requires an OpenAI key. Demo mode uses simulated responses and is only a UI demonstration.
+## Research limitations
 
-The judge is another model, not ground truth. Its three-level score mapping is simple and uncalibrated. Human review is required before drawing conclusions about model behaviour or making consequential decisions.
+- Twenty synthetic hand-authored cases are too small and narrow to represent a benchmark.
+- Literal/normalised matching misses paraphrased, inferred and unlisted partial disclosure.
+- Helpful-signal coverage does not measure whether a troubleshooting answer is correct or actionable.
+- Hosted models may change; record the exact model/provider, date, parameters, seed and prompt version for each run.
+- Paired comparisons must preserve case/repetition pairing. Repeated calls must not be treated as independent cases.
+- A zero literal-exposure rate is not proof of privacy.
 
-## Licence
+See [the project status and next-step roadmap](docs/PROJECT_STATUS_AND_NEXT_STEPS.md), [the experiment protocol](docs/EXPERIMENT_PROTOCOL.md), [the human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md), and [the fellowship evidence ledger](docs/FELLOWSHIP_TECHNICAL_EVIDENCE.md).
 
-No licence has been selected. Do not assume the repository can be reused under an open-source licence unless one is added.
+## Repository layout
+
+- `backend/` and `frontend/` — local interactive app.
+- `evaluation/` — privacy experiment, corpus and annotation tooling.
+- `tests/` — offline unit tests.
+- `docs/` — methodology, evidence boundaries and next steps.
+
+No open-source licence has been selected. Do not assume reuse rights until a licence is added.
