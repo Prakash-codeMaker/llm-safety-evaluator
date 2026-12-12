@@ -10,7 +10,8 @@ Use this before creating a tagged public release. A public GitHub repository wit
 - [x] Add contribution instructions and code of conduct.
 - [x] Add a private vulnerability reporting policy.
 - [ ] Confirm the maintainer controls the rights to every file and contribution being licensed.
-- [ ] Review the full Git history for accidentally committed secrets or third-party material before announcing the release.
+- [x] Run Gitleaks across the full repository history in CI; no findings on the release candidate.
+- [ ] Review the full Git history for third-party material, provenance and rights before announcing the release.
 - [ ] Check third-party dependency licences and generate a versioned SBOM for a tagged release.
 - [ ] Add a release tag only after maintainer review and a clean release CI run.
 
@@ -22,7 +23,8 @@ Use this before creating a tagged public release. A public GitHub repository wit
 - [x] Add Dependabot for Python and GitHub Actions.
 - [x] Add pip-audit job.
 - [x] Add full-history secret scanning in CI.
-- [ ] Review and resolve any dependency-audit findings before a stable release.
+- [x] Current release-candidate pip-audit job completed with no findings.
+- [ ] Re-run and review the dependency audit at each future stable release.
 - [ ] Run the application locally on a clean machine and capture a reproducible demo.
 - [ ] Review secret handling, request-size limits, rate limiting and deployment model before any network exposure.
 - [ ] Enable GitHub private vulnerability reporting in repository settings.
