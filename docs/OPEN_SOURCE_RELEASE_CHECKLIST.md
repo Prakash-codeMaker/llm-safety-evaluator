@@ -12,8 +12,10 @@ Use this before creating a tagged public release. A public GitHub repository wit
 - [ ] Confirm the maintainer controls the rights to every file and contribution being licensed.
 - [x] Run Gitleaks across the full repository history in CI; no findings on the release candidate.
 - [ ] Review the full Git history for third-party material, provenance and rights before announcing the release.
-- [ ] Check third-party dependency licences and generate a versioned SBOM for a tagged release.
-- [ ] Add a release tag only after maintainer review and a clean release CI run.
+- [x] Add a CycloneDX 1.6 SBOM generation workflow and validate it on GitHub Actions.
+- [ ] Generate and archive a version-specific SBOM artifact for the first tagged release.
+- [ ] Review third-party dependency licences; an SBOM is an inventory, not a licence review.
+- [ ] Add a release tag only after maintainer rights/provenance review and a clean release CI run.
 
 ## Engineering and security
 
@@ -41,6 +43,17 @@ Use this before creating a tagged public release. A public GitHub repository wit
 - [ ] Complete independent annotation and agreement analysis.
 - [ ] Record failures, false positives, false negatives and deviations.
 - [ ] Obtain external review of threat model, construct validity and analysis.
+
+## Current verified CI state — 12 December 2026
+
+- [x] Python 3.10, 3.11 and 3.12 test matrix passes on latest main.
+- [x] API contract tests and headless Streamlit smoke test pass.
+- [x] pip-audit dependency audit passes.
+- [x] CodeQL analysis passes.
+- [x] Gitleaks full-history scan passes.
+- [ ] The repository owner must still enable and verify a main-branch ruleset; the API returned no active rulesets.
+- [ ] The repository owner must verify that private vulnerability reporting is enabled.
+- [ ] Update the repository About description and topics manually; the current description is legacy and no topics are configured.
 
 ## Public presentation
 
