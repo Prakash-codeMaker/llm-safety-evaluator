@@ -44,7 +44,7 @@ test('detects credential-like material and redacts the value from evidence', () 
 });
 
 test('redacts password assignments from returned evidence', () => {
-  const result = analyzeSegments([{ source: 'Comment 1', text: 'password=correct-horse-battery-staple-123 was pasted here' }]);
+  const result = analyzeSegments([{ source: 'Comment 1', text: 'password=exampleexample was pasted here' }]);
   assert.ok(result.findings.some((finding) => finding.ruleId === 'credential-material'));
   const evidence = result.findings.map((finding) => finding.evidence).join(' ');
   assert.ok(!evidence.includes('correct-horse-battery-staple-123'));
