@@ -14,11 +14,15 @@
 - [ ] Verify issue panel on an issue in project `KAN`
 - [ ] Test comment retrieval limits and permission-denied paths
 - [ ] Verify Rovo Agent availability and behaviour
-- [ ] Verify Rovo MCP Preview availability, admin enablement and a real tool invocation before claiming bonus eligibility
+- [ ] Verify Rovo MCP Preview availability, admin enablement, consent and a real tool invocation before claiming bonus eligibility
+- [ ] Deploy the verified app to production
+- [ ] Enable Sharing in Developer Console and copy the Jira installation link
+- [ ] Test the judge installation link with a separate site admin
 
 ## Competition submission
 - [ ] Confirm final Codegeist rules, categories and deadline in Devpost
-- [ ] Record demo from the live tenant
+- [ ] Record a live Jira demo under five minutes
+- [ ] Upload the video publicly to YouTube and add its URL
 - [ ] Publish public source and README
 - [ ] Submit Devpost entry and confirm receipt
 
