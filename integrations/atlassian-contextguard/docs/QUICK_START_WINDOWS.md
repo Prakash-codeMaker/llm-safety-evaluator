@@ -1,7 +1,7 @@
 # Windows quick start
 
 ## Requirements
-- Node.js 26 (to match the Forge runtime)
+- Node.js 24.22.1 or newer in the 24.x line for the Forge CLI (the deployed Forge function targets Node.js 24.22.1 or newer (24.x line).x)
 - PowerShell
 - An Atlassian account and Jira Cloud development site
 - Forge CLI 16.1.0 or later
