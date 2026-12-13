@@ -60,6 +60,8 @@ The manifest already has `app.rovo` metadata, required by Atlassian for apps wit
 
 ## 5. Submission package
 
+**Deadline:** Tuesday, December 22, 2026 at 12:00 PM Pacific Time (Wednesday, December 23, 2026 at 1:30 AM India Standard Time). Submit before the deadline; do not rely on the final minutes.
+
 The Codegeist rules require:
 - A public YouTube demo video shorter than five minutes, showing the real app functioning on Jira.
 - A judge installation link.
@@ -73,4 +75,4 @@ Recommended category: **Apps for Software Teams**. It directly matches issue tri
 
 ## 6. Current status at time of writing
 
-The source branch and standalone browser demo are published. The offline CI checks have passed on the previous verified implementation head. The latest documentation/setup corrections are awaiting CI verification. The Forge app has not yet been registered, deployed, installed, or tested in the Jira tenant; no judge installation link or live Rovo/MCP result exists yet. Do not submit those as completed.
+The source branch and standalone browser demo are published. On commit `cb2115189ca93fb6f54bdc7fd6a3f7eb5f11d72a`, GitHub Tests, CodeQL, ContextGuard Forge checks and the secret scan all passed. The Windows quickstart and CI label were corrected to distinguish the local Node.js 24 CLI requirement from the app's Node.js 26 runtime. The Forge app has not yet been registered, deployed, installed, or tested in the Jira tenant; no judge installation link or live Rovo/MCP result exists yet. Do not submit those as completed.
