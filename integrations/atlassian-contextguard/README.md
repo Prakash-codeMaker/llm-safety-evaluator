@@ -4,7 +4,7 @@ ContextGuard is a read-only Forge app that screens Jira issue summaries, descrip
 
 ## Project structure
 
-- `manifest.yml` — Jira issue panel, Rovo Agent, Rovo action, and Early Access Program (EAP) Rovo MCP module.
+- `manifest.yml` — Jira issue panel, Rovo Agent, Rovo action, and Preview Rovo MCP module.
 - `src/index.js` — Forge resolver, Jira read operations, and Rovo action handler.
 - `src/issue-context.js` — validated Jira issue-key resolution and Atlassian Document Format text extraction.
 - `src/risk-engine.js` — bounded deterministic screening, selected Unicode normalization, risk factors, and best-effort evidence redaction.
@@ -60,7 +60,7 @@ ContextGuard is a heuristic screening aid, not a security certification or compl
 
 The scanner calls no external LLM or third-party endpoint and does not persist issue content. It uses Jira's as-user permission context and requests the `read:jira-work` scope.
 
-The Rovo MCP module is a Early Access Program (EAP) capability and must be verified in the target tenant. Do not claim the Rovo MCP bonus category is working until it has been installed and tested.
+Rovo MCP is currently in Preview and fully supported by Atlassian, but remains under active development and may be subject to shorter deprecation windows. A site or org admin must enable the tools for the installed app before external MCP clients can connect. Test the tool invocation in the target tenant before claiming the Codegeist MCP bonus. The manifest already includes `app.rovo` metadata for the requirement taking effect January 5, 2027.
 
 ## Standalone demo
 
