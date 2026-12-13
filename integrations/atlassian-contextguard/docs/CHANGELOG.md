@@ -6,7 +6,7 @@
 - Added a local two-issue demo command.
 - Added segment and normalized-character input bounds.
 - Improved UI reporting for occurrence counts, severity breakdown, risk factors and truncation/normalization metadata.
-- Updated Rovo MCP documentation to match Atlassian's current Preview status.
+- Updated Rovo MCP documentation to match Atlassian's current Early Access Program (EAP) status.
 
 ## 0.2.0
 - Added versioned deterministic rule analysis, selected Unicode normalization and obfuscation indicators.
