@@ -49,10 +49,10 @@ The app has no license declared in the manifest, so the normal installation-link
 Rovo MCP is in Preview and fully supported, but remains under active development and may be subject to shorter deprecation windows.
 
 After the app is installed:
-1. A site or org admin opens Atlassian Administration → Apps → Sites → the target site → Connected apps.
-2. Select the ContextGuard Forge app and enable the tools exposed by its MCP module.
-3. Test the tool through Rovo Studio or a compatible MCP client. For a third-party client, use the Atlassian-provided endpoint format `https://mcp.atlassian.com/forge/<appId>` and complete its OAuth consent flow.
-4. Only select the Codegeist Atlassian MCP bonus after the tool has been discovered and successfully invoked.
+1. First test the tool as a custom-agent capability in Rovo Studio; the `rovo:mcp` module exposes the configured action to custom agents.
+2. For a third-party MCP client, external exposure is disabled by default. A site or org admin opens Atlassian Administration → Apps → Sites → the target site → Connected apps, selects ContextGuard, opens app details and enables the desired MCP tool.
+3. Connect a compatible client to `https://mcp.atlassian.com/forge/<appId>` and complete the OAuth 2.1 consent flow.
+4. Only select the Codegeist Atlassian MCP bonus after the actual tool has been discovered and successfully invoked in the chosen judging flow.
 
 The current ContextGuard function reads Jira with `api.asUser()`. Atlassian documents that external MCP `asUser()` calls may fail unless the invoking user already has an app consent entry in Connected apps. Test with the exact judge/client flow. Do not silently switch to `asApp()`: that changes the authorization model and requires a deliberate security review.
 
