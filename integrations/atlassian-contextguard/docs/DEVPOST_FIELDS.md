@@ -7,8 +7,8 @@ ContextGuard — Evidence-first Jira Context Integrity Review
 Apps for Software Teams
 
 **Bonus prizes**  
-- Best Agents — select only after Rovo Agent is available and tested in the tenant.
-- Best app with Atlassian MCP — eligible in principle because the Forge app declares `rovo:mcp`; select only after the app is installed, the site admin enables tool exposure, and a real MCP client invokes the tool successfully. Rovo MCP is in Preview, not EAP.
+- Best Agents — eligible in principle because the Forge app declares `rovo:agent` and a shared action; select only after the Rovo Agent is available and successfully invokes that action in the tenant.
+- Best app with Atlassian MCP — eligible in principle because the Forge app declares `rovo:mcp`; select only after the app is installed, the site admin enables tool exposure, and a real MCP client invokes the tool successfully. Rovo MCP is in Preview and fully supported, but remains under active development and may have shorter deprecation windows. The manifest includes `app.rovo` metadata for the January 5, 2027 requirement.
 
 **Short tagline**  
 Inspect Jira issue context for suspicious instructions and exposed credentials before it reaches an AI agent.
@@ -29,7 +29,7 @@ Forge `jira:issuePanel`, `rovo:agent`, `action`, and `rovo:mcp` modules; Jira RE
 The same deterministic review engine is available inside the Jira issue experience and through agent-invokable interfaces. Findings include source references and handling guidance. The scanner itself does not call an external model.
 
 **Current maturity — update only after deployment**  
-The source package includes a Jira panel, review action, Rovo Agent and MCP manifest declarations, a versioned deterministic scanner, best-effort credential-evidence redaction, bounded-input controls, selected Unicode normalization/obfuscation handling, 56 offline tests and a 35-case hand-authored synthetic regression corpus. The package has not yet been deployed or installed in a Jira tenant. The app's Jira behavior, Rovo availability and MCP integration still require live validation. The scanner is heuristic and has not been independently validated. Do not present synthetic corpus label agreement as real-world performance or claim production readiness, independent review, or a security guarantee.
+The source package includes a Jira panel, review action, Rovo Agent and MCP manifest declarations, a versioned deterministic scanner, best-effort credential-evidence redaction, bounded-input controls, selected Unicode normalization/obfuscation handling, offline regression tests and a 35-case hand-authored synthetic regression corpus. The package has not yet been deployed or installed in a Jira tenant. The app's Jira behavior, Rovo availability and MCP integration still require live validation. The scanner is heuristic and has not been independently validated. Do not present synthetic corpus label agreement as real-world performance or claim production readiness, independent review, or a security guarantee.
 
 **Links still required before submission**
 - Public source repository URL
