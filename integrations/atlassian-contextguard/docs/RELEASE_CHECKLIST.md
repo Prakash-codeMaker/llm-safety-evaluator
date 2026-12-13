@@ -14,7 +14,7 @@
 - [ ] Verify issue panel on an issue in project `KAN`
 - [ ] Test comment retrieval limits and permission-denied paths
 - [ ] Verify Rovo Agent availability and behaviour
-- [ ] Verify Rovo MCP EAP availability and admin enablement before claiming bonus eligibility
+- [ ] Verify Rovo MCP Preview availability, admin enablement and a real tool invocation before claiming bonus eligibility
 
 ## Competition submission
 - [ ] Confirm final Codegeist rules, categories and deadline in Devpost
