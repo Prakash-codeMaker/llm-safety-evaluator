@@ -63,7 +63,7 @@ app:
       - jira-risk
       - prompt-injection
       - context-integrity
-  id: ari:cloud:ecosystem::app/REPLACE_WITH_FORGE_APP_ID
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
   runtime:
     name: nodejs26.x
     memoryMB: 256
