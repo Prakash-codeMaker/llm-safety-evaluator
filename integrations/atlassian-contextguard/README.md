@@ -14,7 +14,7 @@ ContextGuard is a read-only Forge app that screens Jira issue summaries, descrip
 
 ## Local validation
 
-Use Node.js 26 to match the Forge runtime.
+Use Node.js 24.22.1 or newer (24.x line) to match the Forge runtime.
 
 ```bash
 npm install
