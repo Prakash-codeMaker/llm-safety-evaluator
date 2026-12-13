@@ -1,0 +1,40 @@
+name: ContextGuard Forge checks
+
+on:
+  push:
+    branches:
+      - "codegeist/contextguard-atlassian-v0.3.0"
+    paths:
+      - "integrations/atlassian-contextguard/**"
+      - ".github/workflows/contextguard-forge.yml"
+  pull_request:
+    paths:
+      - "integrations/atlassian-contextguard/**"
+      - ".github/workflows/contextguard-forge.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/atlassian-contextguard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Use Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Syntax checks
+        run: npm run lint
+      - name: Unit and synthetic regression tests
+        run: npm test
+      - name: Synthetic corpus benchmark
+        run: npm run benchmark
+      - name: Local synthetic demo
+        run: npm run demo
