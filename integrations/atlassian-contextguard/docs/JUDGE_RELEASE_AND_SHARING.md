@@ -54,6 +54,8 @@ After the app is installed:
 3. Test the tool through Rovo Studio or a compatible MCP client. For a third-party client, use the Atlassian-provided endpoint format `https://mcp.atlassian.com/forge/<appId>` and complete its OAuth consent flow.
 4. Only select the Codegeist Atlassian MCP bonus after the tool has been discovered and successfully invoked.
 
+The current ContextGuard function reads Jira with `api.asUser()`. Atlassian documents that external MCP `asUser()` calls may fail unless the invoking user already has an app consent entry in Connected apps. Test with the exact judge/client flow. Do not silently switch to `asApp()`: that changes the authorization model and requires a deliberate security review.
+
 The manifest already has `app.rovo` metadata, required by Atlassian for apps with `rovo:mcp` beginning January 5, 2027.
 
 ## 5. Submission package
