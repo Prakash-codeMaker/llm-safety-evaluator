@@ -23,9 +23,9 @@ if (-not ($Site -match '^[a-zA-Z0-9-]+\.atlassian\.net$')) {
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   throw 'Node.js 26.x is required. Install Node.js 26 from https://nodejs.org/en/download, reopen PowerShell, then rerun this script.'
 }
-$nodeMajor = [int](node -p "process.versions.node.split('.')[0]")
-if ($nodeMajor -ne 26) {
-  throw "This app targets Forge Node.js 26.x. You have $(node --version). Install Node.js 26, reopen PowerShell, then rerun."
+$nodeVersion = [version](node -p "process.versions.node")
+if ($nodeVersion.Major -ne 24 -or $nodeVersion -lt [version]'24.22.1') {
+  throw "Forge CLI requires a supported local Node.js LTS. Use Node.js 24.22.1 or newer in the 24.x line. The deployed Forge function still targets Node.js 26.x. You have $(node --version). Install Node.js 24.22.1, reopen PowerShell, then rerun."
 }
 
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
@@ -51,6 +51,11 @@ if (-not (Get-Command forge -ErrorAction SilentlyContinue)) {
   npm install -g @forge/cli@latest
   Assert-LastExit 'Forge CLI install failed.'
 }
+
+# Suppress the first-run usage-analytics prompt so the rest of the script can
+# run predictably. This affects the local Forge CLI preference only.
+forge settings set usage-analytics false
+Assert-LastExit 'Could not set Forge CLI usage-analytics preference.'
 
 Write-Host '[4/8] Sign in to Forge using a Forge-scoped API token.' -ForegroundColor Yellow
 Write-Host 'Create it at: https://id.atlassian.com/manage-profile/security/api-tokens'
