@@ -25,6 +25,17 @@ npm run benchmark
 
 The benchmark is evaluated only against the hand-authored synthetic corpus. Its agreement is **not** a real-world accuracy, safety, or security claim.
 
+## Windows deployment helper
+
+After cloning the branch and opening PowerShell in this directory, run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\quickstart-windows.ps1
+```
+
+The script installs dependencies, runs local checks, prompts for Forge CLI login in the terminal, registers the app ID only if the placeholder remains, validates the manifest, and asks for explicit `DEPLOY` and `INSTALL` confirmations before deploying/installing to the test site. It never asks you to put an API token in chat.
+
 ## Deploy to the existing Jira test site
 
 This project was prepared for the existing site `context-king.atlassian.net` and Jira project `KAN`. It has not yet been registered, deployed, or installed in that tenant.
