@@ -30,11 +30,8 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-      - name: Forge CLI manifest validation
-        run: |
-          npm install --global @forge/cli@latest
-          forge settings set usage-analytics false
-          forge lint
+      - name: Offline Forge manifest validation
+        run: node scripts/validate-manifest.js
       - name: Syntax checks
         run: npm run lint
       - name: Unit and synthetic regression tests
