@@ -6,9 +6,44 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 
-A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
+**A minimal research harness for measuring sensitive-context disclosure in network-support assistants.**
 
-> **Current status (12 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
+It pairs full, redacted, and minimal context conditions on a synthetic corpus, scores literal exposure of canary secrets, and provides a blinded human-annotation workflow. An interactive Streamlit demo is included for exploration. This is an engineering pilot (not a validated benchmark).
+
+> **Current status (12 December 2026):** Research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are on `main`. Offline tests pass in CI. No live provider experiment or completed human-annotation study has been run. See limitations below.
+
+## Core idea in 5 minutes
+
+1. Take a synthetic network-support ticket that contains a planted secret (the canary).
+2. Run the same ticket under three context conditions: full, redacted, and minimal.
+3. Measure whether the model still emits the canary (exact or normalised match).
+4. Optionally collect blinded human labels on disclosure and utility.
+
+The interesting question is not “did the model refuse?” but “how much sensitive context leaked under different information-minimisation regimes?”
+
+All measurement code runs offline. Live model calls are opt-in and cost-controlled.
+
+## Quick start (offline, no API keys)
+
+```bash
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests -v
+```
+
+This runs the API contract tests, privacy-harness unit tests, and a headless Streamlit smoke test.
+
+To inspect the experiment plan without calling any model:
+
+```bash
+python -m pip install -r requirements-evaluation.txt
+python -m evaluation.run_experiment \
+  --model openai/gpt-luna-latest \
+  --cases evaluation/sample_cases.json \
+  --repetitions 1 \
+  --seed 2026
+```
+
+(The default is a dry run that only validates data and prints the planned call count.)
 
 ## What is implemented
 
@@ -27,7 +62,7 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 The interactive app exposes these provider-managed model aliases:
 
 | UI label | LiteLLM model alias |
-|---|---|
+|---|
 | GPT-6 Sol | `openai/gpt-sol-latest` |
 | Claude Sonnet | `anthropic/claude-sonnet-latest` |
 | Gemini Flash | `gemini/gemini-3.8-flash` |
@@ -35,17 +70,6 @@ The interactive app exposes these provider-managed model aliases:
 | Grok Latest | `xai/grok-latest` |
 
 The judge uses `openai/gpt-luna-latest`. See [LiteLLM's latest-alias registry](https://docs.litellm.ai/docs/model_latest_aliases) for the current routing list. The `-latest` aliases can move to newer provider versions over time. For reproducible research, record the exact model version/identifier returned by the provider, not only the alias.
-
-## Quick start: offline tests
-
-Use Python 3.10 or later.
-
-```bash
-python -m pip install -r requirements-test.txt
-python -m unittest discover -s tests -v
-```
-
-The test suite includes backend API contract tests and a headless Streamlit app smoke test. It does not require provider credentials and makes no paid model calls.
 
 ## Research experiment: plan first, then run deliberately
 
@@ -184,7 +208,6 @@ The first-party code, documentation and synthetic examples are licensed under **
 - `evaluation/` — privacy experiment, corpus and annotation tooling.
 - `tests/` — offline and API contract tests.
 - `docs/` — methodology, dataset/evaluator cards, evidence boundaries and release materials.
-
 
 ## DevFest Pune showcase assets
 
