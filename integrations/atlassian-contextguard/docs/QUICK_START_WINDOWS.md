@@ -39,3 +39,14 @@ forge install --site context-king.atlassian.net --product Jira --environment dev
 Then open an issue in project `KAN` and open the ContextGuard issue panel.
 
 Do not commit API tokens. If scopes change, follow Forge's upgrade/install guidance. Do not claim deployment or installation until Forge confirms success and the panel is visible in Jira.
+
+## One-command Windows path
+
+From this directory, run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\quickstart-windows.ps1
+```
+
+It prompts for your Atlassian email, then lets Forge CLI request the Forge-scoped API token in the terminal. It asks for explicit `DEPLOY` and `INSTALL` confirmations. Keep the API token private and never paste it into chat.
