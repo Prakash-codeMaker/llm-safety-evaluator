@@ -8,7 +8,7 @@ Apps for Software Teams
 
 **Bonus prizes**  
 - Best Agents — select only after Rovo Agent is available and tested in the tenant.
-- Best app with Atlassian MCP — select only after the MCP server is enabled and tested in the tenant.
+- Best app with Atlassian MCP — eligible in principle because the Forge app declares `rovo:mcp`; select only after the app is installed, the site admin enables tool exposure, and a real MCP client invokes the tool successfully. Rovo MCP is in Preview, not EAP.
 
 **Short tagline**  
 Inspect Jira issue context for suspicious instructions and exposed credentials before it reaches an AI agent.
