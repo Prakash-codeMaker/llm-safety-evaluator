@@ -39,6 +39,31 @@ for (const [key, path] of resourceKeys) {
   catch { fail(`resource "${key}" points to missing file "${path}".`); }
 }
 
+const mcpModules = modules['rovo:mcp'] || [];
+if (mcpModules.length > 1) fail('Forge apps may define at most one rovo:mcp module.');
+if (mcpModules.length) {
+  const metadata = manifest.app?.rovo;
+  if (!metadata?.tag || !metadata?.description || !Array.isArray(metadata?.keywords)) {
+    fail('Apps with rovo:mcp must define app.rovo tag, description and keywords metadata.');
+  } else {
+    if (metadata.tag.length > 8) fail('app.rovo.tag must not exceed 8 characters.');
+    if (metadata.description.length > 100) fail('app.rovo.description must not exceed 100 characters.');
+    if (metadata.keywords.some((keyword) => typeof keyword !== 'string')) {
+      fail('Every app.rovo keyword must be a string.');
+    } else if (metadata.keywords.reduce((sum, keyword) => sum + keyword.length, 0) > 50) {
+      fail('The combined length of app.rovo keywords must not exceed 50 characters.');
+    }
+  }
+  for (const mcp of mcpModules) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(mcp.key || '')) fail(`Rovo MCP key "${mcp.key}" contains unsupported characters.`);
+    if ((mcp.tools || []).length > 50) fail(`Rovo MCP "${mcp.key}" exposes more than 50 tools.`);
+  }
+}
+for (const agent of modules['rovo:agent'] || []) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(agent.key || '')) fail(`Rovo Agent key "${agent.key}" contains unsupported characters.`);
+  if ((agent.name || '').length > 30) fail(`Rovo Agent name "${agent.name}" exceeds the 30 character limit.`);
+}
+
 const actionKeys = new Set((modules.action || []).map((entry) => entry.key));
 for (const agent of modules['rovo:agent'] || []) {
   for (const action of agent.actions || []) {
