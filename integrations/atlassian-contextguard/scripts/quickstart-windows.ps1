@@ -21,7 +21,7 @@ if (-not ($Site -match '^[a-zA-Z0-9-]+\.atlassian\.net$')) {
 }
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  throw 'Node.js 26.x is required. Install Node.js 26 from https://nodejs.org/en/download, reopen PowerShell, then rerun this script.'
+  throw 'The local Forge CLI requires Node.js 24.22.1 or newer in the 24.x line. Install Node.js 24 LTS from https://nodejs.org/en/download, reopen PowerShell, then rerun this script.'
 }
 $nodeVersion = [version](node -p "process.versions.node")
 if ($nodeVersion.Major -ne 24 -or $nodeVersion -lt [version]'24.22.1') {
@@ -29,7 +29,7 @@ if ($nodeVersion.Major -ne 24 -or $nodeVersion -lt [version]'24.22.1') {
 }
 
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  throw 'npm was not found. Reinstall Node.js 26 and reopen PowerShell.'
+  throw 'npm was not found. Repair or reinstall Node.js 24 LTS (24.22.1 or newer), ensure npm is selected, and reopen PowerShell.'
 }
 
 Write-Host '[1/8] Installing app dependencies...' -ForegroundColor Yellow
