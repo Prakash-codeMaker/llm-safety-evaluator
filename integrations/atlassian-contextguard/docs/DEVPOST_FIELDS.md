@@ -31,9 +31,11 @@ The same deterministic review engine is available inside the Jira issue experien
 **Current maturity — update only after deployment**  
 The source package includes a Jira panel, review action, Rovo Agent and MCP manifest declarations, a versioned deterministic scanner, best-effort credential-evidence redaction, bounded-input controls, selected Unicode normalization/obfuscation handling, offline regression tests and a 35-case hand-authored synthetic regression corpus. The package has not yet been deployed or installed in a Jira tenant. The app's Jira behavior, Rovo availability and MCP integration still require live validation. The scanner is heuristic and has not been independently validated. Do not present synthetic corpus label agreement as real-world performance or claim production readiness, independent review, or a security guarantee.
 
-**Links still required before submission**
-- Public source repository URL
-- Public demo URL
-- Live Jira/Forge installation or judge access
-- Public demo video URL
-- Any additional documentation or test instructions
+**Links and judge access**
+
+- **Public source:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/codegeist/contextguard-atlassian-v0.3.0/integrations/atlassian-contextguard
+- **Pull request / development history:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/27
+- **Standalone browser demo:** https://contextguard-demo.vercel.app/ — clearly label this as a browser-only prototype; it is not the Forge app and does not connect to Jira.
+- **Judge installation link:** pending production deployment and enabling Sharing in Atlassian Developer Console.
+- **Public YouTube demo:** pending a recording of the real Forge app functioning inside Jira.
+- **Judge instructions:** `docs/JUDGE_RELEASE_AND_SHARING.md` and `docs/JUDGE_SETUP.md`.
