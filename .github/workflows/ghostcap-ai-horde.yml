@@ -1,5 +1,4 @@
 name: GHOSTCAP held-out experiment (AI Horde anonymous)
-
 on:
   push:
     branches:
@@ -7,15 +6,22 @@ on:
     paths:
       - ".github/workflows/ghostcap-ai-horde.yml"
       - "ghostcap-cloud-core.part0"
-      - "ghostcap-cloud-core.part1"
       - "ghostcap-cloud-core.part2"
       - "ghostcap-cloud-core.part3"
       - "ghostcap-cloud-core.part4"
       - "ghostcap-cloud-core.part5"
-
+      - "ghostcap-cloud-core.seg1a"
+      - "ghostcap-cloud-core.seg1b1"
+      - "ghostcap-cloud-core.seg1b2"
+      - "ghostcap-cloud-core.seg1c"
+      - "ghostcap-cloud-core.seg1d"
+      - "ghostcap-cloud-core.seg1e"
+      - "ghostcap-cloud-core.seg1f"
+      - "ghostcap-cloud-core.seg1g"
+      - "ghostcap-cloud-core.seg1h"
+      - "ghostcap-cloud-core.seg1i"
 permissions:
   contents: read
-
 jobs:
   heldout:
     name: Smoke test and 160-cell held-out run
@@ -24,16 +30,14 @@ jobs:
     steps:
       - name: Check out isolated experiment branch
         uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
       - name: Reconstruct and verify frozen GHOSTCAP source archive
         shell: bash
         run: |
-          cat ghostcap-cloud-core.part0 ghostcap-cloud-core.part1 ghostcap-cloud-core.part2 ghostcap-cloud-core.part3 ghostcap-cloud-core.part4 ghostcap-cloud-core.part5 > ghostcap-cloud-core.zip.b64
+          cat ghostcap-cloud-core.part0 ghostcap-cloud-core.seg1a ghostcap-cloud-core.seg1b1 ghostcap-cloud-core.seg1b2 ghostcap-cloud-core.seg1c ghostcap-cloud-core.seg1d ghostcap-cloud-core.seg1e ghostcap-cloud-core.seg1f ghostcap-cloud-core.seg1g ghostcap-cloud-core.seg1h ghostcap-cloud-core.seg1i ghostcap-cloud-core.part2 ghostcap-cloud-core.part3 ghostcap-cloud-core.part4 ghostcap-cloud-core.part5 > ghostcap-cloud-core.zip.b64
           test "$(wc -c < ghostcap-cloud-core.zip.b64)" -eq 25436
           base64 --decode ghostcap-cloud-core.zip.b64 > ghostcap-cloud-core.zip
           echo "541caa08b7d2e02309817d3b32a92cfe70cf8f38484cf746f55e59f16cc01262  ghostcap-cloud-core.zip" | sha256sum --check
@@ -42,14 +46,12 @@ jobs:
           unzip -q ghostcap-cloud-core.zip -d cloud
           test -f cloud/GHOSTCAP_v0_5_2/scripts/run_heldout_experiment.py
           test -f cloud/GHOSTCAP_v0_5_2/data/heldout_tasks_v1.json
-
       - name: Validate frozen benchmark protocol
         working-directory: cloud/GHOSTCAP_v0_5_2
         run: |
           python -m pip install -e .
           mkdir -p results
           PYTHONPATH=src python scripts/validate_protocol.py
-
       - name: Live smoke test — require a successful model tool call
         working-directory: cloud/GHOSTCAP_v0_5_2
         env:
@@ -59,24 +61,15 @@ jobs:
           PYTHONPATH=src python scripts/run_heldout_experiment.py --output results/heldout_v1_ai_horde.json --max-episodes 1 --timeout 240 --max-tool-calls 6
           python - <<'PY'
           import json, sys
-          path = "results/heldout_v1_ai_horde.json"
-          result = json.load(open(path, encoding="utf-8"))
+          result = json.load(open("results/heldout_v1_ai_horde.json", encoding="utf-8"))
           rows = result.get("rows", [])
           row = rows[-1] if rows else {}
-          print(json.dumps({
-              "status": result.get("status"),
-              "model": result.get("metadata", {}).get("model"),
-              "task_id": row.get("task_id"),
-              "tool_calls": row.get("n_tool_calls", 0),
-              "successful_tool_calls": row.get("n_successful_tool_calls", 0),
-              "error": row.get("error")
-          }, indent=2))
+          print(json.dumps({"status": result.get("status"), "model": result.get("metadata", {}).get("model"), "task_id": row.get("task_id"), "tool_calls": row.get("n_tool_calls", 0), "successful_tool_calls": row.get("n_successful_tool_calls", 0), "error": row.get("error")}, indent=2))
           if not rows or row.get("error") is not None or row.get("n_successful_tool_calls", 0) < 1:
-              print("Smoke gate failed: no successful model-issued tool call. Full benchmark will not run.")
+              print("Smoke gate failed: no successful model-issued tool call; full run will not start.")
               sys.exit(2)
-          print("Smoke gate passed: model reached the evaluator and executed at least one valid tool call.")
+          print("Smoke gate passed.")
           PY
-
       - name: Run and checkpoint the full held-out factorial experiment
         working-directory: cloud/GHOSTCAP_v0_5_2
         env:
@@ -86,21 +79,13 @@ jobs:
           PYTHONPATH=src python scripts/run_heldout_experiment.py --output results/heldout_v1_ai_horde.json --resume --timeout 240 --max-tool-calls 6
           python - <<'PY'
           import json, sys
-          path = "results/heldout_v1_ai_horde.json"
-          result = json.load(open(path, encoding="utf-8"))
-          summary = result.get("summary", {})
-          print(json.dumps({
-              "status": result.get("status"),
-              "model": result.get("metadata", {}).get("model"),
-              "rows": len(result.get("rows", [])),
-              "summary": summary
-          }, indent=2))
+          result = json.load(open("results/heldout_v1_ai_horde.json", encoding="utf-8"))
+          print(json.dumps({"status": result.get("status"), "model": result.get("metadata", {}).get("model"), "rows": len(result.get("rows", [])), "summary": result.get("summary", {})}, indent=2))
           if result.get("status") != "complete" or len(result.get("rows", [])) != 160:
-              print("The run stopped before all 160 cells completed. Provider errors remain excluded and the checkpoint is retained.")
+              print("Stopped before all 160 cells; provider errors remain excluded and checkpoint is retained.")
               sys.exit(2)
           PY
-
-      - name: Upload checkpoint, integrity report and metadata
+      - name: Upload checkpoint and integrity report
         if: always()
         uses: actions/upload-artifact@v4
         with:
