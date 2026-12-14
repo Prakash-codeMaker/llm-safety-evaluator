@@ -111,6 +111,7 @@ function normalizeForScanning(value) {
   return {
     original,
     scanText: normalized.slice(0, MAX_SEGMENT_CHARS),
+    wasNormalized: normalized !== original,
     hadInvisibleFormatting: /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/.test(original),
     wasTruncated: normalized.length > MAX_SEGMENT_CHARS,
   };
@@ -160,6 +161,7 @@ export function analyzeSegments(inputSegments = []) {
       originalText: normalized.original,
       text: boundedScanText,
       hadInvisibleFormatting: normalized.hadInvisibleFormatting,
+      wasNormalized: normalized.wasNormalized,
       wasTruncated: normalized.wasTruncated || rawText.length > cappedRaw.length || boundedScanText.length < normalized.scanText.length,
     });
     remainingChars -= boundedScanText.length;
@@ -186,7 +188,7 @@ export function analyzeSegments(inputSegments = []) {
         if (rule.id === 'invisible-character-obfuscation') hasObfuscation = true;
 
         if (findings.length < MAX_FINDINGS && matchesForRule <= MAX_FINDINGS_PER_RULE) {
-          const evidenceText = segment.text;
+          const evidenceText = rule.matchOriginal ? segment.originalText : segment.text;
           const approximateIndex = Math.min(match.index ?? 0, evidenceText.length);
           findings.push({
             id: `${rule.id}-${findings.length + 1}`,
@@ -227,7 +229,7 @@ export function analyzeSegments(inputSegments = []) {
 
   const scannedCharacterCount = segments.reduce((sum, segment) => sum + segment.text.length, 0);
   const truncatedSegmentCount = segments.filter((segment) => segment.wasTruncated).length;
-  const normalizationApplied = segments.some((segment) => segment.originalText !== segment.text);
+  const normalizationApplied = segments.some((segment) => segment.wasNormalized);
 
   return {
     analysisVersion: ANALYSIS_VERSION,
