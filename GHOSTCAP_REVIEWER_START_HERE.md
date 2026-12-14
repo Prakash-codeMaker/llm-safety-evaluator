@@ -121,8 +121,23 @@ This is a narrow engineering/research pilot: one volunteer-hosted model identifi
 4. Report task-level paired outcomes and uncertainty; adjudicate all failures and a sample of passes independently.
 5. Test semantic final-state equivalence and required precondition reads as explicit failure families.
 
+## Related work and claim boundaries
+
+Several recent benchmarks overlap with important parts of GHOSTCAP's current scope:
+
+- **ToolSandbox (2025)** already evaluates stateful, conversational tool execution with implicit dependencies and intermediate milestones.
+- **AgentRobustBench (2026)** covers 22 perturbation types, including query paraphrases and changes to tool/parameter descriptions. GHOSTCAP's paraphrase and alias conditions are a much narrower subset.
+- **ToolRobustBench (2026)** provides stage-wise failure localization across interface, intent, output/observation and runtime perturbations.
+- **Prefix Executability (2026)** checks trajectory prefixes against schemas, state preconditions and data dependencies, and allows alternative executable sequences.
+- **CRM-Agent-Bench (2026)** uses stateful multi-turn task contracts over actions, arguments, order, responses, target state and protected state.
+- **CAREFUL-Bench (2026)** adds effect-aware replay checks for destructive actions, duplicate writes, redundant reads, failed calls and surplus steps.
+
+The current GHOSTCAP v0.5.2 pilot should therefore be described as an exploratory implementation of a required **ordered trace plus final-state** check, not as the first trace-aware evaluator, a prefix-executability method, or an effect-aware benchmark. The current implementation does not yet demonstrate causal partial-order contracts, alternative valid paths, effect-footprint checks, protected-state scoring, or stage-wise cascade attribution.
+
+The new [related-work, claim-boundary, and v0.6 protocol proposal](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/ghostcap-blue-dot-share/docs/GHOSTCAP_RELATED_WORK_AND_NEXT_PROTOCOL.md) lays out the overlap and a comparative next study. It is a proposal only; it does not alter the frozen v0.5.2 result archive or claim new experiments.
+
 ## Questions for a mentor or reviewer
 
-- Are the state-plus-ordered-trace assertions scientifically appropriate for this scope?
-- Which additional shift families and negative controls would most strengthen the benchmark?
-- Is the next experiment better spent on independent task authorship, multiple model replications, or both?
+- Does a task-specific causal dependency DAG better represent required procedure than a single ordered reference trace?
+- Which existing benchmark or scorer should be used for the smallest credible head-to-head comparison?
+- Which counterexample would most likely expose a false pass or false failure in the next scorer?
