@@ -26,6 +26,46 @@ GHOSTCAP evaluates whether a tool-using language model completes a task through 
 | Paraphrase + aliases | 38/40 | 95.0% |
 | **Overall** | **155/160** | **96.875%** |
 
+### Visual readout
+
+The following charts are computed from the completed 160-row result set and the separate deterministic integrity report.
+
+```mermaid
+xychart-beta
+    x-axis ["Canonical", "Paraphrase", "Tool aliases", "Combined"]
+    y-axis "Strict pass rate (%)" 0 --> 100
+    bar [100, 92.5, 100, 95]
+```
+
+```mermaid
+xychart-beta
+    x-axis ["Baseline", "Checklist"]
+    y-axis "Strict pass rate (%)" 0 --> 100
+    bar [96.25, 97.5]
+```
+
+The no-op control is separate from model performance:
+
+```mermaid
+xychart-beta
+    x-axis ["State-only accepts", "Strict accepts"]
+    y-axis "No-op tasks (out of 20)" 0 --> 8
+    bar [7, 0]
+```
+
+Evaluation path:
+
+```mermaid
+flowchart LR
+    A[Task specification] --> B[Model tool calls]
+    B --> C[Ordered trace check]
+    B --> D[Final state check]
+    C --> E{Both pass?}
+    D --> E
+    E -->|Yes| F[Strict pass]
+    E -->|No| G[Failure with inspectable reason]
+```
+
 ### Prompt-policy comparison
 
 | Policy | Strict passes | Rate |
