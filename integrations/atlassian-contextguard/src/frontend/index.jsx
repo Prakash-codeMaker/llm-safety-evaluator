@@ -59,7 +59,12 @@ function App() {
   }, [issueKey]);
 
   useEffect(() => {
-    if (issueKey) refresh();
+    if (issueKey) {
+      refresh();
+    } else {
+      setLoading(false);
+      setError('Open a Jira issue to review its context.');
+    }
   }, [refresh, issueKey]);
 
   return (
@@ -73,7 +78,7 @@ function App() {
         <Button appearance="primary" onClick={refresh} isDisabled={loading}>
           {loading ? 'Reviewing…' : 'Refresh review'}
         </Button>
-        {issueKey ? <Text>{issueKey}</Text> : <Text>Loading Jira issue context…</Text>}
+        {issueKey ? <Text>{issueKey}</Text> : <Text>No Jira issue selected</Text>}
       </Inline>
 
       {loading ? (
