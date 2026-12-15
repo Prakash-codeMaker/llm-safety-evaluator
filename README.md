@@ -37,6 +37,8 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 - [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
 - [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
+- [Execution-provenance ablation study](docs/GHOSTCAP_PROVENANCE_ABLATION.md)
+- [Synthetic ablation runner](tools/run_ghostcap_v06_provenance_ablation.py)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
 
