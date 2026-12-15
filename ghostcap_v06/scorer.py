@@ -126,7 +126,7 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
     for cid in results:
         if cid not in calls:
             errors.append(f"orphan tool_result: {cid}")
-    ordered = sorted(calls.values(), key=lambda c: c.get("seq", -1))
+    ordered = sorted(calls.values(), key=lambda c: c.get("seq") if isinstance(c.get("seq"), int) and not isinstance(c.get("seq"), bool) else -1)
     return ordered, results, errors
 
 
