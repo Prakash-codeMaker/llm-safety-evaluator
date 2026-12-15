@@ -1,6 +1,6 @@
 import unittest
 
-from ghostcap_v06 import evaluate
+from ghostcap_v06 import TraceRecorder, evaluate
 
 
 def ev(seq, kind, cid, **fields):
@@ -296,6 +296,109 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["contract_well_formed"])
         self.assertEqual(result["obligation_results"][0]["reason"], "invalid_cardinality")
+
+
+    def test_equality_precondition_supports_null_without_evaluating_ordered_comparisons(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "null-equality",
+            "required_events": [{
+                "id": "read", "tool": "read_config", "arguments": {}, "result": {"ok": True},
+                "preconditions": [{"path": "config.value", "op": "equals", "value": None}],
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read_config", arguments={},
+               state_before={"config": {"value": None}}),
+            ev(2, "tool_result", "r", ok=True, result={"ok": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertTrue(result["strict_success"], result)
+
+    def test_recorder_captures_model_visible_turn_and_explicit_empty_effects(self):
+        recorder = TraceRecorder()
+        recorder.begin_turn(1)
+        recorder.record_tool_call(
+            "lookup-1", "lookup_record", {"name": "customer"},
+            state_before={"records": {"count": 1}},
+        )
+        recorder.record_tool_result("lookup-1", ok=True, result={"record_id": "R-17"}, effects=[])
+        recorder.begin_turn(2, visible_call_ids=["lookup-1"])
+        trace = recorder.to_list()
+        self.assertEqual(trace[1]["visible_before_turn"], 2)
+        self.assertEqual(trace[1]["effects"], [])
+        self.assertEqual(trace[0]["state_before"], {"records": {"count": 1}})
+        contract = {
+            "schema_version": "0.6.0", "task_id": "recorder-smoke",
+            "required_events": [{
+                "id": "lookup", "tool": "lookup_record", "arguments": {"name": "customer"},
+                "result": {"record_id": "R-17"},
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+            "require_effect_annotations": True,
+        }
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertTrue(result["strict_success"], result)
+
+    def test_unexposed_tool_result_is_explicitly_null_and_fails_required_observation(self):
+        trace = calendar_trace()
+        trace[1]["visible_before_turn"] = None
+        result = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(result["strict_success"])
+        self.assertTrue(result["trace_structure_valid"])
+        self.assertFalse(result["dependencies_satisfied"])
+        self.assertFalse(result["observation_provenance_satisfied"])
+
+    def test_malformed_effect_payload_returns_failure_report_instead_of_crashing(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "malformed-effects",
+            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {}}],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={}),
+            ev(2, "tool_result", "r", ok=True, result={}, visible_before_turn=2, effects=None),
+        ]
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["trace_structure_valid"])
+
+    def test_malformed_contract_containers_return_failure_report_instead_of_crashing(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "malformed-containers",
+            "required_events": [{
+                "id": "read", "tool": "read", "arguments": {}, "result": {},
+                "alternatives": None, "preconditions": None,
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+            "forbidden_tools": None, "allowed_extra_tools": None, "forbidden_effect_paths": None,
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={}),
+            ev(2, "tool_result", "r", ok=True, result={}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["contract_well_formed"])
+
+    def test_tool_call_turn_indices_cannot_move_backwards(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "backwards-turn",
+            "required_events": [
+                {"id": "a", "tool": "read_a", "arguments": {}, "result": {}},
+                {"id": "b", "tool": "read_b", "arguments": {}, "result": {}},
+            ],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "a", turn_index=2, tool="read_a", arguments={}),
+            ev(2, "tool_result", "a", ok=True, result={}, visible_before_turn=3),
+            ev(3, "tool_call", "b", turn_index=1, tool="read_b", arguments={}),
+            ev(4, "tool_result", "b", ok=True, result={}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["trace_structure_valid"])
 
 if __name__ == "__main__":
     unittest.main()
