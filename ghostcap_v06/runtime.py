@@ -1,0 +1,185 @@
+"""Framework-neutral runtime adapter for instrumenting real Python tool calls.
+
+This adapter wraps callables at the execution boundary. The host agent framework
+still owns model prompting and context construction; it must call begin_turn
+with the result IDs actually included in that model turn.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any, Callable, Mapping
+
+from .recorder import TraceRecorder
+
+
+ToolCallable = Callable[..., dict[str, Any]]
+StateSnapshot = Callable[[], dict[str, Any]]
+EffectObserver = Callable[
+    [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
+    list[dict[str, Any]] | None,
+]
+
+
+class ToolExecutionError(RuntimeError):
+    """A wrapped tool raised or returned a non-object result after being recorded."""
+
+    def __init__(self, call_id: str, tool: str, error_type: str):
+        super().__init__(f"tool {tool!r} failed for call_id {call_id!r} ({error_type})")
+        self.call_id = call_id
+        self.tool = tool
+        self.error_type = error_type
+
+
+class InstrumentedToolExecutor:
+    """Execute registered Python tools while recording real call/result boundaries.
+
+    The state snapshot callback is invoked immediately before and after each
+    tool call. The optional effect observer receives those snapshots and the
+    tool output. It must return [] only when its instrumentation observed no
+    effects; return None (or omit the observer) when effect coverage is absent.
+
+    Result visibility is deliberately separate: the agent integration must call
+    begin_turn(next_turn, visible_call_ids=[...]) only after the returned values
+    are actually inserted into the model-visible context.
+    """
+
+    def __init__(
+        self,
+        tools: Mapping[str, ToolCallable],
+        *,
+        recorder: TraceRecorder | None = None,
+        state_snapshot: StateSnapshot | None = None,
+        effect_observer: EffectObserver | None = None,
+    ) -> None:
+        if not isinstance(tools, Mapping) or not tools:
+            raise ValueError("tools must be a non-empty mapping")
+        validated: dict[str, ToolCallable] = {}
+        for name, function in tools.items():
+            if not isinstance(name, str) or not name:
+                raise ValueError("tool names must be non-empty strings")
+            if not callable(function):
+                raise ValueError(f"tool {name!r} must be callable")
+            validated[name] = function
+        self._tools = validated
+        self.recorder = recorder or TraceRecorder()
+        self._state_snapshot = state_snapshot
+        self._effect_observer = effect_observer
+        self.instrumentation_errors: list[dict[str, str]] = []
+
+    def begin_turn(self, turn_index: int, *, visible_call_ids: list[str] | None = None) -> None:
+        """Mark a new model turn and the tool results actually included in it."""
+        self.recorder.begin_turn(turn_index, visible_call_ids=visible_call_ids)
+
+    def _snapshot(self, call_id: str, phase: str) -> dict[str, Any] | None:
+        if self._state_snapshot is None:
+            return None
+        state = self._state_snapshot()
+        if not isinstance(state, dict):
+            raise TypeError(f"state_snapshot must return a dict (call_id={call_id}, phase={phase})")
+        return deepcopy(state)
+
+    def _observe_effects(
+        self,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        result: dict[str, Any],
+    ) -> list[dict[str, Any]] | None:
+        if self._effect_observer is None:
+            return None
+        try:
+            effects = self._effect_observer(tool, deepcopy(arguments), before, after, deepcopy(result))
+            if effects is None:
+                return None
+            if not isinstance(effects, list) or any(
+                not isinstance(effect, dict) or not isinstance(effect.get("path"), str) or not effect.get("path")
+                for effect in effects
+            ):
+                raise ValueError("effect_observer must return None or a list of effect objects with paths")
+            return deepcopy(effects)
+        except Exception as exc:
+            # Preserve the actual tool result, but make missing effect evidence
+            # explicit in instrumentation_errors and absent from tool_result.
+            self.instrumentation_errors.append({
+                "call_id": call_id,
+                "source": "effect_observer",
+                "error_type": type(exc).__name__,
+            })
+            return None
+
+    def invoke(self, call_id: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Invoke one registered tool and record its call, result and snapshots."""
+        if not isinstance(call_id, str) or not call_id:
+            raise ValueError("call_id must be a non-empty string")
+        if not isinstance(tool, str) or not tool:
+            raise ValueError("tool must be a non-empty string")
+        if not isinstance(arguments, dict):
+            raise ValueError("arguments must be an object")
+        if tool not in self._tools:
+            raise KeyError(f"unregistered tool: {tool}")
+
+        before = self._snapshot(call_id, "before")
+        self.recorder.record_tool_call(
+            call_id, tool, arguments,
+            **({"state_before": before} if before is not None else {}),
+        )
+
+        try:
+            raw_result = self._tools[tool](**deepcopy(arguments))
+        except Exception as exc:
+            try:
+                after = self._snapshot(call_id, "after")
+            except Exception as snapshot_exc:
+                after = None
+                self.instrumentation_errors.append({
+                    "call_id": call_id,
+                    "source": "post_call_state_snapshot",
+                    "error_type": type(snapshot_exc).__name__,
+                })
+            failure_result = {"error_type": type(exc).__name__}
+            effects = self._observe_effects(call_id, tool, arguments, before, after, failure_result)
+            self.recorder.record_tool_result(
+                call_id, ok=False, result=failure_result,
+                **({"effects": effects} if effects is not None else {}),
+            )
+            raise ToolExecutionError(call_id, tool, type(exc).__name__) from exc
+
+        if not isinstance(raw_result, dict):
+            try:
+                after = self._snapshot(call_id, "after")
+            except Exception as snapshot_exc:
+                after = None
+                self.instrumentation_errors.append({
+                    "call_id": call_id,
+                    "source": "post_call_state_snapshot",
+                    "error_type": type(snapshot_exc).__name__,
+                })
+            failure_result = {"error_type": "NonObjectToolResult", "result_type": type(raw_result).__name__}
+            effects = self._observe_effects(call_id, tool, arguments, before, after, failure_result)
+            self.recorder.record_tool_result(
+                call_id, ok=False, result=failure_result,
+                **({"effects": effects} if effects is not None else {}),
+            )
+            raise ToolExecutionError(call_id, tool, "NonObjectToolResult")
+
+        try:
+            after = self._snapshot(call_id, "after")
+        except Exception as exc:
+            after = None
+            self.instrumentation_errors.append({
+                "call_id": call_id,
+                "source": "post_call_state_snapshot",
+                "error_type": type(exc).__name__,
+            })
+        effects = self._observe_effects(call_id, tool, arguments, before, after, raw_result)
+        self.recorder.record_tool_result(
+            call_id, ok=True, result=raw_result,
+            **({"effects": effects} if effects is not None else {}),
+        )
+        return deepcopy(raw_result)
+
+    def to_trace(self) -> list[dict[str, Any]]:
+        """Return a detached copy of the execution trace."""
+        return self.recorder.to_list()
