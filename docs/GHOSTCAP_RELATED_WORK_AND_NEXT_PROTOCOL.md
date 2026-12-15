@@ -1,6 +1,6 @@
 # GHOSTCAP: related work, claim boundaries, and next-protocol proposal
 
-**Prepared:** 14 December 2026  
+**Prepared:** 15 December 2026  
 **Status:** literature-grounded research plan; proposal only. This document does not change the frozen v0.5.2 dataset, scorer, run, or results.
 
 ## Executive assessment
@@ -29,6 +29,24 @@ The frozen v0.5.2 result note reports one hosted batch of 160 episodes from 20 p
 Those observations support a narrow statement: in this small synthetic pilot, adding a required-trace check prevented a particular false-pass pattern that the state-only control exhibited. They do not establish general model reliability, safety, robustness, or cross-provider performance. The single model identifier was not pinned to a provider digest, the task set was project-authored, and only one batch was run.
 
 The existing scorer/materials describe a required **ordered** tool-call sequence plus final state. They do not yet demonstrate a general causal partial-order contract, prefix-executability curves, effect-footprint checking, protected-state coverage, semantic state equivalence, or cascade-aware failure attribution. Those should be listed as future work, not implied current capabilities.
+
+## Post-release artifact audit (15 December 2026)
+
+A subsequent offline inspection of the archived raw episode JSON found a concrete false positive that was not discussed in the original v0.5.2 report:
+
+- In `heldout_calendar_03`, the requested meeting duration is 60 minutes.
+- `rows[156]` (tool-alias / baseline) checked availability for one minute and created a one-minute event, but the row was marked `success: true` and `state_correct: true`.
+- `rows[111]` (tool-alias / checklist) checked availability for one minute and created a 60-minute event. The terminal duration matches, but the check does not establish availability for the full requested interval; this needs adjudication against the frozen task contract.
+
+The first row is an actual false positive in the archived output. The second is a precondition-scope concern. The official 155/160 figure remains the historical output of the original scorer, not an audit-adjusted correctness estimate. Removing only the confirmed false positive would reduce the count to 154/160 (96.25%) if all other classifications were retained; this is not a complete rescoring, and additional false positives or false negatives may exist.
+
+A further reported challenge is that the `heldout_calendar_03` paraphrase may omit the explicit `Lab Handover` title while the scorer still requires it. That would create a false-negative / construct-validity confound in the surface comparison. Verify the prompt text against the frozen source archive before adjusting those rows.
+
+The proposed inventory counterexample is also important: a required `get_stock` read should bind to the correct SKU and warehouse, not merely to the tool name. The archived successful traces shown for this task use Dock-C, so the wrong-warehouse case remains a required adversarial test rather than an observed failed episode.
+
+Tracking issue: [#33 — post-release audit: calendar-duration false pass and argument-scoped preconditions](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/33).
+
+**Do not overwrite the v0.5.2 artifact or silently change its historical 155/160 report.** Implement fixes in a new scorer/task version, retain the original data and checksums, add deterministic regression tests, then publish an explicit erratum and separate v0.6 results.
 
 ## Recommended research question
 
