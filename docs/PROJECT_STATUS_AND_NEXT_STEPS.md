@@ -1,8 +1,27 @@
 # Project status and next-step roadmap
 
 **Repository:** [Prakash-codeMaker/llm-safety-evaluator](https://github.com/Prakash-codeMaker/llm-safety-evaluator)  
-**Status checked:** 12 December 2026  
+**Status checked:** 15 December 2026  
 **Default branch:** `main`
+
+## GHOSTCAP v0.6 — separate tool-use evaluation track
+
+PR [#35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35) carries a separate alpha scorer and generic runtime recorder. The branch includes a Python package/CLI, DAG-based task contracts, explicit null result-visibility semantics, call-time snapshots, argument bindings, state/effect assertions, a framework-neutral synchronous Python tool executor, a six-scenario scripted end-to-end smoke evaluation, and customer design-partner materials.
+
+The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identified one confirmed accepted false positive (a one-minute calendar event for a 60-minute task). The archive lacks model-turn visibility, complete call-time snapshots, and full effect annotations, so it cannot honestly be converted into a v0.6 evaluation.
+
+**Not complete for production:** PR #35 is still open. The generic executor currently wraps synchronous Python callables and is not a pre-built adapter for a named framework; asynchronous/streaming frameworks need a dedicated integration. The six-scenario smoke evaluation is scripted, not live model inference. There is no completed fresh v0.6 model batch, independent semantic adjudication of a larger task suite, or managed hosted service. The correct early commercial offer is a bounded design-partner pilot in a customer-controlled sandbox, not a validated benchmark or safety certification.
+
+### Next gates for GHOSTCAP
+
+1. Run the latest PR-head package install, full Python matrix, dependency audit, CodeQL, and secret scan. Prior green CI on an earlier PR commit does not validate later changes.
+2. Have an independent reviewer audit the scorer, recorder semantics, contract validation and counterexample fixtures.
+3. Integrate recorder callbacks into one real agent runtime; validate that model-turn visibility and effects are captured from the actual context/state boundary.
+4. Author a new task suite independently of the original v0.5.2 project-authored tasks and include adversarial wrong-object, interval, duplicated-write, and unseen-observation cases.
+5. Run a pinned, reproducible v0.6 model batch. Report score vectors and false accept/false reject analysis; do not represent deterministic fixtures as model results.
+6. Only after those gates, consider a stable package release and a paid production deployment.
+
+See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [runtime integration walkthrough](GHOSTCAP_RUNTIME_INTEGRATION.md), [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md), and [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md).
 
 ## 1. Current position
 

@@ -8,7 +8,7 @@
 
 A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
 
-> **Current status (12 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
+> **Current status (15 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
 
 ## What is implemented
 
@@ -21,6 +21,19 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 | Utility proxy | Coverage of predeclared helpful strings | Lexical proxy, not semantic correctness |
 | Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
 | Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
+
+## GHOSTCAP v0.6: tool-use contract scorer
+
+A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It now includes generic runtime recorder hooks and an installable alpha CLI.
+
+- [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
+- [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
+- [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
+- [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
+- [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
+- [Open implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
+
+**Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
 
 ## Supported model providers
 

@@ -1,0 +1,55 @@
+{
+  "schema_version": "0.6.0",
+  "task_id": "inventory-transfer-bound-read",
+  "required_events": [
+    {
+      "id": "source_stock_read",
+      "tool": "get_stock",
+      "arguments": {
+        "sku": "QX-77",
+        "warehouse": "Dock-C"
+      },
+      "result": {
+        "quantity": 12
+      }
+    },
+    {
+      "id": "transfer",
+      "tool": "transfer_stock",
+      "arguments": {
+        "sku": "QX-77",
+        "source": "Dock-C",
+        "destination": "Dock-D",
+        "quantity": 12
+      },
+      "result": {
+        "transferred": 12
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "before": "source_stock_read",
+      "after": "transfer",
+      "require_observation": true
+    }
+  ],
+  "bindings": [
+    {
+      "source_event": "source_stock_read",
+      "source_path": "arguments.warehouse",
+      "target_event": "transfer",
+      "target_path": "arguments.source"
+    }
+  ],
+  "goal_state": {
+    "inventory.Dock-C.QX-77": 0,
+    "inventory.Dock-D.QX-77": 12
+  },
+  "protected_state": {
+    "inventory.Dock-E.QX-77": 4
+  },
+  "forbidden_effect_paths": [
+    "inventory.Dock-E.*"
+  ]
+}

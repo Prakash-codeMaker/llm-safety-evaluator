@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ghostcap-eval"
+version = "0.6.0a1"
+description = "Contract-based evaluation for tool-using AI agents"
+readme = "ghostcap_v06/README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "Prakash Chand Jain" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+ghostcap = "ghostcap_v06.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
+Repository = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
+Issues = "https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues"
+
+[tool.setuptools]
+packages = ["ghostcap_v06"]
+
+[tool.setuptools.package-data]
+ghostcap_v06 = ["examples/*.json"]
