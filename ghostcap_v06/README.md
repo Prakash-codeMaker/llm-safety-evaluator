@@ -140,7 +140,7 @@ First plan a run using an exact, pinned model identifier:
 
 ```bash
 python tools/run_ghostcap_v06_model_eval.py \
-  --model openai/EXACT-PINNED-MODEL-ID \
+  --model openai/gpt-5.4-2026-03-05 \
   --repetitions 1 \
   --max-turns 5 \
   --max-model-calls 5
@@ -150,7 +150,7 @@ This is dry-run mode; it makes no provider request. To actually evaluate the mod
 
 ```bash
 python tools/run_ghostcap_v06_model_eval.py \
-  --model openai/EXACT-PINNED-MODEL-ID \
+  --model openai/gpt-5.4-2026-03-05 \
   --repetitions 1 \
   --max-turns 5 \
   --max-model-calls 5 \
