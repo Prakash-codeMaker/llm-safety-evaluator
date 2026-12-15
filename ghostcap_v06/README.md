@@ -173,6 +173,28 @@ The script writes one trace and full score report per scenario plus `summary.jso
 
 **Evidence class:** this is a scripted integration smoke evaluation, not a model benchmark. It demonstrates that the runtime adapter, recorder and scorer work end to end; it does not measure an LLM's behaviour.
 
+### E-commerce refund workflow demo
+
+A second instrumented demo shows a state-changing commerce workflow that is closer to an AI-support or order-management pilot:
+
+```bash
+python tools/run_ghostcap_v06_order_refund_demo.py \\
+  --output-dir artifacts/ghostcap_v06_order_refund_demo
+```
+
+It records six synthetic scenarios: a valid refund, wrong customer identity, an over-refund, a lookup result not exposed to the model, a duplicate refund attempt, and a forbidden cancellation of an unrelated order. The passing fixture can also be scored directly with the CLI:
+
+```bash
+ghostcap \\
+  --contract ghostcap_v06/examples/order_refund_contract.json \\
+  --trace ghostcap_v06/examples/order_refund_trace_pass.json \\
+  --initial-state ghostcap_v06/examples/order_refund_initial_state.json \\
+  --final-state ghostcap_v06/examples/order_refund_final_state.json \\
+  --out artifacts/order_refund_report.json
+```
+
+The demo uses an in-memory mock backend and synthetic order IDs. Its refund tool deliberately accepts the requested amount so the contract can demonstrate catching an over-refund that a permissive backend might otherwise record as successful. This is a scorer/runtime demonstration, not an integration with a real commerce provider or evidence of live model behavior. CI runs the passing fixture and all six scripted scenarios.
+
 ## Optional live-model evaluation
 
 A separate LiteLLM harness can run a real model against the same synthetic calendar workflow. It sends the model the two calendar tools, routes the model's returned calls through `InstrumentedToolExecutor`, captures the actual trace, and evaluates it against the v0.6 task contract.
