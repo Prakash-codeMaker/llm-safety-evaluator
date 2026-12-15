@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: "Exact provider/model snapshot ID (must be an immutable version, not a moving alias)"
+        description: "Immutable OpenAI snapshot ID (default: GPT-5.4 2026-03-05)"
         required: true
         type: string
+        default: "openai/gpt-5.4-2026-03-05"
       confirm_model_snapshot:
         description: "Confirm that this is an immutable, provider-documented model snapshot"
         required: true
