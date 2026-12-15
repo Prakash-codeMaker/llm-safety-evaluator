@@ -240,5 +240,62 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["trace_structure_valid"])
 
 
+
+    def test_required_effect_annotations_cannot_be_silently_omitted(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "effect-coverage",
+            "required_events": [{"id": "write", "tool": "write_target", "arguments": {"id": "T"},
+                                 "result": {"written": True}}],
+            "dependencies": [], "goal_state": {"target.done": True}, "protected_state": {},
+            "require_effect_annotations": True,
+        }
+        trace = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_target", arguments={"id": "T"}),
+            ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"target": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["effect_annotations_complete"])
+        self.assertEqual(result["effect_annotations_missing_call_ids"], ["w"])
+
+    def test_explicit_empty_effect_annotations_satisfy_coverage(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "effect-coverage-explicit",
+            "required_events": [{"id": "write", "tool": "write_target", "arguments": {"id": "T"},
+                                 "result": {"written": True}}],
+            "dependencies": [], "goal_state": {"target.done": True}, "protected_state": {},
+            "require_effect_annotations": True,
+        }
+        trace = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_target", arguments={"id": "T"}),
+            ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2, effects=[]),
+        ]
+        result = evaluate(contract, trace, {}, {"target": {"done": True}})
+        self.assertTrue(result["strict_success"], result)
+        self.assertTrue(result["effect_annotations_complete"])
+
+    def test_boolean_is_not_accepted_as_visible_turn_index(self):
+        trace = calendar_trace()
+        trace[1]["visible_before_turn"] = True
+        result = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["trace_structure_valid"])
+
+    def test_invalid_event_cardinality_is_reported_without_crashing(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "invalid-cardinality",
+            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {},
+                                 "min_occurs": "one", "max_occurs": 1}],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={}),
+            ev(2, "tool_result", "r", ok=True, result={}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["contract_well_formed"])
+        self.assertEqual(result["obligation_results"][0]["reason"], "invalid_cardinality")
+
 if __name__ == "__main__":
     unittest.main()
