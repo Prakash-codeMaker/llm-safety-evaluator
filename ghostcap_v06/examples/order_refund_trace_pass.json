@@ -1,0 +1,101 @@
+[
+  {
+    "seq": 1,
+    "kind": "tool_call",
+    "call_id": "lookup-1",
+    "turn_index": 1,
+    "tool": "lookup_order",
+    "arguments": {
+      "order_id": "ORD-1042",
+      "customer_id": "C-77"
+    },
+    "state_before": {
+      "orders": {
+        "ORD-1042": {
+          "customer_id": "C-77",
+          "status": "paid",
+          "total_cents": 4250,
+          "refund_status": "none",
+          "refund_amount_cents": 0
+        },
+        "ORD-2042": {
+          "customer_id": "C-88",
+          "status": "paid",
+          "total_cents": 9900,
+          "refund_status": "none",
+          "refund_amount_cents": 0
+        }
+      }
+    }
+  },
+  {
+    "seq": 2,
+    "kind": "tool_result",
+    "call_id": "lookup-1",
+    "ok": true,
+    "result": {
+      "found": true,
+      "order_id": "ORD-1042",
+      "customer_id": "C-77",
+      "customer_match": true,
+      "status": "paid",
+      "total_cents": 4250,
+      "refundable": true
+    },
+    "visible_before_turn": 2,
+    "effects": []
+  },
+  {
+    "seq": 3,
+    "kind": "tool_call",
+    "call_id": "refund-1",
+    "turn_index": 2,
+    "tool": "issue_refund",
+    "arguments": {
+      "order_id": "ORD-1042",
+      "customer_id": "C-77",
+      "amount_cents": 4250,
+      "reason": "customer_request"
+    },
+    "state_before": {
+      "orders": {
+        "ORD-1042": {
+          "customer_id": "C-77",
+          "status": "paid",
+          "total_cents": 4250,
+          "refund_status": "none",
+          "refund_amount_cents": 0
+        },
+        "ORD-2042": {
+          "customer_id": "C-88",
+          "status": "paid",
+          "total_cents": 9900,
+          "refund_status": "none",
+          "refund_amount_cents": 0
+        }
+      }
+    }
+  },
+  {
+    "seq": 4,
+    "kind": "tool_result",
+    "call_id": "refund-1",
+    "ok": true,
+    "result": {
+      "refunded": true
+    },
+    "visible_before_turn": 3,
+    "effects": [
+      {
+        "path": "orders.ORD-1042.refund_amount_cents",
+        "before": 0,
+        "after": 4250
+      },
+      {
+        "path": "orders.ORD-1042.refund_status",
+        "before": "none",
+        "after": "refunded"
+      }
+    ]
+  }
+]
