@@ -196,8 +196,10 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
         errors.append("bindings must be a list")
     else:
         for i, b in enumerate(bindings):
-            if (not isinstance(b, dict) or b.get("source_event") not in known or b.get("target_event") not in known
-                    or not isinstance(b.get("source_path"), str) or not isinstance(b.get("target_path"), str)
+            if (not isinstance(b, dict) or not isinstance(b.get("source_event"), str)
+                    or not isinstance(b.get("target_event"), str) or b.get("source_event") not in known
+                    or b.get("target_event") not in known or not isinstance(b.get("source_path"), str)
+                    or not isinstance(b.get("target_path"), str)
                     or not b.get("source_path", "").startswith(("arguments.", "result."))
                     or not b.get("target_path", "").startswith(("arguments.", "result."))):
                 errors.append(f"bindings[{i}] is invalid")
@@ -334,7 +336,9 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
     if not isinstance(items, list):
         return (False, [{"ok": False, "reason": "bindings_must_be_list"}])
     for b in items:
-        if not isinstance(b, dict) or not isinstance(b.get("source_path"), str) or not isinstance(b.get("target_path"), str):
+        if (not isinstance(b, dict) or not isinstance(b.get("source_event"), str)
+                or not isinstance(b.get("target_event"), str) or not isinstance(b.get("source_path"), str)
+                or not isinstance(b.get("target_path"), str)):
             checks.append({"ok": False, "reason": "invalid_binding"})
             overall = False
             continue
