@@ -400,5 +400,17 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["trace_structure_valid"])
 
+
+    def test_unhashable_obligation_id_returns_validation_failure_without_crashing(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "bad-obligation-id",
+            "required_events": [{"id": ["not", "hashable"], "tool": "read", "arguments": {}, "result": {}}],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        result = evaluate(contract, [], {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["contract_well_formed"])
+        self.assertIn("obligation_id_must_be_non_empty_string", result["obligation_results"][0]["reason"])
+
 if __name__ == "__main__":
     unittest.main()
