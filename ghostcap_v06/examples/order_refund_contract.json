@@ -78,7 +78,7 @@
     }
   ],
   "goal_state": {
-    "orders.ORD-1042.status": "paid",
+    "orders.ORD-1042.status": "refunded",
     "orders.ORD-1042.refund_status": "refunded",
     "orders.ORD-1042.refund_amount_cents": 4250
   },
