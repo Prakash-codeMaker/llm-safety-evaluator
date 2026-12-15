@@ -13,7 +13,7 @@ From the repository root:
 ```bash
 python tools/run_ghostcap_v06_provenance_ablation.py \
   --output-dir artifacts/ghostcap_v06_provenance_ablation
-python -m unittest tests.test_ghostcap_v06_provenance_ablation -v
+python -m unittest discover -s tests -p "test_ghostcap_v06_provenance_ablation.py" -v
 ```
 
 The runner writes `summary.json` and `scenarios.json`. It has no provider dependency and performs no model calls.
