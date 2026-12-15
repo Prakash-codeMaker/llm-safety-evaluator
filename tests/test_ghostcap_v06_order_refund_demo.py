@@ -22,7 +22,9 @@ class OrderRefundDemoTests(unittest.TestCase):
             duplicate = json.loads((Path(directory) / "duplicate_refund.json").read_text(encoding="utf-8"))
             self.assertTrue(valid["strict_success"])
             self.assertFalse(over_refund["full_report"]["goal_state_satisfied"])
-            self.assertFalse(duplicate["full_report"]["required_events_satisfied"])
+            self.assertTrue(duplicate["full_report"]["required_events_satisfied"])
+            self.assertFalse(duplicate["full_report"]["no_unexpected_calls"])
+            self.assertEqual(duplicate["full_report"]["extra_calls"][0]["call_id"], "refund-2")
 
     def test_passing_refund_fixture_is_valid_json_and_strictly_passes(self):
         root = Path(__file__).resolve().parents[1]
