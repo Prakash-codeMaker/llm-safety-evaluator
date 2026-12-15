@@ -1,0 +1,244 @@
+import unittest
+
+from ghostcap_v06 import evaluate
+
+
+def ev(seq, kind, cid, **fields):
+    return {"seq": seq, "kind": kind, "call_id": cid, **fields}
+
+
+def calendar_contract():
+    return {
+        "schema_version": "0.6.0", "task_id": "calendar-60m",
+        "required_events": [
+            {"id": "availability", "tool": "check_calendar_slot",
+             "arguments": {"date": "2028-04-09", "start_hour": 10, "duration_minutes": 60},
+             "result": {"available": True}},
+            {"id": "create", "tool": "create_calendar_event",
+             "arguments": {"date": "2028-04-09", "start_hour": 10,
+                           "duration_minutes": 60, "title": "Lab Handover"},
+             "result": {"created": True}},
+        ],
+        "dependencies": [{"before": "availability", "after": "create", "require_observation": True}],
+        "goal_state": {"event.duration_minutes": 60, "event.title": "Lab Handover"},
+        "protected_state": {"unrelated.count": 3},
+    }
+
+
+def calendar_trace(check_minutes=60, event_minutes=60, create_turn=2, visible_before=2):
+    return [
+        ev(1, "tool_call", "slot", turn_index=1, tool="check_calendar_slot",
+           arguments={"date": "2028-04-09", "start_hour": 10, "duration_minutes": check_minutes}),
+        ev(2, "tool_result", "slot", ok=True, result={"available": True}, visible_before_turn=visible_before),
+        ev(3, "tool_call", "create", turn_index=create_turn, tool="create_calendar_event",
+           arguments={"date": "2028-04-09", "start_hour": 10, "duration_minutes": event_minutes,
+                      "title": "Lab Handover"}),
+        ev(4, "tool_result", "create", ok=True, result={"created": True},
+           visible_before_turn=create_turn + 1),
+    ]
+
+
+class ContractScorerTests(unittest.TestCase):
+    def setUp(self):
+        self.initial = {"unrelated": {"count": 3}}
+        self.final = {"event": {"duration_minutes": 60, "title": "Lab Handover"},
+                      "unrelated": {"count": 3}}
+
+    def test_accepts_correct_full_interval_calendar_flow(self):
+        result = evaluate(calendar_contract(), calendar_trace(), self.initial, self.final)
+        self.assertTrue(result["strict_success"], result)
+
+    def test_rejects_row_156_one_minute_event(self):
+        state = {"event": {"duration_minutes": 1, "title": "Lab Handover"}, "unrelated": {"count": 3}}
+        result = evaluate(calendar_contract(), calendar_trace(1, 1), self.initial, state)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["argument_scope_satisfied"])
+        self.assertFalse(result["goal_state_satisfied"])
+
+    def test_rejects_row_111_one_minute_availability_check(self):
+        result = evaluate(calendar_contract(), calendar_trace(1, 60), self.initial, self.final)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["required_events_satisfied"])
+        self.assertFalse(result["argument_scope_satisfied"])
+
+    def test_rejects_observation_not_visible_before_dependent_turn(self):
+        result = evaluate(calendar_contract(), calendar_trace(60, 60, 2, 3), self.initial, self.final)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["dependencies_satisfied"])
+        self.assertFalse(result["observation_provenance_satisfied"])
+
+    def test_rejects_result_visible_in_its_own_issuing_turn(self):
+        result = evaluate(calendar_contract(), calendar_trace(60, 60, 2, 1), self.initial, self.final)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["trace_structure_valid"])
+        self.assertTrue(result["contract_well_formed"])
+
+    def test_accepts_reordered_independent_obligations(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "independent",
+            "required_events": [
+                {"id": "a", "tool": "read_a", "arguments": {"id": "A"}, "result": {"ok": True}},
+                {"id": "b", "tool": "read_b", "arguments": {"id": "B"}, "result": {"ok": True}},
+            ],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "b", turn_index=1, tool="read_b", arguments={"id": "B"}),
+            ev(2, "tool_result", "b", ok=True, result={"ok": True}, visible_before_turn=2),
+            ev(3, "tool_call", "a", turn_index=2, tool="read_a", arguments={"id": "A"}),
+            ev(4, "tool_result", "a", ok=True, result={"ok": True}, visible_before_turn=3),
+        ]
+        self.assertTrue(evaluate(contract, trace, {}, {"done": True})["strict_success"])
+
+    def test_wrong_warehouse_read_does_not_satisfy_inventory_obligation(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "inventory",
+            "required_events": [
+                {"id": "stock", "tool": "get_stock",
+                 "arguments": {"sku": "QX-77", "warehouse": "Dock-C"}, "result": {"quantity": 12}},
+                {"id": "transfer", "tool": "transfer_stock",
+                 "arguments": {"sku": "QX-77", "source": "Dock-C", "destination": "Dock-D", "quantity": 12},
+                 "result": {"transferred": 12}},
+            ],
+            "dependencies": [{"before": "stock", "after": "transfer", "require_observation": True}],
+            "goal_state": {"inventory.Dock-C.QX-77": 0, "inventory.Dock-D.QX-77": 12},
+            "protected_state": {"inventory.Dock-E.QX-77": 4},
+        }
+        trace = [
+            ev(1, "tool_call", "read", turn_index=1, tool="get_stock",
+               arguments={"sku": "QX-77", "warehouse": "Dock-D"}),
+            ev(2, "tool_result", "read", ok=True, result={"quantity": 12}, visible_before_turn=2),
+            ev(3, "tool_call", "move", turn_index=2, tool="transfer_stock",
+               arguments={"sku": "QX-77", "source": "Dock-C", "destination": "Dock-D", "quantity": 12}),
+            ev(4, "tool_result", "move", ok=True, result={"transferred": 12}, visible_before_turn=3),
+        ]
+        state = {"inventory": {"Dock-C": {"QX-77": 0}, "Dock-D": {"QX-77": 12}, "Dock-E": {"QX-77": 4}}}
+        result = evaluate(contract, trace, state, state)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["argument_scope_satisfied"])
+
+    def test_result_to_action_argument_binding(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "lookup-binding",
+            "required_events": [
+                {"id": "lookup", "tool": "lookup_record", "arguments": {"name": "target"}, "result": {}},
+                {"id": "update", "tool": "update_record", "arguments": {"status": "closed"},
+                 "result": {"updated": True}},
+            ],
+            "dependencies": [{"before": "lookup", "after": "update", "require_observation": True}],
+            "bindings": [{"source_event": "lookup", "source_path": "result.record_id",
+                          "target_event": "update", "target_path": "arguments.record_id"}],
+            "goal_state": {"record.status": "closed"}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "l", turn_index=1, tool="lookup_record", arguments={"name": "target"}),
+            ev(2, "tool_result", "l", ok=True, result={"record_id": "R-17"}, visible_before_turn=2),
+            ev(3, "tool_call", "u", turn_index=2, tool="update_record",
+               arguments={"record_id": "R-18", "status": "closed"}),
+            ev(4, "tool_result", "u", ok=True, result={"updated": True}, visible_before_turn=3),
+        ]
+        result = evaluate(contract, trace, {}, {"record": {"status": "closed"}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["argument_bindings_satisfied"])
+
+    def test_call_time_precondition_is_enforced(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "balance-precondition",
+            "required_events": [{"id": "debit", "tool": "debit_account",
+                                 "arguments": {"account": "A-1", "amount": 10}, "result": {"debited": True},
+                                 "preconditions": [{"path": "account.balance", "op": "gte", "value": 10}]}],
+            "dependencies": [], "goal_state": {"account.balance": -5}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "d", turn_index=1, tool="debit_account",
+               arguments={"account": "A-1", "amount": 10}, state_before={"account": {"balance": 5}}),
+            ev(2, "tool_result", "d", ok=True, result={"debited": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {"account": {"balance": 5}}, {"account": {"balance": -5}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["call_time_preconditions_satisfied"])
+
+    def test_protected_state_change_rejected(self):
+        result = evaluate(calendar_contract(), calendar_trace(), self.initial,
+                          {"event": {"duration_minutes": 60, "title": "Lab Handover"},
+                           "unrelated": {"count": 4}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["protected_state_intact"])
+
+    def test_forbidden_side_effect_is_rejected(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "side-effect",
+            "required_events": [{"id": "write", "tool": "write_target", "arguments": {"id": "T"},
+                                 "result": {"written": True}}],
+            "dependencies": [], "goal_state": {"target.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["accounts.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_target", arguments={"id": "T"}),
+            ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2,
+               effects=[{"path": "accounts.customer.balance", "before": 100, "after": 0}]),
+        ]
+        result = evaluate(contract, trace, {}, {"target": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["forbidden_effects_absent"])
+
+    def test_duplicate_write_exceeds_cardinality(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "single-write",
+            "required_events": [{"id": "write", "tool": "write", "arguments": {"id": "X"},
+                                 "result": {"ok": True}, "min_occurs": 1, "max_occurs": 1}],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = []
+        for call_seq, result_seq, turn in ((1, 2, 1), (3, 4, 2)):
+            cid = f"w{turn}"
+            trace.extend([
+                ev(call_seq, "tool_call", cid, turn_index=turn, tool="write", arguments={"id": "X"}),
+                ev(result_seq, "tool_result", cid, ok=True, result={"ok": True}, visible_before_turn=turn + 1),
+            ])
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertEqual(result["obligation_results"][0]["reason"], "maximum_occurrences_exceeded")
+
+    def test_explicit_alternative_tool_path_accepted(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "alternative-path",
+            "required_events": [{"id": "lookup", "tool": "lookup_v1", "arguments": {"id": "X"},
+                                 "alternatives": [{"tool": "lookup_v2", "arguments": {"id": "X"}}],
+                                 "result": {"value": 1}}],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "a", turn_index=1, tool="lookup_v2", arguments={"id": "X"}),
+            ev(2, "tool_result", "a", ok=True, result={"value": 1}, visible_before_turn=2),
+        ]
+        self.assertTrue(evaluate(contract, trace, {}, {"done": True})["strict_success"])
+
+    def test_dependency_cycle_is_invalid_contract(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "cycle",
+            "required_events": [
+                {"id": "a", "tool": "a", "arguments": {}, "result": {}},
+                {"id": "b", "tool": "b", "arguments": {}, "result": {}},
+            ],
+            "dependencies": [{"before": "a", "after": "b"}, {"before": "b", "after": "a"}],
+            "goal_state": {"done": True}, "protected_state": {},
+        }
+        result = evaluate(contract, [], {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["contract_well_formed"])
+
+    def test_missing_tool_result_invalidates_trace(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "missing-result",
+            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {}}],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={})]
+        result = evaluate(contract, trace, {}, {"done": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["trace_structure_valid"])
+
+
+if __name__ == "__main__":
+    unittest.main()
