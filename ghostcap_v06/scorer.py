@@ -36,6 +36,8 @@ def _path_forbidden(path: str, patterns: list[str]) -> bool:
 
 
 def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[bool, list[dict[str, Any]]]:
+    if not isinstance(specs, list):
+        return False, [{"ok": False, "reason": "preconditions_must_be_a_list"}]
     checks = []
     for spec in specs:
         if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not spec["path"]:
@@ -72,8 +74,11 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
     return all(x["ok"] for x in checks), checks
 
 def _alternatives(obligation: dict[str, Any]) -> list[dict[str, Any]]:
+    alternatives = obligation.get("alternatives", [])
+    if not isinstance(alternatives, list):
+        alternatives = []
     return [{"tool": obligation.get("tool"), "arguments": obligation.get("arguments", {})},
-            *obligation.get("alternatives", [])]
+            *alternatives]
 
 
 def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
@@ -147,7 +152,8 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
             errors.append(f"tool_result {cid} must follow its tool_call")
         visible = result.get("visible_before_turn")
         turn = call.get("turn_index")
-        if visible is not None and isinstance(turn, int) and not isinstance(turn, bool) and visible <= turn:
+        if (isinstance(visible, int) and not isinstance(visible, bool)
+                and isinstance(turn, int) and not isinstance(turn, bool) and visible <= turn):
             errors.append(f"tool_result {cid} cannot be visible in the model turn that issued its call")
     for cid in results:
         if cid not in calls:
@@ -210,7 +216,7 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
                     errors.append(f"required_events[{i}].preconditions[{j}] needs a non-empty path")
                     continue
                 op = spec.get("op", "equals")
-                if op not in {"equals", "not_equals", "exists", "not_exists", "one_of", "gt", "gte", "lt", "lte"}:
+                if not isinstance(op, str) or op not in {"equals", "not_equals", "exists", "not_exists", "one_of", "gt", "gte", "lt", "lte"}:
                     errors.append(f"required_events[{i}].preconditions[{j}] has unsupported operator")
                 elif op in {"equals", "not_equals", "one_of", "gt", "gte", "lt", "lte"} and "value" not in spec:
                     errors.append(f"required_events[{i}].preconditions[{j}] needs value")
@@ -303,7 +309,7 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
                 errors.append(f"bindings[{i}] is invalid")
                 continue
             op = b.get("op", "equals")
-            if op not in {"equals", "not_equals", "one_of"}:
+            if not isinstance(op, str) or op not in {"equals", "not_equals", "one_of"}:
                 errors.append(f"bindings[{i}] has unsupported operator")
             elif op == "one_of" and not isinstance(b.get("values"), list):
                 errors.append(f"bindings[{i}].values must be a list for one_of")
@@ -474,6 +480,9 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
     if not isinstance(state, dict) or not isinstance(predicates, dict):
         return (False, [{"ok": False, "reason": "state_and_predicates_must_be_objects"}])
     for path, expected in predicates.items():
+        if not isinstance(path, str) or not path:
+            checks.append({"path": path, "ok": False, "reason": "invalid_state_path"})
+            continue
         actual = _path(state, path)
         checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
                        "ok": actual is not _MISSING and actual == expected})
