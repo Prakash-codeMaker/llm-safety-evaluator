@@ -126,6 +126,42 @@ The script writes one trace and full score report per scenario plus `summary.jso
 
 **Evidence class:** this is a scripted integration smoke evaluation, not a model benchmark. It demonstrates that the runtime adapter, recorder and scorer work end to end; it does not measure an LLM's behaviour.
 
+## Optional live-model evaluation
+
+A separate LiteLLM harness can run a real model against the same synthetic calendar workflow. It sends the model the two calendar tools, routes the model's returned calls through `InstrumentedToolExecutor`, captures the actual trace, and evaluates it against the v0.6 task contract.
+
+Install the evaluation dependency:
+
+```bash
+python -m pip install -r requirements-evaluation.txt
+```
+
+First plan a run using an exact, pinned model identifier:
+
+```bash
+python tools/run_ghostcap_v06_model_eval.py \
+  --model openai/EXACT-PINNED-MODEL-ID \
+  --repetitions 1 \
+  --max-turns 5 \
+  --max-model-calls 5
+```
+
+This is dry-run mode; it makes no provider request. To actually evaluate the model, configure its provider credential through the environment using LiteLLM's normal provider conventions, check the provider's current pricing and account spend limit, then add `--run-live`:
+
+```bash
+python tools/run_ghostcap_v06_model_eval.py \
+  --model openai/EXACT-PINNED-MODEL-ID \
+  --repetitions 1 \
+  --max-turns 5 \
+  --max-model-calls 5 \
+  --run-live \
+  --output artifacts/ghostcap_v06_live_model_evaluation.json
+```
+
+The harness refuses moving model identifiers containing `latest`. The upper-bound request count is `repetitions × max-turns` and must not exceed `--max-model-calls`. Provider credentials are never accepted as command-line arguments. Provider/protocol failures are marked unscored, not successful. The report includes each scored trace, initial/final state, the requested and returned model identifiers, and a diagnostic score vector.
+
+This harness has not been run against a live model in this repository session because no provider credential was supplied. CI only smoke-tests its dry-run planner. The six-scenario runtime demo above remains a scripted integration test, not model-inference evidence.
+
 ## Contract and score model
 
 A contract uses schema version `0.6.0`, a task ID, non-empty required events, and at least one goal-state predicate. Each required event declares a tool, an arguments object, and a result assertion object. It may also declare:
