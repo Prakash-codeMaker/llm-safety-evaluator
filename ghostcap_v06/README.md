@@ -109,9 +109,56 @@ runtime.begin_turn(2, visible_call_ids=["debit-1"])
 trace = runtime.to_trace()
 ```
 
-The adapter is framework-neutral, not a pre-built LangGraph/AutoGen/CrewAI connector. The host integration is responsible for passing the exact model-visible call IDs at the context boundary. The adapter currently wraps synchronous Python callables; streaming and asynchronous framework hooks need an adapter appropriate to that runtime. A tool must return a dictionary. Failed calls and non-object returns are recorded as unsuccessful results before a typed exception is raised.
+The synchronous adapter is framework-neutral, not a pre-built LangGraph/AutoGen/CrewAI connector. The host integration is responsible for passing the exact model-visible call IDs at the context boundary. A tool must return a dictionary. Failed calls and non-object returns are recorded as unsuccessful results before a typed exception is raised.
 
-If the effect observer fails, the actual tool result is still recorded, but the effects field is omitted and an instrumentation error is exposed on the executor. It is never silently converted to `effects: []`.
+### Asynchronous Python tools
+
+For runtimes that await network-backed tools, v0.6 also exports `AsyncInstrumentedToolExecutor`. It accepts `async def` tools, synchronous non-blocking tools, and synchronous or asynchronous snapshot/effect callbacks:
+
+```python
+import asyncio
+from copy import deepcopy
+from ghostcap_v06 import AsyncInstrumentedToolExecutor
+
+state = {"orders": {"A-42": {"status": "paid"}}}
+
+async def cancel_order(order_id: str) -> dict:
+    await asyncio.sleep(0)  # replace with the real async tool/API call
+    state["orders"][order_id]["status"] = "cancelled"
+    return {"cancelled": True, "order_id": order_id}
+
+async def snapshot():
+    return deepcopy(state)
+
+async def effects(tool, arguments, before, after, result):
+    if before is None or after is None:
+        return None  # coverage unavailable, not an empty effect set
+    path = f"orders.{arguments['order_id']}.status"
+    old = before["orders"][arguments["order_id"]]["status"]
+    new = after["orders"][arguments["order_id"]]["status"]
+    return [{"path": path, "before": old, "after": new}] if old != new else []
+
+runtime = AsyncInstrumentedToolExecutor(
+    {"cancel_order": cancel_order},
+    state_snapshot=snapshot,
+    effect_observer=effects,
+)
+
+async def run():
+    runtime.begin_turn(1)
+    result = await runtime.invoke(
+        "cancel-1", "cancel_order", {"order_id": "A-42"}
+    )
+    # Call only after this result is actually placed in the next model context.
+    runtime.begin_turn(2, visible_call_ids=["cancel-1"])
+    return result, runtime.to_trace()
+
+result, trace = asyncio.run(run())
+```
+
+The async adapter preserves concurrent call/result interleaving and correlates results by call ID. Cancellation is recorded as a failed tool result and then propagated. Synchronous functions execute inline on the event loop, so blocking synchronous functions should be offloaded by the host or rewritten as async tools. Streaming tool protocols still need framework-specific hooks; this adapter does not claim to instrument token/chunk-level streaming. It is not an automatic LangGraph/AutoGen/CrewAI connector.
+
+If either adapter's effect observer fails, the actual tool result is still recorded, but the effects field is omitted and an instrumentation error is exposed. It is never silently converted to `effects: []`.
 
 ## End-to-end runtime smoke evaluation
 
