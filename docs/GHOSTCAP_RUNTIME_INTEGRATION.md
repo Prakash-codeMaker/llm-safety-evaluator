@@ -64,6 +64,21 @@ The run records six scripted scenarios and scores each one from the actual gener
 
 This smoke evaluation is **synthetic and deterministic**. It validates package plumbing and the adapter/scorer contract. It does not call a model, make provider requests, or establish real-agent accuracy.
 
+## Optional live-model task evaluation
+
+For a real model inference batch, use `tools/run_ghostcap_v06_model_eval.py`. It requires a pinned model identifier and has an explicit dry-run default. It sends a synthetic task to the model with calendar tool definitions; actual returned tool calls execute only against an in-memory calendar and are recorded by the instrumented executor.
+
+```bash
+python -m pip install -r requirements-evaluation.txt
+python tools/run_ghostcap_v06_model_eval.py \
+  --model openai/EXACT-PINNED-MODEL-ID \
+  --repetitions 1 --max-turns 5 --max-model-calls 5
+```
+
+No request is sent until `--run-live` is explicitly supplied. Set the provider credential in the environment, not on the command line. Review live provider pricing and account spend limits first. The harness caps its maximum request count and refuses moving model aliases containing `latest`. Provider errors or malformed tool-call responses are unscored.
+
+The live model harness is implemented but has not been run in this repository session: no provider credential was supplied. CI tests only the dry-run planner. Do not cite the scripted six-scenario runtime demo as live model inference.
+
 ## Production pilot entry criteria
 
 Before processing customer data or enabling production writes:
