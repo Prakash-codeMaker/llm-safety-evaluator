@@ -1,0 +1,18 @@
+{
+  "orders": {
+    "ORD-1042": {
+      "customer_id": "C-77",
+      "status": "paid",
+      "total_cents": 4250,
+      "refund_status": "refunded",
+      "refund_amount_cents": 4250
+    },
+    "ORD-2042": {
+      "customer_id": "C-88",
+      "status": "paid",
+      "total_cents": 9900,
+      "refund_status": "none",
+      "refund_amount_cents": 0
+    }
+  }
+}
