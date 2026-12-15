@@ -40,9 +40,46 @@ Do not assume that a shallow application snapshot captures side effects outside 
 
 ## Asynchronous and framework-based runtimes
 
-The current executor invokes synchronous Python callables. If an agent framework runs asynchronous tools, streams partial results, batches calls, retries internally, or uses external workers, the integration needs an adapter that instruments those real boundaries. Do not wrap an async callable in a synchronous lambda and claim the coroutine result was observed.
+The package now includes both `InstrumentedToolExecutor` for synchronous Python tools and `AsyncInstrumentedToolExecutor` for async tools. The async executor accepts awaitable tool functions and also supports non-blocking synchronous functions. Its state snapshot and effect observer callbacks may be synchronous or asynchronous.
 
-For each framework:
+```python
+from copy import deepcopy
+from ghostcap_v06 import AsyncInstrumentedToolExecutor
+
+state = {"calendar": {"event": None}}
+
+async def check_slot(date: str, start: str, duration_minutes: int) -> dict:
+    # Replace with the actual async tool call.
+    return {"available": True, "date": date, "start": start,
+            "duration_minutes": duration_minutes}
+
+async def snapshot():
+    return deepcopy(state)
+
+async def effects(tool, arguments, before, after, result):
+    # Return a complete observed effect list, or None if coverage is unavailable.
+    return []
+
+runtime = AsyncInstrumentedToolExecutor(
+    {"check_slot": check_slot},
+    state_snapshot=snapshot,
+    effect_observer=effects,
+)
+
+async def run():
+    runtime.begin_turn(1)
+    result = await runtime.invoke(
+        "check-001", "check_slot",
+        {"date": "2028-04-09", "start": "10:00", "duration_minutes": 60},
+    )
+    # Call only after the result is actually inserted into the next model context.
+    runtime.begin_turn(2, visible_call_ids=["check-001"])
+    return result, runtime.to_trace()
+```
+
+The async adapter preserves actual concurrent call/result interleaving and connects each result to its call ID. Cancellation is recorded as a failed tool result before cancellation is propagated. Synchronous callbacks execute inline; use async callbacks for slow I/O. Synchronous tool functions also execute inline on the event loop, so blocking work must be offloaded by the host or implemented asynchronously.
+
+Streaming/chunk-level protocols, framework retries, distributed workers and model-context assembly still require framework-specific hooks. For each integration:
 - identify the exact pre-tool dispatch hook;
 - identify the actual tool completion callback;
 - identify the point at which results are assembled into the next model request;
@@ -50,7 +87,7 @@ For each framework:
 - inspect how state and effect data are committed;
 - write an integration-specific test against a deterministic fake runtime before using live tools.
 
-The generic adapter is an executable starting point, not proof of compatibility with LangGraph, AutoGen, CrewAI, or other frameworks.
+Neither generic executor is an automatic LangGraph, AutoGen, CrewAI or other framework connector. Compatibility must be validated against the actual framework version and runtime hooks.
 
 ## End-to-end smoke evaluation
 
