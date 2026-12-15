@@ -16,6 +16,8 @@ Any novelty claim should remain conditional until that comparison is implemented
 | Work | What it establishes | Direct implication for GHOSTCAP |
 |---|---|---|
 | [ToolSandbox (Findings of NAACL 2025)](https://aclanthology.org/2025.findings-naacl.65/) | Stateful tool execution, implicit dependencies between tools, on-policy conversational interaction, and dynamic intermediate/final milestones. | Stateful tool use and milestone evaluation are established. GHOSTCAP must not present these as new. |
+| [Structured Validation / AgentProp-Bench (Gurram, 2026)](https://arxiv.org/abs/2604.16706) | A deterministic gold-grounded validator checks tool identity, executed arguments, tool observations, resulting state, and final-answer grounding; the paper reports a large replay study and paired wrong-argument injection experiments. | This is the closest overlap with the new calendar-duration and inventory-read-scope audit. GHOSTCAP must not claim parameter-bound trace validation as novel. A defensible next comparison would need to isolate long-horizon task obligations, observation provenance across model turns, and complete-interval precondition checks. |
+| [Formal Runtime Verification for Tool-Using LLM Agents (Kekatos et al., 2026)](https://arxiv.org/abs/2610.09793) | Applies MFOTL/MonPoly offline to AgentDojo, STAC and R-Judge trajectories; studies temporal obligations and provenance-aware checks while documenting missing approvals/timestamps in current trace data. | GHOSTCAP should record decision-time provenance, timestamps/turn boundaries and trusted lookup-to-action linkage. Temporal/trace monitoring is established prior work. |
 | [AgentRobustBench (2026)](https://arxiv.org/abs/2605.11928) | A sim-to-real tool-use robustness benchmark with 22 perturbation types across observations, action space, reward-relevant metadata, and transition dynamics. Its released materials include query paraphrases and changes to tool/parameter descriptions. | GHOSTCAP's paraphrase and alias conditions are a narrow subset of an established robustness space, not a standalone novelty claim. |
 | [ToolRobustBench (2026)](https://arxiv.org/abs/2608.23635) | Stage-wise diagnosis across tool-interface, user-intent, tool-output/observation, and runtime-environment perturbations, with earliest-failure and cascade attribution. | GHOSTCAP's current aggregate pass/fail tables do not yet provide this depth of failure localization. |
 | [Prefix Executability (2026)](https://arxiv.org/abs/2610.40444) | Checks whether every prefix of an emitted tool trajectory remains executable under schemas, preconditions, and data dependencies; reports prefix curves, first-error depth, trajectory executability, and recovery. It explicitly credits alternative executable sequences. | Trace validity, preconditions, and trajectory-level evaluation are already studied. GHOSTCAP should distinguish its task-contract semantics from this protocol rather than claim to introduce trace validity. |
@@ -175,6 +177,10 @@ Prioritize **disagreement analysis**: cases accepted by one scorer and rejected 
 5. Which parts of this research question are already adequately answered by prior work, making a narrower contribution more appropriate?
 
 ## References
+
+- Gurram (2026), [Measuring What Tool-Using LLM Agents Actually Do: Structured Validation, Causal Error Propagation, and Fabricated Tool Use](https://arxiv.org/abs/2604.16706) / [AgentProp-Bench code and data](https://github.com/bhaskargurram-ai/agenthallu-bench).
+- Kekatos et al. (2026), [Formal Runtime Verification for Tool-Using LLM Agents](https://arxiv.org/abs/2610.09793) and [reproducibility repository](https://github.com/nikos-kekatos/formal-rv-tool-using-llm-agents).
+
 
 - Lu et al. (2025), [ToolSandbox](https://aclanthology.org/2025.findings-naacl.65/).
 - Zhou et al. (2026), [AgentRobustBench](https://arxiv.org/abs/2605.11928).
