@@ -24,15 +24,18 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 
 ## GHOSTCAP v0.6: tool-use contract scorer
 
-A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It now includes generic runtime recorder hooks and an installable alpha CLI.
+A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It includes synchronous and asynchronous Python runtime executors, recorder hooks and an installable alpha CLI.
 
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
+- [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
 - [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
 - [Design-partner target list and tailored outreach pack](docs/GHOSTCAP_DESIGN_PARTNER_TARGETS_AND_OUTREACH.md)
-- [Open implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
+- [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
+- [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
+- [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
 
