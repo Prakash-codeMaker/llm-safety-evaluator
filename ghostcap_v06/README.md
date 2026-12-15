@@ -204,7 +204,7 @@ The appropriate first offer is a **bounded design-partner pilot**, not a claim o
 
 The repository also includes a manually triggered workflow at `.github/workflows/live-model-evaluation.yml`. It is intentionally not part of pull-request CI and does not run automatically.
 
-After this PR has been reviewed and merged into `main`:
+The workflow is now available on `main`. To run it:
 
 1. In the repository, open **Settings → Secrets and variables → Actions → New repository secret**. Add a secret named `OPENAI_API_KEY` with your provider key. Do not put the key in a workflow input, commit, issue, or chat message.
 2. Open **Actions → GHOSTCAP Live Model Evaluation → Run workflow** and select the `main` branch.
