@@ -113,10 +113,16 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
         result = results.get(cid)
         if result is None:
             errors.append(f"tool_call {cid} has no result event")
-        elif result.get("seq", -1) <= call.get("seq", -1):
+        elif (not isinstance(result.get("seq"), int) or isinstance(result.get("seq"), bool)
+              or not isinstance(call.get("seq"), int) or isinstance(call.get("seq"), bool)):
+            errors.append(f"tool_result {cid} and tool_call need integer seq values")
+        elif result["seq"] <= call["seq"]:
             errors.append(f"tool_result {cid} must follow its tool_call")
-        elif result.get("visible_before_turn", 0) <= call.get("turn_index", 10**9):
-            errors.append(f"tool_result {cid} cannot be visible in its issuing turn")
+        elif (not isinstance(result.get("visible_before_turn"), int)
+              or isinstance(result.get("visible_before_turn"), bool)
+              or not isinstance(call.get("turn_index"), int)
+              or result["visible_before_turn"] <= call["turn_index"]):
+            errors.append(f"tool_result {cid} must be visible in a later model turn")
     for cid in results:
         if cid not in calls:
             errors.append(f"orphan tool_result: {cid}")
@@ -202,6 +208,11 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             results: dict[str, dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], set[str]]:
     assignment, details, used = {}, [], set()
     for ob in obligations:
+        if not isinstance(ob, dict):
+            details.append({"obligation": None, "ok": False, "reason": "obligation_must_be_object",
+                            "argument_scope_ok": False, "result_assertion_ok": False,
+                            "preconditions_ok": False})
+            continue
         oid = ob.get("id")
         tool_args = []
         result_args = []
@@ -211,7 +222,8 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             alt_match = any(
                 isinstance(alt, dict) and call.get("tool") == alt.get("tool")
                 and isinstance(alt.get("arguments", {}), dict)
-                and all(k in call.get("arguments", {}) and call["arguments"][k] == v
+                and isinstance(call.get("arguments"), dict)
+                and all(k in call["arguments"] and call["arguments"][k] == v
                         for k, v in alt.get("arguments", {}).items())
                 for alt in _alternatives(ob)
             )
@@ -259,7 +271,15 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
 def _dependencies(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]],
                   results: dict[str, dict[str, Any]]) -> tuple[bool, list[dict[str, Any]]]:
     details, overall = [], True
-    for edge in contract.get("dependencies", []):
+    edges = contract.get("dependencies", [])
+    if not isinstance(edges, list):
+        edges = []
+    for edge in edges:
+        if (not isinstance(edge, dict) or not isinstance(edge.get("before"), str)
+                or not isinstance(edge.get("after"), str)):
+            details.append({"ok": False, "reason": "invalid_dependency"})
+            overall = False
+            continue
         before, after = edge["before"], edge["after"]
         require = edge.get("require_observation", False)
         ok, pairs, reason = True, [], None
@@ -310,9 +330,16 @@ def _bound_value(oid: str, path: str, assigned: dict[str, list[dict[str, Any]]],
 def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]],
               results: dict[str, dict[str, Any]]) -> tuple[bool, list[dict[str, Any]]]:
     checks, overall = [], True
-    for b in contract.get("bindings", []):
-        a = _bound_value(b["source_event"], b["source_path"], assigned, results)
-        z = _bound_value(b["target_event"], b["target_path"], assigned, results)
+    items = contract.get("bindings", [])
+    if not isinstance(items, list):
+        return (False, [{"ok": False, "reason": "bindings_must_be_list"}])
+    for b in items:
+        if not isinstance(b, dict) or not isinstance(b.get("source_path"), str) or not isinstance(b.get("target_path"), str):
+            checks.append({"ok": False, "reason": "invalid_binding"})
+            overall = False
+            continue
+        a = _bound_value(b.get("source_event"), b["source_path"], assigned, results)
+        z = _bound_value(b.get("target_event"), b["target_path"], assigned, results)
         op = b.get("op", "equals")
         ok = a is not _MISSING and z is not _MISSING and (
             a == z if op == "equals" else a != z if op == "not_equals"
@@ -328,6 +355,8 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
 
 def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
     checks = []
+    if not isinstance(state, dict) or not isinstance(predicates, dict):
+        return (False, [{"ok": False, "reason": "state_and_predicates_must_be_objects"}])
     for path, expected in predicates.items():
         actual = _path(state, path)
         checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
@@ -373,8 +402,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     prot_final_ok, prot_final = _state_checks(final_state, contract.get("protected_state", {}))
     protected_ok = prot_initial_ok and prot_final_ok
 
-    forbidden_tools = set(contract.get("forbidden_tools", []))
-    allowed_extras = set(contract.get("allowed_extra_tools", []))
+    forbidden_tools = {x for x in contract.get("forbidden_tools", []) if isinstance(x, str)}
+    allowed_extras = {x for x in contract.get("allowed_extra_tools", []) if isinstance(x, str)}
     extras, forbidden_calls = [], []
     for call in calls:
         if call["call_id"] in used:
@@ -388,6 +417,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     effects = []
     for cid, result in results.items():
         for effect in result.get("effects", []):
+            if not isinstance(effect, dict):
+                continue
             path = effect.get("path", "")
             effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
                             "after": effect.get("after"),
