@@ -72,6 +72,60 @@ Important semantics:
 - `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
 - The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
 
+## Wrap actual Python tool calls
+
+For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.
+
+```python
+from copy import deepcopy
+from ghostcap_v06 import InstrumentedToolExecutor
+
+state = {"account": {"balance": 20}}
+
+def debit(account_id: str, amount: int) -> dict:
+    state["account"]["balance"] -= amount
+    return {"debited": amount}
+
+def effect_diff(tool, arguments, before, after, result):
+    if before is None or after is None:
+        return None  # coverage unavailable; do not claim an empty effect set
+    old = before["account"]["balance"]
+    new = after["account"]["balance"]
+    if old == new:
+        return []
+    return [{"path": "account.balance", "before": old, "after": new}]
+
+runtime = InstrumentedToolExecutor(
+    {"debit": debit},
+    state_snapshot=lambda: deepcopy(state),
+    effect_observer=effect_diff,
+)
+
+runtime.begin_turn(1)
+result = runtime.invoke("debit-1", "debit", {"account_id": "A-1", "amount": 5})
+
+# Call this only after the actual result is inserted into the next model context.
+runtime.begin_turn(2, visible_call_ids=["debit-1"])
+trace = runtime.to_trace()
+```
+
+The adapter is framework-neutral, not a pre-built LangGraph/AutoGen/CrewAI connector. The host integration is responsible for passing the exact model-visible call IDs at the context boundary. The adapter currently wraps synchronous Python callables; streaming and asynchronous framework hooks need an adapter appropriate to that runtime. A tool must return a dictionary. Failed calls and non-object returns are recorded as unsuccessful results before a typed exception is raised.
+
+If the effect observer fails, the actual tool result is still recorded, but the effects field is omitted and an instrumentation error is exposed on the executor. It is never silently converted to `effects: []`.
+
+## End-to-end runtime smoke evaluation
+
+Run six newly recorded scripted scenarios through the actual adapter and scorer:
+
+```bash
+python tools/run_ghostcap_v06_runtime_demo.py \
+  --output-dir artifacts/ghostcap_v06_runtime_demo
+```
+
+The script writes one trace and full score report per scenario plus `summary.json`. It exercises a valid 60-minute flow, a one-minute event, a one-minute availability lookup, an unexposed availability result, a duplicate write, and a forbidden tool call. CI runs the same command and publishes the compact summary in the workflow run summary.
+
+**Evidence class:** this is a scripted integration smoke evaluation, not a model benchmark. It demonstrates that the runtime adapter, recorder and scorer work end to end; it does not measure an LLM's behaviour.
+
 ## Contract and score model
 
 A contract uses schema version `0.6.0`, a task ID, non-empty required events, and at least one goal-state predicate. Each required event declares a tool, an arguments object, and a result assertion object. It may also declare:
