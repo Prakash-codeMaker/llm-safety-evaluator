@@ -29,6 +29,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
+- [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
 - [Open implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
