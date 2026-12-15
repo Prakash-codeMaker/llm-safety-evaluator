@@ -31,7 +31,7 @@ Strict success is the conjunction of the dimensions above and valid contract/tra
 
 The contract defines a directed acyclic graph over obligation IDs. An edge A -> B requires a matched A call to precede every matched B call. If require_observation is true, A's paired tool_result must also appear earlier in the trace and declare visible_before_turn less than or equal to B's turn_index.
 
-A result event's visibility field must be recorded by the runtime and must be strictly later than the turn that issued the corresponding call. The scorer does not infer that the model saw a result just because the corresponding tool result exists in the log.
+A result event must contain visible_before_turn. The value is a positive turn index only when the runtime confirms that the result was included in that model-visible context; explicit null means the result was never exposed. Omission is invalid. A non-null value must be later than the issuing call's turn. If require_observation is true, null or a visibility turn later than the dependent call makes the edge fail. The scorer does not infer that the model saw a result just because a tool_result exists in the log.
 
 ## 4. Argument scope and result-to-action bindings
 
@@ -45,7 +45,7 @@ A required call can include preconditions. These are evaluated against the call 
 
 goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes.
 
-The correctness of call-time snapshots, model-turn provenance, and effect annotations depends on the runtime instrumentation. If the runtime does not record them, the scorer must report the missing evidence; the evidence must not be guessed.
+The correctness of call-time snapshots, model-turn provenance, and effect annotations depends on runtime instrumentation. The new ghostcap_v06.recorder.TraceRecorder provides thread-safe hooks for recording tool calls/results and marking exactly which results were included at a model-turn boundary. It does not introspect the host runtime automatically. A null visible_before_turn means not exposed; omitted effects mean unavailable coverage, while effects: [] is an explicit observation of no effects. If the runtime does not record evidence, it must not be guessed.
 
 ## 6. Regression coverage
 
