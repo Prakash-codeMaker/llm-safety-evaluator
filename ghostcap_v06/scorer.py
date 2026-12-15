@@ -244,6 +244,13 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             elif pre_checks:
                 failed_preconditions.append({"call_id": call["call_id"], "checks": pre_checks})
         lo, hi = ob.get("min_occurs", 1), ob.get("max_occurs", 1)
+        if (not isinstance(lo, int) or isinstance(lo, bool) or not isinstance(hi, int)
+                or isinstance(hi, bool) or lo < 0 or hi < lo):
+            details.append({"obligation": oid, "ok": False, "reason": "invalid_cardinality",
+                            "argument_scope_ok": False, "result_assertion_ok": False,
+                            "preconditions_ok": False})
+            assignment[oid] = []
+            continue
         available = [c for c in full if c["call_id"] not in used]
         chosen = available[:hi]
         used.update(c["call_id"] for c in chosen)
