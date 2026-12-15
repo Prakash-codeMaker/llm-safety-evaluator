@@ -65,6 +65,13 @@ jobs:
             exit 1
           fi
           case "${MODEL_ID}" in
+            openai/*) ;;
+            *)
+              echo "::error::This workflow is configured for OpenAI models; use an openai/ model ID."
+              exit 1
+              ;;
+          esac
+          case "${MODEL_ID}" in
             *latest*|*LATEST*)
               echo "::error::Moving latest aliases are not permitted."
               exit 1
