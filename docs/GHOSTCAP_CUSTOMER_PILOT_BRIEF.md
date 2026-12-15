@@ -28,7 +28,7 @@ The pilot should establish four things:
 ## Deliverables
 
 - A task-contract pack for the selected workflow.
-- A documented adapter/instrumentation plan using the synchronous Python `InstrumentedToolExecutor` where applicable, plus customer-owned framework callbacks for asynchronous or framework-specific runtimes.
+- A documented adapter/instrumentation plan using `InstrumentedToolExecutor` for synchronous Python tools or `AsyncInstrumentedToolExecutor` for async Python tools, plus customer-owned hooks where a framework, streaming protocol or distributed runtime needs them.
 - A local, reproducible GHOSTCAP scoring run and machine-readable reports.
 - A failure analysis covering argument scope, observation provenance, state, protected state, and effect evidence where captured.
 - A close-out note identifying false accepts, false rejects, instrumentation gaps, and the next validation experiment.
@@ -46,7 +46,7 @@ Use synthetic or de-identified data for the first pilot. The scorer is local and
 
 ## What GHOSTCAP can claim today
 
-- A separate v0.6 scorer, trace recorder, and framework-neutral synchronous Python tool executor exist in the repository.
+- A separate v0.6 scorer, trace recorder, and framework-neutral synchronous and asynchronous Python tool executors exist in the repository.
 - The scorer is deterministic and has an installable alpha package and CLI.
 - The regression suite covers selected audit counterexamples, including duration/scope mismatches, unseen observations, argument binding, protected-state changes, duplicate writes, and effect annotation completeness.
 - The historical v0.5.2 result is preserved as a separate experiment and is not represented as a v0.6 result.
