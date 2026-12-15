@@ -405,7 +405,16 @@ def _dependencies(contract: dict[str, Any], assigned: dict[str, list[dict[str, A
             ok, reason = False, "dependency_endpoint_missing"
         else:
             for successor in assigned[after]:
-                candidates = [p for p in assigned[before] if p.get("seq", -1) < successor.get("seq", -1)]
+                successor_seq = successor.get("seq")
+                successor_turn = successor.get("turn_index")
+                successor_seq_valid = isinstance(successor_seq, int) and not isinstance(successor_seq, bool)
+                successor_turn_valid = isinstance(successor_turn, int) and not isinstance(successor_turn, bool)
+                candidates = [
+                    p for p in assigned[before]
+                    if successor_seq_valid
+                    and isinstance(p.get("seq"), int) and not isinstance(p.get("seq"), bool)
+                    and p["seq"] < successor_seq
+                ]
                 if not candidates:
                     ok, reason = False, "dependency_order_violated"
                     continue
@@ -414,9 +423,11 @@ def _dependencies(contract: dict[str, Any], assigned: dict[str, list[dict[str, A
                     for pred in candidates:
                         obs = results.get(pred["call_id"])
                         visible_turn = obs.get("visible_before_turn") if obs else None
-                        if (obs and obs.get("seq", -1) < successor.get("seq", -1)
+                        obs_seq = obs.get("seq") if obs else None
+                        if (obs and isinstance(obs_seq, int) and not isinstance(obs_seq, bool)
+                                and obs_seq < successor_seq and successor_turn_valid
                                 and isinstance(visible_turn, int) and not isinstance(visible_turn, bool)
-                                and visible_turn <= successor.get("turn_index", -1)):
+                                and visible_turn <= successor_turn):
                             valid.append((pred, obs))
                     if not valid:
                         ok, reason = False, "observation_missing_late_or_not_visible"
