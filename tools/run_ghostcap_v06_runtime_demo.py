@@ -6,6 +6,7 @@ This is a scripted integration smoke evaluation, not live model inference.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -254,9 +255,20 @@ def run_demo(output_dir: Path) -> dict[str, Any]:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     results = [_run_case(contract, scenario) for scenario in scenarios]
+    contract_canonical = json.dumps(contract, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    contract_sha256 = hashlib.sha256(contract_canonical.encode("utf-8")).hexdigest()
+    scenario_hashes = {}
     for result in results:
         path = output_dir / f"{result['scenario_id']}.json"
-        path.write_text(json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+        rendered = json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        path.write_text(rendered, encoding="utf-8")
+        scenario_hashes[result["scenario_id"]] = {
+            "file": path.name,
+            "sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
+            "trace_sha256": hashlib.sha256(
+                json.dumps(result["trace"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest(),
+        }
 
     summary = {
         "schema_version": "0.6.0",
@@ -264,6 +276,7 @@ def run_demo(output_dir: Path) -> dict[str, Any]:
         "evidence_class": "synthetic_deterministic_tool_execution_not_live_model_inference",
         "model_inference_performed": False,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "contract_sha256": contract_sha256,
         "scenario_count": len(results),
         "classification_matches": sum(bool(x["classification_matches_expectation"]) for x in results),
         "all_classifications_match": all(x["classification_matches_expectation"] for x in results),
@@ -276,6 +289,7 @@ def run_demo(output_dir: Path) -> dict[str, Any]:
                 "strict_success": x["strict_success"],
                 "classification_matches_expectation": x["classification_matches_expectation"],
                 "score_vector": x["score_vector"],
+                **scenario_hashes[x["scenario_id"]],
             }
             for x in results
         ],
