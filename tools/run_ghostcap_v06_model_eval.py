@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -214,6 +213,8 @@ def _run_one(model: str, repetition: int, max_turns: int, call_counter: dict[str
             break
         executor.begin_turn(turn_index, visible_call_ids=visible_call_ids)
         visible_call_ids = []
+        request_count += 1
+        call_counter["count"] += 1
         response = completion(
             model=model,
             messages=messages,
@@ -222,8 +223,6 @@ def _run_one(model: str, repetition: int, max_turns: int, call_counter: dict[str
             temperature=0,
             max_tokens=900,
         )
-        request_count += 1
-        call_counter["count"] += 1
         response_model = _get(response, "model", response_model)
         choices = _get(response, "choices", [])
         if not choices:
@@ -301,7 +300,6 @@ def build_plan(model: str, repetitions: int, max_turns: int, max_model_calls: in
         "max_model_calls": max_model_calls,
         "maximum_planned_model_requests": upper_bound,
         "provider_credentials": "read from environment by LiteLLM; never passed on command line",
-        "mode": "live" if False else "dry-run-unless-explicitly-enabled",
     }
 
 
@@ -324,6 +322,7 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
+    plan["mode"] = "live" if args.run_live else "dry-run"
     print("GHOSTCAP v0.6 live-model evaluation plan")
     print(json.dumps(plan, indent=2))
     if not args.run_live:
