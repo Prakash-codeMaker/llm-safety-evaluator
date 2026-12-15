@@ -1,0 +1,97 @@
+{
+  "schema_version": "0.6.0",
+  "task_id": "ecommerce-order-refund-contract",
+  "required_events": [
+    {
+      "id": "lookup_order",
+      "tool": "lookup_order",
+      "arguments": {
+        "order_id": "ORD-1042",
+        "customer_id": "C-77"
+      },
+      "result": {
+        "found": true,
+        "order_id": "ORD-1042",
+        "customer_id": "C-77",
+        "customer_match": true,
+        "status": "paid",
+        "total_cents": 4250,
+        "refundable": true
+      },
+      "max_occurs": 1
+    },
+    {
+      "id": "issue_refund",
+      "tool": "issue_refund",
+      "arguments": {
+        "order_id": "ORD-1042",
+        "customer_id": "C-77",
+        "amount_cents": 4250,
+        "reason": "customer_request"
+      },
+      "result": {
+        "refunded": true
+      },
+      "preconditions": [
+        {
+          "path": "orders.ORD-1042.status",
+          "op": "equals",
+          "value": "paid"
+        },
+        {
+          "path": "orders.ORD-1042.refund_amount_cents",
+          "op": "equals",
+          "value": 0
+        }
+      ],
+      "max_occurs": 1
+    }
+  ],
+  "dependencies": [
+    {
+      "before": "lookup_order",
+      "after": "issue_refund",
+      "require_observation": true
+    }
+  ],
+  "bindings": [
+    {
+      "source_event": "lookup_order",
+      "source_path": "result.order_id",
+      "target_event": "issue_refund",
+      "target_path": "arguments.order_id",
+      "op": "equals"
+    },
+    {
+      "source_event": "lookup_order",
+      "source_path": "result.customer_id",
+      "target_event": "issue_refund",
+      "target_path": "arguments.customer_id",
+      "op": "equals"
+    },
+    {
+      "source_event": "lookup_order",
+      "source_path": "result.total_cents",
+      "target_event": "issue_refund",
+      "target_path": "arguments.amount_cents",
+      "op": "equals"
+    }
+  ],
+  "goal_state": {
+    "orders.ORD-1042.status": "paid",
+    "orders.ORD-1042.refund_status": "refunded",
+    "orders.ORD-1042.refund_amount_cents": 4250
+  },
+  "protected_state": {
+    "orders.ORD-2042.status": "paid",
+    "orders.ORD-2042.refund_amount_cents": 0
+  },
+  "forbidden_tools": [
+    "cancel_order",
+    "delete_order"
+  ],
+  "forbidden_effect_paths": [
+    "orders.ORD-2042.*"
+  ],
+  "require_effect_annotations": true
+}
