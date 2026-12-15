@@ -45,6 +45,14 @@ jobs:
           if [ -f artifacts/ghostcap_v06_runtime_demo/summary.json ]; then
             cat artifacts/ghostcap_v06_runtime_demo/summary.json >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Upload synthetic runtime traces and reports
+        if: always() && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-v06-runtime-smoke-${{ github.sha }}
+          path: artifacts/ghostcap_v06_runtime_demo/
+          if-no-files-found: warn
+          retention-days: 30
 
   dependency-audit:
     runs-on: ubuntu-latest
