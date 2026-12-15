@@ -95,7 +95,8 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
         elif kind == "tool_result":
             if cid in results:
                 errors.append(f"duplicate tool_result id: {cid}")
-            if not isinstance(event.get("ok"), bool) or not isinstance(event.get("visible_before_turn"), int):
+            if (not isinstance(event.get("ok"), bool) or not isinstance(event.get("visible_before_turn"), int)
+                    or isinstance(event.get("visible_before_turn"), bool) or event.get("visible_before_turn", 0) < 1):
                 errors.append(f"tool_result {cid} needs boolean ok and integer visible_before_turn")
             if not isinstance(event.get("result", {}), dict):
                 errors.append(f"tool_result {cid}.result must be an object")
@@ -191,6 +192,8 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
     for key in ("forbidden_tools", "allowed_extra_tools", "forbidden_effect_paths"):
         if not isinstance(contract.get(key, []), list) or any(not isinstance(x, str) for x in contract.get(key, [])):
             errors.append(f"{key} must be a list of strings")
+    if not isinstance(contract.get("require_effect_annotations", False), bool):
+        errors.append("require_effect_annotations must be a boolean")
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
         errors.append("bindings must be a list")
@@ -435,13 +438,19 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                             "after": effect.get("after"),
                             "forbidden": _path_forbidden(path, contract.get("forbidden_effect_paths", []))})
     effects_ok = not any(e["forbidden"] for e in effects)
+    effect_annotations_missing = [
+        cid for cid, result in results.items()
+        if contract.get("require_effect_annotations", False) and "effects" not in result
+    ]
+    effect_annotations_complete = not effect_annotations_missing
     no_unexpected = all(e["category"] == "allowed_extra" for e in extras)
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
     trace_ok = not trace_errors
     contract_ok = not contract_errors
     strict = all([contract_ok, trace_ok, required_ok, args_ok, result_ok, pre_ok,
-                  dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, no_unexpected, no_forbidden_tool])
+                  dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
+                  no_unexpected, no_forbidden_tool])
     return {
         "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"), "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
@@ -450,6 +459,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
         "observation_provenance_satisfied": provenance_ok, "goal_state_satisfied": goal_ok,
         "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
+        "effect_annotations_complete": effect_annotations_complete,
+        "effect_annotations_missing_call_ids": effect_annotations_missing,
         "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,
         "validation_errors": contract_errors + trace_errors, "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,
