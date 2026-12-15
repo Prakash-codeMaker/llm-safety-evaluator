@@ -38,30 +38,38 @@ def _path_forbidden(path: str, patterns: list[str]) -> bool:
 def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[bool, list[dict[str, Any]]]:
     checks = []
     for spec in specs:
-        if not isinstance(spec, dict) or not isinstance(spec.get("path"), str):
+        if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not spec["path"]:
             checks.append({"ok": False, "reason": "invalid_precondition"})
             continue
         actual = _path(call.get("state_before", _MISSING), spec["path"])
         exists = actual is not _MISSING
         expected, op = spec.get("value"), spec.get("op", "equals")
         try:
-            ok = {
-                "equals": exists and actual == expected,
-                "not_equals": exists and actual != expected,
-                "exists": exists,
-                "not_exists": not exists,
-                "one_of": exists and isinstance(expected, list) and actual in expected,
-                "gt": exists and actual > expected,
-                "gte": exists and actual >= expected,
-                "lt": exists and actual < expected,
-                "lte": exists and actual <= expected,
-            }.get(op, False)
-        except TypeError:
+            if op == "equals":
+                ok = exists and actual == expected
+            elif op == "not_equals":
+                ok = exists and actual != expected
+            elif op == "exists":
+                ok = exists
+            elif op == "not_exists":
+                ok = not exists
+            elif op == "one_of":
+                ok = exists and isinstance(expected, list) and actual in expected
+            elif op == "gt":
+                ok = exists and actual > expected
+            elif op == "gte":
+                ok = exists and actual >= expected
+            elif op == "lt":
+                ok = exists and actual < expected
+            elif op == "lte":
+                ok = exists and actual <= expected
+            else:
+                ok = False
+        except (TypeError, ValueError):
             ok = False
         checks.append({"path": spec["path"], "op": op, "expected": expected,
                        "actual": None if not exists else actual, "ok": bool(ok)})
     return all(x["ok"] for x in checks), checks
-
 
 def _alternatives(obligation: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"tool": obligation.get("tool"), "arguments": obligation.get("arguments", {})},
@@ -76,35 +84,51 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
             errors.append(f"trace[{pos}] must be an object")
             continue
         seq, kind, cid = event.get("seq"), event.get("kind"), event.get("call_id")
-        if not isinstance(seq, int) or isinstance(seq, bool):
-            errors.append(f"trace[{pos}].seq must be an integer")
+        valid_seq = isinstance(seq, int) and not isinstance(seq, bool) and seq > 0
+        if not valid_seq:
+            errors.append(f"trace[{pos}].seq must be a positive integer")
         elif previous_seq is not None and seq <= previous_seq:
             errors.append("trace events must have strictly increasing seq values")
-        previous_seq = seq if isinstance(seq, int) else previous_seq
+        if valid_seq:
+            previous_seq = seq
         if not isinstance(cid, str) or not cid:
             errors.append(f"trace[{pos}].call_id must be a non-empty string")
             continue
         if kind == "tool_call":
             if cid in calls:
                 errors.append(f"duplicate tool_call id: {cid}")
-            if not isinstance(event.get("turn_index"), int) or isinstance(event.get("turn_index"), bool) or event.get("turn_index", 0) < 1:
+                continue
+            turn = event.get("turn_index")
+            if not isinstance(turn, int) or isinstance(turn, bool) or turn < 1:
                 errors.append(f"tool_call {cid} needs positive turn_index")
-            if not isinstance(event.get("tool"), str) or not isinstance(event.get("arguments"), dict):
-                errors.append(f"tool_call {cid} needs tool and arguments object")
+            if not isinstance(event.get("tool"), str) or not event.get("tool"):
+                errors.append(f"tool_call {cid} needs a non-empty tool name")
+            if not isinstance(event.get("arguments"), dict):
+                errors.append(f"tool_call {cid} needs an arguments object")
+            if "state_before" in event and not isinstance(event.get("state_before"), dict):
+                errors.append(f"tool_call {cid}.state_before must be an object when present")
             calls[cid] = event
         elif kind == "tool_result":
             if cid in results:
                 errors.append(f"duplicate tool_result id: {cid}")
-            if (not isinstance(event.get("ok"), bool) or not isinstance(event.get("visible_before_turn"), int)
-                    or isinstance(event.get("visible_before_turn"), bool) or event.get("visible_before_turn", 0) < 1):
-                errors.append(f"tool_result {cid} needs boolean ok and integer visible_before_turn")
-            if not isinstance(event.get("result", {}), dict):
-                errors.append(f"tool_result {cid}.result must be an object")
-            if not isinstance(event.get("effects", []), list):
-                errors.append(f"tool_result {cid}.effects must be a list")
+                continue
+            if not isinstance(event.get("ok"), bool):
+                errors.append(f"tool_result {cid} needs boolean ok")
+            if "result" not in event or not isinstance(event.get("result"), dict):
+                errors.append(f"tool_result {cid} needs an explicit result object")
+            if "visible_before_turn" not in event:
+                errors.append(f"tool_result {cid} needs visible_before_turn (integer or null)")
             else:
-                for effect in event.get("effects", []):
-                    if not isinstance(effect, dict) or not isinstance(effect.get("path"), str):
+                visible = event.get("visible_before_turn")
+                if visible is not None and (
+                    not isinstance(visible, int) or isinstance(visible, bool) or visible < 1
+                ):
+                    errors.append(f"tool_result {cid}.visible_before_turn must be a positive integer or null")
+            if "effects" in event and not isinstance(event.get("effects"), list):
+                errors.append(f"tool_result {cid}.effects must be a list when present")
+            elif isinstance(event.get("effects"), list):
+                for effect in event["effects"]:
+                    if not isinstance(effect, dict) or not isinstance(effect.get("path"), str) or not effect.get("path"):
                         errors.append(f"tool_result {cid} has malformed effect annotation")
             results[cid] = event
         else:
@@ -114,22 +138,33 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
         result = results.get(cid)
         if result is None:
             errors.append(f"tool_call {cid} has no result event")
-        elif (not isinstance(result.get("seq"), int) or isinstance(result.get("seq"), bool)
-              or not isinstance(call.get("seq"), int) or isinstance(call.get("seq"), bool)):
+            continue
+        call_seq, result_seq = call.get("seq"), result.get("seq")
+        if (not isinstance(call_seq, int) or isinstance(call_seq, bool)
+                or not isinstance(result_seq, int) or isinstance(result_seq, bool)):
             errors.append(f"tool_result {cid} and tool_call need integer seq values")
-        elif result["seq"] <= call["seq"]:
+        elif result_seq <= call_seq:
             errors.append(f"tool_result {cid} must follow its tool_call")
-        elif (not isinstance(result.get("visible_before_turn"), int)
-              or isinstance(result.get("visible_before_turn"), bool)
-              or not isinstance(call.get("turn_index"), int)
-              or result["visible_before_turn"] <= call["turn_index"]):
-            errors.append(f"tool_result {cid} must be visible in a later model turn")
+        visible = result.get("visible_before_turn")
+        turn = call.get("turn_index")
+        if visible is not None and isinstance(turn, int) and not isinstance(turn, bool) and visible <= turn:
+            errors.append(f"tool_result {cid} cannot be visible in the model turn that issued its call")
     for cid in results:
         if cid not in calls:
             errors.append(f"orphan tool_result: {cid}")
-    ordered = sorted(calls.values(), key=lambda c: c.get("seq") if isinstance(c.get("seq"), int) and not isinstance(c.get("seq"), bool) else -1)
-    return ordered, results, errors
 
+    ordered = sorted(
+        calls.values(),
+        key=lambda c: c.get("seq") if isinstance(c.get("seq"), int) and not isinstance(c.get("seq"), bool) else -1,
+    )
+    previous_turn = 0
+    for call in ordered:
+        turn = call.get("turn_index")
+        if isinstance(turn, int) and not isinstance(turn, bool) and turn > 0:
+            if turn < previous_turn:
+                errors.append("tool_call model turn indices must not move backwards")
+            previous_turn = max(previous_turn, turn)
+    return ordered, results, errors
 
 def _validate_contract(contract: dict[str, Any]) -> list[str]:
     errors = []
@@ -137,6 +172,7 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
     if not isinstance(obligations, list) or not obligations:
         errors.append("required_events must be a non-empty list")
         return errors
+
     ids = []
     for i, ob in enumerate(obligations):
         if not isinstance(ob, dict):
@@ -147,67 +183,131 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
             errors.append(f"required_events[{i}] needs id")
         else:
             ids.append(oid)
-        if not isinstance(ob.get("tool"), str) or not isinstance(ob.get("arguments", {}), dict):
-            errors.append(f"required_events[{i}] needs tool and arguments object")
-        if not isinstance(ob.get("alternatives", []), list) or not isinstance(ob.get("preconditions", []), list):
-            errors.append(f"required_events[{i}] alternatives/preconditions must be lists")
+        if not isinstance(ob.get("tool"), str) or not ob.get("tool"):
+            errors.append(f"required_events[{i}] needs a non-empty tool name")
+        if "arguments" not in ob or not isinstance(ob.get("arguments"), dict):
+            errors.append(f"required_events[{i}] needs an explicit arguments object")
+        if "result" not in ob or not isinstance(ob.get("result"), dict):
+            errors.append(f"required_events[{i}] needs an explicit result assertion object")
+        if "require_success" in ob and not isinstance(ob["require_success"], bool):
+            errors.append(f"required_events[{i}].require_success must be boolean")
+
+        alternatives = ob.get("alternatives", [])
+        if not isinstance(alternatives, list):
+            errors.append(f"required_events[{i}].alternatives must be a list")
+        else:
+            for j, alt in enumerate(alternatives):
+                if (not isinstance(alt, dict) or not isinstance(alt.get("tool"), str) or not alt.get("tool")
+                        or not isinstance(alt.get("arguments"), dict)):
+                    errors.append(f"required_events[{i}].alternatives[{j}] needs tool and arguments object")
+
+        preconditions = ob.get("preconditions", [])
+        if not isinstance(preconditions, list):
+            errors.append(f"required_events[{i}].preconditions must be a list")
+        else:
+            for j, spec in enumerate(preconditions):
+                if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not spec.get("path"):
+                    errors.append(f"required_events[{i}].preconditions[{j}] needs a non-empty path")
+                    continue
+                op = spec.get("op", "equals")
+                if op not in {"equals", "not_equals", "exists", "not_exists", "one_of", "gt", "gte", "lt", "lte"}:
+                    errors.append(f"required_events[{i}].preconditions[{j}] has unsupported operator")
+                elif op in {"equals", "not_equals", "one_of", "gt", "gte", "lt", "lte"} and "value" not in spec:
+                    errors.append(f"required_events[{i}].preconditions[{j}] needs value")
+                elif op == "one_of" and not isinstance(spec.get("value"), list):
+                    errors.append(f"required_events[{i}].preconditions[{j}].value must be a list for one_of")
+
         lo, hi = ob.get("min_occurs", 1), ob.get("max_occurs", 1)
-        if not isinstance(lo, int) or isinstance(lo, bool) or not isinstance(hi, int) or isinstance(hi, bool) or lo < 0 or hi < lo:
+        if (not isinstance(lo, int) or isinstance(lo, bool) or not isinstance(hi, int)
+                or isinstance(hi, bool) or lo < 0 or hi < lo):
             errors.append(f"required_events[{i}] has invalid cardinality")
+
     if len(ids) != len(set(ids)):
         errors.append("required_events ids must be unique")
     known = set(ids)
+
     deps = contract.get("dependencies", [])
     if not isinstance(deps, list):
         errors.append("dependencies must be a list")
         deps = []
     adjacency = {x: [] for x in known}
     indegree = {x: 0 for x in known}
+    seen_edges = set()
     for i, edge in enumerate(deps):
-        if not isinstance(edge, dict) or edge.get("before") not in known or edge.get("after") not in known:
+        if not isinstance(edge, dict):
+            errors.append(f"dependencies[{i}] must be an object")
+            continue
+        before, after = edge.get("before"), edge.get("after")
+        if not isinstance(before, str) or not isinstance(after, str) or before not in known or after not in known:
             errors.append(f"dependencies[{i}] references an unknown obligation")
             continue
-        if edge["before"] == edge["after"]:
+        if before == after:
             errors.append(f"dependencies[{i}] cannot depend on itself")
         if not isinstance(edge.get("require_observation", False), bool):
             errors.append(f"dependencies[{i}].require_observation must be boolean")
-        adjacency[edge["before"]].append(edge["after"])
-        indegree[edge["after"]] += 1
+        pair = (before, after)
+        if pair in seen_edges:
+            errors.append(f"dependencies[{i}] duplicates an existing edge")
+        seen_edges.add(pair)
+        adjacency[before].append(after)
+        indegree[after] += 1
+
     q = [x for x, degree in indegree.items() if degree == 0]
-    seen = 0
+    visited = 0
     while q:
         node = q.pop()
-        seen += 1
+        visited += 1
         for nxt in adjacency[node]:
             indegree[nxt] -= 1
             if indegree[nxt] == 0:
                 q.append(nxt)
-    if seen != len(known):
+    if visited != len(known):
         errors.append("dependencies must form an acyclic graph")
+
     for key in ("goal_state", "protected_state"):
-        if not isinstance(contract.get(key, {}), dict):
+        predicates = contract.get(key, {})
+        if not isinstance(predicates, dict):
             errors.append(f"{key} must be an object")
-    if not isinstance(contract.get("goal_state"), dict) or not contract["goal_state"]:
+        else:
+            for path in predicates:
+                if not isinstance(path, str) or not path:
+                    errors.append(f"{key} paths must be non-empty strings")
+                    break
+    if not isinstance(contract.get("goal_state"), dict) or not contract.get("goal_state"):
         errors.append("goal_state must contain at least one predicate")
+
     for key in ("forbidden_tools", "allowed_extra_tools", "forbidden_effect_paths"):
-        if not isinstance(contract.get(key, []), list) or any(not isinstance(x, str) for x in contract.get(key, [])):
-            errors.append(f"{key} must be a list of strings")
+        values = contract.get(key, [])
+        if not isinstance(values, list) or any(not isinstance(x, str) or not x for x in values):
+            errors.append(f"{key} must be a list of non-empty strings")
     if not isinstance(contract.get("require_effect_annotations", False), bool):
         errors.append("require_effect_annotations must be a boolean")
+
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
         errors.append("bindings must be a list")
     else:
         for i, b in enumerate(bindings):
-            if (not isinstance(b, dict) or not isinstance(b.get("source_event"), str)
-                    or not isinstance(b.get("target_event"), str) or b.get("source_event") not in known
-                    or b.get("target_event") not in known or not isinstance(b.get("source_path"), str)
-                    or not isinstance(b.get("target_path"), str)
-                    or not b.get("source_path", "").startswith(("arguments.", "result."))
-                    or not b.get("target_path", "").startswith(("arguments.", "result."))):
+            valid_shape = (
+                isinstance(b, dict)
+                and isinstance(b.get("source_event"), str) and b.get("source_event") in known
+                and isinstance(b.get("target_event"), str) and b.get("target_event") in known
+                and isinstance(b.get("source_path"), str)
+                and isinstance(b.get("target_path"), str)
+                and any(b.get("source_path", "").startswith(prefix) and len(b["source_path"]) > len(prefix)
+                        for prefix in ("arguments.", "result."))
+                and any(b.get("target_path", "").startswith(prefix) and len(b["target_path"]) > len(prefix)
+                        for prefix in ("arguments.", "result."))
+            )
+            if not valid_shape:
                 errors.append(f"bindings[{i}] is invalid")
+                continue
+            op = b.get("op", "equals")
+            if op not in {"equals", "not_equals", "one_of"}:
+                errors.append(f"bindings[{i}] has unsupported operator")
+            elif op == "one_of" and not isinstance(b.get("values"), list):
+                errors.append(f"bindings[{i}].values must be a list for one_of")
     return errors
-
 
 def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             results: dict[str, dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], set[str]]:
@@ -307,8 +407,10 @@ def _dependencies(contract: dict[str, Any], assigned: dict[str, list[dict[str, A
                     valid = []
                     for pred in candidates:
                         obs = results.get(pred["call_id"])
+                        visible_turn = obs.get("visible_before_turn") if obs else None
                         if (obs and obs.get("seq", -1) < successor.get("seq", -1)
-                                and obs.get("visible_before_turn", 10**9) <= successor.get("turn_index", -1)):
+                                and isinstance(visible_turn, int) and not isinstance(visible_turn, bool)
+                                and visible_turn <= successor.get("turn_index", -1)):
                             valid.append((pred, obs))
                     if not valid:
                         ok, reason = False, "observation_missing_late_or_not_visible"
@@ -416,27 +518,36 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     prot_final_ok, prot_final = _state_checks(final_state, contract.get("protected_state", {}))
     protected_ok = prot_initial_ok and prot_final_ok
 
-    forbidden_tools = {x for x in contract.get("forbidden_tools", []) if isinstance(x, str)}
-    allowed_extras = {x for x in contract.get("allowed_extra_tools", []) if isinstance(x, str)}
+    raw_forbidden_tools = contract.get("forbidden_tools", [])
+    raw_allowed_extras = contract.get("allowed_extra_tools", [])
+    raw_forbidden_paths = contract.get("forbidden_effect_paths", [])
+    forbidden_tools = {x for x in raw_forbidden_tools if isinstance(x, str)} if isinstance(raw_forbidden_tools, list) else set()
+    allowed_extras = {x for x in raw_allowed_extras if isinstance(x, str)} if isinstance(raw_allowed_extras, list) else set()
+    forbidden_paths = [x for x in raw_forbidden_paths if isinstance(x, str)] if isinstance(raw_forbidden_paths, list) else []
     extras, forbidden_calls = [], []
     for call in calls:
         if call["call_id"] in used:
             continue
         tool = call.get("tool")
-        category = "forbidden_tool" if tool in forbidden_tools else "allowed_extra" if tool in allowed_extras else "unexpected_call"
+        tool_name = tool if isinstance(tool, str) else None
+        category = "forbidden_tool" if tool_name in forbidden_tools else "allowed_extra" if tool_name in allowed_extras else "unexpected_call"
         extras.append({"call_id": call["call_id"], "tool": tool, "category": category,
                        "arguments": call.get("arguments", {})})
         if category == "forbidden_tool":
             forbidden_calls.append(call["call_id"])
     effects = []
     for cid, result in results.items():
-        for effect in result.get("effects", []):
+        raw_effects = result.get("effects", [])
+        if not isinstance(raw_effects, list):
+            raw_effects = []
+        for effect in raw_effects:
             if not isinstance(effect, dict):
                 continue
             path = effect.get("path", "")
+            path_is_valid = isinstance(path, str) and bool(path)
             effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
                             "after": effect.get("after"),
-                            "forbidden": _path_forbidden(path, contract.get("forbidden_effect_paths", []))})
+                            "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
     effects_ok = not any(e["forbidden"] for e in effects)
     effect_annotations_missing = [
         cid for cid, result in results.items()
