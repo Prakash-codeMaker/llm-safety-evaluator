@@ -11,9 +11,9 @@ Position it as an **execution-evidence and workflow-contract layer** that comple
 
 ### Claims we can safely make today
 
-- GHOSTCAP v0.6.0a1 is in the public repository and includes a deterministic contract scorer, trace recorder, synchronous Python tool executor, CLI, regression tests, and a manually triggered live-model evaluation workflow.
-- The current GitHub CI has passed 78 tests on Python 3.10, 3.11 and 3.12, plus dependency audit, CodeQL, and secret scanning on the merged change.
-- The six-scenario scripted runtime evaluation is deterministic synthetic evidence, **not live model inference**.
+- GHOSTCAP v0.6.0a1 is in the public repository and includes a deterministic contract scorer, trace recorder, synchronous and asynchronous Python tool executors, CLI, regression tests, and a manually triggered live-model evaluation workflow.
+- The latest verified GitHub CI run passed **87 tests** on Python 3.10, 3.11 and 3.12, plus dependency audit, CodeQL, and secret scanning.
+- The calendar and order-refund demos each contain six scripted scenarios. They are deterministic synthetic evidence, **not live model inference**.
 - No customer runtime integration, independent external validation, or representative benchmark is claimed.
 - The current repository is Apache-2.0 licensed. The first commercial offer is paid integration and evaluation services, not an exclusive licence to the existing code.
 
@@ -98,6 +98,22 @@ A pilot is considered useful only when:
 - visibility and effect coverage gaps are reported as unknown, not silently treated as proof of absence;
 - false accepts and false rejects are reviewed and recorded;
 - the domain owner signs off that the contract represents the workflow semantics.
+
+
+
+## Official contact routes
+
+Use company-published contact routes only. No personal email patterns or named decision-makers have been guessed, and none of these routes is evidence of buying intent.
+
+| Company | Public route to start the conversation | Suggested first request |
+|---|---|---|
+| Bolna | [hello@bolna.ai](mailto:hello@bolna.ai) or [official contact form](https://www.bolna.ai/contact-us); [partner programme](https://www.bolna.ai/partners) | Route to developer platform / engineering owner for a technical design-partner discussion. |
+| LimeChat | [Official product/pricing enquiry](https://www.limechat.ai/pricing) | Ask to route the message to AI product engineering or platform quality. |
+| Yellow.ai | [Official website](https://yellow.ai/) and its sales/contact route | Ask for the agent platform / product engineering owner; do not send the pitch to a support-only channel. |
+| Gnani AI | [Enterprise page](https://www.gnani.ai/enterprise) and its Get in touch route | Ask for the workforce-agent engineering or platform quality owner. |
+| CoRover | [Official contact page](https://corover.ai/company/contact) or [chat@CoRover.ai](mailto:chat@CoRover.ai) | Request the enterprise AI/platform engineering contact. |
+
+Before sending, check the contact route is still active and tailor the ask to one workflow the company publicly supports. A generic public inbox may not reach the technical buyer.
 
 ## Outreach copy
 
