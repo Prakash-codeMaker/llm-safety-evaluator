@@ -28,7 +28,7 @@ jobs:
       - name: Validate synthetic case JSON
         run: python -m json.tool evaluation/sample_cases.json > /dev/null
       - name: Compile project source
-        run: python -m compileall -q backend frontend evaluation tests
+        run: python -m compileall -q backend frontend evaluation ghostcap_v06 tests
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
 
