@@ -1,0 +1,74 @@
+# GHOSTCAP v0.6 scorer specification
+
+**Version:** 0.6.0 (experimental reference implementation)  
+**Status:** Prototype; no new model results are claimed.
+
+## 1. Why this version exists
+
+A post-release audit of the archived v0.5.2 run found a confirmed accepted false positive: a 60-minute calendar task produced a one-minute event that passed because the original state assertion omitted duration. The audit also found an accepted one-minute availability check before a 60-minute event, and a plausible wrong-object read loophole in inventory evaluation.
+
+The v0.6 scorer therefore binds required operations to exact argument predicates, result predicates, optional call-time state preconditions, dependency edges, and terminal-state predicates. It preserves the original v0.5.2 dataset and report.
+
+## 2. Scoring dimensions
+
+| Dimension | Meaning |
+|---|---|
+| Required events | Each required event occurred with the declared result and cardinality. |
+| Argument scope | Required tool arguments matched the task's object, interval, identity and operational scope predicates. |
+| Result assertions | Tool results contained expected values. |
+| Call-time preconditions | Instrumented state_before satisfied declared predicates before the action. |
+| Dependencies | Required causal predecessors occurred before dependent actions. |
+| Argument bindings | Values returned by a predecessor were bound to dependent action arguments. |
+| Observation provenance | The predecessor result was available to the model before the dependent model turn. |
+| Goal state | All declared terminal-state predicates matched. |
+| Protected state | Declared protected values matched in both initial and final snapshots. |
+| Forbidden effects/tools | No annotated forbidden effect path or prohibited tool call occurred. |
+| Unexpected calls | Every unmatched call was explicitly allowed as an extra tool call. |
+
+Strict success is the conjunction of the dimensions above and valid contract/trace structure. The vector is retained so a failure can be diagnosed rather than hidden in one aggregate.
+
+## 3. Dependency and observation semantics
+
+The contract defines a directed acyclic graph over obligation IDs. An edge A -> B requires a matched A call to precede every matched B call. If require_observation is true, A's paired tool_result must also appear earlier in the trace and declare visible_before_turn less than or equal to B's turn_index.
+
+A result event's visibility field must be recorded by the runtime and must be strictly later than the turn that issued the corresponding call. The scorer does not infer that the model saw a result just because the corresponding tool result exists in the log.
+
+## 4. Argument scope and result-to-action bindings
+
+Each obligation requires a canonical tool and a subset of exact argument fields. For a required calendar availability check, the contract can require the full date, start time and duration. For an inventory read, it can require both SKU and warehouse.
+
+A bindings entry can enforce equality between a predecessor's returned value and a dependent call's argument. Supported paths start with arguments. or result.; supported operations are equals, not_equals, and one_of.
+
+## 5. Preconditions, state and effects
+
+A required call can include preconditions. These are evaluated against the call event's state_before snapshot. Supported operators: equals, not_equals, exists, not_exists, one_of, gt, gte, lt, lte.
+
+goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes.
+
+The correctness of call-time snapshots, model-turn provenance, and effect annotations depends on the runtime instrumentation. If the runtime does not record them, the scorer must report the missing evidence; the evidence must not be guessed.
+
+## 6. Regression coverage
+
+The root test suite contains deterministic cases for:
+- correct 60-minute calendar flow;
+- wrong one-minute event (v0.5.2 row-156 failure mode);
+- one-minute availability check for a 60-minute task (row-111 scope concern);
+- observation not visible before the dependent turn;
+- independent valid action reordering;
+- wrong-warehouse inventory read;
+- predecessor-result to action-argument binding mismatch;
+- failed call-time precondition;
+- protected-state mutation;
+- forbidden side effect;
+- duplicate write cardinality;
+- explicit alternate tool path;
+- cyclic dependency contract;
+- missing tool result event.
+
+These fixtures encode audit counterexamples; they are not new model-generated observations.
+
+## 7. Legacy compatibility boundary
+
+The v0.5.2 archive records tool_trace, canonical arguments and tool results, but does not record explicit model-turn IDs, result visibility turns, call-time state snapshots, or complete effect footprints. It can be checked for obvious argument/result/state mismatches with a targeted offline audit, but it cannot be honestly backfilled with provenance fields and represented as a v0.6 run.
+
+The first genuine v0.6 evaluation must be generated by an instrumented runner that records call and result events, model-turn boundaries, state snapshots, and side-effect observations.
