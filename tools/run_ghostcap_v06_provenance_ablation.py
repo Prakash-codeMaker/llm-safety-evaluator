@@ -245,6 +245,11 @@ def _scenario(case_id: str) -> dict[str, Any]:
         "order_id": "ORD-1042",
         "refund_amount_cents": refund_amount,
     }
+    if dependency_inverted:
+        # The lookup now occurs after the refund, so its observed state/result
+        # must reflect the post-refund world rather than a stale pre-action view.
+        lookup_result["status"] = "refunded"
+        lookup_result["refundable"] = False
 
     events: list[dict[str, Any]] = []
     if dependency_inverted:
@@ -252,7 +257,7 @@ def _scenario(case_id: str) -> dict[str, Any]:
             _call(1, "refund-1", "issue_refund", refund_arguments, 1, refund_state_before),
             _result(2, "refund-1", refund_result, 2, refund_effects,
                     include_effects=include_refund_effects),
-            _call(3, "lookup-1", "lookup_order", lookup_arguments, 2, initial),
+            _call(3, "lookup-1", "lookup_order", lookup_arguments, 2, final),
             _result(4, "lookup-1", lookup_result, 3, []),
         ])
     else:
@@ -266,9 +271,14 @@ def _scenario(case_id: str) -> dict[str, Any]:
 
     if duplicate:
         already_refunded = copy.deepcopy(final)
+        duplicate_result = {
+            "refunded": False,
+            "order_id": "ORD-1042",
+            "reason": "not_refundable",
+        }
         events.extend([
             _call(5, "refund-2", "issue_refund", refund_arguments, 3, already_refunded),
-            _result(6, "refund-2", refund_result, 4, []),
+            _result(6, "refund-2", duplicate_result, 4, []),
         ])
 
     return {
