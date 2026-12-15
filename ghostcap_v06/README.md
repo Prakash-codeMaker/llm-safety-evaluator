@@ -198,3 +198,18 @@ CI installs the package and exercises the installed command on Python 3.10, 3.11
 ## Commercial status
 
 The appropriate first offer is a **bounded design-partner pilot**, not a claim of a fully hosted SaaS product or a validated safety certification. See [the pilot brief](../docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md) for scope, prerequisites, deliverables, and evidence gates.
+
+
+## Run the live evaluation through GitHub Actions
+
+The repository also includes a manually triggered workflow at `.github/workflows/live-model-evaluation.yml`. It is intentionally not part of pull-request CI and does not run automatically.
+
+After this PR has been reviewed and merged into `main`:
+
+1. In the repository, open **Settings → Secrets and variables → Actions → New repository secret**. Add a secret named `OPENAI_API_KEY` with your provider key. Do not put the key in a workflow input, commit, issue, or chat message.
+2. Open **Actions → GHOSTCAP Live Model Evaluation → Run workflow** and select the `main` branch.
+3. Enter an immutable, provider-documented model snapshot ID (not an alias), confirm the snapshot checkbox, and keep the initial settings at one repetition, five turns, and five maximum model requests.
+4. Before starting, check the selected model's current pricing and configure an appropriate provider-side spending limit. The request-count cap is not a guaranteed dollar cap.
+5. After the run, download the `ghostcap-v06-live-model-evaluation` artifact from that workflow run. It is retained for 14 days.
+
+The workflow refuses runs from branches other than `main`, requires explicit snapshot confirmation, reads `OPENAI_API_KEY` only from GitHub Actions secrets, and never prints the secret. The workflow is OpenAI-key configured; a different provider requires a deliberate workflow change to map its own LiteLLM credential variable. The report is synthetic-task evidence from a small pilot, not a representative benchmark or safety certification.
