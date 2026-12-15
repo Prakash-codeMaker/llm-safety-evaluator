@@ -325,6 +325,12 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
                             "preconditions_ok": False})
             continue
         oid = ob.get("id")
+        if not isinstance(oid, str) or not oid:
+            details.append({"obligation": oid if isinstance(oid, (str, int, float, bool, type(None))) else "<invalid>",
+                            "ok": False, "reason": "obligation_id_must_be_non_empty_string",
+                            "argument_scope_ok": False, "result_assertion_ok": False,
+                            "preconditions_ok": False})
+            continue
         tool_args = []
         result_args = []
         full = []
