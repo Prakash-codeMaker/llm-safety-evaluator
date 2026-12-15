@@ -12,8 +12,8 @@
 | Runtime event recorder | Implemented | Call/result events, call IDs, model-turn visibility and optional effects |
 | Synchronous Python executor | Implemented | `InstrumentedToolExecutor` wraps real sync Python tools |
 | Asynchronous Python executor | Implemented | `AsyncInstrumentedToolExecutor` supports awaitable tools/callbacks and concurrent calls; blocking sync functions must be offloaded |
-| Deterministic runtime tests | Implemented | Calendar flow plus six-scenario order-refund demo using synthetic state |
-| CI and basic code hygiene | Passing on the latest verified run before the commerce-demo changes | 85 unit tests on Python 3.10/3.11/3.12, dependency audit, CodeQL and secret scan; latest workflow for the commerce demo is running separately |
+| Deterministic runtime tests | Implemented | Six calendar scenarios and six synthetic order-refund scenarios; both generated from instrumented tool execution |
+| CI and basic code hygiene | Passing | **87 tests passed** on Python 3.10/3.11/3.12; dependency audit, CodeQL and secret scan all passed on the order-refund integration commit |
 | Live-model evaluation workflow | Implemented, not executed | Manual Actions workflow on `main`; private `OPENAI_API_KEY` secret; pinned-model input; bounded request count |
 | Customer materials | Implemented | Pilot brief, launch kit, target list/outreach, proposal template |
 
@@ -68,7 +68,7 @@ The current repository is Apache-2.0 licensed. Commercial positioning should foc
 
 ## Next milestone sequence
 
-1. Complete the current CI run for the order-refund demo.
+1. **Complete:** calendar and order-refund demos now run in CI; the latest verified commit passed all 87 tests and all security/audit checks.
 2. Perform the first pinned live-model evaluation using the repository Actions workflow.
 3. Secure one technical discovery call and identify a sandboxed candidate workflow.
 4. Write a customer-specific integration plan and quote a paid pilot.
