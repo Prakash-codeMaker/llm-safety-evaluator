@@ -74,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--initial-state", required=True, type=Path, help="pre-run state snapshot JSON")
     parser.add_argument("--final-state", required=True, type=Path, help="post-run state snapshot JSON")
     parser.add_argument("--out", type=Path, help="atomically write the full JSON report to this path")
+    parser.add_argument("--quiet", action="store_true", help="do not print the score report or summary to stdout")
     return parser
 
 
