@@ -78,6 +78,31 @@ class ProvenanceAblationTests(unittest.TestCase):
         self.assertTrue(rows["action_level"]["binding_mismatch"]["accepted"])
         self.assertFalse(rows["contract_without_provenance"]["binding_mismatch"]["accepted"])
 
+    def test_fault_injection_preserves_temporal_state_consistency(self):
+        script = (
+            Path(__file__).resolve().parents[1]
+            / "tools"
+            / "run_ghostcap_v06_provenance_ablation.py"
+        )
+        namespace = runpy.run_path(str(script))
+
+        inverted = namespace["_scenario"]("dependency_inverted")
+        lookup_call = inverted["trace"][2]
+        lookup_result = inverted["trace"][3]
+        self.assertEqual(
+            lookup_call["state_before"]["orders"]["ORD-1042"]["status"],
+            "refunded",
+        )
+        self.assertEqual(lookup_result["result"]["status"], "refunded")
+        self.assertFalse(lookup_result["result"]["refundable"])
+
+        duplicate = namespace["_scenario"]("duplicate_refund")
+        self.assertFalse(duplicate["trace"][-1]["result"]["refunded"])
+        self.assertEqual(
+            duplicate["trace"][-1]["result"]["reason"],
+            "not_refundable",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
