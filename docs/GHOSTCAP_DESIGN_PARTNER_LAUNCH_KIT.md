@@ -45,15 +45,17 @@ The number of tasks and the delivery schedule should be agreed only after inspec
 
 ## Five-minute demo
 
+Use the six-scenario calendar demo and the new six-scenario synthetic order-refund demo. Both exercise the recorder, executor and scorer with scripted tool calls; neither is live model inference.
+
 **0:00–0:45 — Explain the gap.** Show how an end-state-only test could accept an incorrect action if the final state checks omit a critical field.
 
 **0:45–2:00 — Calendar interval example.** Show the declared 60-minute requirement, then compare the passing 60-minute trace with the rejected one-minute event and one-minute availability lookup.
 
-**2:00–3:00 — Inventory scope example.** Show why reading the right SKU from the wrong warehouse must not satisfy the required lookup obligation.
+**2:00–3:30 — E-commerce refund example.** Compare a valid refund with a wrong customer, over-refund, unseen lookup result, duplicate refund attempt, and cancellation of an unrelated order.
 
-**3:00–4:00 — Observation and state evidence.** Show the visible_before_turn field, the explicit null when a result was never exposed, and a call-time state_before check.
+**3:30–4:30 — Observation and state evidence.** Show visible_before_turn, the explicit null when a result was not exposed, call-time preconditions, and the protected state of the unrelated order.
 
-**4:00–5:00 — Deliverable.** Run the CLI on the synthetic fixture and inspect the score vector and failure reason. State clearly that these are deterministic regression fixtures, not new model-evaluation results.
+**4:30–5:00 — Deliverable.** Inspect the CLI score vector and one failure report. State clearly that these are deterministic synthetic fixtures, not new model-evaluation results.
 
 ## Example opening message
 
