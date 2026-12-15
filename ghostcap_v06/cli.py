@@ -85,6 +85,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         trace = read_json(args.trace)
         initial_state = read_json(args.initial_state)
         final_state = read_json(args.final_state)
+        input_paths = [args.contract, args.trace, args.initial_state, args.final_state]
+        if args.out is not None:
+            output_resolved = args.out.resolve()
+            if any(output_resolved == source.resolve() for source in input_paths):
+                raise ValueError("--out must not overwrite an input file")
         report = evaluate(contract, trace, initial_state, final_state)
         rendered = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out is not None:
@@ -93,7 +98,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"ghostcap: {exc}", file=sys.stderr)
         return 2
 
-    print(rendered, end="")
+    if not args.quiet:
+        if args.out is None:
+            print(rendered, end="")
+        else:
+            print(json.dumps({
+                "schema_version": SCHEMA_VERSION,
+                "task_id": report.get("task_id"),
+                "strict_success": report.get("strict_success"),
+                "report_path": str(args.out),
+            }, ensure_ascii=False))
     return 0 if report["strict_success"] else 1
 
 
