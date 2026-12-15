@@ -36,7 +36,7 @@ Suggested pilot structure:
 
 1. Choose one reversible workflow such as appointment scheduling, CRM record update, inventory transfer, or ticket triage.
 2. Agree a task contract covering the object, arguments, expected tool results, causal dependencies, state preconditions, final state, and protected state.
-3. For synchronous Python tools, connect the real tool registry to the `InstrumentedToolExecutor`; for asynchronous/framework runtimes, write and validate framework-specific callbacks at actual tool-call, tool-result, model-context and state boundaries.
+3. For synchronous Python tools, connect the real tool registry to `InstrumentedToolExecutor`; for async Python tools, use `AsyncInstrumentedToolExecutor`. Add framework-specific hooks wherever the runtime's model-context, streaming, retry or distributed-worker boundaries require them.
 4. Build known-good and deliberately incorrect replay traces, including the customer's own edge cases.
 5. Score the traces locally and review false accepts, false rejects and missing evidence with the customer.
 6. Deliver a contract pack, integration notes, reproducible reports, and a prioritised gap register.
@@ -90,7 +90,7 @@ The repository is Apache-2.0 licensed. The current sensible commercial offer is 
 ## Current product limitations to disclose
 
 - Alpha package ghostcap-eval 0.6.0a1; source installation only, not yet published to PyPI.
-- The synchronous Python executor is a generic adapter, not an automatic LangGraph/AutoGen/CrewAI connector. Asynchronous and streaming runtimes still need a framework-specific adapter.
+- The sync and async Python executors are generic adapters, not automatic LangGraph/AutoGen/CrewAI connectors. Streaming and framework-specific context/retry/distributed-worker boundaries still need validated hooks.
 - No new v0.6 model batch or independent external validation has been completed.
 - Effects are only as complete as the customer's instrumentation.
 - The scorer is not a safety certification, compliance attestation, or guarantee that an agent is safe.
