@@ -37,6 +37,14 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
         run: ghostcap --contract ghostcap_v06/examples/calendar_60m_contract.json --trace ghostcap_v06/examples/calendar_60m_trace_pass.json --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json --final-state ghostcap_v06/examples/calendar_60m_final_state.json > /dev/null
+      - name: Run end-to-end instrumented runtime smoke evaluation
+        run: python tools/run_ghostcap_v06_runtime_demo.py --output-dir artifacts/ghostcap_v06_runtime_demo > artifacts/ghostcap_v06_runtime_demo_stdout.json
+      - name: Publish synthetic runtime smoke summary
+        if: always()
+        run: |
+          if [ -f artifacts/ghostcap_v06_runtime_demo/summary.json ]; then
+            cat artifacts/ghostcap_v06_runtime_demo/summary.json >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   dependency-audit:
     runs-on: ubuntu-latest
