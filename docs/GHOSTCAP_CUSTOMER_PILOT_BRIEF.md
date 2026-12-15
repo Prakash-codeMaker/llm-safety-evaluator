@@ -28,7 +28,7 @@ The pilot should establish four things:
 ## Deliverables
 
 - A task-contract pack for the selected workflow.
-- A documented adapter/instrumentation plan using the generic recorder hooks or customer-owned runtime callbacks.
+- A documented adapter/instrumentation plan using the synchronous Python `InstrumentedToolExecutor` where applicable, plus customer-owned framework callbacks for asynchronous or framework-specific runtimes.
 - A local, reproducible GHOSTCAP scoring run and machine-readable reports.
 - A failure analysis covering argument scope, observation provenance, state, protected state, and effect evidence where captured.
 - A close-out note identifying false accepts, false rejects, instrumentation gaps, and the next validation experiment.
@@ -46,14 +46,14 @@ Use synthetic or de-identified data for the first pilot. The scorer is local and
 
 ## What GHOSTCAP can claim today
 
-- A separate v0.6 scorer and recorder implementation exists in the repository.
+- A separate v0.6 scorer, trace recorder, and framework-neutral synchronous Python tool executor exist in the repository.
 - The scorer is deterministic and has an installable alpha package and CLI.
 - The regression suite covers selected audit counterexamples, including duration/scope mismatches, unseen observations, argument binding, protected-state changes, duplicate writes, and effect annotation completeness.
 - The historical v0.5.2 result is preserved as a separate experiment and is not represented as a v0.6 result.
 
 ## What GHOSTCAP does not claim today
 
-- No fresh v0.6 model benchmark or independent external validation has been completed.
+- A six-scenario scripted runtime integration smoke evaluation is included; it is not live model inference. No fresh v0.6 model benchmark or independent external validation has been completed.
 - The generic recorder is not an automatic integration for LangGraph, AutoGen, CrewAI, or any other framework; a customer-specific adapter may be required.
 - Missing or uninstrumented effects are not proof that no side effect occurred.
 - The product is not a universal agent-safety certification, compliance attestation, hosted SaaS service, or uptime-backed production service.
