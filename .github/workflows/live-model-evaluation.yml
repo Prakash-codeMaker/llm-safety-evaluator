@@ -1,0 +1,115 @@
+name: GHOSTCAP Live Model Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Exact provider/model snapshot ID (must be an immutable version, not a moving alias)"
+        required: true
+        type: string
+      confirm_model_snapshot:
+        description: "Confirm that this is an immutable, provider-documented model snapshot"
+        required: true
+        type: boolean
+        default: false
+      repetitions:
+        description: "Number of independent runs"
+        required: true
+        type: number
+        default: 1
+      max_turns:
+        description: "Maximum model requests per repetition"
+        required: true
+        type: number
+        default: 5
+      max_model_calls:
+        description: "Hard upper bound accepted by the evaluation harness"
+        required: true
+        type: number
+        default: 5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-live-model-evaluation
+  cancel-in-progress: false
+
+jobs:
+  live-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require the trusted default branch
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow from the main branch only."
+            exit 1
+          fi
+          if [ "${GITHUB_REPOSITORY}" != "Prakash-codeMaker/llm-safety-evaluator" ]; then
+            echo "::error::Unexpected repository."
+            exit 1
+          fi
+
+      - name: Require explicit snapshot confirmation
+        env:
+          MODEL_ID: ${{ inputs.model }}
+          SNAPSHOT_CONFIRMED: ${{ inputs.confirm_model_snapshot }}
+        run: |
+          if [ "${SNAPSHOT_CONFIRMED}" != "true" ]; then
+            echo "::error::Confirm that the selected model ID is an immutable provider snapshot."
+            exit 1
+          fi
+          if [ -z "${MODEL_ID}" ]; then
+            echo "::error::A model ID is required."
+            exit 1
+          fi
+          case "${MODEL_ID}" in
+            *latest*|*LATEST*)
+              echo "::error::Moving latest aliases are not permitted."
+              exit 1
+              ;;
+          esac
+
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install GHOSTCAP and live-evaluation dependency
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-evaluation.txt
+          python -m pip install .
+
+      - name: Run bounded live-model evaluation
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_ID: ${{ inputs.model }}
+          REPETITIONS: ${{ inputs.repetitions }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+          MAX_MODEL_CALLS: ${{ inputs.max_model_calls }}
+        run: |
+          if [ -z "${OPENAI_API_KEY:-}" ]; then
+            echo "::error::Configure the OPENAI_API_KEY repository Actions secret before running this workflow."
+            exit 1
+          fi
+          python tools/run_ghostcap_v06_model_eval.py \
+            --model "${MODEL_ID}" \
+            --repetitions "${REPETITIONS}" \
+            --max-turns "${MAX_TURNS}" \
+            --max-model-calls "${MAX_MODEL_CALLS}" \
+            --run-live \
+            --output artifacts/ghostcap_v06_live_model_evaluation.json
+
+      - name: Upload live evaluation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-v06-live-model-evaluation-${{ github.run_id }}
+          path: artifacts/ghostcap_v06_live_model_evaluation.json
+          if-no-files-found: warn
+          retention-days: 14
