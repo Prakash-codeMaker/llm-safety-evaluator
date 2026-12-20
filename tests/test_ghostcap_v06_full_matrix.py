@@ -61,6 +61,10 @@ EXPECTED_ACCEPTED = {
     },
     "full_provenance": {
         "valid": True,
+        "valid_shifted_turns": True,
+        "valid_sparse_sequence": True,
+        "valid_delayed_observation": True,
+        "valid_mixed_timeline": True,
         "hidden_lookup_result": False,
         "precondition_changed": False,
         "unintended_side_effect": False,
