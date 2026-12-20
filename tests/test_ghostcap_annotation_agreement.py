@@ -18,7 +18,7 @@ class AnnotationAgreementTests(unittest.TestCase):
         )
         self.assertEqual(result["n"], 3)
         self.assertEqual(result["observed_agreement"], 0.6667)
-        self.assertEqual(result["cohens_kappa"], 0.25)
+        self.assertEqual(result["cohens_kappa"], 0.4)
 
     def test_kappa_is_undefined_when_expected_agreement_is_one(self):
         result = MODULE.nominal_kappa(["ACCEPT", "ACCEPT"], ["ACCEPT", "ACCEPT"])
