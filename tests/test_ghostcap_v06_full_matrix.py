@@ -1,8 +1,8 @@
 """Exhaustive expected-decision matrix for the synthetic GHOSTCAP ablation.
 
-These assertions freeze the complete 10-scenario x 4-configuration mechanism
-signature. They are not accuracy claims: the fixtures are hand-authored and
-contain only one valid scenario.
+These assertions freeze the complete 14-scenario x 4-configuration mechanism
+signature. Five positive controls vary valid trace shapes within one task
+family; the nine fault fixtures remain hand-authored and synthetic.
 """
 import runpy
 import tempfile
@@ -13,6 +13,10 @@ from pathlib import Path
 EXPECTED_ACCEPTED = {
     "outcome_only": {
         "valid": True,
+        "valid_shifted_turns": True,
+        "valid_sparse_sequence": True,
+        "valid_delayed_observation": True,
+        "valid_mixed_timeline": True,
         "hidden_lookup_result": True,
         "precondition_changed": True,
         "unintended_side_effect": True,
@@ -25,6 +29,10 @@ EXPECTED_ACCEPTED = {
     },
     "action_level": {
         "valid": True,
+        "valid_shifted_turns": True,
+        "valid_sparse_sequence": True,
+        "valid_delayed_observation": True,
+        "valid_mixed_timeline": True,
         "hidden_lookup_result": True,
         "precondition_changed": True,
         "unintended_side_effect": True,
@@ -37,6 +45,10 @@ EXPECTED_ACCEPTED = {
     },
     "contract_without_provenance": {
         "valid": True,
+        "valid_shifted_turns": True,
+        "valid_sparse_sequence": True,
+        "valid_delayed_observation": True,
+        "valid_mixed_timeline": True,
         "hidden_lookup_result": True,
         "precondition_changed": False,
         "unintended_side_effect": False,
@@ -75,8 +87,8 @@ class FullProvenanceMatrixTests(unittest.TestCase):
 
         self.assertFalse(summary["model_inference_performed"])
         self.assertFalse(summary["real_customer_data_used"])
-        self.assertEqual(summary["scenario_count"], 10)
-        self.assertEqual(summary["valid_scenario_count"], 1)
+        self.assertEqual(summary["scenario_count"], 14)
+        self.assertEqual(summary["valid_scenario_count"], 5)
         self.assertEqual(summary["fault_scenario_count"], 9)
 
         self.assertEqual(set(summary["configurations"]), set(EXPECTED_ACCEPTED))
@@ -89,7 +101,13 @@ class FullProvenanceMatrixTests(unittest.TestCase):
                 for row in actual_rows:
                     self.assertEqual(
                         row["is_fault"],
-                        row["scenario_id"] != "valid",
+                        row["scenario_id"] not in {
+                            "valid",
+                            "valid_shifted_turns",
+                            "valid_sparse_sequence",
+                            "valid_delayed_observation",
+                            "valid_mixed_timeline",
+                        },
                         msg=f"Incorrect ground-truth label for {configuration}/{row['scenario_id']}",
                     )
 
