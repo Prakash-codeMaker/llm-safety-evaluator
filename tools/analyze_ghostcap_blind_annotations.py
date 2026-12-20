@@ -80,7 +80,7 @@ def compare(a_rows: dict[str, dict[str, str]], b_rows: dict[str, dict[str, str]]
     results = {}
     for field in FIELDS:
         pairs = [
-            (a_rows[case_id][field], b_rows[case_id][field])
+            (a_rows[case_id].get(field, "").upper(), b_rows[case_id].get(field, "").upper())
             for case_id in sorted(ids_a)
             if a_rows[case_id].get(field, "").upper() in VALID[field] and b_rows[case_id].get(field, "").upper() in VALID[field]
         ]
@@ -94,7 +94,7 @@ def compare(a_rows: dict[str, dict[str, str]], b_rows: dict[str, dict[str, str]]
                 "reviewer_b": b_rows[case_id].get(field, ""),
             }
             for field in FIELDS
-            if a_rows[case_id][field] != b_rows[case_id][field]
+            if a_rows[case_id].get(field, "") != b_rows[case_id].get(field, "")
         }
         if diff:
             disagreements.append({
