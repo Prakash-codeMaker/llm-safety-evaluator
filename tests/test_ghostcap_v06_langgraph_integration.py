@@ -17,6 +17,7 @@ class LangGraphRuntimeIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="ghostcap-langgraph-")
         namespace = runpy.run_path(str(RUNNER))
+        cls.namespace = namespace
         cls.summary = namespace["run_demo"](Path(cls.temp_dir.name))
         cls.rows = json.loads((Path(cls.temp_dir.name) / "scenarios.json").read_text(encoding="utf-8"))
 
@@ -63,6 +64,19 @@ class LangGraphRuntimeIntegrationTests(unittest.TestCase):
                 elif row["task_family"] == "support_ticket_escalation":
                     self.assertEqual(write_args["ticket_id"], read_result["ticket_id"])
 
+    def test_graph_state_result_without_visibility_attestation_fails_closed(self):
+        # The result remains in LangGraph state and the scripted dependent
+        # action still uses it, but the adapter deliberately omits the
+        # visible_call_ids attestation. The recorder must not infer visibility.
+        for spec in self.namespace["FAMILIES"]:
+            with self.subTest(family=spec["id"]):
+                row = self.namespace["_run_family"](spec, attest_read_visibility=False)
+                read_result = row["trace"][1]
+                self.assertEqual(read_result["kind"], "tool_result")
+                self.assertIsNone(read_result["visible_before_turn"])
+                self.assertEqual(row["trace"][2]["kind"], "tool_call")
+                self.assertFalse(row["strict_success"])
+                self.assertFalse(row["score_vector"]["observation_provenance_satisfied"])
     def test_all_recorded_traces_are_accepted_by_full_ghostcap_contract(self):
         for row in self.rows:
             with self.subTest(family=row["task_family"]):
