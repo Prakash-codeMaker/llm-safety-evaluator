@@ -16,9 +16,9 @@ class ProvenanceAblationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             summary = namespace["run_experiment"](Path(directory))
 
-        self.assertEqual(summary["scenario_count"], 10)
+        self.assertEqual(summary["scenario_count"], 14)
         self.assertEqual(summary["fault_scenario_count"], 9)
-        self.assertEqual(summary["valid_scenario_count"], 1)
+        self.assertEqual(summary["valid_scenario_count"], 5)
         self.assertFalse(summary["model_inference_performed"])
 
         configurations = summary["configurations"]
@@ -41,7 +41,7 @@ class ProvenanceAblationTests(unittest.TestCase):
 
         for result in configurations.values():
             self.assertEqual(result["metrics"]["false_positives_valid_runs_rejected"], 0)
-            self.assertEqual(result["metrics"]["true_negatives_valid_runs_accepted"], 1)
+            self.assertEqual(result["metrics"]["true_negatives_valid_runs_accepted"], 5)
 
         self.assertEqual(
             summary["incremental_provenance_detections"],
