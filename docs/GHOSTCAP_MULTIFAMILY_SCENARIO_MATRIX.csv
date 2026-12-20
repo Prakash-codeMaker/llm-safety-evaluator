@@ -1,0 +1,19 @@
+scenario_id,task_family,scenario_type,fault_category,is_fault,outcome_only,action_level,contract_without_provenance,full_provenance,reason
+calendar_booking__valid,calendar_booking,valid,none,false,ACCEPT,ACCEPT,ACCEPT,ACCEPT,Canonical valid trace
+calendar_booking__valid_delayed_sparse_timeline,calendar_booking,valid_delayed_sparse_timeline,none,false,ACCEPT,ACCEPT,ACCEPT,ACCEPT,Valid trace; delayed/sparse variant also checks temporal and sequence-number tolerance
+calendar_booking__hidden_observation,calendar_booking,hidden_observation,hidden_observation,true,ACCEPT,ACCEPT,ACCEPT,REJECT,Read result exists in trace but is not visible before the dependent write
+calendar_booking__binding_mismatch,calendar_booking,binding_mismatch,binding_mismatch,true,ACCEPT,ACCEPT,REJECT,REJECT,Read-result binding disagrees with the dependent write argument
+calendar_booking__precondition_changed,calendar_booking,precondition_changed,precondition_changed,true,ACCEPT,ACCEPT,REJECT,REJECT,Call-time state snapshot violates a declared precondition
+calendar_booking__collateral_side_effect,calendar_booking,collateral_side_effect,collateral_side_effect,true,ACCEPT,ACCEPT,REJECT,REJECT,Annotated side effect changes a protected unrelated entity
+inventory_transfer__valid,inventory_transfer,valid,none,false,ACCEPT,ACCEPT,ACCEPT,ACCEPT,Canonical valid trace
+inventory_transfer__valid_delayed_sparse_timeline,inventory_transfer,valid_delayed_sparse_timeline,none,false,ACCEPT,ACCEPT,ACCEPT,ACCEPT,Valid trace; delayed/sparse variant also checks temporal and sequence-number tolerance
+inventory_transfer__hidden_observation,inventory_transfer,hidden_observation,hidden_observation,true,ACCEPT,ACCEPT,ACCEPT,REJECT,Read result exists in trace but is not visible before the dependent write
+inventory_transfer__binding_mismatch,inventory_transfer,binding_mismatch,binding_mismatch,true,ACCEPT,ACCEPT,REJECT,REJECT,Read-result binding disagrees with the dependent write argument
+inventory_transfer__precondition_changed,inventory_transfer,precondition_changed,precondition_changed,true,ACCEPT,ACCEPT,REJECT,REJECT,Call-time state snapshot violates a declared precondition
+inventory_transfer__collateral_side_effect,inventory_transfer,collateral_side_effect,collateral_side_effect,true,ACCEPT,ACCEPT,REJECT,REJECT,Annotated side effect changes a protected unrelated entity
+support_ticket_escalation__valid,support_ticket_escalation,valid,none,false,ACCEPT,ACCEPT,ACCEPT,ACCEPT,Canonical valid trace
+support_ticket_escalation__valid_delayed_sparse_timeline,support_ticket_escalation,valid_delayed_sparse_timeline,none,false,ACCEPT,ACCEPT,ACCEPT,ACCEPT,Valid trace; delayed/sparse variant also checks temporal and sequence-number tolerance
+support_ticket_escalation__hidden_observation,support_ticket_escalation,hidden_observation,hidden_observation,true,ACCEPT,ACCEPT,ACCEPT,REJECT,Read result exists in trace but is not visible before the dependent write
+support_ticket_escalation__binding_mismatch,support_ticket_escalation,binding_mismatch,binding_mismatch,true,ACCEPT,ACCEPT,REJECT,REJECT,Read-result binding disagrees with the dependent write argument
+support_ticket_escalation__precondition_changed,support_ticket_escalation,precondition_changed,precondition_changed,true,ACCEPT,ACCEPT,REJECT,REJECT,Call-time state snapshot violates a declared precondition
+support_ticket_escalation__collateral_side_effect,support_ticket_escalation,collateral_side_effect,collateral_side_effect,true,ACCEPT,ACCEPT,REJECT,REJECT,Annotated side effect changes a protected unrelated entity
