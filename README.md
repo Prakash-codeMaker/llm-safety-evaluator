@@ -45,6 +45,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Multi-family instrumented runtime demo](tools/run_ghostcap_v06_multifamily_runtime_demo.py)
 - [Multi-family runtime trace tests](tests/test_ghostcap_v06_multifamily_runtime_demo.py)
 - [LangGraph integration runner](tools/run_ghostcap_v06_langgraph_demo.py)
+- [LangGraph integration scope and visibility hook](docs/GHOSTCAP_LANGGRAPH_INTEGRATION.md)
 - [LangGraph integration tests](tests/test_ghostcap_v06_langgraph_integration.py)
 - [Annotation agreement calculator](tools/analyze_ghostcap_blind_annotations.py)
 - [Annotation agreement tests](tests/test_ghostcap_annotation_agreement.py)
