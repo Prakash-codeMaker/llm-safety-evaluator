@@ -1,4 +1,5 @@
 """Full regression matrix for the expanded multi-family GHOSTCAP study."""
+import csv
 import runpy
 import unittest
 from pathlib import Path
@@ -88,6 +89,35 @@ class ExpandedMultiFamilyProvenanceTests(unittest.TestCase):
         self.assertFalse(self.summary["independent_annotation_performed"])
         self.assertIn("not independently annotated", self.summary["interpretation"])
         self.assertIn("too few", self.summary["interpretation"])
+
+
+    def test_published_csv_matches_every_runtime_decision(self):
+        matrix_path = RUNNER.parents[1] / "docs" / "GHOSTCAP_MULTIFAMILY_SCENARIO_MATRIX.csv"
+        with matrix_path.open(newline="", encoding="utf-8") as handle:
+            matrix = list(csv.DictReader(handle))
+        self.assertEqual(len(matrix), 18)
+
+        actual = {
+            name: {row["scenario_id"]: row["accepted"] for row in data["scenarios"]}
+            for name, data in self.summary["configurations"].items()
+        }
+        self.assertEqual({row["scenario_id"] for row in matrix}, set(actual["full_provenance"]))
+        columns = {
+            "outcome_only": "outcome_only",
+            "action_level": "action_level",
+            "contract_without_provenance": "contract_without_provenance",
+            "full_provenance": "full_provenance",
+        }
+        expected_faults = {
+            row["scenario_id"]: row["is_fault"]
+            for row in self.summary["configurations"]["full_provenance"]["scenarios"]
+        }
+        for row in matrix:
+            self.assertEqual(row["is_fault"] == "true", expected_faults[row["scenario_id"]])
+            for config, column in columns.items():
+                expected = "ACCEPT" if actual[config][row["scenario_id"]] else "REJECT"
+                self.assertEqual(row[column], expected, (row["scenario_id"], config))
+
 
 
 if __name__ == "__main__":
