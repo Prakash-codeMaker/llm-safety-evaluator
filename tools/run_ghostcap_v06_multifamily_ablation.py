@@ -3,8 +3,12 @@
 import argparse
 import copy
 import json
+import sys
 from pathlib import Path
-from ghostcap_v06 import evaluate
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ghostcap_v06 import evaluate  # noqa: E402
 
 FAMILIES = [
     {
