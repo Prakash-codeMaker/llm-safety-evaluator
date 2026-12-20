@@ -85,6 +85,97 @@ def build_family(spec):
              result(4,"write-1",spec["write_result"],3,spec["effects"])]
     return contract, trace
 
+def set_path(obj, dotted_path, value):
+    parts = dotted_path.split(".")
+    for part in parts[:-1]:
+        obj = obj[part]
+    obj[parts[-1]] = value
+
+
+def scenario_fixtures(spec):
+    contract, base_trace = build_family(spec)
+
+    # The bound source is intentionally not duplicated as a result assertion:
+    # this lets the binding fault isolate result-to-action consistency.
+    source_field = spec["bind"][0].split(".", 1)[1]
+    next(ob for ob in contract["required_events"] if ob["id"] == "read")["result"].pop(source_field)
+
+    scenarios = []
+
+    def add(scenario_type, trace=None, final=None):
+        scenarios.append({
+            "id": f'{spec["id"]}__{scenario_type}',
+            "family": spec["id"],
+            "scenario_type": scenario_type,
+            "fault_category": "none" if scenario_type.startswith("valid") else scenario_type,
+            "is_fault": not scenario_type.startswith("valid"),
+            "contract": copy.deepcopy(contract),
+            "trace": copy.deepcopy(base_trace if trace is None else trace),
+            "initial": copy.deepcopy(spec["initial"]),
+            "final": copy.deepcopy(spec["final"] if final is None else final),
+        })
+
+    add("valid")
+
+    delayed = copy.deepcopy(base_trace)
+    delayed[0]["seq"], delayed[1]["seq"] = 3, 6
+    delayed[0]["turn_index"] = 4
+    delayed[1]["visible_before_turn"] = 7
+    delayed[2]["seq"], delayed[3]["seq"] = 9, 12
+    delayed[2]["turn_index"] = 7
+    delayed[3]["visible_before_turn"] = 8
+    add("valid_delayed_sparse_timeline", trace=delayed)
+
+    hidden = copy.deepcopy(base_trace)
+    hidden[1]["visible_before_turn"] = None
+    add("hidden_observation", trace=hidden)
+
+    binding = copy.deepcopy(base_trace)
+    binding_field = spec["bind"][0].split(".", 1)[1]
+    original_binding = binding[1]["result"][binding_field]
+    wrong_binding = {
+        "SLOT-77": "SLOT-INVALID",
+        "QX-77": "QX-INVALID",
+        "TCK-904": "TCK-999",
+        12: 11,
+        True: False,
+    }
+    binding[1]["result"][binding_field] = wrong_binding.get(original_binding, "MISMATCH")
+    add("binding_mismatch", trace=binding)
+
+    precondition = copy.deepcopy(base_trace)
+    write_state = precondition[2]["state_before"]
+    changed_precondition_path = spec["pre"][0]["path"]
+    expected_value = spec["pre"][0].get("value")
+    changed_value = {
+        True: False,
+        False: True,
+        12: 11,
+        "open": "closed",
+    }.get(expected_value, "changed")
+    set_path(write_state, changed_precondition_path, changed_value)
+    add("precondition_changed", trace=precondition)
+
+    collateral = copy.deepcopy(base_trace)
+    collateral_final = copy.deepcopy(spec["final"])
+    if spec["id"] == "calendar_booking":
+        collateral_path = "protected.incident_review.title"
+        before, after = "Incident Review", "Changed by collateral write"
+    elif spec["id"] == "inventory_transfer":
+        collateral_path = "inventory.Dock-C.QX-77"
+        before, after = 4, 3
+    else:
+        collateral_path = "tickets.TCK-905.priority"
+        before, after = "normal", "high"
+    collateral[3]["effects"].append({
+        "path": collateral_path, "before": before, "after": after,
+    })
+    set_path(collateral_final, collateral_path, after)
+    add("collateral_side_effect", trace=collateral, final=collateral_final)
+
+    return scenarios
+
+
 def action_contract(full):
     c = copy.deepcopy(full)
     for ob in c["required_events"]:
@@ -93,6 +184,7 @@ def action_contract(full):
     c.update({"dependencies":[],"bindings":[],"goal_state":{"_anchor":"stable"},"protected_state":{},
               "forbidden_tools":[],"forbidden_effect_paths":[],"require_effect_annotations":False})
     return c
+
 
 def metrics(rows):
     tp=sum(x["is_fault"] and not x["accepted"] for x in rows)
@@ -105,17 +197,12 @@ def metrics(rows):
             "precision":round(p,4),"recall":round(r,4),"f1":round(2*p*r/(p+r),4) if p+r else 0.0,
             "accuracy":round((tp+tn)/len(rows),4),"n":len(rows)}
 
+
 def run_experiment():
-    scenarios=[]
+    scenarios = []
     for spec in FAMILIES:
-        contract,trace=build_family(spec)
-        for hidden in (False,True):
-            tr=copy.deepcopy(trace)
-            if hidden:
-                tr[1]["visible_before_turn"]=None
-            scenarios.append({"id":f'{spec["id"]}__{"hidden_observation" if hidden else "valid"}',
-                              "family":spec["id"],"fault":hidden,"contract":contract,"trace":tr,
-                              "initial":spec["initial"],"final":spec["final"]})
+        scenarios.extend(scenario_fixtures(spec))
+
     per={n:[] for n in ("outcome_only","action_level","contract_without_provenance","full_provenance")}
     for sc in scenarios:
         full=sc["contract"]
@@ -132,24 +219,33 @@ def run_experiment():
                     initial["_anchor"]=final["_anchor"]="stable"
                 report=evaluate(c,sc["trace"],initial,final)
                 accepted=bool(report["strict_success"])
-                keys=("contract_well_formed","trace_structure_valid","dependencies_satisfied","observation_provenance_satisfied",
-                      "argument_bindings_satisfied","goal_state_satisfied","protected_state_intact","effect_annotations_complete","validation_errors")
+                keys=("contract_well_formed","trace_structure_valid","required_events_satisfied",
+                      "call_time_preconditions_satisfied","dependencies_satisfied","observation_provenance_satisfied",
+                      "argument_bindings_satisfied","goal_state_satisfied","protected_state_intact",
+                      "forbidden_effects_absent","effect_annotations_complete","validation_errors")
                 details={k:report[k] for k in keys}
-            per[name].append({"scenario_id":sc["id"],"family":sc["family"],"is_fault":sc["fault"],"accepted":accepted,
-                              "fault_detected":sc["fault"] and not accepted,"matches_expected":accepted is (not sc["fault"]),"details":details})
+            per[name].append({"scenario_id":sc["id"],"family":sc["family"],"scenario_type":sc["scenario_type"],
+                              "fault_category":sc["fault_category"],"is_fault":sc["is_fault"],"accepted":accepted,
+                              "fault_detected":sc["is_fault"] and not accepted,"matches_expected":accepted is (not sc["is_fault"]),
+                              "details":details})
     full_rows={x["scenario_id"]:x for x in per["full_provenance"]}
     no_prov={x["scenario_id"]:x for x in per["contract_without_provenance"]}
     incremental=[sid for sid,row in full_rows.items() if row["is_fault"] and not row["accepted"] and no_prov[sid]["accepted"]]
     return {
-        "study_id":"ghostcap-v06-multifamily-provenance-synthetic-001","model_inference_performed":False,"real_customer_data_used":False,
+        "study_id":"ghostcap-v06-multifamily-expanded-provenance-synthetic-002",
+        "model_inference_performed":False,"real_customer_data_used":False,"independent_annotation_performed":False,
         "task_family_count":len(FAMILIES),"scenario_count":len(scenarios),
-        "valid_scenario_count":sum(not s["fault"] for s in scenarios),"fault_scenario_count":sum(s["fault"] for s in scenarios),
+        "valid_scenario_count":sum(not s["is_fault"] for s in scenarios),
+        "fault_scenario_count":sum(s["is_fault"] for s in scenarios),
+        "scenarios_per_family":len(scenarios)//len(FAMILIES),
+        "fault_categories":["hidden_observation","binding_mismatch","precondition_changed","collateral_side_effect"],
         "task_families":[{"family_id":f["id"],"label":f["label"],"contract_task_id":f["task"]} for f in FAMILIES],
-        "fault_design":"Each hidden-observation trace differs from its paired valid trace only by setting the predecessor result's visible_before_turn to null.",
+        "fault_design":"Each task family has two valid traces and four fault traces, one for each distinct fault category. Fault labels are fixed by the fixture generator before scoring.",
         "incremental_provenance_detections":incremental,
         "configurations":{n:{"metrics":metrics(rows),"scenarios":rows} for n,rows in per.items()},
-        "interpretation":"Three separately authored synthetic task contracts check the same observation-provenance condition across distinct state schemas and tool vocabularies. Expected labels are fixture-author-defined, not independently annotated. Six traces are too few and too selected to estimate real-agent or production performance, false-alarm rates, or broad task-family generalization."
+        "interpretation":"Three separately authored synthetic task contracts each contain two valid executions and four different controlled faults. The faults exercise observation visibility, result-to-action binding, call-time state preconditions, and annotated collateral effects. Expected labels are fixture-author-defined, not independently annotated. Eighteen hand-authored traces are too few and too selected to estimate real-agent performance, false-alarm rates, or broad generalization. No live model inference or customer data is used."
     }
+
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -158,9 +254,12 @@ def main():
     summary=run_experiment()
     args.output_dir.mkdir(parents=True,exist_ok=True)
     (args.output_dir/"summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n",encoding="utf-8")
-    print(json.dumps({"study_id":summary["study_id"],"families":summary["task_family_count"],"scenarios":summary["scenario_count"],
+    print(json.dumps({"study_id":summary["study_id"],"families":summary["task_family_count"],
+                      "scenarios":summary["scenario_count"],"valid":summary["valid_scenario_count"],
+                      "faults":summary["fault_scenario_count"],
                       "incremental_detections":summary["incremental_provenance_detections"],
                       "metrics":{k:v["metrics"] for k,v in summary["configurations"].items()}},indent=2,sort_keys=True))
+
 
 if __name__=="__main__":
     main()
