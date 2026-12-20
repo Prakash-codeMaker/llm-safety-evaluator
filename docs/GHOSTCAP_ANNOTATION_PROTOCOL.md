@@ -2,7 +2,7 @@
 
 **Protocol version:** 1.0  
 **Packet:** `GHOSTCAP_Blinded_Annotation_Packet.zip`  
-**Packet SHA-256:** `b19461cf934ff4a560658e906b5979d0b25c7a972d0c9a2d5f0f581344de257a`  
+**Packet SHA-256:** `296995dd37247390442a9a56cac0843405ac70a87f2f10e9ff70da7da28db85c`  
 **Cases:** 18 anonymized recorder-emitted executions across calendar booking, inventory transfer and support-ticket escalation.
 
 ## Objective
