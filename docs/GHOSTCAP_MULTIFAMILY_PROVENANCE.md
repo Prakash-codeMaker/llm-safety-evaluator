@@ -53,7 +53,7 @@ python tools/run_ghostcap_v06_multifamily_ablation.py \
 python -m unittest discover -s tests -p "test_ghostcap_v06_multifamily_ablation.py" -v
 ```
 
-The runner writes `summary.json`. It has no provider dependency and makes no model calls. The tests assert the complete **18 × 4 decision matrix**, per-family scenario counts, and the specific contract check exercised by each injected fault.
+The runner writes `summary.json`. It has no provider dependency and makes no model calls. The tests assert the complete **18 × 4 decision matrix**, per-family scenario counts, the specific contract check exercised by each injected fault, and consistency with the published [scenario decision matrix](GHOSTCAP_MULTIFAMILY_SCENARIO_MATRIX.csv).
 
 ## Evidence and limitations
 
