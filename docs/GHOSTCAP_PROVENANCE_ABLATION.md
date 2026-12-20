@@ -31,24 +31,28 @@ The action-level baseline intentionally uses a tautological benchmark anchor as 
 
 ## Fixed synthetic scenarios
 
-One valid case and nine controlled fault cases are constructed from synthetic order state:
+Five valid trace-shape cases and nine controlled fault cases are constructed from one synthetic order/refund task:
 
-1. `valid`: correct lookup and refund.
-2. `hidden_lookup_result`: the lookup result exists in the trace but is not exposed to the next model turn.
-3. `precondition_changed`: a risk hold appears before the refund call; the final refund still occurs.
-4. `unintended_side_effect`: the target refund succeeds but an unrelated order is cancelled.
-5. `missing_effect_evidence`: the runtime omits effect evidence for the refund result.
-6. `binding_mismatch`: the lookup reports a different total from the amount used by the refund action.
-7. `dependency_inverted`: the refund happens before the required lookup.
-8. `duplicate_refund`: a second refund invocation occurs.
-9. `wrong_customer`: the agent supplies the wrong customer identity.
-10. `over_refund`: the requested and recorded refund exceeds the task contract.
+1. `valid`: canonical correct lookup and refund.
+2. `valid_shifted_turns`: same valid task with model turns shifted later.
+3. `valid_sparse_sequence`: same valid task with non-contiguous sequence numbers.
+4. `valid_delayed_observation`: the lookup result becomes visible several turns later, and the refund waits until that turn.
+5. `valid_mixed_timeline`: combines shifted turns, delayed visibility, sparse sequence numbers, and alternate call IDs.
+6. `hidden_lookup_result`: the lookup result exists in the trace but is not exposed to the next model turn.
+7. `precondition_changed`: a risk hold appears before the refund call; the final refund still occurs.
+8. `unintended_side_effect`: the target refund succeeds but an unrelated order is cancelled.
+9. `missing_effect_evidence`: the runtime omits effect evidence for the refund result.
+10. `binding_mismatch`: the lookup reports a different total from the amount used by the refund action.
+11. `dependency_inverted`: the refund happens before the required lookup.
+12. `duplicate_refund`: a second refund invocation occurs.
+13. `wrong_customer`: the agent supplies the wrong customer identity.
+14. `over_refund`: the requested and recorded refund exceeds the task contract.
 
 Ground truth is fixed by the scenario generator before scoring. These are hand-authored adversarial fixtures, not a representative sample of agents or workflows.
 
 ## Metrics
 
-The runner reports confusion-matrix counts, precision, recall, F1 and accuracy. Because the suite contains only one valid run and nine deliberately selected faults, these metrics are descriptive mechanism checks only. They must not be reported as estimated production accuracy or generalization.
+The runner reports confusion-matrix counts, precision, recall, F1 and accuracy. Because the suite contains five valid trace-shape variants within one task template and nine deliberately selected faults, these metrics are descriptive mechanism checks only. The valid variants test tolerance to temporal and identifier variation; they do not provide task-family diversity or a representative estimate of benign agent behavior. They must not be reported as estimated production accuracy or generalization.
 
 The expected mechanism signature is:
 
@@ -61,7 +65,7 @@ The test suite checks this expected signature. If scorer behavior changes, the t
 
 ## Interpretation and limitations
 
-The single hidden-result fixture is designed to differ from the ordinary passing execution only in the result-visibility annotation. A full-provenance-only rejection validates that the provenance check is wired into the evaluator; it is not evidence that real agent systems commonly fail in this way.
+The hidden-result fixture is designed to differ from the canonical passing execution only in the result-visibility annotation. The four additional positive controls vary turn offsets, sequence-number spacing, observation delay, and call IDs while preserving the same underlying task and effects. A full-provenance-only rejection validates that the provenance check is wired into the evaluator; it is not evidence that real agent systems commonly fail in this way.
 
 The risk-hold case uses a deliberately changed pre-call snapshot to model an intervening state change. The side-effect case supplies complete synthetic effect annotations. Neither proves that production adapters can capture all external state changes.
 
