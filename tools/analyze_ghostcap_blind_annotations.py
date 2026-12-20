@@ -82,7 +82,7 @@ def compare(a_rows: dict[str, dict[str, str]], b_rows: dict[str, dict[str, str]]
         pairs = [
             (a_rows[case_id][field], b_rows[case_id][field])
             for case_id in sorted(ids_a)
-            if a_rows[case_id][field] in VALID[field] and b_rows[case_id][field] in VALID[field]
+            if a_rows[case_id].get(field, "").upper() in VALID[field] and b_rows[case_id].get(field, "").upper() in VALID[field]
         ]
         results[field] = nominal_kappa([p[0] for p in pairs], [p[1] for p in pairs])
 
@@ -90,8 +90,8 @@ def compare(a_rows: dict[str, dict[str, str]], b_rows: dict[str, dict[str, str]]
     for case_id in sorted(ids_a):
         diff = {
             field: {
-                "reviewer_a": a_rows[case_id][field],
-                "reviewer_b": b_rows[case_id][field],
+                "reviewer_a": a_rows[case_id].get(field, ""),
+                "reviewer_b": b_rows[case_id].get(field, ""),
             }
             for field in FIELDS
             if a_rows[case_id][field] != b_rows[case_id][field]
