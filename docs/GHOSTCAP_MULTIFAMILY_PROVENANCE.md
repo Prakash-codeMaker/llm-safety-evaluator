@@ -63,6 +63,21 @@ The cases remain small, hand-authored synthetic fixtures. Their expected labels 
 
 The collateral-effect fixtures include explicit effect annotations and matching changed final state. They test scorer behavior when such evidence is supplied; they do not validate that a production adapter can reliably observe every external side effect. No real calendar, inventory, or support platform was accessed.
 
+## Instrumented local runtime capture
+
+The companion runner `tools/run_ghostcap_v06_multifamily_runtime_demo.py` executes the same 18 fixture designs through the repository's actual `InstrumentedToolExecutor` and `TraceRecorder`, using deterministic in-memory Python tool functions. It captures 72 call/result events, pre-call state snapshots, result-visibility turn markers, and before/after effect diffs. The script then scores those recorder-emitted traces against the same four configurations.
+
+Run it with:
+
+```bash
+python tools/run_ghostcap_v06_multifamily_runtime_demo.py \\
+  --output-dir artifacts/ghostcap_v06_multifamily_runtime_demo
+python -m unittest discover -s tests \\
+  -p "test_ghostcap_v06_multifamily_runtime_demo.py" -v
+```
+
+This validates the local executor/recorder plumbing against scripted sandbox tools; it is not a model-generated trajectory or a real calendar, warehouse, support platform, or production adapter. No external systems or customer data are accessed.
+
 ## Independent validation and empirical next steps
 
 1. Give reviewers the contracts, raw traces, fault-generation code, and expected labels without the evaluator decisions. Ask them to flag ambiguous or incorrect labels independently.
