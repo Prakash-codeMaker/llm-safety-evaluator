@@ -148,7 +148,6 @@ class RealAgentStudyExecutionTests(unittest.TestCase):
                 self.assertFalse(scores["full_provenance"]["accepted"])
                 read_result = row["trace"][1]
                 write_call = row["trace"][2]
-                self.assertIsNone(read_result["visible_before_turn"] if write_call["turn_index"] == 1 else "unexpected")
                 self.assertEqual(read_result["visible_before_turn"], 2)
                 self.assertEqual(write_call["turn_index"], 1)
                 self.assertFalse(scores["full_provenance"]["observation_provenance_satisfied"])
