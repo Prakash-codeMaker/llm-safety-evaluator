@@ -291,6 +291,49 @@ def _scenario(case_id: str) -> dict[str, Any]:
     }
 
 
+def _valid_trace_variant(
+    variant_id: str,
+    *,
+    turn_shift: int = 0,
+    observation_delay: int = 0,
+    seq_multiplier: int = 1,
+    call_suffix: str = "",
+) -> dict[str, Any]:
+    """Create a valid trace-shape variant of the canonical refund execution.
+
+    These positive controls vary timeline spacing, result-visibility timing,
+    sequence-number gaps, and call identifiers without changing task semantics.
+    They remain variants of one order/refund task, not independent task templates.
+    """
+    if turn_shift < 0 or observation_delay < 0 or seq_multiplier < 1:
+        raise ValueError("turn shifts/delays must be non-negative and seq_multiplier positive")
+
+    scenario = _scenario("valid")
+    scenario["scenario_id"] = variant_id
+    call_ids = {
+        event["call_id"]: f'{event["call_id"]}{call_suffix}'
+        for event in scenario["trace"]
+    }
+
+    for event in scenario["trace"]:
+        original_call_id = event["call_id"]
+        event["call_id"] = call_ids[original_call_id]
+        event["seq"] *= seq_multiplier
+
+        if event["kind"] == "tool_call":
+            if event["tool"] == "lookup_order":
+                event["turn_index"] = 1 + turn_shift
+            elif event["tool"] == "issue_refund":
+                event["turn_index"] = 2 + turn_shift + observation_delay
+        elif event["kind"] == "tool_result":
+            if original_call_id == "lookup-1":
+                event["visible_before_turn"] = 2 + turn_shift + observation_delay
+            elif original_call_id == "refund-1":
+                event["visible_before_turn"] = 3 + turn_shift + observation_delay
+
+    return scenario
+
+
 def _action_level_contract(full: dict[str, Any]) -> dict[str, Any]:
     contract = copy.deepcopy(full)
     contract["required_events"] = []
@@ -350,6 +393,16 @@ def run_experiment(output_dir: Path) -> dict[str, Any]:
     full = _research_contract()
     scenarios = [
         _scenario("valid"),
+        _valid_trace_variant("valid_shifted_turns", turn_shift=4),
+        _valid_trace_variant("valid_sparse_sequence", seq_multiplier=10),
+        _valid_trace_variant("valid_delayed_observation", observation_delay=4),
+        _valid_trace_variant(
+            "valid_mixed_timeline",
+            turn_shift=2,
+            observation_delay=5,
+            seq_multiplier=7,
+            call_suffix="-alt",
+        ),
         _scenario("hidden_lookup_result"),
         _scenario("precondition_changed"),
         _scenario("unintended_side_effect"),
@@ -452,6 +505,14 @@ def run_experiment(output_dir: Path) -> dict[str, Any]:
         "scenario_count": len(scenarios),
         "fault_scenario_count": sum(s["is_fault"] for s in scenarios),
         "valid_scenario_count": sum(not s["is_fault"] for s in scenarios),
+        "valid_trace_variant_count": 4,
+        "valid_trace_shapes": [
+            "canonical",
+            "shifted_model_turns",
+            "sparse_sequence_numbers",
+            "delayed_observation_before_dependent_action",
+            "combined_shift_delay_sparse_sequence_and_alternate_call_ids",
+        ],
         "contract_sha256": hashlib.sha256(serialized_contract.encode("utf-8")).hexdigest(),
         "configurations": config_summary,
         "incremental_provenance_detections": incremental_provenance_detections,
@@ -459,8 +520,10 @@ def run_experiment(output_dir: Path) -> dict[str, Any]:
             "The suite is deliberately constructed so the hidden-result case "
             "differs only in model-visible provenance. A full-provenance-only "
             "detection is a mechanism check, not evidence of generalization. "
-            "The benchmark has one valid scenario and nine fault scenarios, "
-            "so its precision/recall numbers must not be treated as population "
+            "The suite has five valid trace-shape scenarios and nine fault "
+            "scenarios, all within one hand-authored order/refund task template. "
+            "The positive controls vary trace timing and identifiers, not task "
+            "semantics; precision/recall numbers must not be treated as population "
             "estimates."
         ),
     }
