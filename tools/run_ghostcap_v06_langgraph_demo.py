@@ -4,8 +4,6 @@
 This is an orchestration integration test with scripted nodes and in-memory tools.
 It does not call an LLM, provider API, calendar, inventory service, or support system.
 """
-from __future__ import annotations
-
 import argparse
 import copy
 import hashlib
@@ -14,7 +12,8 @@ import json
 import runpy
 import sys
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
+from typing_extensions import TypedDict
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
