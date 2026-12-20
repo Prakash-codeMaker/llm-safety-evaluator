@@ -46,6 +46,8 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Multi-family runtime trace tests](tests/test_ghostcap_v06_multifamily_runtime_demo.py)
 - [LangGraph integration runner](tools/run_ghostcap_v06_langgraph_demo.py)
 - [LangGraph integration tests](tests/test_ghostcap_v06_langgraph_integration.py)
+- [Annotation agreement calculator](tools/analyze_ghostcap_blind_annotations.py)
+- [Annotation agreement tests](tests/test_ghostcap_annotation_agreement.py)
 - [Blind annotation protocol](docs/GHOSTCAP_ANNOTATION_PROTOCOL.md)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
