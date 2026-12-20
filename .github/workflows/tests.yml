@@ -77,6 +77,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  langgraph-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install core and optional LangGraph test dependencies
+        run: python -m pip install -r requirements-test.txt -r requirements-langgraph-test.txt
+      - name: Install GHOSTCAP package
+        run: python -m pip install .
+      - name: Run LangGraph orchestration and GHOSTCAP integration demo
+        run: python tools/run_ghostcap_v06_langgraph_demo.py --output-dir artifacts/ghostcap_v06_langgraph_demo
+      - name: Run LangGraph integration tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_langgraph_integration.py" -v
+      - name: Upload LangGraph integration traces
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-langgraph-integration-${{ github.sha }}
+          path: artifacts/ghostcap_v06_langgraph_demo/
+          if-no-files-found: warn
+          retention-days: 30
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
@@ -89,4 +116,4 @@ jobs:
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+        run: pip-audit -r requirements-test.txt -r requirements-langgraph-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
