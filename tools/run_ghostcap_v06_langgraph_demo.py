@@ -118,7 +118,7 @@ def _make_executor(spec: dict[str, Any], state: dict[str, Any]) -> InstrumentedT
     )
 
 
-def _run_family(spec: dict[str, Any]) -> dict[str, Any]:
+def _run_family(spec: dict[str, Any], *, attest_read_visibility: bool = True) -> dict[str, Any]:
     contract, _ = build_family(spec)
     initial = copy.deepcopy(spec["initial"])
     state_data = copy.deepcopy(initial)
@@ -141,7 +141,7 @@ def _run_family(spec: dict[str, Any]) -> dict[str, Any]:
         # next model request. Mark visibility only after that context is built.
         observed_result = copy.deepcopy(graph_state["read_result"])
         model_context = {"last_tool_result": observed_result}
-        executor.begin_turn(2, visible_call_ids=["read-1"])
+        executor.begin_turn(2, visible_call_ids=["read-1"] if attest_read_visibility else [])
         arguments = _write_arguments(spec, model_context["last_tool_result"])
         return {
             "model_context": model_context,
