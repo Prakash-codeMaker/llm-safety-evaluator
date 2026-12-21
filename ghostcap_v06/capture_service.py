@@ -86,7 +86,17 @@ class CaptureLedger:
         key_id: str,
     ) -> None:
         self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name == "posix":
+            directory_mode = stat.S_IMODE(self.database_path.parent.stat().st_mode)
+            if directory_mode & 0o077:
+                raise CaptureValidationError(
+                    "capture database directory must be private (permissions 0700 or stricter)"
+                )
+            if self.database_path.exists():
+                os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
+        if not isinstance(private_key_pem, (str, bytes)):
+            raise CaptureValidationError("private_key_pem must be PEM text or bytes")
         self._private_key_pem = private_key_pem
         self.key_id = _non_empty_string(key_id, "key_id", 128)
         # Validate the signing key and key ID before accepting any capture data.
