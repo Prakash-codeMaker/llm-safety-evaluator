@@ -320,6 +320,89 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(hooks.to_trace(), [])
 
+    async def test_non_string_mapping_argument_keys_are_rejected(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-non-string-key",
+            tool_name="lookup",
+            tool_arguments={1: "not-a-json-object-key"},
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(hooks.instrumentation_errors[0]["source"], "tool_start")
+
+    async def test_non_json_state_snapshot_fails_closed(self):
+        hooks = OpenAIAgentsHooks(
+            state_snapshot=lambda: {"account": {"balance": float("nan")}},
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-bad-state-snapshot",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"success": True})
+
+        self.assertIn(
+            "pre_call_state_snapshot",
+            [error["source"] for error in hooks.instrumentation_errors],
+        )
+        report = hooks.evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "bad-state-json",
+                "required_events": [{
+                    "id": "lookup", "tool": "lookup", "arguments": {}, "result": {"success": True}
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+            },
+            {"done": True},
+            {"done": True},
+        )
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
+    async def test_non_json_effect_annotation_fails_closed(self):
+        hooks = OpenAIAgentsHooks(
+            effect_observer=lambda *_args: [{"path": "account.balance", "before": object(), "after": 1}],
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-bad-effect-json",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"success": True})
+
+        self.assertNotIn("effects", hooks.to_trace()[1])
+        self.assertEqual(hooks.instrumentation_errors[0]["source"], "effect_observer")
+        report = hooks.evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "bad-effect-json",
+                "required_events": [{
+                    "id": "lookup", "tool": "lookup", "arguments": {}, "result": {"success": True}
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+                "require_effect_annotations": True,
+            },
+            {"done": True},
+            {"done": True},
+        )
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
     async def test_non_json_mapping_arguments_are_rejected(self):
         hooks = OpenAIAgentsHooks()
         context = SimpleNamespace(
