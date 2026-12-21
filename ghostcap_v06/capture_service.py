@@ -948,7 +948,9 @@ class _RequestBodyLimitMiddleware:
         body = b"".join(body_parts)
         media_type = headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower()
         if body and (
-            media_type == b"application/json" or media_type.endswith(b"+json")
+            not media_type
+            or media_type == b"application/json"
+            or media_type.endswith(b"+json")
         ):
             # FastAPI's normal JSON decoder collapses duplicate object keys.
             # Validate the original bytes first so the signed evidence cannot
@@ -959,7 +961,7 @@ class _RequestBodyLimitMiddleware:
                     object_pairs_hook=_strict_json_object_pairs,
                     parse_constant=_reject_nonstandard_json_constant,
                 )
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
                 await self._reject(send, status=400, detail="invalid JSON request body")
                 return
 
