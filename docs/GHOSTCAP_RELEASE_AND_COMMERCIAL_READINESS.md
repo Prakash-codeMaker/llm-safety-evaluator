@@ -21,7 +21,7 @@
 
 ## Latest branch-head status
 
-The open PR #38 branch now includes additional SDK callback concurrency hardening and cancellation-aware fail-closed diagnostics, with regressions for asynchronous callback overlap and cancelled event acknowledgements. The integration guide and package README describe these semantics. The current branch head is `0d264856699bb93cf7dae68f345332ab09e37371`; GitHub has not reported Actions runs or check-runs for that exact head. Treat previous successful CI as historical evidence only. Fresh full-matrix and security checks, independent review, and live-model/customer-runtime validation remain release gates.
+The open PR #38 branch now includes additional SDK callback concurrency hardening and cancellation-aware fail-closed diagnostics, with regressions for asynchronous callback overlap and cancelled event acknowledgements. The integration guide and package README describe these semantics. GitHub has not reported a fresh Actions run or check-run for the latest hardening changes. Treat previous successful CI as historical evidence only. Fresh full-matrix and security checks, independent review, and live-model/customer-runtime validation remain release gates.
 
 ## Current security and integration status
 
