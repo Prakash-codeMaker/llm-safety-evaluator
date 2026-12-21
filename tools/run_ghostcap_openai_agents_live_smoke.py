@@ -11,6 +11,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import sys
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -220,6 +221,24 @@ def load_capture_configuration(environ: dict[str, str] | None = None) -> dict[st
     if not public_key_pem or len(public_key_pem) > 64 * 1024:
         raise ValueError("capture public-key file must contain 1 byte to 64 KiB")
 
+    key_id = source["GHOSTCAP_CAPTURE_KEY_ID"]
+    if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key_id) is None:
+        raise ValueError("GHOSTCAP_CAPTURE_KEY_ID has an invalid format")
+
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise ValueError(
+            'Install the signature verifier extra with: python -m pip install ".[trace-signatures]"'
+        ) from exc
+    try:
+        public_key = serialization.load_pem_public_key(public_key_pem)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("capture public-key file is not a valid PEM public key") from exc
+    if not isinstance(public_key, Ed25519PublicKey):
+        raise ValueError("capture public-key file must contain an Ed25519 public key")
+
     try:
         timeout = float(source.get("GHOSTCAP_CAPTURE_TIMEOUT", "10"))
     except (TypeError, ValueError) as exc:
@@ -241,7 +260,7 @@ def load_capture_configuration(environ: dict[str, str] | None = None) -> dict[st
         "bearer_token": writer_token,
         "consumer_token": consumer_token,
         "public_key_pem": public_key_pem,
-        "key_id": source["GHOSTCAP_CAPTURE_KEY_ID"],
+        "key_id": key_id,
         "timeout": timeout,
     }
 
