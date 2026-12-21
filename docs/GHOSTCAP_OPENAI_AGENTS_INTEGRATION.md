@@ -40,6 +40,7 @@ This installs openai-agents 0.28.0. The core scorer does not need this optional 
     def check_slot(slot_id: str) -> dict:
         """Read the availability of a calendar slot."""
         return {
+            "success": True,
             "slot_id": slot_id,
             "available": state["calendar"][slot_id]["available"],
         }
@@ -65,6 +66,7 @@ This installs openai-agents 0.28.0. The core scorer does not need this optional 
     hooks = OpenAIAgentsHooks(
         state_snapshot=snapshot,
         effect_observer=observe_effects,
+        result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
     )
     agent = Agent(
         name="Calendar assistant",
@@ -94,9 +96,13 @@ The adapter reads only input items whose type is function_call_output and extrac
 
 This is a claim about the input_items supplied to the SDK's on_llm_start hook. It is not proof of the model's internal attention or comprehension.
 
-### Results
+### Results and success classification
 
 Dictionary tool results are recorded as dictionaries. Scalar/list JSON results are wrapped in {"_ghostcap_value": ...}. Non-JSON-serialisable objects are represented by their type and are not reconstructed from string representations. Contracts for non-dictionary tools should explicitly account for this wrapper.
+
+The adapter does **not** infer that a tool succeeded merely because the SDK invoked `on_tool_end`. OpenAI Agents SDK can turn a function-tool exception into a formatted output (for example, a string) and pass that output to the end hook. Supply `result_success` to classify the final SDK output using the customer's explicit result envelope or domain rule. The callback may be synchronous or asynchronous and must return a boolean. If it is omitted, raises, or returns a non-boolean value, GHOSTCAP records `ok: false` and adds an instrumentation error. This prevents an unclassified SDK error message from being treated as a successful tool execution.
+
+Use structured results such as `{"success": true, "data": {...}}` and `{"success": false, "error": {...}}` where possible. Keep the contract's result assertion non-empty and require the exact success fields needed by the workflow; `{}` is not an acceptable result assertion.
 
 ### State and effects
 
@@ -107,7 +113,7 @@ State and effect callbacks must read the customer's authoritative sandbox or rep
 - The adapter targets local FunctionTool calls for which the SDK supplies ToolContext metadata.
 - It does not claim automatic coverage of hosted MCP tools, remote tools, handoffs, computer-use tools, streaming chunks or distributed workers.
 - It observes; it does not block or authorise tool calls.
-- A tool exception may leave a call without a matching result event; the resulting trace is incomplete and must not pass.
+- If an exception propagates without an SDK result output, the call can remain without a matching result event; the trace is incomplete and must not pass. When the SDK formats an exception as a result output, the `result_success` classifier must reject that output.
 - Callback behavior must be checked against the exact SDK version used by the customer. The 0.28.0 CI integration job verifies the adapter class and unit hook semantics; a live model/runtime demonstration remains a separate gate.
 
 ## Safe validation
