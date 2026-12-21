@@ -58,7 +58,7 @@ The model call is live and can incur provider charges. Tool side effects are syn
 From the repository root:
 
 ```bash
-python -m pip install ".[openai-agents]"
+python -m pip install ".[openai-agents,trace-signatures]"
 python tools/run_ghostcap_openai_agents_live_smoke.py --model "gpt-6-luna" --max-turns 5
 ```
 
@@ -70,7 +70,7 @@ OpenAI currently describes [GPT-6 Luna](https://developers.openai.com/api/docs/m
 
 ### Run one live inference
 
-The capture service must already be running in a separate trust domain, using the same key ID and distinct control-plane/consumer tokens. Copy only its public key to the runner host. For remote hosts, use HTTPS; loopback HTTP is allowed for local testing. Never place the private signing key on the agent runner.
+The capture service must already be running in a separate trust domain, using the same key ID and distinct control-plane/consumer tokens. Install its server-side dependencies with `python -m pip install ".[capture-service]"` and follow the [capture-service operations runbook](GHOSTCAP_CAPTURE_SERVICE_OPERATIONS.md). The runner host needs `.[openai-agents,trace-signatures]` so it can execute the pinned SDK and verify Ed25519 signatures. Copy only its public key to the runner host. For remote hosts, use HTTPS; loopback HTTP is allowed for local testing. Never place the private signing key on the agent runner.
 
 Set the following values in the runner process environment. The service URL must be an HTTP(S) origin/path without credentials, query or fragment.
 
