@@ -492,6 +492,8 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
 
     trace = executor.to_trace()
     final_state = copy.deepcopy(state)
+    if executor.instrumentation_errors and protocol_error is None:
+        protocol_error = {"error_type": "instrumentation_error"}
     completed = bool(final_response_present and provider_error is None and protocol_error is None)
     scores = _score_four_configurations(contract, trace, initial, final_state) if completed else None
     goal_correct = bool(goal_pass(contract, final_state))
@@ -548,6 +550,7 @@ def build_plan(model: str, task_families: list[str], repetitions: int, max_turns
         raise ValueError("repetitions, max_turns, max_model_calls and max_tokens must be positive")
     if (not isinstance(min_request_interval_seconds, (int, float))
             or isinstance(min_request_interval_seconds, bool)
+            or not math.isfinite(float(min_request_interval_seconds))
             or min_request_interval_seconds < 0):
         raise ValueError("min_request_interval_seconds must be a non-negative number")
     upper_bound = len(task_families) * repetitions * max_turns
