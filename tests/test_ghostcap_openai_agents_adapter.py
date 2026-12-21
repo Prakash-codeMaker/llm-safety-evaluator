@@ -198,6 +198,31 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "tool_start",
         )
 
+    async def test_trace_export_failure_returns_fail_closed_report(self):
+        class BrokenRecorder:
+            def to_list(self):
+                raise RuntimeError("trace export unavailable")
+
+        hooks = OpenAIAgentsHooks(recorder=BrokenRecorder())
+        report = hooks.evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "trace-export-error",
+                "required_events": [{
+                    "id": "lookup", "tool": "lookup", "arguments": {}, "result": {"ok": True}
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+            },
+            {"done": True},
+            {"done": True},
+        )
+
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertEqual(report["instrumentation_errors"][0]["source"], "trace_export")
+        self.assertFalse(report["strict_success"])
+
     async def test_overlapping_calls_with_state_snapshots_fail_closed(self):
         state = {"counter": 0}
         hooks = OpenAIAgentsHooks(
