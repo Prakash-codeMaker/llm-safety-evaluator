@@ -37,7 +37,7 @@ ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
 
 The default listener is `127.0.0.1:8765`. Keep it on loopback where possible. For a remote agent host, put it behind a TLS/mTLS reverse proxy on a private network and explicitly opt in with `--allow-remote-bind`. Never expose the built-in HTTP bearer-token listener directly to the public internet.
 
-The SQLite database directory must be private (0700 or stricter), and the signing-key file must be 0600 or stricter on POSIX. The service restricts SQLite database file permissions, uses WAL mode and full synchronous commits, makes capture events append-only through SQLite triggers, and bounds contract/event/trace sizes and the number of events per run.
+The SQLite database directory must be private (0700 or stricter), and the signing-key file must be 0600 or stricter on POSIX. The service restricts SQLite database file permissions, uses WAL mode and full synchronous commits, makes capture events and their lookup index append-only, protects run IDs/contracts/token hashes from mutation, permits only open → sealed → consumed state transitions, makes signed evidence immutable, and blocks run deletion through SQLite triggers. Contract/event/trace sizes and the number of events per run are bounded.
 
 ## Agent/evaluator flow
 

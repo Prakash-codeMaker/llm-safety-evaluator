@@ -185,11 +185,68 @@ class CaptureLedger:
                 BEGIN
                     SELECT RAISE(ABORT, 'capture events are append-only');
                 END;
-                CREATE TRIGGER IF NOT EXISTS capture_signature_immutable
-                BEFORE UPDATE OF signature_json, trace_json ON capture_runs
-                WHEN OLD.signature_json IS NOT NULL
+                CREATE TRIGGER IF NOT EXISTS capture_runs_identity_immutable
+                BEFORE UPDATE OF run_id, task_id, contract_json, contract_sha256,
+                                 capture_token_sha256, created_at ON capture_runs
                 BEGIN
-                    SELECT RAISE(ABORT, 'sealed capture evidence is immutable');
+                    SELECT RAISE(ABORT, 'capture run identity and contract are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_runs_no_delete
+                BEFORE DELETE ON capture_runs
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture runs cannot be deleted');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_run_status_transition
+                BEFORE UPDATE OF status ON capture_runs
+                WHEN NOT (
+                    (
+                        OLD.status='open' AND NEW.status='sealed'
+                        AND NEW.sealed_at IS NOT NULL
+                        AND NEW.trace_json IS NOT NULL
+                        AND NEW.signature_json IS NOT NULL
+                        AND NEW.consumed_at IS NULL
+                    )
+                    OR
+                    (
+                        OLD.status='sealed' AND NEW.status='consumed'
+                        AND OLD.sealed_at IS NOT NULL
+                        AND NEW.sealed_at=OLD.sealed_at
+                        AND NEW.trace_json=OLD.trace_json
+                        AND NEW.signature_json=OLD.signature_json
+                        AND NEW.consumed_at IS NOT NULL
+                    )
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'invalid capture run status transition');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_run_sealed_at_write_once
+                BEFORE UPDATE OF sealed_at ON capture_runs
+                WHEN NOT (
+                    OLD.status='open' AND NEW.status='sealed'
+                    AND OLD.sealed_at IS NULL AND NEW.sealed_at IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture sealed_at can only be set during sealing');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_run_consumed_at_write_once
+                BEFORE UPDATE OF consumed_at ON capture_runs
+                WHEN NOT (
+                    OLD.status='sealed' AND NEW.status='consumed'
+                    AND OLD.consumed_at IS NULL AND NEW.consumed_at IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture consumed_at can only be set during consumption');
+                END;
+                DROP TRIGGER IF EXISTS capture_signature_immutable;
+                CREATE TRIGGER capture_signature_immutable
+                BEFORE UPDATE OF signature_json, trace_json ON capture_runs
+                WHEN NOT (
+                    OLD.status='open' AND NEW.status='sealed'
+                    AND OLD.trace_json IS NULL AND OLD.signature_json IS NULL
+                    AND NEW.trace_json IS NOT NULL AND NEW.signature_json IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'sealed capture evidence is immutable and may only be written once while sealing');
                 END;
                 """
             )

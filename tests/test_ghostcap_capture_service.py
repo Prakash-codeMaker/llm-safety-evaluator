@@ -221,6 +221,46 @@ class CaptureLedgerTests(unittest.TestCase):
             with self.ledger._connect() as db:
                 db.execute("UPDATE capture_events SET event_json='{}' WHERE run_id=?", (self.run_id,))
 
+    def test_run_identity_contract_and_state_transitions_are_db_guarded(self):
+        with self.assertRaisesRegex(Exception, "identity and contract"):
+            with self.ledger._connect() as db:
+                db.execute(
+                    "UPDATE capture_runs SET contract_json='{}' WHERE run_id=?",
+                    (self.run_id,),
+                )
+        with self.assertRaisesRegex(Exception, "status transition"):
+            with self.ledger._connect() as db:
+                db.execute(
+                    "UPDATE capture_runs SET status='consumed' WHERE run_id=?",
+                    (self.run_id,),
+                )
+        with self.assertRaisesRegex(Exception, "cannot be deleted"):
+            with self.ledger._connect() as db:
+                db.execute("DELETE FROM capture_runs WHERE run_id=?", (self.run_id,))
+
+        self.record_complete_run()
+        self.ledger.seal_run(self.run_id)
+        with self.assertRaisesRegex(Exception, "immutable"):
+            with self.ledger._connect() as db:
+                db.execute(
+                    "UPDATE capture_runs SET trace_json='[]' WHERE run_id=?",
+                    (self.run_id,),
+                )
+        with self.assertRaisesRegex(Exception, "status transition"):
+            with self.ledger._connect() as db:
+                db.execute(
+                    "UPDATE capture_runs SET status='open' WHERE run_id=?",
+                    (self.run_id,),
+                )
+
+        self.ledger.consume_run(self.run_id)
+        with self.assertRaisesRegex(Exception, "status transition"):
+            with self.ledger._connect() as db:
+                db.execute(
+                    "UPDATE capture_runs SET status='sealed' WHERE run_id=?",
+                    (self.run_id,),
+                )
+
     def test_http_api_requires_scoped_writer_token_and_admin_consumer_token(self):
         from fastapi.testclient import TestClient
 
