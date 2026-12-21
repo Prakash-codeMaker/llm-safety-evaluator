@@ -261,6 +261,28 @@ class CaptureLedgerTests(unittest.TestCase):
                     (self.run_id,),
                 )
 
+    def test_capture_service_client_requires_consumer_role_for_consumption(self):
+        from ghostcap_v06.capture_service import CaptureServiceClient, CaptureServiceError
+
+        consumer = CaptureServiceClient(
+            "https://capture.example.com",
+            consumer_token="consumer-role-token-" + ("z" * 40),
+        )
+        self.assertIsNone(consumer.bearer_token)
+        self.assertIsNotNone(consumer.consumer_token)
+        with self.assertRaisesRegex(CaptureServiceError, "separate consumer_token"):
+            CaptureServiceClient(
+                "https://capture.example.com",
+                bearer_token="control-plane-token-" + ("x" * 40),
+            ).consume_run("00000000-0000-4000-8000-000000000000")
+
+        with self.assertRaisesRegex(ValueError, "must be different"):
+            create_app(
+                self.ledger,
+                bearer_token="shared-role-token-" + ("x" * 40),
+                consumer_bearer_token="shared-role-token-" + ("x" * 40),
+            )
+
     def test_capture_service_client_requires_tls_for_remote_hosts(self):
         from ghostcap_v06.capture_service import CaptureServiceClient
 
@@ -286,7 +308,11 @@ class CaptureLedgerTests(unittest.TestCase):
     def test_http_api_rejects_oversized_request_before_json_parsing(self):
         from fastapi.testclient import TestClient
 
-        app = create_app(self.ledger, bearer_token="control-plane-token-" + ("x" * 40))
+        app = create_app(
+            self.ledger,
+            bearer_token="control-plane-token-" + ("x" * 40),
+            consumer_bearer_token="consumer-only-token-" + ("y" * 40),
+        )
         client = TestClient(app)
         response = client.post(
             "/v1/runs",
@@ -306,7 +332,12 @@ class CaptureLedgerTests(unittest.TestCase):
         from fastapi.testclient import TestClient
 
         admin_token = "control-plane-token-" + ("x" * 40)
-        app = create_app(self.ledger, bearer_token=admin_token)
+        consumer_token = "evaluator-consumer-token-" + ("y" * 40)
+        app = create_app(
+            self.ledger,
+            bearer_token=admin_token,
+            consumer_bearer_token=consumer_token,
+        )
         client = TestClient(app)
         created = client.post(
             "/v1/runs",
@@ -375,15 +406,21 @@ class CaptureLedgerTests(unittest.TestCase):
             f"/v1/runs/{run_id}/consume", headers=writer_headers, json={}
         )
         self.assertEqual(denied_consume.status_code, 401)
-        consumed = client.post(
+        denied_admin_consume = client.post(
             f"/v1/runs/{run_id}/consume",
             headers={"Authorization": "Bearer " + admin_token},
+            json={},
+        )
+        self.assertEqual(denied_admin_consume.status_code, 401)
+        consumed = client.post(
+            f"/v1/runs/{run_id}/consume",
+            headers={"Authorization": "Bearer " + consumer_token},
             json={},
         )
         self.assertEqual(consumed.status_code, 200, consumed.text)
         again = client.post(
             f"/v1/runs/{run_id}/consume",
-            headers={"Authorization": "Bearer " + admin_token},
+            headers={"Authorization": "Bearer " + consumer_token},
             json={},
         )
         self.assertEqual(again.status_code, 409)
