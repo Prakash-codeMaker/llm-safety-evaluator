@@ -16,6 +16,7 @@
 - Add `CaptureServiceClient.seal_run_after_hooks()` to flush adapter diagnostics, reject unclean runs and seal from an async SDK integration without blocking its event loop.
 - Add deterministic end-to-end adversarial pipeline regressions covering failed tool retries, missing model-visible dependency observations and instrumentation gaps that block evidence sealing.
 - Require the live OpenAI Agents SDK smoke runner to stream events to the separate capture service, seal and consume evidence with distinct roles, and verify signed provenance against a pinned public key and trusted run ID before reporting strict success.
+- Validate the capture public key as Ed25519 and validate the configured key ID and timeout before any live provider request; add regression tests for invalid verifier configuration.
 
 
 All notable changes to this project will be documented here.
