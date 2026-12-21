@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import ipaddress
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -20,10 +22,11 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .provenance import create_trace_signature
 from .scorer import SCHEMA_VERSION, _is_strict_json_value, _trace_index, _validate_contract
@@ -119,13 +122,24 @@ class CaptureLedger:
         if not isinstance(key, Ed25519PrivateKey):
             raise CaptureValidationError("capture service requires an Ed25519 PEM private key")
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
+        """Yield a configured SQLite connection and always close it on exit."""
         connection = sqlite3.connect(str(self.database_path), timeout=15.0, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 15000")
-        connection.execute("PRAGMA synchronous = FULL")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 15000")
+            connection.execute("PRAGMA synchronous = FULL")
+            yield connection
+            if connection.in_transaction:
+                connection.commit()
+        except BaseException:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def _initialize_database(self) -> None:
         with self._connect() as db:
@@ -704,15 +718,52 @@ class CaptureLedger:
         return dict(run)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Do not forward bearer credentials through an HTTP redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class CaptureServiceClient:
     """Small stdlib HTTP client used by the agent runtime and evaluation worker."""
 
     def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
+        if type(base_url) is not str or not base_url:
+            raise ValueError("capture service base_url must be a non-empty URL")
+        try:
+            parsed_url = urlsplit(base_url)
+            hostname = parsed_url.hostname
+            # Accessing .port validates malformed port strings.
+            parsed_url.port
+            is_loopback = hostname == "localhost"
+            if hostname:
+                try:
+                    is_loopback = is_loopback or ipaddress.ip_address(hostname).is_loopback
+                except ValueError:
+                    pass
+        except ValueError as exc:
+            raise ValueError("capture service base_url is malformed") from exc
+        if (
+            parsed_url.scheme not in {"http", "https"}
+            or not hostname
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
+            raise ValueError("capture service base_url must be an HTTP(S) origin/path without embedded credentials, query or fragment")
+        if parsed_url.scheme == "http" and not is_loopback:
+            raise ValueError("remote capture service URLs must use HTTPS")
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("capture service timeout must be a finite positive number")
+
         self.base_url = base_url.rstrip("/")
         self.bearer_token = _non_empty_string(bearer_token, "bearer_token", 4096)
         if len(self.bearer_token) < 32:
             raise ValueError("capture bearer token must be at least 32 characters")
-        self.timeout = timeout
+        self.timeout = float(timeout)
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
         self._run_tokens: dict[str, str] = {}
 
     def register_run_token(self, run_id: str, capture_token: str) -> None:
@@ -741,7 +792,7 @@ class CaptureServiceClient:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(32 * 1024 * 1024 + 1)
         except urllib.error.HTTPError as exc:
             detail = exc.read(4096).decode("utf-8", errors="replace")
@@ -789,6 +840,71 @@ class CaptureServiceClient:
         return evidence
 
 
+class _RequestBodyLimitMiddleware:
+    """Reject oversized HTTP bodies before FastAPI parses or buffers JSON."""
+
+    def __init__(self, app, *, max_body_bytes: int) -> None:
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        declared_length = headers.get(b"content-length")
+        if declared_length is not None:
+            try:
+                if int(declared_length) > self.max_body_bytes:
+                    await self._reject(send)
+                    return
+            except ValueError:
+                await self._reject(send, status=400, detail="invalid Content-Length")
+                return
+
+        body_parts = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            part = message.get("body", b"")
+            total += len(part)
+            if total > self.max_body_bytes:
+                await self._reject(send)
+                return
+            body_parts.append(part)
+            if not message.get("more_body", False):
+                break
+
+        body = b"".join(body_parts)
+        replayed = False
+
+        async def replay_receive():
+            nonlocal replayed
+            if replayed:
+                return {"type": "http.disconnect"}
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay_receive, send)
+
+    async def _reject(self, send, *, status: int = 413, detail: str = "request body too large"):
+        payload = json.dumps({"detail": detail}).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(payload)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": payload})
+
+
 def create_app(ledger: CaptureLedger, *, bearer_token: str):
     """Create the optional FastAPI application around a configured trusted ledger."""
     try:
@@ -803,6 +919,10 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
         raise ValueError("capture bearer token must be at least 32 characters")
 
     app = FastAPI(title="GHOSTCAP trusted capture service", version="0.1.0")
+    app.add_middleware(
+        _RequestBodyLimitMiddleware,
+        max_body_bytes=5 * 1024 * 1024,
+    )
 
     def authenticate(authorization: str | None) -> None:
         expected = "Bearer " + token
