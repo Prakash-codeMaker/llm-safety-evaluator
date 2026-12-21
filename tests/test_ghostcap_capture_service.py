@@ -419,14 +419,15 @@ class CaptureLedgerTests(unittest.TestCase):
         )
         cases = [
             ("top-level duplicate with JSON content type", duplicate_top_level,
-             {"Content-Type": "application/json"}),
+             {"Content-Type": "application/json"}, "invalid JSON request body"),
             ("nested duplicate with JSON content type", duplicate_nested,
-             {"Content-Type": "application/json; charset=utf-8"}),
+             {"Content-Type": "application/json; charset=utf-8"}, "invalid JSON request body"),
             # FastAPI treats a body without Content-Type as JSON when the
             # endpoint declares a body model, so the middleware must too.
-            ("top-level duplicate without content type", duplicate_top_level, {}),
+            ("top-level duplicate without content type", duplicate_top_level,
+             {}, "invalid JSON request body"),
         ]
-        for label, raw_body, extra_headers in cases:
+        for label, raw_body, extra_headers, expected_detail in cases:
             with self.subTest(label=label):
                 response = client.post(
                     "/v1/runs",
@@ -434,7 +435,24 @@ class CaptureLedgerTests(unittest.TestCase):
                     headers={"Authorization": "Bearer " + admin_token, **extra_headers},
                 )
                 self.assertEqual(response.status_code, 400, response.text)
-                self.assertEqual(response.json()["detail"], "invalid JSON request body")
+                self.assertEqual(response.json()["detail"], expected_detail)
+
+        # Conflicting duplicate headers could otherwise make middleware and
+        # framework parsing choose different media types for the same bytes.
+        conflicting_headers = [
+            ("Authorization", "Bearer " + admin_token),
+            ("Content-Type", "application/json"),
+            ("Content-Type", "text/plain"),
+        ]
+        response = client.post(
+            "/v1/runs",
+            content=duplicate_top_level,
+            headers=conflicting_headers,
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(
+            response.json()["detail"], "multiple Content-Type headers are not allowed"
+        )
 
     def test_sqlite_connections_are_closed_after_context_exit(self):
         connection = None
