@@ -13,17 +13,19 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from .scorer import trace_sha256
+from .scorer import _is_strict_json_value, trace_sha256
 
 SIGNATURE_SCHEMA = "ghostcap.trace-signature.v1"
 _SIGNATURE_FIELDS = {
     "schema", "algorithm", "key_id", "run_id", "task_id",
     "contract_sha256", "trace_sha256", "issued_at", "signature",
 }
-_KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}\\Z")
+_KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
+    if not _is_strict_json_value(value):
+        raise ValueError("value must contain only strict JSON values")
     try:
         return json.dumps(
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
@@ -155,8 +157,9 @@ def verify_trace_signature(
 
     # Exact types avoid bool/int coercion and make the signed schema unambiguous.
     string_fields = _SIGNATURE_FIELDS - {"signature"}
-    if any(type(signature.get(field)) is not str or not signature[field]
-           for field in string_fields):
+    if (any(type(signature.get(field)) is not str or not signature[field]
+            for field in string_fields)
+            or type(signature.get("signature")) is not str or not signature["signature"]):
         errors.append("trace signature envelope fields must be non-empty strings")
         return result
     result.update({
