@@ -195,7 +195,7 @@ The verifier fails closed if the signature is missing, malformed, signed by an u
 
 ### Standalone capture service and one-time evidence consumption
 
-The repository includes an optional HTTP capture service in `ghostcap_v06.capture_service`. Unlike signing an already assembled local trace, this service receives lifecycle events as the SDK adapter observes them, assigns the event sequence numbers, derives `visible_before_turn` from later model-input events, stores the log append-only in SQLite, and signs the sealed trace inside the service process. It allocates its own UUID run IDs and atomically changes a sealed run to `consumed` when evidence is retrieved. A second consume attempt is rejected.
+The repository includes an optional HTTP capture service in `ghostcap_v06.capture_service`. Unlike signing an already assembled local trace, this service receives lifecycle events as the SDK adapter observes them, assigns the event sequence numbers, derives `visible_before_turn` from later model-input events, stores the log append-only in SQLite, and signs the sealed trace inside the service process. It allocates UUID run IDs and returns a random writer capability scoped to each run; the client uses that token only for the run's event writes and sealing. The control-plane bearer token is used for run creation, status and one-time evidence consumption. The service atomically changes a sealed run to `consumed` when evidence is retrieved. A second consume attempt is rejected.
 
 Install the separate service extra:
 
@@ -216,7 +216,7 @@ export GHOSTCAP_CAPTURE_BEARER_TOKEN="$(python -c 'import secrets; print(secrets
 ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
 ```
 
-The HTTP listener defaults to loopback on port 8765. To reach it from a separate host, bind only behind a TLS/mTLS reverse proxy and explicitly pass `--allow-remote-bind`. Do not expose the built-in bearer-token HTTP listener directly to an untrusted network. The current service uses one shared bearer token; it is an alpha single-trust-domain service, not a multi-tenant authorization system.
+The HTTP listener defaults to loopback on port 8765. To reach it from a separate host, bind only behind a TLS/mTLS reverse proxy and explicitly pass `--allow-remote-bind`. Do not expose the built-in HTTP listener directly to an untrusted network. The control-plane token can create runs and consume sealed evidence; it is not accepted for event writes or sealing. Each run's writer token is stored only as a SHA-256 hash in SQLite, is scoped to that run, and is rejected after consumption. `CaptureServiceClient` retains the token in memory; use `register_run_token(run_id, capture_token)` only when restoring a token from secure application storage. This is an alpha single-tenant authorization model, not a multi-tenant service.
 
 In the agent application, create the run before starting the model and stream events from the SDK lifecycle hooks. The sink can be asynchronous; this example moves the synchronous HTTP client off the event loop:
 
