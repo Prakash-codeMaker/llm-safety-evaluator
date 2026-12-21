@@ -14,10 +14,14 @@
 | Synchronous Python executor | Implemented | `InstrumentedToolExecutor` wraps real sync Python tools |
 | Asynchronous Python executor | Implemented | `AsyncInstrumentedToolExecutor` supports awaitable tools/callbacks and concurrent calls; blocking sync functions must be offloaded |
 | Deterministic runtime tests | Implemented | Six calendar scenarios and six synthetic order-refund scenarios; both generated from instrumented tool execution |
-| Current productization branch | All checks passed on 21 Dec 2026 | **140 tests passed per Python 3.10/3.11/3.12** (two skipped per run), 25 OpenAI Agents adapter tests, CodeQL, dependency audit, PR-range Gitleaks (30 commits) and full-history Gitleaks (more than 400 commits) all passed. |
+| Earlier verified code head | Passed on 21 Dec 2026 | **140 tests passed per Python 3.10/3.11/3.12** (two skipped per run), 25 OpenAI Agents adapter tests, CodeQL, dependency audit, PR-range Gitleaks (30 commits) and full-history Gitleaks (more than 400 commits) passed on earlier commits. These results do not verify the latest concurrency/cancellation commits. |
 | Live-model evaluation workflow | Implemented, not executed | Manual Actions workflow on `main`; private `OPENAI_API_KEY` secret; pinned-model input; bounded request count |
 | Customer materials | Implemented | Pilot brief, launch kit, target list/outreach, proposal template |
-| OpenAI Agents SDK adapter | PR #38 ready for review; automated checks passed for pinned openai-agents 0.28.0 | 25 adapter tests pass, including an SDK Runner/ScriptedModel path, strict JSON argument parsing and fail-closed instrumentation reporting. Coverage is limited to local FunctionTool callbacks; no live-model or customer-runtime result is claimed. |
+| OpenAI Agents SDK adapter | PR #38 open for review; earlier checks passed for pinned openai-agents 0.28.0 | Earlier head passed 25 adapter tests, including an SDK Runner/ScriptedModel path. New concurrency reservation and cancelled-callback diagnostics have been committed; fresh CI on the latest head is pending. Coverage is limited to local FunctionTool callbacks; no live-model or customer-runtime result is claimed. |
+
+## Latest branch-head status
+
+The open PR #38 branch now includes additional SDK callback concurrency hardening and cancellation-aware fail-closed diagnostics, with regressions for asynchronous callback overlap and cancelled event acknowledgements. The integration guide and package README describe these semantics. The current branch head is `0d264856699bb93cf7dae68f345332ab09e37371`; GitHub has not reported Actions runs or check-runs for that exact head. Treat previous successful CI as historical evidence only. Fresh full-matrix and security checks, independent review, and live-model/customer-runtime validation remain release gates.
 
 ## Current security and integration status
 
