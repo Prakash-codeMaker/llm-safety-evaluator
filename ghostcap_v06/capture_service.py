@@ -11,7 +11,6 @@ import argparse
 import hmac
 import json
 import os
-import secrets
 import sqlite3
 import stat
 import sys
@@ -20,11 +19,11 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from urllib.parse import quote
 
 from .provenance import create_trace_signature
-from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, trace_sha256
+from .scorer import SCHEMA_VERSION, _is_strict_json_value, _trace_index, _validate_contract
 
 
 class CaptureServiceError(RuntimeError):
@@ -54,8 +53,9 @@ def _canonical_json(value: Any) -> str:
 
 
 def _strict_json(value: Any) -> Any:
-    # A JSON round trip rejects non-JSON Python values, non-string keys,
-    # non-finite numbers and mutable objects owned by the caller.
+    # Do not allow json.dumps to coerce tuples or integer object keys.
+    if not _is_strict_json_value(value):
+        raise CaptureValidationError("request must contain only strict JSON values")
     return json.loads(_canonical_json(value))
 
 
@@ -231,6 +231,14 @@ class CaptureLedger:
                 raise CaptureValidationError("tool_call.arguments must be an object")
             if "state_before" in safe and type(safe["state_before"]) is not dict:
                 raise CaptureValidationError("tool_call.state_before must be an object")
+        elif kind == "instrumentation_error":
+            allowed = {"kind", "source", "error_type", "call_id"}
+            if not set(safe).issubset(allowed) or not {"kind", "source", "error_type"}.issubset(safe):
+                raise CaptureValidationError("instrumentation_error fields are malformed")
+            _non_empty_string(safe["source"], "instrumentation_error.source", 128)
+            _non_empty_string(safe["error_type"], "instrumentation_error.error_type", 128)
+            if "call_id" in safe:
+                _non_empty_string(safe["call_id"], "instrumentation_error.call_id", 256)
         elif kind == "tool_result":
             allowed = {"kind", "call_id", "ok", "result", "effects"}
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "ok", "result"}.issubset(safe):
@@ -291,6 +299,11 @@ class CaptureLedger:
             seq = stored["seq"]
             event = stored["event"]
             kind = event["kind"]
+            if kind == "instrumentation_error":
+                raise CaptureValidationError(
+                    "agent instrumentation reported an error: "
+                    + event["source"] + "/" + event["error_type"]
+                )
             if kind == "model_turn_input":
                 turn = event["turn_index"]
                 if turn <= current_turn:
