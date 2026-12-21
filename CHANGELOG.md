@@ -9,6 +9,8 @@
 - Enforce database-level immutability for pinned run identity/contracts and signed evidence, one-way run-state transitions, single-write lifecycle timestamps, and no-delete capture records.
 - Bound HTTP request bodies before JSON parsing; require HTTPS for remote capture clients, reject embedded URL credentials/query/fragment and disable redirects; explicitly close SQLite connections.
 - Split capture authorization into separate control-plane, per-run writer and evaluator-consumer credentials; only the evaluator-consumer credential can perform one-time evidence consumption.
+- Reserve SDK tool-call IDs before asynchronous callback work and fail closed on duplicate IDs or incomplete tool-start instrumentation.
+- Treat cancelled instrumentation callbacks and ambiguous capture-event acknowledgements as explicit diagnostics; propagate cancellation and prevent capture-service sealing after the diagnostic is forwarded.
 
 
 All notable changes to this project will be documented here.
