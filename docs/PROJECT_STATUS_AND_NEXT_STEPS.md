@@ -16,13 +16,13 @@ The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identi
 - The scheduled full-history Gitleaks scan on 21 December 2026 failed with three historical detector matches in synthetic/test fixture files. The matches require individual review. They are not cleared or allowlisted, and no conclusion that they are harmless should be made until their source values are verified.
 - The v0.6 live-model harness is implemented and dry-run tested, but no fresh pinned live-model run is claimed.
 - No independent external review, customer runtime pilot or representative benchmark is claimed.
-- This productization branch adds a passive OpenAI Agents SDK RunHooks adapter. Its CI job pins openai-agents 0.28.0; until the branch run passes and a reproducible SDK runtime example is inspected, the adapter remains pending validation.
+- Draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive OpenAI Agents SDK RunHooks adapter for local FunctionTool calls. Its checks passed against pinned `openai-agents==0.28.0`, including 12 adapter tests with an SDK Runner/ScriptedModel path and the Python 3.10/3.11/3.12 matrix (100 tests per Python version), dependency audit and CodeQL. The PR-range secret scan checked 12 commits and found no leaks. The PR is not merged; independent review and live-model/customer-runtime validation remain open. The PR-range scan does not clear the three historical matches from the separate scheduled full-history Gitleaks run.
 
 ### Next gates for GHOSTCAP
 
 1. Resolve the Gitleaks findings responsibly: confirm whether each historical value is a synthetic placeholder or a live credential; rotate/revoke any real credential; use only narrow, documented treatment for verified synthetic fixtures.
-2. Pass latest-head Python matrix, dependency audit, CodeQL, secret scan, package installation and OpenAI Agents SDK adapter tests.
-3. Validate actual call/result IDs and model-input visibility against a pinned runtime and a reversible local backend.
+2. Complete independent review of PR #38 and its fail-closed semantics; the latest PR checks already passed the Python matrix, adapter tests, dependency audit, CodeQL and PR-range secret scan.
+3. Run a pinned live-model experiment and validate call/result IDs and model-input visibility in a customer-approved reversible sandbox; the current SDK integration test uses ScriptedModel, not a live model.
 4. Have an independent reviewer examine scorer semantics, contract validation, trace provenance and counterexample fixtures.
 5. Author a new task suite independently of the historic v0.5.2 cases and run a pinned, reproducible live-model batch with explicit spend controls.
 6. Secure one customer-controlled sandbox and technical design partner for a bounded paid evaluation pilot.
