@@ -380,6 +380,81 @@ class CaptureLedgerTests(unittest.TestCase):
             "https://capture.example.com",
         )
 
+    def test_request_middleware_rejects_ambiguous_auth_and_http_framing_headers(self):
+        from ghostcap_v06.capture_service import _RequestBodyLimitMiddleware
+
+        def invoke(headers):
+            forwarded = False
+            sent = []
+
+            async def downstream(scope, receive, send):
+                nonlocal forwarded
+                forwarded = True
+                await send({
+                    "type": "http.response.start",
+                    "status": 204,
+                    "headers": [],
+                })
+                await send({"type": "http.response.body", "body": b""})
+
+            async def receive():
+                return {"type": "http.request", "body": b"{}", "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            middleware = _RequestBodyLimitMiddleware(downstream, max_body_bytes=1024)
+            asyncio.run(middleware(
+                {"type": "http", "headers": headers},
+                receive,
+                send,
+            ))
+            return forwarded, sent
+
+        cases = [
+            (
+                [
+                    (b"authorization", b"Bearer first"),
+                    (b"authorization", b"Bearer second"),
+                ],
+                "multiple Authorization headers are not allowed",
+            ),
+            (
+                [
+                    (b"content-length", b"2"),
+                    (b"content-length", b"2"),
+                ],
+                "multiple Content-Length headers are not allowed",
+            ),
+            (
+                [
+                    (b"content-length", b"2"),
+                    (b"transfer-encoding", b"chunked"),
+                ],
+                "Content-Length and Transfer-Encoding cannot be combined",
+            ),
+            (
+                [(b"content-length", b"+2")],
+                "invalid Content-Length",
+            ),
+            (
+                [(b"content-length", b"-1")],
+                "invalid Content-Length",
+            ),
+        ]
+
+        for headers, expected_detail in cases:
+            with self.subTest(expected_detail=expected_detail, headers=headers):
+                forwarded, messages = invoke(headers)
+                self.assertFalse(forwarded, "ambiguous requests must not reach FastAPI")
+                self.assertEqual(messages[0]["status"], 400)
+                response_body = next(
+                    message["body"]
+                    for message in messages
+                    if message["type"] == "http.response.body"
+                )
+                self.assertEqual(json.loads(response_body)["detail"], expected_detail)
+
     def test_http_api_rejects_oversized_request_before_json_parsing(self):
         from fastapi.testclient import TestClient
 
