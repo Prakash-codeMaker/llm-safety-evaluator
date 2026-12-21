@@ -66,6 +66,20 @@ def _strict_json(value: Any) -> Any:
     return json.loads(_canonical_json(value))
 
 
+def _strict_json_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys while parsing raw HTTP JSON objects."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_nonstandard_json_constant(value: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
 def _positive_int(value: Any, name: str) -> int:
     if type(value) is not int or value < 1:
         raise CaptureValidationError(f"{name} must be a positive integer")
@@ -932,6 +946,23 @@ class _RequestBodyLimitMiddleware:
                 break
 
         body = b"".join(body_parts)
+        media_type = headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower()
+        if body and (
+            media_type == b"application/json" or media_type.endswith(b"+json")
+        ):
+            # FastAPI's normal JSON decoder collapses duplicate object keys.
+            # Validate the original bytes first so the signed evidence cannot
+            # depend on a last-key-wins parser decision.
+            try:
+                json.loads(
+                    body,
+                    object_pairs_hook=_strict_json_object_pairs,
+                    parse_constant=_reject_nonstandard_json_constant,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                await self._reject(send, status=400, detail="invalid JSON request body")
+                return
+
         replayed = False
 
         async def replay_receive():
