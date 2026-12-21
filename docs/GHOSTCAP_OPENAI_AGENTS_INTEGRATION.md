@@ -2,7 +2,7 @@
 
 **Integration:** OpenAI Agents SDK for Python, local FunctionTool calls  
 **Pinned compatibility target:** openai-agents 0.28.0  
-**Status:** implemented on branch `ghostcap-fail-closed-hardening`, draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38); pinned 0.28.0 CI and ScriptedModel Runner tests passed. Not yet merged; live-model and customer-runtime validation remain open.
+**Status:** implemented on branch `ghostcap-fail-closed-hardening`, PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) ready for review; pinned 0.28.0 CI and fail-closed regression tests passed. Not yet merged; live-model and customer-runtime validation remain open.
 
 ## What is captured
 
@@ -34,7 +34,7 @@ This installs openai-agents 0.28.0. The core scorer does not need this optional 
 
     from copy import deepcopy
     from agents import Agent, Runner, function_tool
-    from ghostcap_v06 import OpenAIAgentsHooks, evaluate
+    from ghostcap_v06 import OpenAIAgentsHooks
 
     state = {"calendar": {"slot-1": {"available": True, "event": None}}}
 
