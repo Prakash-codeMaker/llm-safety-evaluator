@@ -22,7 +22,7 @@ The review must be performed by an engineer who did not author this PR. The purp
 - Can a tool result that only appears in an SDK callback—but not in the next model input—be marked visible?
 - Can duplicate JSON keys, NaN or Infinity change the interpreted tool arguments?
 - Can a formatted exception or failure envelope satisfy a success assertion?
-- Can concurrent calls be paired to the wrong result?
+- Can concurrent calls be paired to the wrong result, and do overlapping calls with whole-state snapshots/effect observers explicitly fail closed when per-call attribution is unavailable?
 - Can missing effect evidence be mistaken for an empty effect list?
 - Does the scorer reject duplicate writes, wrong-object actions, wrong arguments and protected-state mutations? Can a forbidden tool be made to pass by also listing it as a required event or alternative?
 - Are any tests coupled to implementation details rather than the SDK's actual lifecycle behavior?
