@@ -32,7 +32,7 @@ jobs:
       - name: Validate synthetic case JSON
         run: python -m json.tool evaluation/sample_cases.json > /dev/null
       - name: Compile project source
-        run: python -m compileall -q backend frontend evaluation ghostcap_v06 tests
+        run: python -m compileall -q backend frontend evaluation ghostcap_v06 tools tests
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
@@ -94,3 +94,5 @@ jobs:
         run: python -c "from agents.lifecycle import RunHooksBase; from ghostcap_v06 import OpenAIAgentsHooks; assert RunHooksBase in OpenAIAgentsHooks.__mro__; print('OpenAI Agents SDK RunHooksBase compatibility passed')"
       - name: Test OpenAI Agents SDK adapter evidence semantics
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+      - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
+        run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
