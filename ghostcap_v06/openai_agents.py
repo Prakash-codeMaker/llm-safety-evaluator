@@ -346,6 +346,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
         final_state: dict[str, Any],
         *,
         expected_trace_sha256: str | None = None,
+        trace_signature: dict[str, Any] | None = None,
+        trusted_public_keys: dict[str, str | bytes] | None = None,
+        expected_run_id: str | None = None,
     ) -> dict[str, Any]:
         """Score this run and fail closed if any instrumentation error occurred.
 
@@ -367,6 +370,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
         report = evaluate_contract(
             contract, trace, initial_state, final_state,
             expected_trace_sha256=expected_trace_sha256,
+            trace_signature=trace_signature,
+            trusted_public_keys=trusted_public_keys,
+            expected_run_id=expected_run_id,
         )
         report["instrumentation_complete"] = not errors
         report["instrumentation_errors"] = errors
