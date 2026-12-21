@@ -87,6 +87,7 @@ def create_trace_signature(
     KMS/HSM or equivalent protected signer and never include it in reports.
     """
     try:
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     except ImportError as exc:
@@ -102,14 +103,14 @@ def create_trace_signature(
         raise ValueError("run_id must be a non-empty string of at most 256 characters")
     if type(key_id) is not str or _KEY_ID_RE.fullmatch(key_id) is None:
         raise ValueError("key_id must contain 1-128 letters, digits, dot, underscore, colon or hyphen")
-    timestamp = issued_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    timestamp = issued_at if issued_at is not None else datetime.now(timezone.utc).isoformat(timespec="seconds")
     if not _valid_timestamp(timestamp):
         raise ValueError("issued_at must be an ISO-8601 timestamp with an explicit timezone")
 
     key_data = _key_bytes(private_key_pem, "private_key_pem")
     try:
         private_key = serialization.load_pem_private_key(key_data, password=None)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
         raise ValueError("private_key_pem is not a supported unencrypted PEM private key") from exc
     if not isinstance(private_key, Ed25519PrivateKey):
         raise ValueError("private_key_pem must contain an Ed25519 private key")
@@ -238,7 +239,7 @@ def verify_trace_signature(
         except InvalidSignature:
             errors.append("Ed25519 signature verification failed")
             return result
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
         errors.append(f"trusted public key could not be loaded: {exc}")
         return result
 
