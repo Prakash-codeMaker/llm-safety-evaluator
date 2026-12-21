@@ -396,6 +396,31 @@ class CaptureLedgerTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 413, response.text)
 
+    def test_http_api_rejects_duplicate_json_object_keys_before_fastapi_normalizes_them(self):
+        from fastapi.testclient import TestClient
+
+        admin_token = "control-plane-token-" + ("x" * 40)
+        app = create_app(
+            self.ledger,
+            bearer_token=admin_token,
+            consumer_bearer_token="consumer-only-token-" + ("y" * 40),
+        )
+        client = TestClient(app)
+        encoded_contract = json.dumps(contract(), separators=(",", ":")).encode("utf-8")
+        # Both values are valid contracts. A conventional last-key-wins JSON
+        # parser would silently accept this ambiguous top-level object.
+        body = b'{"contract":' + encoded_contract + b',"contract":' + encoded_contract + b'}'
+        response = client.post(
+            "/v1/runs",
+            content=body,
+            headers={
+                "Authorization": "Bearer " + admin_token,
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.json()["detail"], "invalid JSON request body")
+
     def test_sqlite_connections_are_closed_after_context_exit(self):
         connection = None
         with self.ledger._connect() as connection:
