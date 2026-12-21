@@ -417,11 +417,16 @@ class CaptureLedgerTests(unittest.TestCase):
             b'{"contract":{"schema_version":"0.6.0","task_id":"first",'
             b'"task_id":"second"}}'
         )
+        deeply_nested = (
+            b'{"contract":' + (b"[" * 2000) + b"0" + (b"]" * 2000) + b"}"
+        )
         cases = [
             ("top-level duplicate with JSON content type", duplicate_top_level,
              {"Content-Type": "application/json"}, "invalid JSON request body"),
             ("nested duplicate with JSON content type", duplicate_nested,
              {"Content-Type": "application/json; charset=utf-8"}, "invalid JSON request body"),
+            ("excessively nested JSON", deeply_nested,
+             {"Content-Type": "application/json"}, "invalid JSON request body"),
             # FastAPI treats a body without Content-Type as JSON when the
             # endpoint declares a body model, so the middleware must too.
             ("top-level duplicate without content type", duplicate_top_level,
