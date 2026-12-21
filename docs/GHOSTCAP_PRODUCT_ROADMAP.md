@@ -17,9 +17,9 @@ Implemented on the default branch:
 - a live-model evaluation harness in dry-run-first mode;
 - CI coverage and customer design-partner materials.
 
-The previous main-branch baseline was 87 tests. The productization PR head passes 104 tests each on Python 3.10, 3.11 and 3.12; the pinned OpenAI Agents SDK 0.28.0 adapter has 15 passing tests. Dependency audit and CodeQL pass. The full-history Gitleaks scan passed over more than 350 commits with the three exact fixture allowlists; the separate PR-range scan passed over 30 commits.
+The previous main-branch baseline was 87 tests. The latest productization PR head passes 116 tests each on Python 3.10, 3.11 and 3.12; the pinned OpenAI Agents SDK 0.28.0 adapter has 24 passing tests. Dependency audit and CodeQL pass. The full-history Gitleaks scan passed over 410 commits with the three exact fixture allowlists; the separate PR-range scan passed over 30 commits.
 
-PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is ready for review. It adds the OpenAI Agents SDK RunHooks adapter and passes its pinned `openai-agents==0.28.0` CI job. The job verifies the hook base class and runs 15 adapter tests, including an SDK Runner/ScriptedModel cycle, strict argument parsing and fail-closed instrumentation reporting. This verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The PR is not yet merged.
+PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is ready for review. It adds the OpenAI Agents SDK RunHooks adapter and passes its pinned `openai-agents==0.28.0` CI job. The job verifies the hook base class and runs 24 adapter tests, including an SDK Runner/ScriptedModel cycle, strict argument parsing and fail-closed instrumentation reporting. This verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The PR is not yet merged.
 
 ## P0 — establish a trustworthy release candidate
 
