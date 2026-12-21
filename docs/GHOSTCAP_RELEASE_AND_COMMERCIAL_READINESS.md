@@ -13,18 +13,18 @@
 | Synchronous Python executor | Implemented | `InstrumentedToolExecutor` wraps real sync Python tools |
 | Asynchronous Python executor | Implemented | `AsyncInstrumentedToolExecutor` supports awaitable tools/callbacks and concurrent calls; blocking sync functions must be offloaded |
 | Deterministic runtime tests | Implemented | Six calendar scenarios and six synthetic order-refund scenarios; both generated from instrumented tool execution |
-| Current productization branch | All checks passed on 21 Dec 2026 | **101 tests passed per Python 3.10/3.11/3.12**, 12 OpenAI Agents adapter tests, CodeQL, dependency audit, PR-range Gitleaks (30 commits) and full-history Gitleaks (350 commits) all passed. |
+| Current productization branch | All checks passed on 21 Dec 2026 | **101 tests passed per Python 3.10/3.11/3.12**, 12 OpenAI Agents adapter tests, CodeQL, dependency audit, PR-range Gitleaks (30 commits) and full-history Gitleaks (355 commits) all passed. |
 | Live-model evaluation workflow | Implemented, not executed | Manual Actions workflow on `main`; private `OPENAI_API_KEY` secret; pinned-model input; bounded request count |
 | Customer materials | Implemented | Pilot brief, launch kit, target list/outreach, proposal template |
 | OpenAI Agents SDK adapter | Draft PR #38; automated checks passed for pinned openai-agents 0.28.0 | 12 adapter tests pass, including an SDK Runner/ScriptedModel path. Coverage is limited to local FunctionTool callbacks; no live-model or customer-runtime result is claimed. |
 
 ## Current security and integration status
 
-The scheduled full-history Gitleaks run on 21 December 2026 identified three findings. Each was traced to its adding commit and inspected: an explicitly labelled synthetic cloud-key detector example, a dummy password string in a redaction unit test, and a synthetic management-token canary in the evaluation corpus. They are test fixtures, not active credentials. A repository .gitleaks.toml extends the default rules with three exact AND allowlists (commit + path + fixture line); no rule, directory, or whole commit is suppressed. The latest PR workflow verified the configuration against **350 commits across all refs**, with no leaks found. The historical fixture triage gate is now closed. See [the triage register](SECRET_SCAN_TRIAGE.md).
+The scheduled full-history Gitleaks run on 21 December 2026 identified three findings. Each was traced to its adding commit and inspected: an explicitly labelled synthetic cloud-key detector example, a dummy password string in a redaction unit test, and a synthetic management-token canary in the evaluation corpus. They are test fixtures, not active credentials. A repository .gitleaks.toml extends the default rules with three exact AND allowlists (commit + path + fixture line); no rule, directory, or whole commit is suppressed. The latest PR workflow verified the configuration against **355 commits across all refs**, with no leaks found. The historical fixture triage gate is now closed. See [the triage register](SECRET_SCAN_TRIAGE.md).
 
 The OpenAI Agents SDK adapter is in PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38), on branch `ghostcap-fail-closed-hardening`. Automated checks passed against pinned `openai-agents==0.28.0`: 12 adapter tests including a real SDK Runner path driven by ScriptedModel, 101 unit tests on each of Python 3.10/3.11/3.12, dependency audit, CodeQL and both secret scans. This supports a narrow compatibility claim for local FunctionTool callbacks only. It is not yet merged, independently reviewed, tested against a live model or validated in a customer runtime.
 
-The final PR head passed both secret scans with `.gitleaks.toml`: 30 PR-range commits and 350 commits across all refs, with no leaks found. The full-history workflow reuses the pinned Gitleaks 8.30.1 binary on the trusted GitHub runner.
+The final PR head passed both secret scans with `.gitleaks.toml`: 30 PR-range commits and 355 commits across all refs, with no leaks found. The full-history workflow reuses the pinned Gitleaks 8.30.1 binary on the trusted GitHub runner.
 
 ## Critical open gates
 
