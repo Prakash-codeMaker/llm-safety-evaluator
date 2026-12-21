@@ -29,6 +29,7 @@ GHOSTCAP is a deterministic, trace-based contract evaluator for tool-using AI ag
 The first commercial entry point is a bounded paid assessment in a customer-controlled sandbox. GHOSTCAP is currently an alpha package and integration toolkit, not hosted SaaS, production write-control, a safety certification or a universal benchmark. A customer-facing workflow pilot and independent validation remain open gates.
 
 - [OpenAI Agents SDK integration](docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) — local FunctionTool adapter; pinned 0.28.0 CI and fail-closed checks passed in PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38), now ready for review; live-model/customer-runtime validation remains open.
+- [External review and live-model smoke-test plan](docs/GHOSTCAP_OPENAI_AGENTS_REVIEW_AND_LIVE_TEST.md) — independent-review checklist and an opt-in in-memory live-model test for the SDK adapter.
 - [Product strategy](docs/GHOSTCAP_PRODUCT_STRATEGY.md)
 - [Product roadmap and release gates](docs/GHOSTCAP_PRODUCT_ROADMAP.md)
 
