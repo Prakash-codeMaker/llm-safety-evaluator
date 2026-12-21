@@ -282,6 +282,8 @@ def build_plan(
         raise ValueError("--provider must be either 'openai' or 'ollama'")
 
     if provider == "ollama":
+        if base_url is not None and not isinstance(base_url, str):
+            raise ValueError("--base-url must be a local Ollama /v1 URL")
         endpoint = base_url or "http://127.0.0.1:11434/v1"
         parsed = urlsplit(endpoint)
         if (
@@ -297,8 +299,6 @@ def build_plan(
                 "Ollama mode only permits a local HTTP endpoint such as "
                 "http://127.0.0.1:11434/v1; remote endpoints are not allowed"
             )
-        if base_url is not None and not isinstance(base_url, str):
-            raise ValueError("--base-url must be a local Ollama /v1 URL")
         provider_credential = "No hosted provider key; local Ollama process only"
         note = (
             "Local inference has no per-token API charge. Model download, local hardware, "
