@@ -133,6 +133,66 @@ The CLI supports the same check with `--expected-trace-sha256`. A required diges
 
 This is tamper evidence **after the trusted digest was captured**, not proof that the recorder or runtime is honest. If the same compromised process can fabricate both a trace and its digest, the check cannot distinguish that forgery. Anchor the digest in a separate trust domain (for example, an append-only audit log or signed capture service). Integrity is opt-in for existing v0.6 contracts; set `require_trace_integrity: true` for workflows that need this gate.
 
+### Detached Ed25519 provenance
+
+For a stronger origin claim, use a signing service that is isolated from the application process which can create or modify traces. The capture service must receive the event stream from the trusted runtime hook boundary; it must not blindly sign arbitrary trace JSON supplied by an untrusted client. Keep the private key only in that signer and keep the verifier's public-key registry and expected run ID in a separate trusted configuration/registry.
+
+Install the optional dependency:
+
+```bash
+python -m pip install ".[trace-signatures]"
+```
+
+At the capture/signing boundary, create and persist an envelope alongside the trace. The run ID must be unique and allocated by a trusted run registry:
+
+```python
+from ghostcap_v06 import create_trace_signature
+
+# This code runs in the isolated capture signer, not in the agent app.
+envelope = create_trace_signature(
+    captured_trace,
+    contract,
+    run_id=trusted_run_registry.current_run_id(),
+    key_id="capture-prod-1",
+    private_key_pem=signer_private_key_pem,
+)
+trusted_audit_store.put(envelope["run_id"], envelope)
+```
+
+At evaluation time, retrieve the envelope by run ID and verify it with a pinned public key. Set `require_trace_signature: true` in the contract:
+
+```python
+envelope = trusted_audit_store.get(expected_run_id)
+report = hooks.evaluate(
+    contract,
+    initial_state,
+    final_state,
+    trace_signature=envelope,
+    trusted_public_keys={"capture-prod-1": capture_public_key_pem},
+    expected_run_id=trusted_run_registry.lookup(run_id),
+)
+```
+
+The API helper accepts PEM keys. A deployment using a non-exportable KMS/HSM key should implement the same documented envelope signing payload with the provider's native signing operation; do not export a hardware-protected private key just to call the helper. Public keys are selected by `key_id`, which supports deliberate key rotation.
+
+The CLI supports the same verification:
+
+```bash
+ghostcap \\
+  --contract contract.json \\
+  --trace trace.json \\
+  --initial-state initial-state.json \\
+  --final-state final-state.json \\
+  --trace-signature trace-signature.json \\
+  --trusted-public-key capture-prod-1=keys/capture-prod-1.pub.pem \\
+  --expected-run-id run-2026-12-21-0001 \\
+  --out report.json
+```
+
+The verifier fails closed if the signature is missing, malformed, signed by an unknown/wrong key, bound to another task or contract, does not match the trace, or carries a different run ID. The expected run ID must come from the trusted run context—not be copied from the untrusted envelope. Use a unique one-time ID for each run to prevent replay. The signed `issued_at` value is provenance metadata only: local verification does not establish trusted time or enforce expiration.
+
+**Limits:** a valid signature demonstrates that the holder of the trusted private key signed this trace/contract/run envelope. It does not establish that the recorder was complete, that a tool really executed against an external system, or that a compromised signer did not fabricate events. Assurance still depends on signer isolation, key custody and how runtime events reach the capture service.
+
 ### State and effects
 
 State snapshots and effect annotations must be JSON-compatible values: finite numbers, strings, booleans, nulls, lists and objects with string keys. Non-finite values, non-string keys and arbitrary Python objects are rejected and fail the adapter evaluation. State and effect callbacks must read the customer's authoritative sandbox or replay surface. Return effects=[] only when effect coverage is complete and no effect occurred. Return None when coverage is unavailable. Observer failures are surfaced in instrumentation_errors and do not become empty-effect claims.
