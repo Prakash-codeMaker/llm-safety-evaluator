@@ -90,7 +90,7 @@ This is an integration pattern, not a complete end-to-end product demo. The cust
 
 ### Per-run instance
 
-Create a fresh OpenAIAgentsHooks instance for every Runner.run invocation. Do not share one recorder across concurrent independent runs; otherwise events from separate runs can be mixed into one trace. Parallel tool calls within one run are correlated by SDK tool_call_id.
+Create a fresh OpenAIAgentsHooks instance for every Runner.run invocation. Do not share one recorder across concurrent independent runs; otherwise events from separate runs can be mixed into one trace. Parallel tool calls within one run are correlated by SDK tool_call_id. However, overlapping calls cannot safely share whole-state snapshots/effect diffs as if those diffs belonged to one call. When a state snapshot or effect observer is configured, the adapter records a `concurrent_state_effect_attribution` instrumentation error if tool-call lifecycles overlap, forcing `hooks.evaluate()` to fail closed. Serialize state-observed tool calls, or provide a host-side per-call audit source before treating concurrent effects as attributable.
 
 ### Result visibility
 
