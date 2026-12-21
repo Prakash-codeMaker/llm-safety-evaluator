@@ -11,6 +11,7 @@
 - Split capture authorization into separate control-plane, per-run writer and evaluator-consumer credentials; only the evaluator-consumer credential can perform one-time evidence consumption.
 - Reserve SDK tool-call IDs before asynchronous callback work and fail closed on duplicate IDs or incomplete tool-start instrumentation.
 - Treat cancelled instrumentation callbacks and ambiguous capture-event acknowledgements as explicit diagnostics; propagate cancellation and prevent capture-service sealing after the diagnostic is forwarded.
+- Add `CaptureServiceClient.seal_run_after_hooks()` to flush adapter diagnostics, reject unclean runs and seal from an async SDK integration without blocking its event loop.
 
 
 All notable changes to this project will be documented here.
