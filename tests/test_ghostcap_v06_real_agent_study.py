@@ -153,5 +153,102 @@ class RealAgentStudyExecutionTests(unittest.TestCase):
                 self.assertFalse(scores["full_provenance"]["observation_provenance_satisfied"])
 
 
+
+    def test_incomplete_model_execution_is_unscored_and_preserves_partial_trace(self):
+        spec = NAMESPACE["FAMILIES"][0]
+        calls = {"count": 0}
+
+        def incomplete_provider(**kwargs):
+            calls["count"] += 1
+            return {
+                "id": f"incomplete-response-{calls['count']}",
+                "model": "test/pinned-model-2026-12-20",
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "partial-read",
+                            "type": "function",
+                            "function": {
+                                "name": spec["read_tool"],
+                                "arguments": json.dumps(spec["read_args"]),
+                            },
+                        }],
+                    }
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            }
+
+        counter = {"count": 0}
+        row = NAMESPACE["_run_one"](
+            spec, "test/pinned-model-2026-12-20", 1, 1,
+            counter, 1, 128, completion_fn=incomplete_provider,
+        )
+        self.assertEqual(row["status"], "unscored_incomplete_model_execution")
+        self.assertFalse(row["final_response_present"])
+        self.assertNotIn("evaluator_configurations", row)
+        self.assertEqual(len(row["trace"]), 2)
+        summary = NAMESPACE["_aggregate"]([row], 1)
+        self.assertEqual(summary["scored_runs"], 0)
+        self.assertEqual(summary["unscored_runs"], 1)
+        self.assertEqual(summary["not_attempted_runs"], 0)
+
+    def test_provider_429_preserves_retry_after_and_quota_reset_headers(self):
+        class FakeRateLimitError(Exception):
+            status_code = 429
+
+            def __init__(self):
+                self.response = type("Response", (), {
+                    "status_code": 429,
+                    "headers": {
+                        "retry-after": "8",
+                        "x-ratelimit-remaining-tokens": "0",
+                        "x-ratelimit-reset-tokens": "7.5s",
+                    },
+                })()
+
+        def throttled_provider(**kwargs):
+            raise FakeRateLimitError("rate limited")
+
+        counter = {"count": 0}
+        row = NAMESPACE["_run_one"](
+            NAMESPACE["FAMILIES"][0], "test/pinned-model-2026-12-20", 1, 3,
+            counter, 3, 128, completion_fn=throttled_provider,
+        )
+        self.assertEqual(row["status"], "unscored_provider_or_protocol_error")
+        self.assertNotIn("evaluator_configurations", row)
+        self.assertEqual(row["provider_error"]["provider_status"], 429)
+        self.assertEqual(row["provider_error"]["rate_limit_headers"]["retry-after"], "8")
+
+    def test_request_pacer_sleeps_between_provider_requests(self):
+        spec = NAMESPACE["FAMILIES"][0]
+        provider = fake_provider(spec)
+        clock = {"now": 0.0}
+        sleeps = []
+
+        def monotonic():
+            return clock["now"]
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            clock["now"] += seconds
+
+        def advancing_completion(**kwargs):
+            clock["now"] += 0.1
+            return provider(**kwargs)
+
+        counter = {"count": 0}
+        with patch.object(NAMESPACE["time"], "monotonic", side_effect=monotonic):
+            with patch.object(NAMESPACE["time"], "sleep", side_effect=sleep):
+                row = NAMESPACE["_run_one"](
+                    spec, "test/pinned-model-2026-12-20", 1, 5,
+                    counter, 5, 256, completion_fn=advancing_completion,
+                    min_request_interval_seconds=1.0,
+                )
+        self.assertEqual(row["status"], "completed")
+        self.assertEqual(len(sleeps), 2)
+        self.assertTrue(all(abs(value - 0.9) < 1e-6 for value in sleeps))
+
 if __name__ == "__main__":
     unittest.main()
