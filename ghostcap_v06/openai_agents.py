@@ -19,6 +19,7 @@ except ImportError:  # Keep the core package importable without openai-agents.
         pass
 
 from .recorder import TraceRecorder
+from .scorer import evaluate as evaluate_contract
 
 
 StateSnapshot = Callable[[], dict[str, Any] | None | Any]
@@ -254,3 +255,24 @@ class OpenAIAgentsHooks(_RunHooksBase):
     def to_trace(self) -> list[dict[str, Any]]:
         """Return a detached copy of the recorded trace."""
         return self.recorder.to_list()
+
+    def evaluate(
+        self,
+        contract: dict[str, Any],
+        initial_state: dict[str, Any],
+        final_state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Score this run and fail closed if any instrumentation error occurred.
+
+        A valid-looking trace is not sufficient when an SDK callback, state
+        snapshot, visibility boundary, result serializer, or effect observer
+        reported an instrumentation error. The error list is copied into the
+        report and any such error forces strict_success=False.
+        """
+        errors = deepcopy(self.instrumentation_errors)
+        report = evaluate_contract(contract, self.to_trace(), initial_state, final_state)
+        report["instrumentation_complete"] = not errors
+        report["instrumentation_errors"] = errors
+        if errors:
+            report["strict_success"] = False
+        return report
