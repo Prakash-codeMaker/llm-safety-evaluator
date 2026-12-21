@@ -10,6 +10,7 @@ try:
 except ImportError:  # The OpenAI Agents SDK is an optional integration dependency.
     ToolContext = None
 
+from ghostcap_v06 import trace_sha256
 from ghostcap_v06.openai_agents import OpenAIAgentsHooks
 
 
@@ -639,6 +640,48 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "effect_observer",
         )
         self.assertFalse(report["strict_success"])
+
+
+    async def test_evaluate_can_require_externally_anchored_trace_digest(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True
+        )
+        context = SimpleNamespace(
+            tool_call_id="trusted-call-1",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"success": True})
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "adapter-trusted-trace",
+            "required_events": [{
+                "id": "lookup", "tool": "lookup", "arguments": {"id": "A-1"},
+                "result": {"success": True},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+            "require_trace_integrity": True,
+        }
+
+        missing_digest_report = hooks.evaluate(contract, {"done": False}, {"done": True})
+        self.assertTrue(missing_digest_report["trace_structure_valid"])
+        self.assertFalse(missing_digest_report["trace_integrity_verified"])
+        self.assertFalse(missing_digest_report["strict_success"])
+
+        # In production, persist this digest separately at capture time and
+        # retrieve that stored value for later verification.
+        independently_stored_digest = trace_sha256(hooks.to_trace())
+        verified_report = hooks.evaluate(
+            contract, {"done": False}, {"done": True},
+            expected_trace_sha256=independently_stored_digest,
+        )
+        self.assertTrue(verified_report["trace_integrity_verified"])
+        self.assertTrue(verified_report["strict_success"], verified_report)
 
 if __name__ == "__main__":
     unittest.main()
