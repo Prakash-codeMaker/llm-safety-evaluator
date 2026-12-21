@@ -23,7 +23,7 @@ PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is r
 
 ## P0 — establish a trustworthy release candidate
 
-1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over more than 350 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.
+1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over 410 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.
 2. **Review the OpenAI Agents SDK adapter.** The PR branch has passed the full Python matrix, package install/CLI smoke test, dependency audit, CodeQL, PR-range secret scan and the 0.28.0 adapter tests. Complete independent review and then run a live-model or customer-approved sandbox validation before making broader runtime claims.
 3. **Review evidence semantics.** Confirm function-call IDs, actual model input items, tool outputs, concurrent calls, failures, retries and context trimming against the pinned runtime. Any unsupported tool family or missing callback must produce an instrumentation gap, never an inferred pass.
 4. **Protect existing research evidence.** Keep the historical v0.5.2 archive unchanged. Do not rewrite old traces to add fields that were never captured.
