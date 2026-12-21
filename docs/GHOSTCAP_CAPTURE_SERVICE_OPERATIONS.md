@@ -6,7 +6,7 @@
 
 Run the capture service on a separate host or isolated process boundary from the agent application. The agent app receives a per-run writer capability; the service keeps the Ed25519 private key and issues the run ID. The evaluator pins the public key and obtains the run ID from trusted run control.
 
-The control-plane bearer token can create runs, inspect run status and consume sealed evidence. It is not accepted for event writes or sealing. Creating a run returns a random writer token scoped to that run. Store it in process memory or a protected secret store; do not put it in logs, traces, exceptions or client-visible metadata. A run token cannot write to another run and becomes invalid after evidence consumption.
+Use three distinct credentials. The control-plane bearer token can create runs and inspect run status. A per-run writer capability can append events and seal only its own run. A separate evaluator/consumer bearer token can consume sealed evidence exactly once; it is not accepted for run creation, status, event writes or sealing. The agent process should not receive the consumer token. The evaluator should not receive the control-plane or run-writer tokens. Creating a run returns a random writer token scoped to that run. Store it in process memory or a protected secret store; do not put it in logs, traces, exceptions or client-visible metadata. A run token becomes invalid after evidence consumption. The control-plane and consumer tokens must be distinct random secrets of at least 32 characters.
 
 ## Host setup
 
@@ -32,6 +32,7 @@ Start the service:
 export GHOSTCAP_CAPTURE_SIGNING_KEY_FILE="$PWD/capture-signing-key.pem"
 export GHOSTCAP_CAPTURE_KEY_ID="capture-prod-1"
 export GHOSTCAP_CAPTURE_BEARER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export GHOSTCAP_CAPTURE_CONSUMER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
 ```
 
@@ -45,7 +46,7 @@ The HTTP service enforces a 5 MiB request-body limit before JSON parsing, includ
 2. The agent passes a `capture_event_sink` to `OpenAIAgentsHooks`. Stream model-turn input, tool-call and tool-result events to the run using the scoped token.
 3. After `Runner.run`, call `await hooks.flush_capture_diagnostics()`. Refuse to seal if this returns false or `hooks.instrumentation_errors` is non-empty. The service also refuses to seal if any instrumentation diagnostic event was received.
 4. Seal using the run-scoped token. The service derives `visible_before_turn`, validates call/result structure and signs the canonical trace and contract.
-5. Consume using the control-plane token. This atomically changes the run from `sealed` to `consumed` before returning the evidence package. A second consume is rejected.
+5. The separate evaluator process consumes using only the consumer token. This atomically changes the run from `sealed` to `consumed` before returning the evidence package. A second consume is rejected.
 6. Evaluate the returned trace with the pinned public key and the separately retained `expected_run_id`. Never copy the expected ID from the untrusted envelope.
 
 A lost response after consumption is not replayable; create a new run. The client keeps its run writer token in memory and clears it after a successful consume. Use `register_run_token(run_id, capture_token)` only when restoring a token from protected application storage.
@@ -61,4 +62,4 @@ A lost response after consumption is not replayable; create a new run. The clien
 
 ## Remaining deployment work
 
-This service does not yet provide an external KMS/HSM signer, per-user/tenant identity, separate consumer credentials, rate limiting, encrypted database storage, backups/retention/deletion automation, monitoring, HA, or incident response. It is not yet a hardened internet-facing service. Rotate the control-plane token and use a separate random run writer capability for every capture. Redact authentication headers and create-run responses from proxy/access logs. The single control-plane token is an alpha administrative credential. The service trusts the authenticated runtime adapter's event stream; if the agent process can fabricate events before forwarding them, the signed trace authenticates the forwarded stream, not the underlying real-world action. External action truth still requires an independently observable authoritative system or transaction/audit source.
+This service does not yet provide an external KMS/HSM signer, per-user/tenant identity, per-run consumer scopes, rate limiting, encrypted database storage, backups/retention/deletion automation, monitoring, HA, or incident response. It is not yet a hardened internet-facing service. Rotate the control-plane token and use a separate random run writer capability for every capture. Redact authentication headers and create-run responses from proxy/access logs. The control-plane and consumer tokens are shared alpha service credentials; per-tenant identity and fine-grained consumer scopes remain future work. The service trusts the authenticated runtime adapter's event stream; if the agent process can fabricate events before forwarding them, the signed trace authenticates the forwarded stream, not the underlying real-world action. External action truth still requires an independently observable authoritative system or transaction/audit source.
