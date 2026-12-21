@@ -26,4 +26,4 @@ Revisit these entries whenever the historical fixtures are removed or rewritten.
 
 ## Verification
 
-The pull-request scan on the current GHOSTCAP branch checks its PR commit range; it does not by itself verify the full historical baseline. The scheduled full-history scan must pass with this configuration before the historical finding triage can be considered closed.
+The final PR workflow passed the PR-range scan (30 commits) and the dedicated all-refs full-history scan (350 commits) with this configuration. Both reported no leaks. The historical fixture triage is closed; keep the exact allowlists narrow and re-review them if the fixtures are changed or removed.
