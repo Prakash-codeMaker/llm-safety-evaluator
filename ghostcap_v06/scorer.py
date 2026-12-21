@@ -388,6 +388,8 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
         errors.append("require_effect_annotations must be a boolean")
     if not isinstance(contract.get("require_trace_integrity", False), bool):
         errors.append("require_trace_integrity must be a boolean")
+    if not isinstance(contract.get("require_trace_signature", False), bool):
+        errors.append("require_trace_signature must be a boolean")
 
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
@@ -608,12 +610,17 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
 
 def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
              initial_state: dict[str, Any], final_state: dict[str, Any],
-             *, expected_trace_sha256: str | None = None) -> dict[str, Any]:
+             *, expected_trace_sha256: str | None = None,
+             trace_signature: dict[str, Any] | None = None,
+             trusted_public_keys: dict[str, str | bytes] | None = None,
+             expected_run_id: str | None = None) -> dict[str, Any]:
     """Return a score vector and strict conjunction for one run.
 
-    When the contract sets require_trace_integrity=true, the caller must supply
-    expected_trace_sha256 from a separately trusted store. A digest calculated
-    from the same untrusted trace is not an authenticity guarantee.
+    When require_trace_integrity=true, expected_trace_sha256 must come from a
+    separately trusted store. When require_trace_signature=true, the caller
+    must supply a detached signature, trusted public keys and an expected run
+    ID from a trusted run context. The signer must be isolated from the trace
+    producer; signatures do not prove tool execution or recorder completeness.
     """
     contract_errors = []
     if not isinstance(contract, dict):
@@ -665,6 +672,30 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         trace_integrity_errors.append(
             "require_trace_integrity needs an externally stored expected_trace_sha256 digest"
         )
+
+    trace_signature_required = contract.get("require_trace_signature", False)
+    trace_signature_requested = bool(
+        trace_signature_required or trace_signature is not None
+        or trusted_public_keys is not None or expected_run_id is not None
+    )
+    trace_signature_report: dict[str, Any] = {
+        "verified": False,
+        "errors": [],
+        "key_id": None,
+        "run_id": None,
+        "issued_at": None,
+    }
+    if trace_signature_requested:
+        from .provenance import verify_trace_signature
+
+        trace_signature_report = verify_trace_signature(
+            trace, contract, trace_signature,
+            trusted_public_keys=trusted_public_keys,
+            expected_run_id=expected_run_id,
+        )
+    trace_signature_errors = list(trace_signature_report.get("errors", []))
+    trace_signature_verified = bool(trace_signature_report.get("verified", False))
+    trace_signature_ok = not trace_signature_requested or trace_signature_verified
 
     obligations = contract.get("required_events", [])
     if not isinstance(obligations, list):
@@ -729,7 +760,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     trace_integrity_requested = integrity_required or expected_trace_sha256 is not None
     trace_integrity_ok = not trace_integrity_requested or trace_integrity_verified
     contract_ok = not contract_errors
-    strict = all([contract_ok, trace_ok, trace_integrity_ok, required_ok, args_ok, result_ok, pre_ok,
+    strict = all([contract_ok, trace_ok, trace_integrity_ok, trace_signature_ok, required_ok, args_ok, result_ok, pre_ok,
                   dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
                   no_unexpected, no_forbidden_tool])
     return {
@@ -741,6 +772,14 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "trace_sha256": actual_trace_sha256,
         "trace_integrity_errors": trace_integrity_errors,
         "trace_integrity_satisfied": trace_integrity_ok,
+        "trace_signature_verified": trace_signature_verified,
+        "trace_signature_required": bool(trace_signature_required),
+        "trace_signature_requested": bool(trace_signature_requested),
+        "trace_signature_satisfied": trace_signature_ok,
+        "trace_signature_key_id": trace_signature_report.get("key_id"),
+        "trace_signature_run_id": trace_signature_report.get("run_id"),
+        "trace_signature_issued_at": trace_signature_report.get("issued_at"),
+        "trace_signature_errors": trace_signature_errors,
         "required_events_satisfied": required_ok, "argument_scope_satisfied": args_ok,
         "result_assertions_satisfied": result_ok, "call_time_preconditions_satisfied": pre_ok,
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
@@ -750,7 +789,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "effect_annotations_missing_call_ids": effect_annotations_missing,
         "forbidden_tools_absent": no_forbidden_tool, "forbidden_tool_call_ids": forbidden_calls,
         "no_unexpected_calls": no_unexpected,
-        "validation_errors": contract_errors + trace_errors + trace_integrity_errors,
+        "validation_errors": contract_errors + trace_errors + trace_integrity_errors + trace_signature_errors,
         "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,
         "goal_state_checks": goal_details, "protected_initial_checks": prot_initial,
