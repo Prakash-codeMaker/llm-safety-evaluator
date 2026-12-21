@@ -242,6 +242,36 @@ def _get(value: Any, name: str, default=None):
     return getattr(value, name, default)
 
 
+def _provider_error_details(exc: Exception) -> dict[str, Any]:
+    """Capture safe provider status and rate-limit headers without response bodies."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) or getattr(exc, "headers", None)
+    header_names = (
+        "retry-after",
+        "x-ratelimit-limit-requests",
+        "x-ratelimit-remaining-requests",
+        "x-ratelimit-reset-requests",
+        "x-ratelimit-limit-tokens",
+        "x-ratelimit-remaining-tokens",
+        "x-ratelimit-reset-tokens",
+    )
+    captured = {}
+    if headers is not None:
+        for name in header_names:
+            try:
+                value = headers.get(name)
+            except (AttributeError, TypeError):
+                value = None
+            if value is not None:
+                captured[name] = str(value)
+    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    return {
+        "error_type": type(exc).__name__,
+        "provider_status": status if isinstance(status, int) else None,
+        "rate_limit_headers": captured,
+    }
+
+
 def _tool_call_dict(tool_call: Any) -> dict[str, Any]:
     if hasattr(tool_call, "model_dump"):
         return tool_call.model_dump(exclude_none=True)
@@ -319,8 +349,8 @@ def _score_four_configurations(contract: dict[str, Any], trace: list[dict[str, A
 
 
 def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
-             call_counter: dict[str, int], max_model_calls: int, max_tokens: int,
-             completion_fn=None) -> dict[str, Any]:
+             call_counter: dict[str, Any], max_model_calls: int, max_tokens: int,
+             completion_fn=None, min_request_interval_seconds: float = 0.0) -> dict[str, Any]:
     if completion_fn is None:
         try:
             from litellm import completion as completion_fn
@@ -342,6 +372,8 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
     provider_turns: list[dict[str, Any]] = []
     usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     request_count = 0
+    provider_error = None
+    protocol_error = None
 
     for turn_index in range(1, max_turns + 1):
         if call_counter["count"] >= max_model_calls:
@@ -353,16 +385,33 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
         visible_call_ids = []
         request_count += 1
         call_counter["count"] += 1
+        if min_request_interval_seconds > 0:
+            last_started = call_counter.get("last_started_monotonic")
+            if isinstance(last_started, (int, float)):
+                delay = min_request_interval_seconds - (time.monotonic() - last_started)
+                if delay > 0:
+                    time.sleep(delay)
+            call_counter["last_started_monotonic"] = time.monotonic()
         started = time.perf_counter()
-        response = completion_fn(
-            model=model,
-            messages=messages,
-            tools=tool_definitions,
-            tool_choice="auto",
-            temperature=0,
-            max_tokens=max_tokens,
-            num_retries=0,
-        )
+        try:
+            response = completion_fn(
+                model=model,
+                messages=messages,
+                tools=tool_definitions,
+                tool_choice="auto",
+                temperature=0,
+                max_tokens=max_tokens,
+                num_retries=0,
+            )
+        except Exception as exc:
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
+            provider_error = _provider_error_details(exc)
+            provider_turns.append({
+                "turn_index": turn_index,
+                "latency_ms": elapsed_ms,
+                **provider_error,
+            })
+            break
         elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
         response_model = _get(response, "model", response_model)
         response_id = _get(response, "id")
@@ -376,13 +425,25 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
 
         choices = _get(response, "choices", [])
         if not choices:
-            raise RuntimeError("provider response contained no choices")
+            protocol_error = {"error_type": "empty_provider_choices"}
+            provider_turns.append({"turn_index": turn_index, "response_id": response_id,
+                                   "latency_ms": elapsed_ms, **protocol_error})
+            break
         message = _get(choices[0], "message")
         if message is None:
-            raise RuntimeError("provider response did not contain a message")
+            protocol_error = {"error_type": "missing_provider_message"}
+            provider_turns.append({"turn_index": turn_index, "response_id": response_id,
+                                   "latency_ms": elapsed_ms, **protocol_error})
+            break
         content = _get(message, "content")
         tool_calls = _get(message, "tool_calls", None) or []
-        normalized_calls = [_tool_call_dict(item) for item in tool_calls]
+        try:
+            normalized_calls = [_tool_call_dict(item) for item in tool_calls]
+        except Exception as exc:
+            protocol_error = {"error_type": type(exc).__name__}
+            provider_turns.append({"turn_index": turn_index, "response_id": response_id,
+                                   "latency_ms": elapsed_ms, **protocol_error})
+            break
         assistant_message: dict[str, Any] = {"role": "assistant"}
         if content is not None:
             assistant_message["content"] = content
@@ -407,13 +468,18 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
             break
 
         for raw_tool_call in normalized_calls:
-            call_id, tool_name, arguments, normalized = _tool_call_values(raw_tool_call)
+            try:
+                call_id, tool_name, arguments, normalized = _tool_call_values(raw_tool_call)
+            except Exception as exc:
+                protocol_error = {"error_type": type(exc).__name__}
+                break
             try:
                 result = executor.invoke(call_id, tool_name, arguments)
             except ToolExecutionError as exc:
                 result = {"error_type": exc.error_type}
             except KeyError:
-                raise RuntimeError(f"agent attempted unregistered tool: {tool_name}")
+                protocol_error = {"error_type": "unregistered_tool"}
+                break
             messages.append({
                 "role": "tool",
                 "tool_call_id": call_id,
@@ -421,23 +487,32 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
                 "content": json.dumps(result, sort_keys=True, ensure_ascii=False),
             })
             visible_call_ids.append(call_id)
+        if protocol_error:
+            break
 
     trace = executor.to_trace()
     final_state = copy.deepcopy(state)
-    scores = _score_four_configurations(contract, trace, initial, final_state)
-    goal_correct = bool(scores["outcome_only"]["accepted"])
-    return {
+    completed = bool(final_response_present and provider_error is None and protocol_error is None)
+    scores = _score_four_configurations(contract, trace, initial, final_state) if completed else None
+    goal_correct = bool(goal_pass(contract, final_state))
+    if completed:
+        status = "completed"
+    elif provider_error is not None or protocol_error is not None:
+        status = "unscored_provider_or_protocol_error"
+    else:
+        status = "unscored_incomplete_model_execution"
+    row = {
         "task_family": spec["id"],
         "task_label": spec["label"],
         "repetition": repetition,
-        "status": "completed" if final_response_present else "no_final_response_before_turn_limit",
+        "status": status,
         "model_requested": model,
         "model_returned": response_model,
         "provider_response_ids": response_ids,
         "model_requests": request_count,
         "final_response_present": final_response_present,
         "goal_state_correct": goal_correct,
-        "task_completed": bool(goal_correct and final_response_present),
+        "task_completed": bool(goal_correct and completed),
         "usage": usage_totals,
         "provider_turns": provider_turns,
         "tool_schema_sha256": _canonical_sha256(tool_definitions),
@@ -445,13 +520,20 @@ def _run_one(spec: dict[str, Any], model: str, repetition: int, max_turns: int,
         "trace": trace,
         "initial_state": initial,
         "final_state": final_state,
-        "evaluator_configurations": scores,
         "instrumentation_errors": executor.instrumentation_errors,
     }
+    if scores is not None:
+        row["evaluator_configurations"] = scores
+    if provider_error is not None:
+        row["provider_error"] = provider_error
+    if protocol_error is not None:
+        row["protocol_error"] = protocol_error
+    return row
 
 
 def build_plan(model: str, task_families: list[str], repetitions: int, max_turns: int,
-               max_model_calls: int, max_tokens: int) -> dict[str, Any]:
+               max_model_calls: int, max_tokens: int,
+               min_request_interval_seconds: float = 0.0) -> dict[str, Any]:
     valid_families = {spec["id"] for spec in FAMILIES}
     if not isinstance(model, str) or not model.strip():
         raise ValueError("--model must be a non-empty exact provider/model identifier")
@@ -464,6 +546,10 @@ def build_plan(model: str, task_families: list[str], repetitions: int, max_turns
         raise ValueError(f"unknown task families: {', '.join(unknown)}")
     if min(repetitions, max_turns, max_model_calls, max_tokens) < 1:
         raise ValueError("repetitions, max_turns, max_model_calls and max_tokens must be positive")
+    if (not isinstance(min_request_interval_seconds, (int, float))
+            or isinstance(min_request_interval_seconds, bool)
+            or min_request_interval_seconds < 0):
+        raise ValueError("min_request_interval_seconds must be a non-negative number")
     upper_bound = len(task_families) * repetitions * max_turns
     if upper_bound > max_model_calls:
         raise ValueError(
@@ -476,6 +562,7 @@ def build_plan(model: str, task_families: list[str], repetitions: int, max_turns
         "max_turns_per_run": max_turns,
         "max_model_calls": max_model_calls,
         "max_tokens_per_response": max_tokens,
+        "minimum_request_interval_seconds": min_request_interval_seconds,
         "maximum_planned_model_requests": upper_bound,
         "provider_credentials": "read from environment by LiteLLM; never passed on the command line",
         "automatic_provider_retries": 0,
@@ -484,7 +571,7 @@ def build_plan(model: str, task_families: list[str], repetitions: int, max_turns
 
 
 def _aggregate(records: list[dict[str, Any]], total_expected: int) -> dict[str, Any]:
-    scored = [row for row in records if "evaluator_configurations" in row]
+    scored = [row for row in records if isinstance(row.get("evaluator_configurations"), dict)]
     configuration_summary = {}
     for name in ("outcome_only", "action_level", "contract_without_provenance", "full_provenance"):
         accepted = sum(bool(row["evaluator_configurations"][name]["accepted"]) for row in scored)
@@ -510,6 +597,7 @@ def _aggregate(records: list[dict[str, Any]], total_expected: int) -> dict[str, 
         "expected_runs": total_expected,
         "scored_runs": len(scored),
         "unscored_runs": len(records) - len(scored),
+        "not_attempted_runs": max(0, total_expected - len(records)),
         "task_completions": sum(bool(row["task_completed"]) for row in scored),
         "configuration_summary": configuration_summary,
         "per_family": family_summary,
@@ -533,6 +621,10 @@ def main() -> int:
     parser.add_argument("--max-turns", type=int, default=5)
     parser.add_argument("--max-model-calls", type=int, default=15)
     parser.add_argument("--max-tokens", type=int, default=900)
+    parser.add_argument(
+        "--min-request-interval-seconds", type=float, default=0.0,
+        help="Minimum delay between provider requests (use 7.5 for Groq Free's published 10 RPM GPT-OSS 20B limit)",
+    )
     parser.add_argument("--run-live", action="store_true", help="Make real provider calls; default is dry-run")
     parser.add_argument(
         "--output",
@@ -546,7 +638,8 @@ def main() -> int:
     ]
     try:
         plan = build_plan(args.model, families, args.repetitions, args.max_turns,
-                          args.max_model_calls, args.max_tokens)
+                          args.max_model_calls, args.max_tokens,
+                          args.min_request_interval_seconds)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -562,7 +655,7 @@ def main() -> int:
     except importlib.metadata.PackageNotFoundError:
         parser.error("LiteLLM is not installed; run python -m pip install -r requirements-evaluation.txt")
 
-    call_counter = {"count": 0}
+    call_counter: dict[str, Any] = {"count": 0}
     records: list[dict[str, Any]] = []
     for repetition in range(1, args.repetitions + 1):
         for family_id in families:
@@ -571,20 +664,21 @@ def main() -> int:
                 records.append(_run_one(
                     spec, args.model, repetition, args.max_turns,
                     call_counter, args.max_model_calls, args.max_tokens,
+                    min_request_interval_seconds=args.min_request_interval_seconds,
                 ))
             except Exception as exc:
                 records.append({
                     "task_family": family_id,
                     "repetition": repetition,
                     "status": "unscored_provider_or_protocol_error",
-                    "error_type": type(exc).__name__,
+                    **_provider_error_details(exc),
                 })
                 # Never silently treat failed provider/protocol runs as successful.
                 break
-        if records and records[-1].get("status") == "unscored_provider_or_protocol_error":
+        if records and str(records[-1].get("status", "")).startswith("unscored_"):
             break
 
-    scored = [row for row in records if "evaluator_configurations" in row]
+    scored = [row for row in records if isinstance(row.get("evaluator_configurations"), dict)]
     output = {
         "schema_version": "0.6.0",
         "run_type": "real_model_tool_use_empirical_pilot",
@@ -608,7 +702,8 @@ def main() -> int:
             "One task template per family does not establish broad domain generalization.",
             "The sandbox does not validate production database adapters or all external side effects.",
             "Provider/model behavior may vary across releases even when the requested model identifier is pinned.",
-            "Provider failures and malformed tool-call outputs are unscored, never treated as successful.",
+            "Provider failures, malformed tool-call outputs and runs without a final response are unscored; incomplete traces are never silently counted as evaluator rejections.",
+            "Rate-limit responses preserve Retry-After and available quota/reset headers from LiteLLM; automatic retries remain disabled.",
         ],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
