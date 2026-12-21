@@ -167,6 +167,15 @@ class CaptureLedger:
                 END;
                 """
             )
+            # Upgrade databases created by the earliest alpha prototype, which
+            # predates per-run writer capabilities.
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(capture_runs)").fetchall()
+            }
+            if "capture_token_sha256" not in columns:
+                db.execute(
+                    "ALTER TABLE capture_runs ADD COLUMN capture_token_sha256 TEXT NOT NULL DEFAULT ''"
+                )
         if os.name == "posix":
             try:
                 os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
@@ -633,7 +642,9 @@ class CaptureServiceClient:
         )
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
+        evidence = self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
+        self._run_tokens.pop(run_id, None)
+        return evidence
 
 
 def create_app(ledger: CaptureLedger, *, bearer_token: str):
