@@ -26,4 +26,4 @@ Revisit these entries whenever the historical fixtures are removed or rewritten.
 
 ## Verification
 
-The final PR workflow passed the PR-range scan (30 commits) and the dedicated all-refs full-history scan (355 commits) with this configuration. Both reported no leaks. The historical fixture triage is closed; keep the exact allowlists narrow and re-review them if the fixtures are changed or removed.
+The final PR workflow passed the PR-range scan (30 commits) and the dedicated all-refs full-history scan (365 commits) with this configuration. Both reported no leaks. The historical fixture triage is closed; keep the exact allowlists narrow and re-review them if the fixtures are changed or removed.
