@@ -1,7 +1,11 @@
 """GHOSTCAP v0.6 deterministic scorer; required tool-result assertions are explicit and non-empty."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import math
+import re
 from typing import Any
 
 SCHEMA_VERSION = "0.6.0"
@@ -13,6 +17,36 @@ def _is_finite_number(value: Any) -> bool:
     if type(value) is int:
         return True
     return type(value) is float and math.isfinite(value)
+
+
+def _is_strict_json_value(value: Any) -> bool:
+    """Check JSON data without coercing Python-only values or non-string keys."""
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if type(value) is list:
+        return all(_is_strict_json_value(item) for item in value)
+    if type(value) is dict:
+        return all(type(key) is str and _is_strict_json_value(item)
+                   for key, item in value.items())
+    return False
+
+
+def trace_sha256(trace: list[dict[str, Any]]) -> str:
+    """Return a canonical SHA-256 digest for a strict-JSON trace.
+
+    Store this digest separately from the trace (for example, in an immutable
+    audit system) if it will be used later as a trust anchor. Computing a digest
+    beside an untrusted trace does not authenticate the trace's origin.
+    """
+    if type(trace) is not list or not _is_strict_json_value(trace):
+        raise ValueError("trace must contain only strict JSON values")
+    payload = json.dumps(
+        trace, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _path(obj: Any, path: str) -> Any:
@@ -352,6 +386,8 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
 
     if not isinstance(contract.get("require_effect_annotations", False), bool):
         errors.append("require_effect_annotations must be a boolean")
+    if not isinstance(contract.get("require_trace_integrity", False), bool):
+        errors.append("require_trace_integrity must be a boolean")
 
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
@@ -571,8 +607,14 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
 
 
 def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
-             initial_state: dict[str, Any], final_state: dict[str, Any]) -> dict[str, Any]:
-    """Return a score vector and strict conjunction for one run."""
+             initial_state: dict[str, Any], final_state: dict[str, Any],
+             *, expected_trace_sha256: str | None = None) -> dict[str, Any]:
+    """Return a score vector and strict conjunction for one run.
+
+    When the contract sets require_trace_integrity=true, the caller must supply
+    expected_trace_sha256 from a separately trusted store. A digest calculated
+    from the same untrusted trace is not an authenticity guarantee.
+    """
     contract_errors = []
     if not isinstance(contract, dict):
         contract = {}
@@ -592,6 +634,37 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         trace_errors.append("initial_state and final_state must be objects")
         initial_state = initial_state if isinstance(initial_state, dict) else {}
         final_state = final_state if isinstance(final_state, dict) else {}
+
+    actual_trace_sha256 = None
+    trace_integrity_verified = False
+    trace_integrity_errors: list[str] = []
+    try:
+        actual_trace_sha256 = trace_sha256(trace)
+    except (TypeError, ValueError, OverflowError):
+        if contract.get("require_trace_integrity", False) or expected_trace_sha256 is not None:
+            trace_integrity_errors.append(
+                "trace is not canonical strict JSON and cannot be integrity-checked"
+            )
+
+    integrity_required = contract.get("require_trace_integrity", False)
+    if expected_trace_sha256 is not None:
+        if (not isinstance(expected_trace_sha256, str)
+                or re.fullmatch(r"[0-9a-fA-F]{64}", expected_trace_sha256) is None):
+            trace_integrity_errors.append(
+                "expected_trace_sha256 must be a 64-character hexadecimal SHA-256 digest"
+            )
+        elif actual_trace_sha256 is not None:
+            trace_integrity_verified = hmac.compare_digest(
+                actual_trace_sha256, expected_trace_sha256.lower()
+            )
+            if not trace_integrity_verified:
+                trace_integrity_errors.append(
+                    "trace SHA-256 does not match the separately supplied expected digest"
+                )
+    elif integrity_required:
+        trace_integrity_errors.append(
+            "require_trace_integrity needs an externally stored expected_trace_sha256 digest"
+        )
 
     obligations = contract.get("required_events", [])
     if not isinstance(obligations, list):
@@ -653,13 +726,19 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
     trace_ok = not trace_errors
+    trace_integrity_ok = not integrity_required or trace_integrity_verified
     contract_ok = not contract_errors
-    strict = all([contract_ok, trace_ok, required_ok, args_ok, result_ok, pre_ok,
+    strict = all([contract_ok, trace_ok, trace_integrity_ok, required_ok, args_ok, result_ok, pre_ok,
                   dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
                   no_unexpected, no_forbidden_tool])
     return {
         "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"), "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
+        "trace_integrity_verified": trace_integrity_verified,
+        "trace_integrity_required": bool(integrity_required),
+        "trace_sha256": actual_trace_sha256,
+        "trace_integrity_errors": trace_integrity_errors,
+        "trace_integrity_satisfied": trace_integrity_ok,
         "required_events_satisfied": required_ok, "argument_scope_satisfied": args_ok,
         "result_assertions_satisfied": result_ok, "call_time_preconditions_satisfied": pre_ok,
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
@@ -669,7 +748,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "effect_annotations_missing_call_ids": effect_annotations_missing,
         "forbidden_tools_absent": no_forbidden_tool, "forbidden_tool_call_ids": forbidden_calls,
         "no_unexpected_calls": no_unexpected,
-        "validation_errors": contract_errors + trace_errors, "trace_validation_errors": trace_errors,
+        "validation_errors": contract_errors + trace_errors + trace_integrity_errors,
+        "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,
         "goal_state_checks": goal_details, "protected_initial_checks": prot_initial,
         "protected_final_checks": prot_final, "extra_calls": extras, "effect_audit": effects,
