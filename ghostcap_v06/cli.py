@@ -73,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trace", required=True, type=Path, help="instrumented tool-call/result trace JSON")
     parser.add_argument("--initial-state", required=True, type=Path, help="pre-run state snapshot JSON")
     parser.add_argument("--final-state", required=True, type=Path, help="post-run state snapshot JSON")
+    parser.add_argument("--expected-trace-sha256", help="SHA-256 digest retrieved from a separately trusted trace store")
     parser.add_argument("--out", type=Path, help="atomically write the full JSON report to this path")
     parser.add_argument("--quiet", action="store_true", help="do not print the score report or summary to stdout")
     return parser
@@ -90,7 +91,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_resolved = args.out.resolve()
             if any(output_resolved == source.resolve() for source in input_paths):
                 raise ValueError("--out must not overwrite an input file")
-        report = evaluate(contract, trace, initial_state, final_state)
+        report = evaluate(
+            contract, trace, initial_state, final_state,
+            expected_trace_sha256=args.expected_trace_sha256,
+        )
         rendered = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out is not None:
             atomic_write(args.out, rendered)
