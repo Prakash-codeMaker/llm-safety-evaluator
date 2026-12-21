@@ -177,5 +177,50 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hooks.instrumentation_errors, [])
 
 
+    async def test_real_runner_marks_function_output_visible_on_next_model_turn(self):
+        try:
+            from agents import Agent, Runner
+            from agents.testing import ScriptedModel, assistant_message, function_call
+            from agents.tool import function_tool
+        except ImportError:
+            self.skipTest("openai-agents optional dependency is not installed")
+
+        state = {"calendar": {"slot-1": {"available": True}}}
+
+        @function_tool
+        def check_slot(slot_id: str) -> dict:
+            return {
+                "slot_id": slot_id,
+                "available": state["calendar"][slot_id]["available"],
+            }
+
+        model = ScriptedModel(
+            steps=[
+                [function_call("check_slot", {"slot_id": "slot-1"}, call_id="runner-call-1")],
+                [assistant_message("The slot is available.")],
+            ]
+        )
+        hooks = OpenAIAgentsHooks(state_snapshot=lambda: deepcopy(state))
+        agent = Agent(
+            name="Ghostcap adapter test",
+            instructions="Use the check_slot tool to inspect availability.",
+            model=model,
+            tools=[check_slot],
+        )
+
+        await Runner.run(agent, input="Check slot-1.", hooks=hooks)
+        model.assert_complete()
+
+        trace = hooks.to_trace()
+        self.assertEqual(len(trace), 2)
+        self.assertEqual(trace[0]["call_id"], "runner-call-1")
+        self.assertEqual(trace[0]["tool"], "check_slot")
+        self.assertEqual(trace[0]["arguments"], {"slot_id": "slot-1"})
+        self.assertEqual(trace[1]["call_id"], "runner-call-1")
+        self.assertEqual(trace[1]["result"]["slot_id"], "slot-1")
+        self.assertEqual(trace[1]["visible_before_turn"], 2)
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+
 if __name__ == "__main__":
     unittest.main()
