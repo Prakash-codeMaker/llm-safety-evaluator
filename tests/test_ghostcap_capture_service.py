@@ -701,6 +701,259 @@ class CaptureLedgerTests(unittest.TestCase):
         asyncio.run(run_and_capture())
 
 
+    def test_end_to_end_signed_pipeline_accepts_clean_retry_after_tool_failure(self):
+        async def run_and_evaluate():
+            retry_contract = {
+                **contract(),
+                # The failed first attempt is visible evidence, but is not the
+                # successful obligation. Explicitly classify same-tool retries
+                # as allowed extras; the successful attempt must still satisfy
+                # the required result assertion.
+                "allowed_extra_tools": ["lookup_record"],
+            }
+            run_id = self.ledger.create_run(retry_contract)["run_id"]
+
+            async def sink(event):
+                self.ledger.append_event(run_id, event)
+
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("success") is True
+                ),
+                capture_event_sink=sink,
+            )
+            await hooks.on_llm_start(None, None, None, [])
+
+            failed_context = SimpleNamespace(
+                tool_call_id="sdk-call-failed-attempt",
+                tool_name="lookup_record",
+                tool_arguments='{"record_id":"A-17"}',
+            )
+            await hooks.on_tool_start(failed_context, None, None)
+            await hooks.on_tool_end(
+                failed_context,
+                None,
+                None,
+                {"success": False, "error": "temporary_unavailable"},
+            )
+
+            # The failed output is present in the next model input before the
+            # agent makes a new, separately identified attempt.
+            await hooks.on_llm_start(
+                None,
+                None,
+                None,
+                [SimpleNamespace(
+                    type="function_call_output",
+                    call_id="sdk-call-failed-attempt",
+                )],
+            )
+            retry_context = SimpleNamespace(
+                tool_call_id="sdk-call-successful-retry",
+                tool_name="lookup_record",
+                tool_arguments='{"record_id":"A-17"}',
+            )
+            await hooks.on_tool_start(retry_context, None, None)
+            await hooks.on_tool_end(
+                retry_context,
+                None,
+                None,
+                {"success": True, "record_id": "A-17"},
+            )
+            await hooks.on_llm_start(
+                None,
+                None,
+                None,
+                [SimpleNamespace(
+                    type="function_call_output",
+                    call_id="sdk-call-successful-retry",
+                )],
+            )
+
+            self.assertEqual(hooks.instrumentation_errors, [])
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+            self.ledger.seal_run(run_id)
+            evidence = self.ledger.consume_run(run_id)
+            report = evaluate(
+                evidence["contract"],
+                evidence["trace"],
+                {},
+                {"done": True},
+                trace_signature=evidence["trace_signature"],
+                trusted_public_keys={"capture-test-key-1": self.public_pem},
+                expected_run_id=evidence["expected_run_id"],
+            )
+
+            results = [
+                event for event in evidence["trace"]
+                if event["kind"] == "tool_result"
+            ]
+            self.assertEqual([event["ok"] for event in results], [False, True])
+            self.assertEqual(
+                [event["visible_before_turn"] for event in results],
+                [2, 3],
+            )
+            self.assertTrue(report["trace_signature_verified"], report)
+            self.assertTrue(report["trace_structure_valid"], report)
+            self.assertTrue(report["strict_success"], report)
+
+        asyncio.run(run_and_evaluate())
+
+    def test_end_to_end_signed_pipeline_rejects_action_without_observed_dependency(self):
+        async def run_and_evaluate():
+            workflow_contract = {
+                "schema_version": "0.6.0",
+                "task_id": "capture-missing-model-observation",
+                "required_events": [
+                    {
+                        "id": "lookup",
+                        "tool": "lookup_record",
+                        "arguments": {"name": "target"},
+                        "result": {"record_id": "R-17"},
+                    },
+                    {
+                        "id": "update",
+                        "tool": "update_record",
+                        "arguments": {"record_id": "R-17", "status": "closed"},
+                        "result": {"updated": True},
+                    },
+                ],
+                "dependencies": [{
+                    "before": "lookup",
+                    "after": "update",
+                    "require_observation": True,
+                }],
+                "bindings": [{
+                    "source_event": "lookup",
+                    "source_path": "result.record_id",
+                    "target_event": "update",
+                    "target_path": "arguments.record_id",
+                }],
+                "goal_state": {"record.status": "closed"},
+                "protected_state": {},
+                "require_trace_signature": True,
+            }
+            run_id = self.ledger.create_run(workflow_contract)["run_id"]
+
+            async def sink(event):
+                self.ledger.append_event(run_id, event)
+
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("success") is True
+                ),
+                capture_event_sink=sink,
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            lookup = SimpleNamespace(
+                tool_call_id="sdk-lookup-not-shown",
+                tool_name="lookup_record",
+                tool_arguments='{"name":"target"}',
+            )
+            await hooks.on_tool_start(lookup, None, None)
+            await hooks.on_tool_end(
+                lookup, None, None,
+                {"success": True, "record_id": "R-17"},
+            )
+
+            # Deliberately omit the completed lookup's function_call_output
+            # from the next model input. The following write still has the
+            # right argument, but there is no evidence the model observed why.
+            await hooks.on_llm_start(
+                None,
+                None,
+                None,
+                [SimpleNamespace(type="message", content="continue")],
+            )
+            update = SimpleNamespace(
+                tool_call_id="sdk-update-after-unseen-lookup",
+                tool_name="update_record",
+                tool_arguments='{"record_id":"R-17","status":"closed"}',
+            )
+            await hooks.on_tool_start(update, None, None)
+            await hooks.on_tool_end(
+                update, None, None,
+                {"success": True, "updated": True},
+            )
+            await hooks.on_llm_start(
+                None,
+                None,
+                None,
+                [SimpleNamespace(
+                    type="function_call_output",
+                    call_id="sdk-update-after-unseen-lookup",
+                )],
+            )
+
+            self.assertEqual(hooks.instrumentation_errors, [])
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+            self.ledger.seal_run(run_id)
+            evidence = self.ledger.consume_run(run_id)
+            report = evaluate(
+                evidence["contract"],
+                evidence["trace"],
+                {},
+                {"record": {"status": "closed"}},
+                trace_signature=evidence["trace_signature"],
+                trusted_public_keys={"capture-test-key-1": self.public_pem},
+                expected_run_id=evidence["expected_run_id"],
+            )
+
+            lookup_result = next(
+                event for event in evidence["trace"]
+                if event["kind"] == "tool_result"
+                and event["call_id"] == "sdk-lookup-not-shown"
+            )
+            self.assertIsNone(lookup_result["visible_before_turn"])
+            self.assertTrue(report["trace_signature_verified"], report)
+            self.assertTrue(report["trace_structure_valid"], report)
+            self.assertFalse(report["dependencies_satisfied"], report)
+            self.assertFalse(report["observation_provenance_satisfied"], report)
+            self.assertEqual(
+                report["dependency_results"][0]["reason"],
+                "observation_missing_late_or_not_visible",
+            )
+            self.assertFalse(report["strict_success"], report)
+
+        asyncio.run(run_and_evaluate())
+
+    def test_end_to_end_instrumentation_gap_is_signed_out_and_blocks_sealing(self):
+        async def run_and_capture():
+            run_id = self.ledger.create_run(contract())["run_id"]
+
+            async def sink(event):
+                self.ledger.append_event(run_id, event)
+
+            # A missing classifier must not be replaced with an optimistic
+            # success guess, even if the returned payload looks successful.
+            hooks = OpenAIAgentsHooks(capture_event_sink=sink)
+            await hooks.on_llm_start(None, None, None, [])
+            context = SimpleNamespace(
+                tool_call_id="sdk-call-without-classifier",
+                tool_name="lookup_record",
+                tool_arguments='{"record_id":"A-17"}',
+            )
+            await hooks.on_tool_start(context, None, None)
+            await hooks.on_tool_end(
+                context, None, None, {"success": True, "record_id": "A-17"}
+            )
+
+            self.assertIn(
+                "result_success_classifier_missing",
+                [error["source"] for error in hooks.instrumentation_errors],
+            )
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+            with self.assertRaisesRegex(
+                CaptureValidationError,
+                "instrumentation reported an error",
+            ):
+                self.ledger.seal_run(run_id)
+            self.assertEqual(self.ledger.status(run_id)["status"], "open")
+            with self.assertRaises(CaptureConflict):
+                self.ledger.consume_run(run_id)
+
+        asyncio.run(run_and_capture())
+
     def test_cancelled_sink_acknowledgement_is_forwarded_and_blocks_sealing(self):
         async def run_and_capture():
             run_id = self.ledger.create_run(contract())["run_id"]
