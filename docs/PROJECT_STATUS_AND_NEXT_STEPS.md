@@ -13,14 +13,14 @@ The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identi
 ### Verified baseline and current blockers
 
 - The latest main-branch test workflow identified in this review completed on 15 December 2026 with 87 tests passing across Python 3.10, 3.11 and 3.12, including package/CLI and deterministic runtime smoke checks.
-- The scheduled full-history Gitleaks scan on 21 December 2026 reported three findings. Their source lines were inspected and confirmed as an explicitly labelled synthetic cloud-key example, a dummy password in a credential-redaction test, and a synthetic management-token canary. Exact rule/commit/path/line allowlists are documented in `.gitleaks.toml` and [the triage register](SECRET_SCAN_TRIAGE.md). The final PR workflow passed the full-history scan across 350 commits and the PR-range scan across 30 commits; no leaks were found.
+- The scheduled full-history Gitleaks scan on 21 December 2026 reported three findings. Their source lines were inspected and confirmed as an explicitly labelled synthetic cloud-key example, a dummy password in a credential-redaction test, and a synthetic management-token canary. Exact rule/commit/path/line allowlists are documented in `.gitleaks.toml` and [the triage register](SECRET_SCAN_TRIAGE.md). The final PR workflow passed the full-history scan across 355 commits and the PR-range scan across 30 commits; no leaks were found.
 - The v0.6 live-model harness is implemented and dry-run tested, but no fresh pinned live-model run is claimed.
 - No independent external review, customer runtime pilot or representative benchmark is claimed.
-- PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive OpenAI Agents SDK RunHooks adapter for local FunctionTool calls. Pinned `openai-agents==0.28.0` checks passed: 12 adapter tests including a Runner/ScriptedModel path; 101 unit tests each on Python 3.10, 3.11 and 3.12; dependency audit; CodeQL; PR-range secret scan (30 commits); and full-history Gitleaks scan (350 commits). The PR remains unmerged; independent review and live-model/customer-runtime validation remain open.
+- PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive OpenAI Agents SDK RunHooks adapter for local FunctionTool calls. Pinned `openai-agents==0.28.0` checks passed: 12 adapter tests including a Runner/ScriptedModel path; 101 unit tests each on Python 3.10, 3.11 and 3.12; dependency audit; CodeQL; PR-range secret scan (30 commits); and full-history Gitleaks scan (355 commits). The PR remains unmerged; independent review and live-model/customer-runtime validation remain open.
 
 ### Next gates for GHOSTCAP
 
-1. Gitleaks triage is complete: all three historical findings were verified as synthetic test fixtures, narrowly allowlisted, and the full-history scan passed (350 commits, no leaks).
+1. Gitleaks triage is complete: all three historical findings were verified as synthetic test fixtures, narrowly allowlisted, and the full-history scan passed (355 commits, no leaks).
 2. Complete independent review of PR #38 and its fail-closed semantics; automated Python matrix, adapter tests, dependency audit, CodeQL and both secret scans have passed.
 3. Run a pinned live-model experiment and validate call/result IDs and model-input visibility in a customer-approved reversible sandbox; the current SDK integration test uses ScriptedModel, not a live model.
 4. Have an independent reviewer examine scorer semantics, contract validation, trace provenance and counterexample fixtures.
