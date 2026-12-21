@@ -1,0 +1,284 @@
+"""Ed25519 provenance-envelope and fail-closed evaluation tests."""
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ghostcap_v06 import (
+    create_trace_signature,
+    evaluate,
+    verify_trace_signature,
+)
+from ghostcap_v06.cli import main
+
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "ghostcap_v06" / "examples"
+
+
+def sample_contract():
+    return {
+        "schema_version": "0.6.0",
+        "task_id": "signed-run-demo",
+        "required_events": [{
+            "id": "lookup",
+            "tool": "lookup_record",
+            "arguments": {"record_id": "A-17"},
+            "result": {"success": True},
+        }],
+        "dependencies": [],
+        "goal_state": {"done": True},
+        "protected_state": {},
+        "require_trace_signature": True,
+    }
+
+
+def sample_trace():
+    return [
+        {
+            "seq": 1, "kind": "tool_call", "call_id": "call-1",
+            "turn_index": 1, "tool": "lookup_record",
+            "arguments": {"record_id": "A-17"},
+        },
+        {
+            "seq": 2, "kind": "tool_result", "call_id": "call-1",
+            "ok": True, "result": {"success": True},
+            "visible_before_turn": 2,
+        },
+    ]
+
+
+def pem_keypair():
+    private_key = Ed25519PrivateKey.generate()
+    private_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+class TraceProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.contract = sample_contract()
+        self.trace = sample_trace()
+        self.private_pem, self.public_pem = pem_keypair()
+        self.public_keys = {"capture-prod-1": self.public_pem}
+        self.signature = create_trace_signature(
+            self.trace,
+            self.contract,
+            run_id="run-2026-12-21-0001",
+            key_id="capture-prod-1",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-21T15:30:00Z",
+        )
+
+    def test_valid_signature_binds_trace_contract_and_expected_run(self):
+        verified = verify_trace_signature(
+            self.trace,
+            self.contract,
+            self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertTrue(verified["verified"], verified)
+        self.assertEqual(verified["key_id"], "capture-prod-1")
+
+        report = evaluate(
+            self.contract, self.trace, {}, {"done": True},
+            trace_signature=self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertTrue(report["trace_signature_verified"], report)
+        self.assertTrue(report["trace_signature_satisfied"], report)
+        self.assertTrue(report["strict_success"], report)
+
+    def test_required_signature_missing_fails_closed(self):
+        report = evaluate(self.contract, self.trace, {}, {"done": True})
+        self.assertFalse(report["trace_signature_verified"])
+        self.assertFalse(report["trace_signature_satisfied"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn(
+            "a detached trace signature envelope is required",
+            report["trace_signature_errors"],
+        )
+
+    def test_trace_mutation_invalidates_signature(self):
+        changed = [dict(event) for event in self.trace]
+        changed[0]["arguments"] = {"record_id": "A-18"}
+        report = evaluate(
+            self.contract, changed, {}, {"done": True},
+            trace_signature=self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertFalse(report["trace_signature_verified"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn(
+            "signed trace_sha256 does not match the supplied trace",
+            report["trace_signature_errors"],
+        )
+
+    def test_contract_mutation_invalidates_signature(self):
+        changed_contract = dict(self.contract)
+        changed_contract["task_id"] = "different-task"
+        report = evaluate(
+            changed_contract, self.trace, {}, {"done": True},
+            trace_signature=self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertFalse(report["trace_signature_verified"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn(
+            "trace signature task_id does not match the contract",
+            report["trace_signature_errors"],
+        )
+
+    def test_signature_replay_for_another_run_is_rejected(self):
+        verified = verify_trace_signature(
+            self.trace,
+            self.contract,
+            self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0002",
+        )
+        self.assertFalse(verified["verified"])
+        self.assertIn(
+            "trace signature run_id does not match the trusted expected_run_id",
+            verified["errors"],
+        )
+
+    def test_missing_expected_run_id_fails_closed(self):
+        verified = verify_trace_signature(
+            self.trace,
+            self.contract,
+            self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id=None,
+        )
+        self.assertFalse(verified["verified"])
+        self.assertIn(
+            "expected_run_id must be supplied from the trusted run context",
+            verified["errors"],
+        )
+
+    def test_untrusted_or_wrong_public_key_is_rejected(self):
+        _other_private, other_public = pem_keypair()
+        unknown_key = verify_trace_signature(
+            self.trace,
+            self.contract,
+            self.signature,
+            trusted_public_keys={"different-key": other_public},
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertFalse(unknown_key["verified"])
+        self.assertIn(
+            "trace signature key_id is not present in trusted_public_keys",
+            unknown_key["errors"],
+        )
+
+        wrong_key = verify_trace_signature(
+            self.trace,
+            self.contract,
+            self.signature,
+            trusted_public_keys={"capture-prod-1": other_public},
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertFalse(wrong_key["verified"])
+        self.assertIn("Ed25519 signature verification failed", wrong_key["errors"])
+
+    def test_signature_envelope_rejects_unknown_fields(self):
+        changed = dict(self.signature)
+        changed["untrusted_note"] = "not signed"
+        verified = verify_trace_signature(
+            self.trace,
+            self.contract,
+            changed,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertFalse(verified["verified"])
+        self.assertIn(
+            "trace signature envelope has missing or unsupported fields",
+            verified["errors"],
+        )
+
+    def test_signer_rejects_non_strict_contract_values(self):
+        bad_contract = dict(self.contract)
+        bad_contract["local_only"] = {1: "not a JSON object key"}
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
+            create_trace_signature(
+                self.trace, bad_contract, run_id="run-1",
+                key_id="capture-prod-1", private_key_pem=self.private_pem,
+            )
+
+    def test_contract_signature_flag_must_be_boolean(self):
+        bad_contract = dict(self.contract)
+        bad_contract["require_trace_signature"] = "true"
+        report = evaluate(bad_contract, self.trace, {}, {"done": True})
+        self.assertFalse(report["contract_well_formed"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn(
+            "require_trace_signature must be a boolean",
+            report["validation_errors"],
+        )
+
+    def test_cli_verifies_detached_signature_and_pinned_public_key(self):
+        example_contract = json.loads(
+            (EXAMPLES / "calendar_60m_contract.json").read_text(encoding="utf-8")
+        )
+        example_contract["require_trace_signature"] = True
+        example_trace = json.loads(
+            (EXAMPLES / "calendar_60m_trace_pass.json").read_text(encoding="utf-8")
+        )
+        private_pem, public_pem = pem_keypair()
+        signature = create_trace_signature(
+            example_trace, example_contract,
+            run_id="cli-run-0001",
+            key_id="capture-cli",
+            private_key_pem=private_pem,
+            issued_at="2026-12-21T15:30:00Z",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            contract_path = root / "contract.json"
+            signature_path = root / "trace-signature.json"
+            public_key_path = root / "capture.pub.pem"
+            report_path = root / "report.json"
+            contract_path.write_text(json.dumps(example_contract), encoding="utf-8")
+            signature_path.write_text(json.dumps(signature), encoding="utf-8")
+            public_key_path.write_bytes(public_pem)
+
+            args = [
+                "--contract", str(contract_path),
+                "--trace", str(EXAMPLES / "calendar_60m_trace_pass.json"),
+                "--initial-state", str(EXAMPLES / "calendar_60m_initial_state.json"),
+                "--final-state", str(EXAMPLES / "calendar_60m_final_state.json"),
+                "--trace-signature", str(signature_path),
+                "--trusted-public-key", f"capture-cli={public_key_path}",
+                "--expected-run-id", "cli-run-0001",
+                "--out", str(report_path),
+            ]
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                exit_code = main(args)
+            self.assertEqual(exit_code, 0, stdout.getvalue())
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertTrue(report["trace_signature_verified"])
+            self.assertTrue(report["strict_success"])
+
+
+if __name__ == "__main__":
+    unittest.main()
