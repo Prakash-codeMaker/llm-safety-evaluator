@@ -76,7 +76,7 @@ macOS/Linux:
 
 ```bash
 export OPENAI_API_KEY="YOUR_KEY_IN_YOUR_LOCAL_TERMINAL"
-python tools/run_ghostcap_openai_agents_live_smoke.py --model <dated-model-snapshot> --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
+python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
 ```
 
 Before running, check current provider pricing and set an account/project spend limit. The SDK `max_turns` bound limits agent turns, but it is not a guaranteed dollar cap or a hard cap on provider-side retries. Start with one run and the lowest suitable budget.
