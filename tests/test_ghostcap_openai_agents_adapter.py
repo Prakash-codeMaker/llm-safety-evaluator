@@ -298,5 +298,44 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "result_success_classifier",
         )
 
+    async def test_evaluate_forces_failure_when_optional_observer_errors(self):
+        def broken_effects(*_args):
+            raise RuntimeError("effect evidence unavailable")
+
+        hooks = OpenAIAgentsHooks(
+            effect_observer=broken_effects,
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-observer-error",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "observer-error-must-fail-closed",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {},
+                "result": {"status": "ok"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = hooks.evaluate(contract, {}, {"done": True})
+
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertEqual(
+            report["instrumentation_errors"][0]["source"],
+            "effect_observer",
+        )
+        self.assertFalse(report["strict_success"])
+
 if __name__ == "__main__":
     unittest.main()
