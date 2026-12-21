@@ -198,6 +198,57 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "tool_start",
         )
 
+    async def test_context_metadata_property_failure_is_recorded(self):
+        class BrokenContext:
+            tool_call_id = "call-broken-context"
+
+            @property
+            def tool_name(self):
+                raise RuntimeError("SDK context metadata unavailable")
+
+            tool_arguments = "{}"
+
+        hooks = OpenAIAgentsHooks()
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(BrokenContext(), None, None)
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "tool_start_context",
+        )
+        report = hooks.evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "broken-context",
+                "required_events": [{
+                    "id": "lookup", "tool": "lookup", "arguments": {}, "result": {"ok": True}
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+            },
+            {"done": True},
+            {"done": True},
+        )
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
+    async def test_model_input_item_property_failure_is_recorded(self):
+        class BrokenInputItem:
+            @property
+            def type(self):
+                raise RuntimeError("input item metadata unavailable")
+
+        hooks = OpenAIAgentsHooks()
+        await hooks.on_llm_start(None, None, None, [BrokenInputItem()])
+
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "model_input_visibility",
+        )
+        self.assertEqual(hooks.to_trace(), [])
+
     async def test_non_json_mapping_arguments_are_rejected(self):
         hooks = OpenAIAgentsHooks()
         context = SimpleNamespace(
