@@ -1,0 +1,250 @@
+"""Regression tests for the standalone trusted capture service."""
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ghostcap_v06 import OpenAIAgentsHooks, evaluate, verify_trace_signature
+from ghostcap_v06.capture_service import (
+    CaptureConflict,
+    CaptureLedger,
+    CaptureValidationError,
+)
+
+
+def keypair():
+    private_key = Ed25519PrivateKey.generate()
+    private_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+def contract():
+    return {
+        "schema_version": "0.6.0",
+        "task_id": "capture-service-demo",
+        "required_events": [{
+            "id": "lookup",
+            "tool": "lookup_record",
+            "arguments": {"record_id": "A-17"},
+            "result": {"success": True},
+        }],
+        "dependencies": [],
+        "goal_state": {"done": True},
+        "protected_state": {},
+        "require_trace_signature": True,
+    }
+
+
+class CaptureLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.private_pem, self.public_pem = keypair()
+        self.ledger = CaptureLedger(
+            self.root / "capture.sqlite3",
+            private_key_pem=self.private_pem,
+            key_id="capture-test-key-1",
+        )
+        self.run_id = self.ledger.create_run(contract())["run_id"]
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def record_complete_run(self):
+        events = [
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+            {
+                "kind": "tool_call", "call_id": "call-1", "turn_index": 1,
+                "tool": "lookup_record", "arguments": {"record_id": "A-17"},
+            },
+            {
+                "kind": "tool_result", "call_id": "call-1", "ok": True,
+                "result": {"success": True},
+            },
+            {"kind": "model_turn_input", "turn_index": 2, "function_call_output_ids": ["call-1"]},
+        ]
+        for event in events:
+            self.ledger.append_event(self.run_id, event)
+
+    def test_complete_capture_is_signed_and_consumed_exactly_once(self):
+        self.record_complete_run()
+        sealed = self.ledger.seal_run(self.run_id)
+        self.assertEqual(sealed["status"], "sealed")
+        self.assertEqual(sealed["signature"]["key_id"], "capture-test-key-1")
+
+        evidence = self.ledger.consume_run(self.run_id)
+        self.assertEqual(evidence["status"], "consumed")
+        self.assertEqual(evidence["expected_run_id"], self.run_id)
+        self.assertEqual(evidence["trace"][1]["visible_before_turn"], 2)
+
+        verified = verify_trace_signature(
+            evidence["trace"],
+            evidence["contract"],
+            evidence["trace_signature"],
+            trusted_public_keys={"capture-test-key-1": self.public_pem},
+            expected_run_id=evidence["expected_run_id"],
+        )
+        self.assertTrue(verified["verified"], verified)
+
+        report = evaluate(
+            evidence["contract"], evidence["trace"], {}, {"done": True},
+            trace_signature=evidence["trace_signature"],
+            trusted_public_keys={"capture-test-key-1": self.public_pem},
+            expected_run_id=evidence["expected_run_id"],
+        )
+        self.assertTrue(report["trace_signature_verified"], report)
+        self.assertTrue(report["strict_success"], report)
+
+        with self.assertRaises(CaptureConflict):
+            self.ledger.consume_run(self.run_id)
+        with self.assertRaises(CaptureConflict):
+            self.ledger.append_event(
+                self.run_id,
+                {"kind": "model_turn_input", "turn_index": 3, "function_call_output_ids": []},
+            )
+
+    def test_server_assigns_sequence_and_rejects_caller_visibility_fields(self):
+        self.assertEqual(
+            self.ledger.append_event(
+                self.run_id,
+                {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+            )["seq"],
+            1,
+        )
+        with self.assertRaisesRegex(CaptureValidationError, "server-derived"):
+            self.ledger.append_event(
+                self.run_id,
+                {"kind": "tool_result", "seq": 99, "call_id": "x", "ok": True,
+                 "result": {}, "visible_before_turn": 2},
+            )
+
+    def test_incomplete_run_cannot_be_sealed(self):
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+        )
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "tool_call", "call_id": "call-missing", "turn_index": 1,
+             "tool": "lookup_record", "arguments": {"record_id": "A-17"}},
+        )
+        with self.assertRaisesRegex(CaptureValidationError, "without matching results"):
+            self.ledger.seal_run(self.run_id)
+        self.assertEqual(self.ledger.status(self.run_id)["status"], "open")
+
+    def test_visibility_cannot_be_asserted_before_result_capture(self):
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+        )
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "tool_call", "call_id": "call-1", "turn_index": 1,
+             "tool": "lookup_record", "arguments": {"record_id": "A-17"}},
+        )
+        with self.assertRaisesRegex(CaptureValidationError, "not yet captured"):
+            self.ledger.append_event(
+                self.run_id,
+                {"kind": "model_turn_input", "turn_index": 2,
+                 "function_call_output_ids": ["call-1"]},
+            )
+
+    def test_instrumentation_diagnostic_prevents_sealing(self):
+        self.record_complete_run()
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "instrumentation_error", "source": "state_snapshot",
+             "error_type": "RuntimeError"},
+        )
+        with self.assertRaisesRegex(CaptureValidationError, "instrumentation reported an error"):
+            self.ledger.seal_run(self.run_id)
+
+    def test_non_strict_json_is_rejected_without_coercion(self):
+        with self.assertRaisesRegex(CaptureValidationError, "strict JSON"):
+            self.ledger.append_event(
+                self.run_id,
+                {"kind": "tool_call", "call_id": "x", "turn_index": 1,
+                 "tool": "lookup", "arguments": {1: "integer key"}},
+            )
+        with self.assertRaisesRegex(CaptureValidationError, "strict JSON"):
+            self.ledger.create_run({**contract(), "local_python_tuple": (1, 2)})
+
+    def test_duplicate_calls_and_unmatched_results_are_rejected(self):
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+        )
+        self.ledger.append_event(
+            self.run_id,
+            {"kind": "tool_call", "call_id": "call-1", "turn_index": 1,
+             "tool": "lookup_record", "arguments": {"record_id": "A-17"}},
+        )
+        with self.assertRaisesRegex(CaptureValidationError, "duplicate tool_call"):
+            self.ledger.append_event(
+                self.run_id,
+                {"kind": "tool_call", "call_id": "call-1", "turn_index": 1,
+                 "tool": "lookup_record", "arguments": {"record_id": "A-17"}},
+            )
+
+    def test_capture_events_are_append_only_in_sqlite(self):
+        self.record_complete_run()
+        with self.assertRaisesRegex(Exception, "append-only"):
+            with self.ledger._connect() as db:
+                db.execute("UPDATE capture_events SET event_json='{}' WHERE run_id=?", (self.run_id,))
+
+    def test_openai_agents_hooks_stream_directly_into_the_capture_ledger(self):
+        async def run_and_capture():
+            contract_value = contract()
+            run_id = self.ledger.create_run(contract_value)["run_id"]
+            async def sink(event):
+                self.ledger.append_event(run_id, event)
+
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+                capture_event_sink=sink,
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            context = SimpleNamespace(
+                tool_call_id="sdk-call-1",
+                tool_name="lookup_record",
+                tool_arguments='{"record_id":"A-17"}',
+            )
+            await hooks.on_tool_start(context, None, None)
+            await hooks.on_tool_end(context, None, None, {"success": True})
+            output = SimpleNamespace(
+                type="function_call_output",
+                call_id="sdk-call-1",
+            )
+            await hooks.on_llm_start(None, None, None, [output])
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+            self.assertEqual(hooks.instrumentation_errors, [])
+            self.ledger.seal_run(run_id)
+            evidence = self.ledger.consume_run(run_id)
+            report = evaluate(
+                evidence["contract"], evidence["trace"], {}, {"done": True},
+                trace_signature=evidence["trace_signature"],
+                trusted_public_keys={"capture-test-key-1": self.public_pem},
+                expected_run_id=evidence["expected_run_id"],
+            )
+            self.assertTrue(report["trace_signature_verified"], report)
+            self.assertTrue(report["strict_success"], report)
+
+        asyncio.run(run_and_capture())
+
+
+if __name__ == "__main__":
+    unittest.main()
