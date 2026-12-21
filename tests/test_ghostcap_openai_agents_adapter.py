@@ -198,6 +198,52 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "tool_start",
         )
 
+    async def test_overlapping_calls_with_state_snapshots_fail_closed(self):
+        state = {"counter": 0}
+        hooks = OpenAIAgentsHooks(
+            state_snapshot=lambda: deepcopy(state),
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
+        first = SimpleNamespace(
+            tool_call_id="call-overlap-1",
+            tool_name="read_or_write_a",
+            tool_arguments="{}",
+        )
+        second = SimpleNamespace(
+            tool_call_id="call-overlap-2",
+            tool_name="read_or_write_b",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(first, None, None)
+        await hooks.on_tool_start(second, None, None)
+        await hooks.on_tool_end(first, None, None, {"success": True})
+        await hooks.on_tool_end(second, None, None, {"success": True})
+
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "concurrent_state_effect_attribution",
+        )
+        report = hooks.evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "parallel-state-attribution",
+                "required_events": [{
+                    "id": "first", "tool": "read_or_write_a", "arguments": {}, "result": {"success": True}
+                }, {
+                    "id": "second", "tool": "read_or_write_b", "arguments": {}, "result": {"success": True}
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+            },
+            {"done": True},
+            {"done": True},
+        )
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
     async def test_context_metadata_property_failure_is_recorded(self):
         class BrokenContext:
             tool_call_id = "call-broken-context"
