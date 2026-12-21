@@ -3,6 +3,7 @@ from .recorder import TraceRecorder
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, evaluate, trace_sha256
+from .provenance import create_trace_signature, verify_trace_signature
 from .openai_agents import OpenAIAgentsHooks
 
 __all__ = [
@@ -14,4 +15,6 @@ __all__ = [
     "ToolExecutionError",
     "evaluate",
     "trace_sha256",
+    "create_trace_signature",
+    "verify_trace_signature",
 ]
