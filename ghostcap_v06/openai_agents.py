@@ -370,6 +370,13 @@ class OpenAIAgentsHooks(_RunHooksBase):
         if pending is None:
             self._error("tool_end_without_recorded_start", ValueError("No matching tool start"), call_id)
             return
+        if pending.get("_status") != "started":
+            self._error(
+                "tool_end_before_start_completed",
+                ValueError("Tool start instrumentation did not complete"),
+                call_id,
+            )
+            return
 
         after = await self._snapshot(call_id, "post_call")
         try:
