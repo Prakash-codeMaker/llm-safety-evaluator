@@ -322,8 +322,17 @@ class OpenAIAgentsHooks(_RunHooksBase):
         reported an instrumentation error. The error list is copied into the
         report and any such error forces strict_success=False.
         """
+        try:
+            trace = self.to_trace()
+        except Exception as exc:
+            self._error("trace_export", exc)
+
+            # The trace itself could not be recovered. An empty trace produces
+            # an ordinary failed score report; instrumentation_complete also
+            # remains false so callers can distinguish the cause.
+            trace = []
         errors = deepcopy(self.instrumentation_errors)
-        report = evaluate_contract(contract, self.to_trace(), initial_state, final_state)
+        report = evaluate_contract(contract, trace, initial_state, final_state)
         report["instrumentation_complete"] = not errors
         report["instrumentation_errors"] = errors
         if errors:
