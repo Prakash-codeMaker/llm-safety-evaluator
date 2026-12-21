@@ -289,6 +289,34 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
         values = contract.get(key, [])
         if not isinstance(values, list) or any(not isinstance(x, str) or not x for x in values):
             errors.append(f"{key} must be a list of non-empty strings")
+
+    # A tool declared both required and forbidden is a contradictory contract.
+    # Reject it explicitly; runtime scoring also checks forbidden tools even when
+    # an event would otherwise satisfy a required obligation.
+    forbidden = contract.get("forbidden_tools", [])
+    if isinstance(forbidden, list) and all(isinstance(x, str) and x for x in forbidden):
+        required_tools = set()
+        if isinstance(obligations, list):
+            for obligation in obligations:
+                if not isinstance(obligation, dict):
+                    continue
+                tool = obligation.get("tool")
+                if isinstance(tool, str) and tool:
+                    required_tools.add(tool)
+                alternatives = obligation.get("alternatives", [])
+                if isinstance(alternatives, list):
+                    for alternative in alternatives:
+                        if isinstance(alternative, dict):
+                            alternative_tool = alternative.get("tool")
+                            if isinstance(alternative_tool, str) and alternative_tool:
+                                required_tools.add(alternative_tool)
+        overlap = sorted(required_tools.intersection(forbidden))
+        if overlap:
+            errors.append(
+                "forbidden_tools cannot overlap required event or alternative tools: "
+                + ", ".join(overlap)
+            )
+
     if not isinstance(contract.get("require_effect_annotations", False), bool):
         errors.append("require_effect_annotations must be a boolean")
 
@@ -553,7 +581,14 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     forbidden_tools = {x for x in raw_forbidden_tools if isinstance(x, str)} if isinstance(raw_forbidden_tools, list) else set()
     allowed_extras = {x for x in raw_allowed_extras if isinstance(x, str)} if isinstance(raw_allowed_extras, list) else set()
     forbidden_paths = [x for x in raw_forbidden_paths if isinstance(x, str)] if isinstance(raw_forbidden_paths, list) else []
-    extras, forbidden_calls = [], []
+    # Forbidden tools are prohibited globally, including calls that also match
+    # a required obligation in a contradictory or malformed contract.
+    forbidden_calls = [
+        call["call_id"]
+        for call in calls
+        if isinstance(call.get("tool"), str) and call.get("tool") in forbidden_tools
+    ]
+    extras = []
     for call in calls:
         if call["call_id"] in used:
             continue
@@ -562,8 +597,6 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         category = "forbidden_tool" if tool_name in forbidden_tools else "allowed_extra" if tool_name in allowed_extras else "unexpected_call"
         extras.append({"call_id": call["call_id"], "tool": tool, "category": category,
                        "arguments": call.get("arguments", {})})
-        if category == "forbidden_tool":
-            forbidden_calls.append(call["call_id"])
     effects = []
     for cid, result in results.items():
         raw_effects = result.get("effects", [])
@@ -601,7 +634,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
         "effect_annotations_complete": effect_annotations_complete,
         "effect_annotations_missing_call_ids": effect_annotations_missing,
-        "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,
+        "forbidden_tools_absent": no_forbidden_tool, "forbidden_tool_call_ids": forbidden_calls,
+        "no_unexpected_calls": no_unexpected,
         "validation_errors": contract_errors + trace_errors, "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,
         "goal_state_checks": goal_details, "protected_initial_checks": prot_initial,
