@@ -2,7 +2,7 @@
 
 **Integration:** OpenAI Agents SDK for Python, local FunctionTool calls  
 **Pinned compatibility target:** openai-agents 0.28.0  
-**Status:** implemented on branch `ghostcap-fail-closed-hardening`, PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) open for review. The earlier pinned 0.28.0 CI run passed before the latest concurrency and cancellation hardening; the latest commits still require a fresh CI run. Not yet merged; live-model and customer-runtime validation remain open. See the [external review and live-model smoke-test plan](GHOSTCAP_OPENAI_AGENTS_REVIEW_AND_LIVE_TEST.md) for the review checklist and SDK-specific opt-in test.
+**Status:** implemented on branch `ghostcap-fail-closed-hardening`, PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) open for review. The pinned SDK adapter and signed capture path are CI-tested. The opt-in live smoke runner now streams events to a separately operated capture service, consumes evidence with a distinct consumer credential, and verifies the detached signature against a pinned public key and separately retained run ID. No live provider run or customer-runtime validation has yet been performed. Not yet merged. See the [external review and live-model smoke-test plan](GHOSTCAP_OPENAI_AGENTS_REVIEW_AND_LIVE_TEST.md) for the review checklist and live run procedure.
 
 ## What is captured
 
