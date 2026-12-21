@@ -347,7 +347,7 @@ class CaptureLedger:
                 ):
                     raise CaptureValidationError("tool_result.effects must be a list of effect objects with paths")
         else:
-            raise CaptureValidationError("event kind must be model_turn_input, tool_call or tool_result")
+            raise CaptureValidationError("event kind must be model_turn_input, tool_call, tool_result or instrumentation_error")
         if len(_canonical_json(safe).encode("utf-8")) > CaptureLedger.MAX_EVENT_BYTES:
             raise CaptureValidationError("event exceeds the capture service size limit")
         return safe
