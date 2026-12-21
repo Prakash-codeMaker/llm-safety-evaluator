@@ -80,6 +80,34 @@ def _reject_nonstandard_json_constant(value: str) -> Any:
     raise ValueError(f"non-standard JSON constant: {value}")
 
 
+MAX_JSON_NESTING_DEPTH = 100
+
+
+def _has_excessive_json_nesting(body: bytes, *, max_depth: int = MAX_JSON_NESTING_DEPTH) -> bool:
+    """Bound JSON container nesting before decoding, consistently across Python versions."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == ord("\\"):
+                escaped = True
+            elif byte == ord('"'):
+                in_string = False
+            continue
+        if byte == ord('"'):
+            in_string = True
+        elif byte in (ord("{"), ord("[")):
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif byte in (ord("}"), ord("]")) and depth:
+            depth -= 1
+    return False
+
+
 def _positive_int(value: Any, name: str) -> int:
     if type(value) is not int or value < 1:
         raise CaptureValidationError(f"{name} must be a positive integer")
@@ -961,6 +989,11 @@ class _RequestBodyLimitMiddleware:
             or media_type == b"application/json"
             or media_type.endswith(b"+json")
         ):
+            # Bound structural nesting before parsing. CPython versions differ
+            # in how deeply the JSON decoder accepts nested arrays/objects.
+            if _has_excessive_json_nesting(body):
+                await self._reject(send, status=400, detail="invalid JSON request body")
+                return
             # FastAPI's normal JSON decoder collapses duplicate object keys.
             # Validate the original bytes first so the signed evidence cannot
             # depend on a last-key-wins parser decision.
