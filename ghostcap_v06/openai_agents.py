@@ -6,6 +6,7 @@ tool completion alone.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import math
@@ -133,7 +134,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
         self._visible: set[str] = set()
         self.instrumentation_errors: list[dict[str, str]] = []
 
-    def _error(self, source: str, error: Exception, call_id: str | None = None) -> None:
+    def _error(self, source: str, error: BaseException, call_id: str | None = None) -> None:
         event = {"source": source, "error_type": type(error).__name__}
         if call_id:
             event["call_id"] = call_id
@@ -150,6 +151,14 @@ class OpenAIAgentsHooks(_RunHooksBase):
             return
         try:
             await self._resolve(self._capture_event_sink(_strict_json_copy(event)))
+        except asyncio.CancelledError as exc:
+            call_id = event.get("call_id")
+            self._error(
+                "capture_event_sink_cancelled",
+                exc,
+                call_id if isinstance(call_id, str) else None,
+            )
+            raise
         except Exception as exc:
             call_id = event.get("call_id")
             self._error(
@@ -179,6 +188,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
             try:
                 await self._resolve(self._capture_event_sink(_strict_json_copy(event)))
                 self._capture_diagnostics_flushed = index + 1
+            except asyncio.CancelledError as exc:
+                self._error("capture_diagnostic_flush_cancelled", exc)
+                raise
             except Exception as exc:
                 self._error("capture_diagnostic_flush", exc)
                 return False
@@ -198,6 +210,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
             if not isinstance(classified, bool):
                 raise TypeError("result_success must return a boolean")
             return classified
+        except asyncio.CancelledError as exc:
+            self._error("result_success_classifier_cancelled", exc, call_id)
+            raise
         except Exception as exc:
             self._error("result_success_classifier", exc, call_id)
             return False
@@ -213,6 +228,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
             if not isinstance(snapshot, dict):
                 raise TypeError("state_snapshot must return a JSON object")
             return snapshot
+        except asyncio.CancelledError as exc:
+            self._error(f"{phase}_state_snapshot_cancelled", exc, call_id)
+            raise
         except Exception as exc:
             self._error(f"{phase}_state_snapshot", exc, call_id)
             return None
@@ -353,8 +371,12 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 "arguments": deepcopy(arguments),
                 "state_before": before,
             })
+        except asyncio.CancelledError as exc:
+            self._error("tool_start_cancelled", exc, call_id)
+            raise
         except Exception as exc:
             self._error("tool_start", exc, call_id)
+
     async def on_tool_end(self, context: Any, agent: Any, tool: Any, result: Any) -> None:
         """Record the tool result, post-state and optional observed effects."""
         del agent, tool
@@ -411,6 +433,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
                         for effect in effects
                     ):
                         raise ValueError("effect_observer must return effect objects with non-empty paths")
+            except asyncio.CancelledError as exc:
+                self._error("effect_observer_cancelled", exc, call_id)
+                raise
             except Exception as exc:
                 self._error("effect_observer", exc, call_id)
 
