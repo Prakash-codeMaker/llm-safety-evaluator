@@ -198,6 +198,70 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "tool_start",
         )
 
+    async def test_non_json_mapping_arguments_are_rejected(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-mapping-nan",
+            tool_name="lookup",
+            tool_arguments={"limit": float("nan")},
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "tool_start",
+        )
+
+    async def test_non_json_tool_result_records_serializer_error_and_fails_closed(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-result-nan",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(
+            context,
+            None,
+            None,
+            {"success": True, "measurement": float("nan")},
+        )
+
+        # The fallback marker is diagnostic only; the serializer error prevents
+        # a custom contract from treating the lossy record as complete evidence.
+        self.assertEqual(
+            hooks.to_trace()[1]["result"],
+            {"_ghostcap_unserializable_type": "dict"},
+        )
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "result_serializer",
+        )
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "serializer-error-must-fail-closed",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {},
+                "result": {"_ghostcap_unserializable_type": "dict"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = hooks.evaluate(contract, {"done": True}, {"done": True})
+        self.assertTrue(report["result_assertions_satisfied"])
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
     async def test_accepts_real_openai_agents_tool_context(self):
         if ToolContext is None:
             self.skipTest("openai-agents optional dependency is not installed")
