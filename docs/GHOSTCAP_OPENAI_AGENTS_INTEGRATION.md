@@ -222,6 +222,7 @@ In the agent application, create the run before starting the model and stream ev
 
 ```python
 import asyncio
+import os
 from ghostcap_v06 import CaptureServiceClient, OpenAIAgentsHooks
 
 capture = CaptureServiceClient(
