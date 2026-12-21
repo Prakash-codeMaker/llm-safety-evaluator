@@ -225,6 +225,16 @@ class TraceProvenanceTests(unittest.TestCase):
                 key_id="capture-prod-1", private_key_pem=self.private_pem,
             )
 
+    def test_signer_rejects_empty_issue_timestamp(self):
+        with self.assertRaisesRegex(ValueError, "issued_at"):
+            create_trace_signature(
+                self.trace, self.contract,
+                run_id="run-empty-time",
+                key_id="capture-prod-1",
+                private_key_pem=self.private_pem,
+                issued_at="",
+            )
+
     def test_contract_signature_flag_must_be_boolean(self):
         bad_contract = dict(self.contract)
         bad_contract["require_trace_signature"] = "true"
