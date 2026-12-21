@@ -25,7 +25,7 @@ The v0.6 scorer therefore binds required operations to exact argument predicates
 | Forbidden effects/tools | No annotated forbidden effect path or prohibited tool call occurred. |
 | Unexpected calls | Every unmatched call was explicitly allowed as an extra tool call. |
 
-Strict success is the conjunction of the dimensions above and valid contract/trace structure. The vector is retained so a failure can be diagnosed rather than hidden in one aggregate. A tool listed in `forbidden_tools` is prohibited even if a required event or alternative also names it; that overlap makes the contract invalid and the observed call is still reported as forbidden.
+Strict success is the conjunction of the dimensions above and valid contract/trace structure. The vector is retained so a failure can be diagnosed rather than hidden in one aggregate. A tool listed in `forbidden_tools` is prohibited even if a required event or alternative also names it; that overlap makes the contract invalid and the observed call is still reported as forbidden. JSON scalar types are compared without Python's boolean/integer equivalence (`true` must not satisfy an integer assertion of `1`); this applies to arguments, results, bindings, preconditions and state predicates.
 
 ## 3. Dependency and observation semantics
 
