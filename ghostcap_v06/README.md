@@ -8,7 +8,7 @@ The scorer is deterministic and has no runtime dependencies. It does not call a 
 
 ## OpenAI Agents SDK adapter
 
-PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is ready for review and adds a passive RunHooks adapter for local FunctionTool calls. The pinned `openai-agents==0.28.0` integration job and 15 adapter tests pass, including an SDK Runner/ScriptedModel cycle, strict argument parsing and fail-closed instrumentation reporting. The PR is not merged; external review and live-model/customer-runtime validation remain open.
+PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is ready for review and adds a passive RunHooks adapter for local FunctionTool calls. The pinned `openai-agents==0.28.0` integration job and 24 adapter tests pass, including an SDK Runner/ScriptedModel cycle, strict argument parsing and fail-closed instrumentation reporting. The PR is not merged; external review and live-model/customer-runtime validation remain open.
 
 The adapter captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and marks a result visible only when the next `on_llm_start` `input_items` contains the matching `function_call_output` call ID. Overlapping calls with whole-state observers are conservatively failed closed unless the host serializes state/effect instrumentation. Supply `result_success` to classify the final SDK output. Without a classifier, or if it raises or returns a non-boolean value, the adapter records `ok: false` and reports an instrumentation error. See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope, examples and limitations.
 
