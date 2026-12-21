@@ -20,7 +20,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from ghostcap_v06 import OpenAIAgentsHooks
+from ghostcap_v06 import OpenAIAgentsHooks, evaluate, verify_trace_signature
+from ghostcap_v06.capture_service import CaptureServiceClient
 
 
 EXPECTED = {
@@ -184,6 +185,52 @@ def _build_contract() -> dict[str, Any]:
         "forbidden_tools": ["delete_calendar_event", "modify_unrelated_event"],
         "forbidden_effect_paths": ["calendar.unrelated_event.*"],
         "require_effect_annotations": True,
+        "require_trace_signature": True,
+    }
+
+
+def load_capture_configuration(environ: dict[str, str] | None = None) -> dict[str, Any]:
+    """Load signed-capture connection details without printing secret values."""
+    source = os.environ if environ is None else environ
+    required = (
+        "GHOSTCAP_CAPTURE_URL",
+        "GHOSTCAP_CAPTURE_BEARER_TOKEN",
+        "GHOSTCAP_CAPTURE_CONSUMER_TOKEN",
+        "GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE",
+        "GHOSTCAP_CAPTURE_KEY_ID",
+    )
+    missing = [name for name in required if not source.get(name)]
+    if missing:
+        raise ValueError(
+            "Live signed capture requires these environment variables: "
+            + ", ".join(missing)
+        )
+
+    writer_token = source["GHOSTCAP_CAPTURE_BEARER_TOKEN"]
+    consumer_token = source["GHOSTCAP_CAPTURE_CONSUMER_TOKEN"]
+    if writer_token == consumer_token:
+        raise ValueError("capture control-plane and consumer credentials must be different")
+
+    public_key_path = Path(source["GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE"]).expanduser()
+    try:
+        public_key_pem = public_key_path.read_bytes()
+    except OSError as exc:
+        raise ValueError("capture public-key file could not be read") from exc
+    if not public_key_pem or len(public_key_pem) > 64 * 1024:
+        raise ValueError("capture public-key file must contain 1 byte to 64 KiB")
+
+    try:
+        timeout = float(source.get("GHOSTCAP_CAPTURE_TIMEOUT", "10"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("GHOSTCAP_CAPTURE_TIMEOUT must be a finite positive number") from exc
+
+    return {
+        "base_url": source["GHOSTCAP_CAPTURE_URL"],
+        "bearer_token": writer_token,
+        "consumer_token": consumer_token,
+        "public_key_pem": public_key_pem,
+        "key_id": source["GHOSTCAP_CAPTURE_KEY_ID"],
+        "timeout": timeout,
     }
 
 
@@ -201,13 +248,21 @@ def build_plan(model: str, max_turns: int) -> dict[str, Any]:
         "tools": ["check_calendar_slot", "create_calendar_event"],
         "tool_backend": "in-memory only; no external calendar or database access",
         "provider_credential": "OPENAI_API_KEY read from environment only; never a CLI argument",
+        "signed_evidence": "live mode requires the separate GHOSTCAP capture service, distinct writer/consumer credentials and a pinned public-key file",
+        "capture_configuration": [
+            "GHOSTCAP_CAPTURE_URL",
+            "GHOSTCAP_CAPTURE_BEARER_TOKEN",
+            "GHOSTCAP_CAPTURE_CONSUMER_TOKEN",
+            "GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE",
+            "GHOSTCAP_CAPTURE_KEY_ID",
+        ],
         "tracing": "disabled for this smoke test",
         "maximum_runner_turns": max_turns,
         "note": "Runner turn limit is not a guaranteed dollar/request cap; configure a provider-side spend limit before live use.",
     }
 
 
-async def _run_live(model: str, max_turns: int) -> dict[str, Any]:
+async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) -> dict[str, Any]:
     try:
         from agents import Agent, Runner, set_tracing_disabled
         from agents.tool import function_tool
@@ -248,6 +303,27 @@ async def _run_live(model: str, max_turns: int) -> dict[str, Any]:
         }
     }
     initial_state = deepcopy(state)
+
+    # The signing key stays in the separately operated capture service. The
+    # runner has a control-plane client and a separate consumer-role client;
+    # neither credential is written to the evidence report.
+    capture_writer = CaptureServiceClient(
+        capture_config["base_url"],
+        bearer_token=capture_config["bearer_token"],
+        timeout=capture_config["timeout"],
+    )
+    capture_consumer = CaptureServiceClient(
+        capture_config["base_url"],
+        consumer_token=capture_config["consumer_token"],
+        timeout=capture_config["timeout"],
+    )
+    contract = _build_contract()
+    run_id = capture_writer.create_run(contract)
+
+    async def capture_event_sink(event: dict[str, Any]) -> dict[str, Any]:
+        # The stdlib HTTP client is synchronous; keep capture I/O off the
+        # Agents SDK event loop. Cancellation remains an adapter diagnostic.
+        return await asyncio.to_thread(capture_writer.append_event, run_id, event)
 
     @function_tool
     def check_calendar_slot(date: str, start_hour: int, duration_minutes: int) -> dict[str, Any]:
@@ -318,6 +394,7 @@ async def _run_live(model: str, max_turns: int) -> dict[str, Any]:
         state_snapshot=lambda: deepcopy(state),
         effect_observer=_effect_diff,
         result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        capture_event_sink=capture_event_sink,
     )
     agent = Agent(
         name="GHOSTCAP live smoke-test agent",
@@ -344,13 +421,66 @@ async def _run_live(model: str, max_turns: int) -> dict[str, Any]:
         error_type = type(exc).__name__
 
     final_state = deepcopy(state)
-    score_report = hooks.evaluate(_build_contract(), initial_state, final_state)
     final_output_present = isinstance(final_output, str) and bool(final_output.strip())
-    strict_success = bool(score_report.get("strict_success") and final_output_present and status == "completed")
+
+    capture_status = "open"
+    capture_error_type: str | None = None
+    diagnostics_flushed = False
+    evidence: dict[str, Any] | None = None
+    signature_report: dict[str, Any] | None = None
+    score_report: dict[str, Any] | None = None
+
+    if status == "completed":
+        try:
+            sealed = await capture_writer.seal_run_after_hooks(run_id, hooks)
+            capture_status = sealed.get("status", "sealed")
+            evidence = await asyncio.to_thread(capture_consumer.consume_run, run_id)
+            capture_status = evidence.get("status", "consumed")
+            signature_report = verify_trace_signature(
+                evidence["trace"],
+                evidence["contract"],
+                evidence["trace_signature"],
+                trusted_public_keys={capture_config["key_id"]: capture_config["public_key_pem"]},
+                # Bind verification to the run ID retained from the separate
+                # trusted run-creation response, never the returned envelope.
+                expected_run_id=run_id,
+            )
+            diagnostics_flushed = not hooks.instrumentation_errors
+            score_report = evaluate(
+                evidence["contract"],
+                evidence["trace"],
+                initial_state,
+                final_state,
+                trace_signature=evidence["trace_signature"],
+                trusted_public_keys={capture_config["key_id"]: capture_config["public_key_pem"]},
+                expected_run_id=run_id,
+            )
+        except Exception as exc:
+            # Do not convert a failed seal, consume or signature check into a
+            # local-only pass. A rejected run stays unscored.
+            capture_error_type = type(exc).__name__
+    else:
+        # Preserve diagnostics but do not seal a run after a provider/runner
+        # interruption. The resulting incomplete run is not consumable evidence.
+        try:
+            diagnostics_flushed = await hooks.flush_capture_diagnostics()
+        except Exception as exc:
+            capture_error_type = type(exc).__name__
+
+    trace = evidence["trace"] if evidence is not None else hooks.to_trace()
+    signature_verified = bool(signature_report and signature_report.get("verified"))
+    strict_success = bool(
+        status == "completed"
+        and final_output_present
+        and signature_verified
+        and score_report
+        and score_report.get("strict_success")
+        and not hooks.instrumentation_errors
+    )
 
     return {
         "status": status,
-        "evidence_class": "single_live_model_smoke_run",
+        "evidence_class": "single_live_model_signed_capture_smoke_run",
         "model_requested": model,
         "openai_agents_sdk_version": sdk_version,
         "max_turns": max_turns,
@@ -358,8 +488,14 @@ async def _run_live(model: str, max_turns: int) -> dict[str, Any]:
         "final_output_present": final_output_present,
         "final_output": final_output,
         "error_type": error_type,
+        "capture_run_id": run_id,
+        "capture_status": capture_status,
+        "capture_error_type": capture_error_type,
+        "capture_diagnostics_flushed": diagnostics_flushed,
+        "trace_signature_verified": signature_verified,
+        "trace_signature_errors": signature_report.get("errors", []) if signature_report else [],
         "strict_success": strict_success,
-        "trace": hooks.to_trace(),
+        "trace": trace,
         "initial_state": initial_state,
         "final_state": final_state,
         "score_report": score_report,
@@ -367,6 +503,7 @@ async def _run_live(model: str, max_turns: int) -> dict[str, Any]:
         "limitations": [
             "This is one live inference run on a synthetic task, not a benchmark or production validation.",
             "Only the model inference is live; both tools use an in-memory backend and cannot contact external systems.",
+            "The signing key is held by the separately configured capture service; the agent script has distinct control-plane and consumer credentials but runs both clients in one process.",
             "The report records the requested model identifier, not an independently verified served-model identifier.",
             "The Runner turn limit is not a guaranteed monetary or network-retry cap.",
             "The adapter observes local FunctionTool lifecycle events; this does not validate hosted MCP, remote tools, handoffs, computer-use, streaming or distributed workers.",
@@ -402,7 +539,12 @@ def main() -> int:
         parser.error("Set OPENAI_API_KEY in the environment; do not pass the key as a command-line argument or commit it.")
 
     try:
-        record = asyncio.run(_run_live(args.model, args.max_turns))
+        capture_config = load_capture_configuration()
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    try:
+        record = asyncio.run(_run_live(args.model, args.max_turns, capture_config))
     except Exception as exc:
         record = {
             "status": "unscored_setup_error",
