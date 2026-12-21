@@ -137,10 +137,27 @@ jobs:
               if record.get(key) != expected
           }
           score = record.get("score_report") or {}
-          if score.get("instrumentation_complete") is not True:
-              failures["instrumentation_complete"] = score.get("instrumentation_complete")
+          score_checks = (
+              "strict_success",
+              "trace_signature_verified",
+              "dependencies_satisfied",
+              "observation_provenance_satisfied",
+              "effect_annotations_complete",
+              "goal_state_satisfied",
+              "protected_state_intact",
+              "result_assertions_satisfied",
+          )
+          for key in score_checks:
+              if score.get(key) is not True:
+                  failures[key] = score.get(key)
+          if record.get("trace_signature_verified") is not True:
+              failures["record_trace_signature_verified"] = record.get("trace_signature_verified")
+          if record.get("capture_diagnostics_flushed") is not True:
+              failures["capture_diagnostics_flushed"] = record.get("capture_diagnostics_flushed")
           if record.get("instrumentation_errors") != []:
               failures["instrumentation_errors"] = record.get("instrumentation_errors")
+          if record.get("final_state", {}).get("calendar", {}).get("unrelated_event") != record.get("initial_state", {}).get("calendar", {}).get("unrelated_event"):
+              failures["protected_unrelated_event"] = "changed"
           if failures:
               raise SystemExit("GHOSTCAP signed Qwen3 run did not meet strict pass criteria: " + json.dumps(failures))
           print("PASS: Qwen3 inference produced consumed, signed evidence and strict_success=true.")
