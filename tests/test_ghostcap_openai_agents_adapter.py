@@ -164,6 +164,40 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hooks.instrumentation_errors[0]["source"], "tool_start")
 
 
+    async def test_duplicate_json_argument_keys_are_rejected(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-duplicate-args",
+            tool_name="lookup",
+            tool_arguments='{"record_id":"R-1","record_id":"R-2"}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "tool_start",
+        )
+
+    async def test_nonstandard_json_constants_in_arguments_are_rejected(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-nan-args",
+            tool_name="lookup",
+            tool_arguments='{"limit": NaN}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "tool_start",
+        )
+
     async def test_accepts_real_openai_agents_tool_context(self):
         if ToolContext is None:
             self.skipTest("openai-agents optional dependency is not installed")
