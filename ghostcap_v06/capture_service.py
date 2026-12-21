@@ -11,6 +11,7 @@ import argparse
 import hmac
 import json
 import os
+import secrets
 import sqlite3
 import stat
 import sys
@@ -134,6 +135,7 @@ class CaptureLedger:
                     task_id TEXT NOT NULL,
                     contract_json TEXT NOT NULL,
                     contract_sha256 TEXT NOT NULL,
+                    capture_token_sha256 TEXT NOT NULL,
                     status TEXT NOT NULL CHECK (status IN ('open', 'sealed', 'consumed')),
                     created_at TEXT NOT NULL,
                     sealed_at TEXT,
@@ -188,30 +190,50 @@ class CaptureLedger:
         return safe_contract
 
     def create_run(self, contract: dict[str, Any]) -> dict[str, Any]:
-        """Allocate a server-generated run ID and pin the exact task contract."""
+        """Allocate a server run ID and issue a write token scoped to that run."""
         safe_contract = self._validate_contract(contract)
         contract_json = _canonical_json(safe_contract)
         import hashlib
         contract_hash = hashlib.sha256(contract_json.encode("utf-8")).hexdigest()
         run_id = str(uuid.uuid4())
+        capture_token = secrets.token_urlsafe(32)
+        capture_token_hash = hashlib.sha256(capture_token.encode("utf-8")).hexdigest()
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 """
                 INSERT INTO capture_runs
-                    (run_id, task_id, contract_json, contract_sha256, status, created_at)
-                VALUES (?, ?, ?, ?, 'open', ?)
+                    (run_id, task_id, contract_json, contract_sha256, capture_token_sha256, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'open', ?)
                 """,
-                (run_id, safe_contract["task_id"], contract_json, contract_hash, created_at),
+                (run_id, safe_contract["task_id"], contract_json, contract_hash, capture_token_hash, created_at),
             )
             db.commit()
         return {
             "run_id": run_id,
             "task_id": safe_contract["task_id"],
             "contract_sha256": contract_hash,
+            "capture_token": capture_token,
             "status": "open",
         }
+
+    def authenticate_capture_token(self, run_id: str, capture_token: str) -> bool:
+        """Check a run-scoped writer capability without revealing stored token hashes."""
+        if type(capture_token) is not str or not capture_token:
+            return False
+        import hashlib
+        candidate = hashlib.sha256(capture_token.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT capture_token_sha256, status FROM capture_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        return bool(
+            row
+            and row["status"] in {"open", "sealed"}
+            and hmac.compare_digest(row["capture_token_sha256"], candidate)
+        )
 
     @staticmethod
     def _validate_event(event: Any) -> dict[str, Any]:
@@ -540,15 +562,29 @@ class CaptureServiceClient:
         if len(self.bearer_token) < 32:
             raise ValueError("capture bearer token must be at least 32 characters")
         self.timeout = timeout
+        self._run_tokens: dict[str, str] = {}
 
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def register_run_token(self, run_id: str, capture_token: str) -> None:
+        """Attach a previously issued run-scoped write token after secure retrieval."""
+        self._run_tokens[_non_empty_string(run_id, "run_id", 64)] = _non_empty_string(
+            capture_token, "capture_token", 256
+        )
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        bearer_token: str | None = None,
+    ) -> dict[str, Any]:
         data = None if payload is None else _canonical_json(payload).encode("utf-8")
         request = urllib.request.Request(
             self.base_url + path,
             data=data,
             method=method,
             headers={
-                "Authorization": "Bearer " + self.bearer_token,
+                "Authorization": "Bearer " + (bearer_token or self.bearer_token),
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
@@ -573,15 +609,28 @@ class CaptureServiceClient:
 
     def create_run(self, contract: dict[str, Any]) -> str:
         response = self._request("POST", "/v1/runs", {"contract": contract})
-        return _non_empty_string(response.get("run_id"), "service run_id", 64)
+        run_id = _non_empty_string(response.get("run_id"), "service run_id", 64)
+        capture_token = _non_empty_string(response.get("capture_token"), "service capture_token", 256)
+        self.register_run_token(run_id, capture_token)
+        return run_id
 
     def append_event(self, run_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
         return self._request(
-            "POST", f"/v1/runs/{quote(run_id, safe='')}/events", {"event": event}
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/events", {"event": event},
+            bearer_token=token,
         )
 
     def seal_run(self, run_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/seal", {})
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
+        return self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/seal", {},
+            bearer_token=token,
+        )
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
@@ -607,6 +656,14 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
         if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
             raise HTTPException(status_code=401, detail="unauthorized")
 
+    def authenticate_run(run_id: str, authorization: str | None) -> None:
+        prefix = "Bearer "
+        if not isinstance(authorization, str) or not authorization.startswith(prefix):
+            raise HTTPException(status_code=401, detail="unauthorized")
+        scoped_token = authorization[len(prefix):]
+        if not ledger.authenticate_capture_token(run_id, scoped_token):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
     def translate_error(exc: Exception) -> None:
         if isinstance(exc, CaptureNotFound):
             raise HTTPException(status_code=404, detail=str(exc))
@@ -630,7 +687,7 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
 
     @app.post("/v1/runs/{run_id}/events")
     def append_event(run_id: str, body: dict[str, Any], authorization: str | None = Header(default=None)):
-        authenticate(authorization)
+        authenticate_run(run_id, authorization)
         try:
             return ledger.append_event(run_id, body.get("event"))
         except CaptureServiceError as exc:
@@ -638,7 +695,7 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
 
     @app.post("/v1/runs/{run_id}/seal")
     def seal_run(run_id: str, body: dict[str, Any], authorization: str | None = Header(default=None)):
-        authenticate(authorization)
+        authenticate_run(run_id, authorization)
         try:
             return ledger.seal_run(run_id)
         except CaptureServiceError as exc:
