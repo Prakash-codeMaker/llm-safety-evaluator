@@ -193,8 +193,11 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
             errors.append(f"required_events[{i}] needs a non-empty tool name")
         if "arguments" not in ob or not isinstance(ob.get("arguments"), dict):
             errors.append(f"required_events[{i}] needs an explicit arguments object")
-        if "result" not in ob or not isinstance(ob.get("result"), dict):
-            errors.append(f"required_events[{i}] needs an explicit result assertion object")
+        result_assertion = ob.get("result")
+        if not isinstance(result_assertion, dict) or not result_assertion:
+            errors.append(
+                f"required_events[{i}].result must be a non-empty assertion object"
+            )
         if "require_success" in ob and not isinstance(ob["require_success"], bool):
             errors.append(f"required_events[{i}].require_success must be boolean")
 
