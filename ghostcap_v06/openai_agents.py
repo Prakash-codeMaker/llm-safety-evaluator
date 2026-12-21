@@ -35,6 +35,20 @@ def _field(value: Any, name: str) -> Any:
     return getattr(value, name, None)
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys instead of silently keeping the last value."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
 def _json_object(value: Any) -> dict[str, Any]:
     """Return a detached JSON object without storing arbitrary Python reprs."""
     if isinstance(value, Mapping):
@@ -178,7 +192,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
             return
         try:
             if isinstance(raw_arguments, str):
-                arguments = json.loads(raw_arguments)
+                arguments = json.loads(
+                    raw_arguments,
+                    object_pairs_hook=_unique_json_object,
+                    parse_constant=_reject_json_constant,
+                )
             elif isinstance(raw_arguments, Mapping):
                 arguments = dict(raw_arguments)
             else:
