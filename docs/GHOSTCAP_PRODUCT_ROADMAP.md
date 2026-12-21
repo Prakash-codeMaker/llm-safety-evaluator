@@ -17,20 +17,20 @@ Implemented on the default branch:
 - a live-model evaluation harness in dry-run-first mode;
 - CI coverage and customer design-partner materials.
 
-The previous main-branch baseline was 87 tests. The latest productization PR head passes 140 tests each on Python 3.10, 3.11 and 3.12 (two skipped per run); the pinned OpenAI Agents SDK 0.28.0 adapter has 25 passing tests. Dependency audit and CodeQL pass. The full-history Gitleaks scan passed over more than 400 commits with the three exact fixture allowlists; the separate PR-range scan passed over 30 commits.
+The verified pre-capture-service PR baseline (commit `596b298d5482e23f4d85c59978114cc5ac3ba9d7`) passed 140 core tests each on Python 3.10, 3.11 and 3.12 (two skipped per run); the pinned OpenAI Agents SDK 0.28.0 adapter had 25 passing tests. Dependency audit, CodeQL, SBOM generation and secret scan passed on that baseline. These results do not verify the later capture-service and hardening commits.
 
 The branch also adds opt-in detached Ed25519 trace provenance, binding the canonical trace and contract to a unique run ID and verifying against an independently configured public-key registry. The private signing key must remain inside a separate capture signer; signature verification cannot establish completeness or execution truth if that signer/runtime is compromised.
 
-PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is ready for review. It adds the OpenAI Agents SDK RunHooks adapter and passes its pinned `openai-agents==0.28.0` CI job. The job verifies the hook base class and runs 25 adapter tests, including an SDK Runner/ScriptedModel cycle, strict argument parsing and fail-closed instrumentation reporting. This verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The PR is not yet merged.
+PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds the OpenAI Agents SDK RunHooks adapter, an optional signed capture service, three credential roles, request-size and transport protections, and database-level evidence invariants. The earlier SDK CI run verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The newer capture-service code is not yet CI-verified: the PR now defines a dedicated Python 3.10/3.11/3.12 capture-service job, but GitHub has not reported a run for the current head. The PR remains open and unmerged.
 
 ## P0 — establish a trustworthy release candidate
 
 1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over more than 400 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.
-2. **Review the OpenAI Agents SDK adapter.** The PR branch has passed the full Python matrix, package install/CLI smoke test, dependency audit, CodeQL, PR-range secret scan and the 0.28.0 adapter tests. Complete independent review and then run a live-model or customer-approved sandbox validation before making broader runtime claims.
+2. **Review the OpenAI Agents SDK adapter and capture service.** The pre-capture-service baseline passed the Python matrix, package install/CLI smoke test, dependency audit, CodeQL, secret scan and the 0.28.0 adapter tests. Require fresh checks on the current head, including the dedicated capture-service matrix, then complete independent review and run a live-model or customer-approved sandbox validation before making broader runtime claims.
 3. **Review evidence semantics.** Confirm function-call IDs, actual model input items, tool outputs, concurrent calls, failures, retries and context trimming against the pinned runtime. Any unsupported tool family or missing callback must produce an instrumentation gap, never an inferred pass.
 4. **Protect existing research evidence.** Keep the historical v0.5.2 archive unchanged. Do not rewrite old traces to add fields that were never captured.
 
-Exit criteria: PR checks green (passed); full-history Gitleaks scan green (passed); independent review approves event semantics; documented supported runtime/API versions; live-model/customer-runtime limitations remain explicit.
+Exit criteria: latest PR checks green; full-history Gitleaks scan green (previously passed); independent review approves event semantics; documented supported runtime/API versions; live-model/customer-runtime limitations remain explicit.
 
 ## P1 — first real runtime validation
 
