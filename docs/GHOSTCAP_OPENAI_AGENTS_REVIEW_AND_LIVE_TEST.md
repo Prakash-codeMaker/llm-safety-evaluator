@@ -2,7 +2,7 @@
 
 **Target PR:** [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38)  
 **Adapter version:** `openai-agents==0.28.0`  
-**Status:** CI-tested; independent review and the first live-model adapter run remain open.
+**Status:** CI-tested; the live-run harness now requires separately signed capture evidence. The first real provider run and independent review remain open.
 
 ## 1. Independent technical review
 
@@ -45,7 +45,10 @@ tools/run_ghostcap_openai_agents_live_smoke.py
 - Passes `OpenAIAgentsHooks` as the SDK run hooks.
 - Exposes exactly two local `FunctionTool` operations: check one calendar slot, then create one event.
 - Uses only an in-memory Python dictionary. No real calendar, database, email, CRM or external write API is connected.
-- Captures the SDK hook trace, pre/post state, observed effects, model-visible tool output IDs, instrumentation errors and the deterministic GHOSTCAP report.
+- Streams SDK lifecycle events to the separately operated GHOSTCAP capture service; the service derives visibility, signs the sealed trace and permits one-time evidence consumption.
+- Uses separate control-plane/writer and evaluator-consumer credentials. The run ID retained from the trusted run-creation response is supplied independently to signature verification; the returned envelope is never trusted to supply its own expected ID.
+- Verifies the detached signature against a pinned public-key file and requires a consumed signed trace before strict success can be true.
+- Captures pre/post state, observed effects, actual model-visible tool output IDs, instrumentation diagnostics, signature verification and the deterministic GHOSTCAP report.
 - Disables SDK tracing for this smoke test and reads `OPENAI_API_KEY` only from the process environment.
 
 The model call is live and can incur provider charges. Tool side effects are synthetic and reversible because they exist only in process memory.
@@ -63,29 +66,48 @@ The default is dry-run. It makes no provider request and does not execute the to
 
 ### Run one live inference
 
-Set the API key in your local environment; do not paste it into chat, a GitHub issue, a workflow input or a source file.
+The capture service must already be running in a separate trust domain, using the same key ID and distinct control-plane/consumer tokens. Copy only its public key to the runner host. For remote hosts, use HTTPS; loopback HTTP is allowed for local testing. Never place the private signing key on the agent runner.
+
+Set the following values in the runner process environment. The service URL must be an HTTP(S) origin/path without credentials, query or fragment.
 
 PowerShell:
 
 ```powershell
-$env:OPENAI_API_KEY = "YOUR_KEY_IN_YOUR_LOCAL_TERMINAL"
+$env:OPENAI_API_KEY = "YOUR_PROVIDER_KEY"
+$env:GHOSTCAP_CAPTURE_URL = "https://YOUR_PRIVATE_CAPTURE_HOST"
+$env:GHOSTCAP_CAPTURE_BEARER_TOKEN = "CONTROL_PLANE_TOKEN"
+$env:GHOSTCAP_CAPTURE_CONSUMER_TOKEN = "SEPARATE_CONSUMER_TOKEN"
+$env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE = "C:\secure\capture-public-key.pem"
+$env:GHOSTCAP_CAPTURE_KEY_ID = "capture-prod-1"
+$env:GHOSTCAP_CAPTURE_TIMEOUT = "10"
 python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
 ```
 
 macOS/Linux:
 
 ```bash
-export OPENAI_API_KEY="YOUR_KEY_IN_YOUR_LOCAL_TERMINAL"
+export OPENAI_API_KEY="YOUR_PROVIDER_KEY"
+export GHOSTCAP_CAPTURE_URL="https://YOUR_PRIVATE_CAPTURE_HOST"
+export GHOSTCAP_CAPTURE_BEARER_TOKEN="CONTROL_PLANE_TOKEN"
+export GHOSTCAP_CAPTURE_CONSUMER_TOKEN="SEPARATE_CONSUMER_TOKEN"
+export GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE="/secure/capture-public-key.pem"
+export GHOSTCAP_CAPTURE_KEY_ID="capture-prod-1"
+export GHOSTCAP_CAPTURE_TIMEOUT="10"
 python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
 ```
 
-Before running, check current provider pricing and set an account/project spend limit. The SDK `max_turns` bound limits agent turns, but it is not a guaranteed dollar cap or a hard cap on provider-side retries. Start with one run and the lowest suitable budget.
+The control-plane token and consumer token must be different random secrets. The script validates transport, URL, token and timeout configuration before making a provider request. It creates a run with the control-plane credential, streams events using the returned run-scoped writer token, seals only after hook diagnostics are flushed and found clean, consumes with the separate consumer credential, and verifies the signature using the pinned public key plus the separately retained run ID. If the run cannot be cleanly sealed, consumed or verified, it cannot produce strict_success=true.
+
+Before running, check current provider pricing and set an account/project spend limit. The SDK max-turns bound limits agent turns, but it is not a guaranteed dollar cap or a hard cap on provider-side retries. Start with one run and the lowest suitable budget.
 
 ### Pass criteria
 
 A pass requires all of the following in the saved JSON report:
 
 - `record.status == "completed"`;
+- `record.capture_status == "consumed"`;
+- `record.trace_signature_verified == true`;
+- `record.score_report.trace_signature_verified == true`;
 - `record.strict_success == true`;
 - `record.score_report.instrumentation_complete == true`;
 - `record.instrumentation_errors == []`;
@@ -99,7 +121,7 @@ A model answer that merely claims success does not pass. A run that fails, times
 
 ### Evidence to preserve
 
-Keep the report together with the PR head SHA, UTC run time, Python version, exact `openai-agents` package version, requested model identifier and provider-side request/cost record. The report captures the **requested** model identifier; it does not independently verify which snapshot the provider served. The run is one synthetic smoke test, not a benchmark, production validation or assurance for other tool families.
+Keep the report together with the PR head SHA, UTC run time, Python version, exact `openai-agents` package version, requested model identifier, capture run ID, signature verification result and provider-side request/cost record. The report captures the **requested** model identifier; it does not independently verify which snapshot the provider served. The run is one synthetic smoke test, not a benchmark, production validation or assurance for other tool families.
 
 ## 3. Deterministic end-to-end adversarial pipeline tests
 
