@@ -917,7 +917,16 @@ class _RequestBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = dict(scope.get("headers", []))
+        raw_headers = scope.get("headers", [])
+        headers = dict(raw_headers)
+        content_type_values = [
+            value.split(b";", 1)[0].strip().lower()
+            for name, value in raw_headers
+            if name.lower() == b"content-type"
+        ]
+        if len(content_type_values) > 1:
+            await self._reject(send, status=400, detail="multiple Content-Type headers are not allowed")
+            return
         declared_length = headers.get(b"content-length")
         if declared_length is not None:
             try:
@@ -946,7 +955,7 @@ class _RequestBodyLimitMiddleware:
                 break
 
         body = b"".join(body_parts)
-        media_type = headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower()
+        media_type = content_type_values[0] if content_type_values else b""
         if body and (
             not media_type
             or media_type == b"application/json"
