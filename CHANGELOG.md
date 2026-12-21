@@ -14,6 +14,7 @@
 - Reserve SDK tool-call IDs before asynchronous callback work and fail closed on duplicate IDs or incomplete tool-start instrumentation.
 - Treat cancelled instrumentation callbacks and ambiguous capture-event acknowledgements as explicit diagnostics; propagate cancellation and prevent capture-service sealing after the diagnostic is forwarded.
 - Add `CaptureServiceClient.seal_run_after_hooks()` to flush adapter diagnostics, reject unclean runs and seal from an async SDK integration without blocking its event loop.
+- Add deterministic end-to-end adversarial pipeline regressions covering failed tool retries, missing model-visible dependency observations and instrumentation gaps that block evidence sealing.
 
 
 All notable changes to this project will be documented here.
