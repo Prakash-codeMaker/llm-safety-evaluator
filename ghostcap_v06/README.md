@@ -8,13 +8,15 @@ The scorer is deterministic and has no runtime dependencies. It does not call a 
 
 ## OpenAI Agents SDK adapter
 
-The productization branch includes a passive RunHooks adapter for local FunctionTool calls. It captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and only marks a result visible when the next on_llm_start input_items contains the matching function_call_output call_id.
+Draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive RunHooks adapter for local FunctionTool calls. The pinned `openai-agents==0.28.0` integration job and 12 adapter tests pass, including an SDK Runner/ScriptedModel cycle. The PR is not merged; independent review and live-model/customer-runtime validation remain open.
 
-See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope and limitations. The optional integration dependency is pinned to openai-agents 0.28.0 and can be installed with:
+The adapter captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and marks a result visible only when the next `on_llm_start` `input_items` contains the matching `function_call_output` call ID. Supply `result_success` to classify the final SDK output. Without a classifier, or if it raises or returns a non-boolean value, the adapter records `ok: false` and reports an instrumentation error. See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope, examples and limitations.
+
+Install the optional integration dependency with:
 
     python -m pip install ".[openai-agents]"
 
-The adapter is not yet considered framework-verified until the pinned integration CI and a reproducible runtime example pass. It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
+It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
 
 
 ## Install from this repository
