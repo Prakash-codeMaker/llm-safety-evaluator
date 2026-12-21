@@ -78,3 +78,19 @@ jobs:
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees
         run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+
+  openai-agents-adapter:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies and pinned SDK integration
+        run: python -m pip install -r requirements-test.txt ".[openai-agents]"
+      - name: Verify SDK hook subclass compatibility
+        run: python -c "from agents.lifecycle import RunHooksBase; from ghostcap_v06 import OpenAIAgentsHooks; assert RunHooksBase in OpenAIAgentsHooks.__mro__; print('OpenAI Agents SDK RunHooksBase compatibility passed')"
+      - name: Test OpenAI Agents SDK adapter evidence semantics
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v

@@ -1,4 +1,4 @@
-# LLM Safety Evaluator
+# GHOSTCAP — Action Integrity for AI Agents
 
 [![Tests](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml)
@@ -6,11 +6,11 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 
-A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
+GHOSTCAP is a deterministic, trace-based contract evaluator for tool-using AI agents. It checks whether actions match task requirements, required observations, call-time preconditions, state invariants and declared side-effect boundaries. This repository also retains a separate LLM safety/privacy research track.
 
-> **Current status (15 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
+> **Legacy research-track status (15 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
 
-## What is implemented
+## Legacy LLM safety and privacy research track
 
 | Area | Implementation | Evidence boundary |
 |---|---|---|
@@ -21,6 +21,16 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 | Utility proxy | Coverage of predeclared helpful strings | Lexical proxy, not semantic correctness |
 | Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
 | Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
+
+## GHOSTCAP v0.6 — action-integrity assurance
+
+**Product direction:** workflow-specific assurance for tool-using agents. Test the action, not just the answer. See [the product strategy](docs/GHOSTCAP_PRODUCT_STRATEGY.md) and [product roadmap](docs/GHOSTCAP_PRODUCT_ROADMAP.md).
+
+The first commercial entry point is a bounded paid assessment in a customer-controlled sandbox. GHOSTCAP is currently an alpha package and integration toolkit, not hosted SaaS, production write-control, a safety certification or a universal benchmark. A customer-facing workflow pilot and independent validation remain open gates.
+
+- [OpenAI Agents SDK integration](docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) — local FunctionTool lifecycle adapter; pending CI and runtime verification.
+- [Product strategy](docs/GHOSTCAP_PRODUCT_STRATEGY.md)
+- [Product roadmap and release gates](docs/GHOSTCAP_PRODUCT_ROADMAP.md)
 
 ## GHOSTCAP v0.6: tool-use contract scorer
 

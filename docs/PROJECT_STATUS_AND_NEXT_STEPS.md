@@ -1,27 +1,35 @@
 # Project status and next-step roadmap
 
 **Repository:** [Prakash-codeMaker/llm-safety-evaluator](https://github.com/Prakash-codeMaker/llm-safety-evaluator)  
-**Status checked:** 15 December 2026  
-**Default branch:** `main`
+**Status checked:** 21 December 2026  
+**Default branch:** main
 
 ## GHOSTCAP v0.6 — separate tool-use evaluation track
 
-PR [#35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35) carries a separate alpha scorer and generic runtime recorder. The branch includes a Python package/CLI, DAG-based task contracts, explicit null result-visibility semantics, call-time snapshots, argument bindings, state/effect assertions, a framework-neutral synchronous Python tool executor, a six-scenario scripted end-to-end smoke evaluation, and customer design-partner materials.
+PR [#35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35) is **merged** into main. It added the deterministic alpha scorer, contract schema, thread-safe trace recorder, synchronous and asynchronous generic Python executors, CLI, scripted calendar and order/refund demonstrations, and a dry-run-first live-model harness.
 
-The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identified one confirmed accepted false positive (a one-minute calendar event for a 60-minute task). The archive lacks model-turn visibility, complete call-time snapshots, and full effect annotations, so it cannot honestly be converted into a v0.6 evaluation.
+The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identified a confirmed accepted false positive (a one-minute calendar event for a 60-minute task). The archive lacks model-turn visibility, complete call-time snapshots and full effect annotations, so it cannot honestly be converted into a v0.6 evaluation.
 
-**Not complete for production:** PR #35 is still open. The generic executor currently wraps synchronous Python callables and is not a pre-built adapter for a named framework; asynchronous/streaming frameworks need a dedicated integration. The six-scenario smoke evaluation is scripted, not live model inference. There is no completed fresh v0.6 model batch, independent semantic adjudication of a larger task suite, or managed hosted service. The correct early commercial offer is a bounded design-partner pilot in a customer-controlled sandbox, not a validated benchmark or safety certification.
+### Verified baseline and current blockers
+
+- The latest main-branch test workflow identified in this review completed on 15 December 2026 with 87 tests passing across Python 3.10, 3.11 and 3.12, including package/CLI and deterministic runtime smoke checks.
+- The scheduled full-history Gitleaks scan on 21 December 2026 failed with three historical detector matches in synthetic/test fixture files. The matches require individual review. They are not cleared or allowlisted, and no conclusion that they are harmless should be made until their source values are verified.
+- The v0.6 live-model harness is implemented and dry-run tested, but no fresh pinned live-model run is claimed.
+- No independent external review, customer runtime pilot or representative benchmark is claimed.
+- This productization branch adds a passive OpenAI Agents SDK RunHooks adapter. Its CI job pins openai-agents 0.28.0; until the branch run passes and a reproducible SDK runtime example is inspected, the adapter remains pending validation.
 
 ### Next gates for GHOSTCAP
 
-1. Run the latest PR-head package install, full Python matrix, dependency audit, CodeQL, and secret scan. Prior green CI on an earlier PR commit does not validate later changes.
-2. Have an independent reviewer audit the scorer, recorder semantics, contract validation and counterexample fixtures.
-3. Integrate recorder callbacks into one real agent runtime; validate that model-turn visibility and effects are captured from the actual context/state boundary.
-4. Author a new task suite independently of the original v0.5.2 project-authored tasks and include adversarial wrong-object, interval, duplicated-write, and unseen-observation cases.
-5. Run a pinned, reproducible v0.6 model batch. Report score vectors and false accept/false reject analysis; do not represent deterministic fixtures as model results.
-6. Only after those gates, consider a stable package release and a paid production deployment.
+1. Resolve the Gitleaks findings responsibly: confirm whether each historical value is a synthetic placeholder or a live credential; rotate/revoke any real credential; use only narrow, documented treatment for verified synthetic fixtures.
+2. Pass latest-head Python matrix, dependency audit, CodeQL, secret scan, package installation and OpenAI Agents SDK adapter tests.
+3. Validate actual call/result IDs and model-input visibility against a pinned runtime and a reversible local backend.
+4. Have an independent reviewer examine scorer semantics, contract validation, trace provenance and counterexample fixtures.
+5. Author a new task suite independently of the historic v0.5.2 cases and run a pinned, reproducible live-model batch with explicit spend controls.
+6. Secure one customer-controlled sandbox and technical design partner for a bounded paid evaluation pilot.
 
-See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [runtime integration walkthrough](GHOSTCAP_RUNTIME_INTEGRATION.md), [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md), and [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md).
+The sensible early commercial offer is a scoped action-integrity assessment and integration service, not hosted production write-control, a universal benchmark or safety certification.
+
+See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [OpenAI Agents SDK integration](GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md), [product strategy](GHOSTCAP_PRODUCT_STRATEGY.md), [product roadmap](GHOSTCAP_PRODUCT_ROADMAP.md), [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md), and [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md).
 
 ## 1. Current position
 

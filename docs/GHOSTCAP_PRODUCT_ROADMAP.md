@@ -1,0 +1,89 @@
+# GHOSTCAP product roadmap and release gates
+
+**Reviewed:** 21 December 2026  
+**Current package:** ghostcap-eval 0.6.0a1  
+**Current posture:** alpha; no production safety or certification claim.
+
+## Current foundation on main
+
+Implemented on the default branch:
+- deterministic task-contract scorer and diagnostic score vector;
+- required-event cardinality, argument/result predicates, DAG dependencies and cross-event bindings;
+- call-time state preconditions, goal/protected state and forbidden tools/effect paths;
+- explicit result-visibility semantics and a thread-safe trace recorder;
+- generic synchronous and asynchronous Python tool executors;
+- CLI, strict JSON input handling and atomic report writes;
+- calendar and synthetic order/refund scripted runtime demos;
+- a live-model evaluation harness in dry-run-first mode;
+- CI coverage and customer design-partner materials.
+
+The latest main-branch test workflow identified during this review completed on 15 December 2026 with 87 tests passing across Python 3.10, 3.11 and 3.12. A scheduled full-history Gitleaks run on 21 December failed with three historical matches in synthetic/test fixtures. Those matches still require individual review; they have not been dismissed or allowlisted.
+
+This productization branch adds an OpenAI Agents SDK RunHooks adapter and its tests. The integration is not considered framework-verified until CI passes with the exact pinned SDK version and its callback/event semantics are checked in a reproducible example.
+
+## P0 — establish a trustworthy release candidate
+
+1. **Resolve Gitleaks findings.** Review the three exact fingerprints in the historical synthetic corpus/test files. Confirm the values are generated fixtures, not active credentials. If any could be real, revoke/rotate them first and follow incident handling. If confirmed synthetic, replace current examples with unmistakable non-secret placeholders and use a narrowly scoped, documented fingerprint allowlist or another audited history treatment. Never suppress an entire path or broad token pattern.
+2. **Validate the OpenAI Agents SDK adapter.** Run the full Python matrix, package install/CLI smoke test, dependency audit, CodeQL and secret scan. Test against a pinned SDK version in an isolated example app before calling it framework-verified.
+3. **Review evidence semantics.** Confirm function-call IDs, actual model input items, tool outputs, concurrent calls, failures, retries and context trimming against the pinned runtime. Any unsupported tool family or missing callback must produce an instrumentation gap, never an inferred pass.
+4. **Protect existing research evidence.** Keep the historical v0.5.2 archive unchanged. Do not rewrite old traces to add fields that were never captured.
+
+Exit criteria: green latest-head CI and security scan; adapter tests passing; documented supported runtime/API versions; no unresolved secret findings.
+
+## P1 — first real runtime validation
+
+1. Build a minimal, reproducible OpenAI Agents SDK sample using local FunctionTools and a reversible in-memory backend.
+2. Capture one complete model/tool/model cycle and confirm that function-call output IDs in actual model input map to the recorded tool results.
+3. Test success, wrong object, wrong argument, missing/unseen observation, duplicate write, precondition failure, protected-state mutation, tool exception and incomplete effect coverage.
+4. Add an independently authored contract pack for one workflow, such as refunds or appointment changes.
+5. Have a reviewer who did not author the contract inspect its meaning, expected outcomes, false accepts and false rejects.
+
+Exit criteria: the same evidence package can be reproduced from a clean checkout; all deliberately constructed counterexamples fail for the declared reason; evidence coverage is explicit.
+
+## P2 — design-partner pilot
+
+- Recruit one team with a real tool-using workflow, sandbox and technical owner.
+- Agree the workflow, data handling, exact task counts and success criteria before testing.
+- Instrument the customer's actual runtime. The generic Python executor is not a substitute for a validated framework adapter.
+- Keep writes inside the customer-controlled sandbox or replay system.
+- Deliver contracts, reports, findings, instrumentation gaps and retest guidance.
+- Obtain permission before using any customer result as a public case study.
+
+Exit criteria: the customer can reproduce findings; a domain owner signs off contract semantics; false accepts and false rejects are documented; there is a clear decision about paid follow-on work.
+
+## P3 — recurring developer product
+
+Prioritise:
+- CLI usability and stable machine-readable report schema;
+- GitHub Actions integration with non-zero exit status on strict failures;
+- version-to-version regression comparison;
+- scenario packs with metadata, risk tags and expected outcomes;
+- local artifact redaction and retention controls;
+- framework adapters for the next most demanded runtime, selected from customer evidence rather than guesswork.
+
+Do not build a hosted control plane until repeated customer usage shows that local CI and reports are insufficient.
+
+## P4 — enterprise deployment
+
+Only after validated demand:
+- organisation and workspace isolation;
+- SSO/MFA and granular roles;
+- encrypted trace storage and customer-controlled keys where required;
+- retention/deletion, audit logs, backups and incident response;
+- private/VPC or customer-hosted deployment;
+- quotas, billing, monitoring, support and contractual service commitments.
+
+## Release and claims checklist
+
+Before any stable release:
+- [ ] Latest main-branch CI matrix is green.
+- [ ] Gitleaks, CodeQL and dependency audit are green with no unresolved findings.
+- [ ] Package install tested from a clean environment.
+- [ ] Optional framework integrations tested against exact pinned versions.
+- [ ] Contract and trace schemas documented and versioned.
+- [ ] False-accept / false-reject analysis completed for the release evidence.
+- [ ] Privacy, retention and data-sensitivity guidance reviewed.
+- [ ] Changelog, release notes and known limitations updated.
+- [ ] Independent reviewer has examined evaluator and instrumentation semantics.
+
+A green synthetic test suite proves the code paths exercised by those fixtures work; it does not prove that all production agent actions are safe.
