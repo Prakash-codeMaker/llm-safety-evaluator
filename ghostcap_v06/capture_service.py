@@ -863,15 +863,16 @@ class CaptureServiceClient:
         were no diagnostics. Any recorded instrumentation error blocks sealing.
         """
         flush = getattr(hooks, "flush_capture_diagnostics", None)
-        errors = getattr(hooks, "instrumentation_errors", None)
-        if not callable(flush) or not isinstance(errors, list):
+        initial_errors = getattr(hooks, "instrumentation_errors", None)
+        if not callable(flush) or not isinstance(initial_errors, list):
             raise CaptureValidationError(
                 "seal_run_after_hooks requires an adapter with flush_capture_diagnostics "
                 "and instrumentation_errors"
             )
 
         flushed = await flush()
-        if flushed is not True or errors:
+        errors = getattr(hooks, "instrumentation_errors", None)
+        if flushed is not True or not isinstance(errors, list) or errors:
             raise CaptureConflict(
                 "refusing to seal: adapter diagnostics were not fully flushed "
                 "or instrumentation_errors is non-empty"
