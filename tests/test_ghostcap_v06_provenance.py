@@ -10,6 +10,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06 import (
+    OpenAIAgentsHooks,
+    TraceRecorder,
     create_trace_signature,
     evaluate,
     verify_trace_signature,
@@ -233,6 +235,28 @@ class TraceProvenanceTests(unittest.TestCase):
             "require_trace_signature must be a boolean",
             report["validation_errors"],
         )
+
+    def test_openai_agents_adapter_forwards_signature_verification(self):
+        recorder = TraceRecorder()
+        recorder.begin_turn(1)
+        recorder.record_tool_call(
+            "call-1", "lookup_record", {"record_id": "A-17"}
+        )
+        recorder.record_tool_result(
+            "call-1", ok=True, result={"success": True}
+        )
+        recorder.begin_turn(2, visible_call_ids=["call-1"])
+        hooks = OpenAIAgentsHooks(recorder=recorder)
+
+        report = hooks.evaluate(
+            self.contract, {}, {"done": True},
+            trace_signature=self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertTrue(report["trace_signature_verified"], report)
+        self.assertTrue(report["instrumentation_complete"], report)
+        self.assertTrue(report["strict_success"], report)
 
     def test_cli_verifies_detached_signature_and_pinned_public_key(self):
         example_contract = json.loads(
