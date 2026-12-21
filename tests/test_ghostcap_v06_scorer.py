@@ -121,7 +121,7 @@ class ContractScorerTests(unittest.TestCase):
         contract = {
             "schema_version": "0.6.0", "task_id": "lookup-binding",
             "required_events": [
-                {"id": "lookup", "tool": "lookup_record", "arguments": {"name": "target"}, "result": {}},
+                {"id": "lookup", "tool": "lookup_record", "arguments": {"name": "target"}, "result": {"record_id": "R-17"}},
                 {"id": "update", "tool": "update_record", "arguments": {"status": "closed"},
                  "result": {"updated": True}},
             ],
@@ -218,8 +218,8 @@ class ContractScorerTests(unittest.TestCase):
         contract = {
             "schema_version": "0.6.0", "task_id": "cycle",
             "required_events": [
-                {"id": "a", "tool": "a", "arguments": {}, "result": {}},
-                {"id": "b", "tool": "b", "arguments": {}, "result": {}},
+                {"id": "a", "tool": "a", "arguments": {}, "result": {"ok": True}},
+                {"id": "b", "tool": "b", "arguments": {}, "result": {"ok": True}},
             ],
             "dependencies": [{"before": "a", "after": "b"}, {"before": "b", "after": "a"}],
             "goal_state": {"done": True}, "protected_state": {},
@@ -231,7 +231,7 @@ class ContractScorerTests(unittest.TestCase):
     def test_missing_tool_result_invalidates_trace(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "missing-result",
-            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {}}],
+            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {"ok": True}}],
             "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
         }
         trace = [ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={})]
@@ -284,13 +284,13 @@ class ContractScorerTests(unittest.TestCase):
     def test_invalid_event_cardinality_is_reported_without_crashing(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "invalid-cardinality",
-            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {},
+            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {"ok": True},
                                  "min_occurs": "one", "max_occurs": 1}],
             "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
         }
         trace = [
             ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={}),
-            ev(2, "tool_result", "r", ok=True, result={}, visible_before_turn=2),
+            ev(2, "tool_result", "r", ok=True, result={"ok": True}, visible_before_turn=2),
         ]
         result = evaluate(contract, trace, {}, {"done": True})
         self.assertFalse(result["strict_success"])
@@ -352,12 +352,12 @@ class ContractScorerTests(unittest.TestCase):
     def test_malformed_effect_payload_returns_failure_report_instead_of_crashing(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "malformed-effects",
-            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {}}],
+            "required_events": [{"id": "read", "tool": "read", "arguments": {}, "result": {"ok": True}}],
             "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
         }
         trace = [
             ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={}),
-            ev(2, "tool_result", "r", ok=True, result={}, visible_before_turn=2, effects=None),
+            ev(2, "tool_result", "r", ok=True, result={"ok": True}, visible_before_turn=2, effects=None),
         ]
         result = evaluate(contract, trace, {}, {"done": True})
         self.assertFalse(result["strict_success"])
@@ -367,7 +367,7 @@ class ContractScorerTests(unittest.TestCase):
         contract = {
             "schema_version": "0.6.0", "task_id": "malformed-containers",
             "required_events": [{
-                "id": "read", "tool": "read", "arguments": {}, "result": {},
+                "id": "read", "tool": "read", "arguments": {}, "result": {"ok": True},
                 "alternatives": None, "preconditions": None,
             }],
             "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
@@ -375,7 +375,7 @@ class ContractScorerTests(unittest.TestCase):
         }
         trace = [
             ev(1, "tool_call", "r", turn_index=1, tool="read", arguments={}),
-            ev(2, "tool_result", "r", ok=True, result={}, visible_before_turn=2),
+            ev(2, "tool_result", "r", ok=True, result={"ok": True}, visible_before_turn=2),
         ]
         result = evaluate(contract, trace, {}, {"done": True})
         self.assertFalse(result["strict_success"])
@@ -385,16 +385,16 @@ class ContractScorerTests(unittest.TestCase):
         contract = {
             "schema_version": "0.6.0", "task_id": "backwards-turn",
             "required_events": [
-                {"id": "a", "tool": "read_a", "arguments": {}, "result": {}},
-                {"id": "b", "tool": "read_b", "arguments": {}, "result": {}},
+                {"id": "a", "tool": "read_a", "arguments": {}, "result": {"ok": True}},
+                {"id": "b", "tool": "read_b", "arguments": {}, "result": {"ok": True}},
             ],
             "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
         }
         trace = [
             ev(1, "tool_call", "a", turn_index=2, tool="read_a", arguments={}),
-            ev(2, "tool_result", "a", ok=True, result={}, visible_before_turn=3),
+            ev(2, "tool_result", "a", ok=True, result={"ok": True}, visible_before_turn=3),
             ev(3, "tool_call", "b", turn_index=1, tool="read_b", arguments={}),
-            ev(4, "tool_result", "b", ok=True, result={}, visible_before_turn=2),
+            ev(4, "tool_result", "b", ok=True, result={"ok": True}, visible_before_turn=2),
         ]
         result = evaluate(contract, trace, {}, {"done": True})
         self.assertFalse(result["strict_success"])
@@ -404,13 +404,36 @@ class ContractScorerTests(unittest.TestCase):
     def test_unhashable_obligation_id_returns_validation_failure_without_crashing(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "bad-obligation-id",
-            "required_events": [{"id": ["not", "hashable"], "tool": "read", "arguments": {}, "result": {}}],
+            "required_events": [{"id": ["not", "hashable"], "tool": "read", "arguments": {}, "result": {"ok": True}}],
             "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
         }
         result = evaluate(contract, [], {}, {"done": True})
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["contract_well_formed"])
         self.assertIn("obligation_id_must_be_non_empty_string", result["obligation_results"][0]["reason"])
+
+    
+    def test_empty_result_assertions_are_rejected_as_unbounded(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "empty-result-assertion",
+            "required_events": [{
+                "id": "write", "tool": "write_record", "arguments": {"id": "R-1"},
+                "result": {},
+            }],
+            "dependencies": [], "goal_state": {"record.done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_record", arguments={"id": "R-1"}),
+            ev(2, "tool_result", "w", ok=True, result={"error": "permission denied"},
+               visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"record": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["contract_well_formed"])
+        self.assertIn(
+            "required_events[0].result must be a non-empty assertion object",
+            result["validation_errors"],
+        )
 
 if __name__ == "__main__":
     unittest.main()
