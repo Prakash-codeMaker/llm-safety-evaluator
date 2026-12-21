@@ -1,0 +1,64 @@
+# GHOSTCAP capture service operations
+
+**Status:** optional alpha service; not a production-managed hosted control plane.
+
+## Trust domains
+
+Run the capture service on a separate host or isolated process boundary from the agent application. The agent app receives a per-run writer capability; the service keeps the Ed25519 private key and issues the run ID. The evaluator pins the public key and obtains the run ID from trusted run control.
+
+The control-plane bearer token can create runs, inspect run status and consume sealed evidence. It is not accepted for event writes or sealing. Creating a run returns a random writer token scoped to that run. Store it in process memory or a protected secret store; do not put it in logs, traces, exceptions or client-visible metadata. A run token cannot write to another run and becomes invalid after evidence consumption.
+
+## Host setup
+
+Install:
+
+```bash
+python -m pip install ".[capture-service]"
+```
+
+On the capture host, create a dedicated key and private data directory:
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -out capture-signing-key.pem
+chmod 600 capture-signing-key.pem
+openssl pkey -in capture-signing-key.pem -pubout -out capture-public-key.pem
+mkdir -m 700 private-data
+```
+
+Start the service:
+
+```bash
+export GHOSTCAP_CAPTURE_SIGNING_KEY_FILE="$PWD/capture-signing-key.pem"
+export GHOSTCAP_CAPTURE_KEY_ID="capture-prod-1"
+export GHOSTCAP_CAPTURE_BEARER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
+```
+
+The default listener is `127.0.0.1:8765`. Keep it on loopback where possible. For a remote agent host, put it behind a TLS/mTLS reverse proxy on a private network and explicitly opt in with `--allow-remote-bind`. Never expose the built-in HTTP bearer-token listener directly to the public internet.
+
+The SQLite database directory must be private (0700 or stricter), and the signing-key file must be 0600 or stricter on POSIX. The service restricts SQLite database file permissions, uses WAL mode and full synchronous commits, makes capture events append-only through SQLite triggers, and bounds contract/event/trace sizes and the number of events per run.
+
+## Agent/evaluator flow
+
+1. The agent creates a run using the control-plane token. The service returns a UUID run ID and scoped writer token.
+2. The agent passes a `capture_event_sink` to `OpenAIAgentsHooks`. Stream model-turn input, tool-call and tool-result events to the run using the scoped token.
+3. After `Runner.run`, call `await hooks.flush_capture_diagnostics()`. Refuse to seal if this returns false or `hooks.instrumentation_errors` is non-empty. The service also refuses to seal if any instrumentation diagnostic event was received.
+4. Seal using the run-scoped token. The service derives `visible_before_turn`, validates call/result structure and signs the canonical trace and contract.
+5. Consume using the control-plane token. This atomically changes the run from `sealed` to `consumed` before returning the evidence package. A second consume is rejected.
+6. Evaluate the returned trace with the pinned public key and the separately retained `expected_run_id`. Never copy the expected ID from the untrusted envelope.
+
+A lost response after consumption is not replayable; create a new run. The client keeps its run writer token in memory and clears it after a successful consume. Use `register_run_token(run_id, capture_token)` only when restoring a token from protected application storage.
+
+## Protocol invariants
+
+- Run IDs are allocated by the service, not accepted from the caller.
+- Event sequence numbers are allocated by the service. Caller-provided `seq` and `visible_before_turn` fields are rejected.
+- Model-input events are accepted only for strictly increasing turns. An output ID may be declared only after its matching result has been captured.
+- Tool calls must be associated with the latest captured model turn. Each call ID must be unique and have one later result.
+- A run with a missing result, invalid ordering, non-JSON event, or instrumentation error cannot be sealed.
+- Evidence can be consumed only once. Capture tokens are scoped to one run and invalidated after consumption.
+
+## Remaining deployment work
+
+This service does not yet provide an external KMS/HSM signer, per-user/tenant identity, separate consumer credentials, rate limiting, encrypted database storage, backups/retention/deletion automation, monitoring, HA, or incident response. It is not yet a hardened internet-facing service. The single control-plane token is an alpha administrative credential. The service trusts the authenticated runtime adapter's event stream; if the agent process can fabricate events before forwarding them, the signed trace authenticates the forwarded stream, not the underlying real-world action. External action truth still requires an independently observable authoritative system or transaction/audit source.
