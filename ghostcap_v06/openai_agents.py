@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, Callable
@@ -49,6 +50,33 @@ def _reject_json_constant(value: str) -> Any:
     raise ValueError(f"non-standard JSON constant: {value}")
 
 
+def _validate_json_value(value: Any) -> None:
+    """Reject Python values that JSON would silently coerce or cannot represent."""
+    if value is None or type(value) in (str, bool, int):
+        return
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("non-finite numbers are not valid JSON evidence")
+        return
+    if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise TypeError("JSON object keys must be strings")
+        for child in value.values():
+            _validate_json_value(child)
+        return
+    if isinstance(value, list):
+        for child in value:
+            _validate_json_value(child)
+        return
+    raise TypeError(f"unsupported JSON evidence value: {type(value).__name__}")
+
+
+def _strict_json_copy(value: Any) -> Any:
+    """Validate and detach a value using the JSON data model without coercion."""
+    _validate_json_value(value)
+    return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+
+
 def _json_object(value: Any) -> dict[str, Any]:
     """Return a detached JSON object or raise when evidence cannot be serialized."""
     try:
@@ -64,7 +92,7 @@ def _json_object(value: Any) -> dict[str, Any]:
             else:
                 candidate = value
 
-        safe = json.loads(json.dumps(candidate, ensure_ascii=False, allow_nan=False))
+        safe = _strict_json_copy(candidate)
     except Exception as exc:
         raise ValueError("tool result could not be represented as strict JSON") from exc
     return safe if isinstance(safe, dict) else {"_ghostcap_value": safe}
@@ -137,7 +165,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
             value = await self._resolve(self._state_snapshot())
             if not isinstance(value, dict):
                 raise TypeError("state_snapshot must return a dictionary")
-            return deepcopy(value)
+            snapshot = _strict_json_copy(value)
+            if not isinstance(snapshot, dict):
+                raise TypeError("state_snapshot must return a JSON object")
+            return snapshot
         except Exception as exc:
             self._error(f"{phase}_state_snapshot", exc, call_id)
             return None
@@ -202,14 +233,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
                     object_pairs_hook=_unique_json_object,
                     parse_constant=_reject_json_constant,
                 )
+                arguments = _strict_json_copy(arguments)
             elif isinstance(raw_arguments, Mapping):
                 # SDK versions may expose decoded objects; still enforce strict JSON
                 # values and reject NaN/Infinity rather than trusting the mapping.
-                arguments = json.loads(
-                    json.dumps(dict(raw_arguments), ensure_ascii=False, allow_nan=False),
-                    object_pairs_hook=_unique_json_object,
-                    parse_constant=_reject_json_constant,
-                )
+                arguments = _strict_json_copy(dict(raw_arguments))
             else:
                 raise TypeError("ToolContext.tool_arguments must be JSON text or an object")
             if not isinstance(arguments, dict):
@@ -282,14 +310,16 @@ class OpenAIAgentsHooks(_RunHooksBase):
                     )
                 )
                 if observed is not None:
-                    if not isinstance(observed, list) or any(
+                    if not isinstance(observed, list):
+                        raise ValueError("effect_observer must return None or a list of effect objects")
+                    effects = _strict_json_copy(observed)
+                    if any(
                         not isinstance(effect, dict)
                         or not isinstance(effect.get("path"), str)
                         or not effect.get("path")
-                        for effect in observed
+                        for effect in effects
                     ):
-                        raise ValueError("effect_observer must return None or effect objects with paths")
-                    effects = deepcopy(observed)
+                        raise ValueError("effect_observer must return effect objects with non-empty paths")
             except Exception as exc:
                 self._error("effect_observer", exc, call_id)
 
