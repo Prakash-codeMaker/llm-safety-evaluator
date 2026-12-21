@@ -166,12 +166,12 @@ class OpenAIAgentsHooks(_RunHooksBase):
         """Open a model turn and record only newly visible function results."""
         del context, agent, system_prompt
         self._turn_index += 1
-        visible_now = [
-            call_id
-            for call_id in self._visible_function_call_ids(input_items)
-            if call_id in self._completed and call_id not in self._visible
-        ]
         try:
+            visible_now = [
+                call_id
+                for call_id in self._visible_function_call_ids(input_items)
+                if call_id in self._completed and call_id not in self._visible
+            ]
             self.recorder.begin_turn(self._turn_index, visible_call_ids=visible_now)
             self._visible.update(visible_now)
         except Exception as exc:
@@ -180,9 +180,14 @@ class OpenAIAgentsHooks(_RunHooksBase):
     async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
         """Record the call and its pre-invocation state at the SDK boundary."""
         del agent
-        call_id = _field(context, "tool_call_id")
-        tool_name = _field(context, "tool_name") or _field(tool, "name")
-        raw_arguments = _field(context, "tool_arguments")
+        call_id = None
+        try:
+            call_id = _field(context, "tool_call_id")
+            tool_name = _field(context, "tool_name") or _field(tool, "name")
+            raw_arguments = _field(context, "tool_arguments")
+        except Exception as exc:
+            self._error("tool_start_context", exc, call_id if isinstance(call_id, str) else None)
+            return
 
         if not isinstance(call_id, str) or not call_id:
             self._error("tool_start_missing_call_id", ValueError("ToolContext call ID unavailable"))
@@ -227,7 +232,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
     async def on_tool_end(self, context: Any, agent: Any, tool: Any, result: Any) -> None:
         """Record the tool result, post-state and optional observed effects."""
         del agent, tool
-        call_id = _field(context, "tool_call_id")
+        try:
+            call_id = _field(context, "tool_call_id")
+        except Exception as exc:
+            self._error("tool_end_context", exc)
+            return
         if not isinstance(call_id, str) or not call_id:
             self._error("tool_end_missing_call_id", ValueError("ToolContext call ID unavailable"))
             return
