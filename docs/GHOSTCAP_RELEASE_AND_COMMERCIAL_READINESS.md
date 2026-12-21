@@ -20,11 +20,11 @@
 
 ## Current security and integration status
 
-The latest scheduled Gitleaks run on 21 December 2026 failed with three detector matches in historical synthetic/test fixture content. The log identifies an AWS-token pattern and two generic API-key patterns in fixture files. Review each exact fingerprint and underlying value privately before deciding whether it is synthetic. If any may be real, revoke/rotate it. Do not add broad path or rule suppressions. The release gate remains open until the matches are resolved and the scan is green.
+The scheduled full-history Gitleaks run on 21 December 2026 identified three findings. Each was traced to its adding commit and inspected: an explicitly labelled synthetic cloud-key detector example, a dummy password string in a redaction unit test, and a synthetic management-token canary in the evaluation corpus. They are test fixtures, not active credentials. A repository .gitleaks.toml now extends the default rules with three exact AND allowlists (commit + path + fixture line); no rule, directory, or whole commit is suppressed. The workflow pins this config explicitly. The historical scan release gate remains open until a full-history run with the new config passes. See [the triage register](SECRET_SCAN_TRIAGE.md).
 
 The OpenAI Agents SDK adapter is in draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38), on branch `ghostcap-fail-closed-hardening`. Automated checks passed against the pinned `openai-agents==0.28.0`: 12 adapter tests, including a real SDK Runner path driven by ScriptedModel, plus the Python 3.10/3.11/3.12 test matrix, dependency audit and CodeQL. This supports a narrow compatibility claim for local FunctionTool callbacks only. It is not yet merged, independently reviewed, tested against a live model or validated in a customer runtime.
 
-The PR secret scan checked the 12 commits in the PR range and found no leaks. That does **not** resolve the separate scheduled full-history Gitleaks finding described above; its three historical fixture matches still require individual review.
+The PR-range secret scan passed before the historical fixture allowlists were added. The final PR head must pass a new scan with .gitleaks.toml, and the full-history workflow must be run on that config before the historical finding gate can be closed.
 
 ## Critical open gates
 
