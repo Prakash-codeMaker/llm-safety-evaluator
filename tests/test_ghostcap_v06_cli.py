@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ghostcap_v06 import trace_sha256
 from ghostcap_v06.cli import DuplicateJSONKeyError, main, read_json
 
 
@@ -66,6 +67,43 @@ class GhostcapCliTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_json(path)
 
+
+
+    def test_cli_requires_and_verifies_digest_from_trusted_trace_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = root / "report.json"
+            contract_path = root / "contract.json"
+            contract = json.loads((EXAMPLES / "calendar_60m_contract.json").read_text(encoding="utf-8"))
+            contract["require_trace_integrity"] = True
+            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+            trace = read_json(EXAMPLES / "calendar_60m_trace_pass.json")
+            trusted_digest = trace_sha256(trace)
+
+            args = self._args(report_path)
+            args[args.index("--contract") + 1] = str(contract_path)
+            args.extend(["--expected-trace-sha256", trusted_digest])
+            self.assertEqual(main(args), 0)
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertTrue(saved["trace_integrity_verified"])
+            self.assertTrue(saved["strict_success"])
+
+    def test_cli_rejects_mismatched_expected_trace_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = root / "report.json"
+            contract_path = root / "contract.json"
+            contract = json.loads((EXAMPLES / "calendar_60m_contract.json").read_text(encoding="utf-8"))
+            contract["require_trace_integrity"] = True
+            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+
+            args = self._args(report_path)
+            args[args.index("--contract") + 1] = str(contract_path)
+            args.extend(["--expected-trace-sha256", "0" * 64])
+            self.assertEqual(main(args), 1)
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertFalse(saved["trace_integrity_verified"])
+            self.assertFalse(saved["strict_success"])
 
 if __name__ == "__main__":
     unittest.main()
