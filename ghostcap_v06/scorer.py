@@ -1,4 +1,4 @@
-"""GHOSTCAP v0.6 deterministic contract scorer (experimental reference implementation)."""
+"""GHOSTCAP v0.6 deterministic scorer; required tool-result assertions are explicit and non-empty."""
 from __future__ import annotations
 
 from typing import Any
