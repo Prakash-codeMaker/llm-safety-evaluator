@@ -16,13 +16,15 @@
 | CI baseline | Passing at the last verified main commit (15 Dec) | **87 tests passed** on Python 3.10/3.11/3.12, dependency audit and CodeQL passed. The latest scheduled full-history Gitleaks run on 21 Dec failed on three historical fixture matches; triage remains open. |
 | Live-model evaluation workflow | Implemented, not executed | Manual Actions workflow on `main`; private `OPENAI_API_KEY` secret; pinned-model input; bounded request count |
 | Customer materials | Implemented | Pilot brief, launch kit, target list/outreach, proposal template |
-| OpenAI Agents SDK adapter | Added on productization branch; pending CI/runtime validation | Passive RunHooks adapter and focused unit tests target pinned openai-agents 0.28.0; no live runtime/model result is claimed. |
+| OpenAI Agents SDK adapter | Draft PR #38; automated checks passed for pinned openai-agents 0.28.0 | 12 adapter tests pass, including an SDK Runner/ScriptedModel path. Coverage is limited to local FunctionTool callbacks; no live-model or customer-runtime result is claimed. |
 
 ## Current security and integration status
 
 The latest scheduled Gitleaks run on 21 December 2026 failed with three detector matches in historical synthetic/test fixture content. The log identifies an AWS-token pattern and two generic API-key patterns in fixture files. Review each exact fingerprint and underlying value privately before deciding whether it is synthetic. If any may be real, revoke/rotate it. Do not add broad path or rule suppressions. The release gate remains open until the matches are resolved and the scan is green.
 
-The OpenAI Agents SDK adapter is under development on branch ghostcap-action-assurance. The pinned CI target is openai-agents 0.28.0. Unit hook tests and class compatibility are required before describing this as a verified framework integration; real model behavior remains a separate experiment.
+The OpenAI Agents SDK adapter is in draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38), on branch `ghostcap-fail-closed-hardening`. Automated checks passed against the pinned `openai-agents==0.28.0`: 12 adapter tests, including a real SDK Runner path driven by ScriptedModel, plus the Python 3.10/3.11/3.12 test matrix, dependency audit and CodeQL. This supports a narrow compatibility claim for local FunctionTool callbacks only. It is not yet merged, independently reviewed, tested against a live model or validated in a customer runtime.
+
+The PR secret scan checked the 12 commits in the PR range and found no leaks. That does **not** resolve the separate scheduled full-history Gitleaks finding described above; its three historical fixture matches still require individual review.
 
 ## Critical open gates
 
