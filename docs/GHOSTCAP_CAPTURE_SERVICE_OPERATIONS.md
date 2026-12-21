@@ -35,9 +35,9 @@ export GHOSTCAP_CAPTURE_BEARER_TOKEN="$(python -c 'import secrets; print(secrets
 ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
 ```
 
-The default listener is `127.0.0.1:8765`. Keep it on loopback where possible. For a remote agent host, put it behind a TLS/mTLS reverse proxy on a private network and explicitly opt in with `--allow-remote-bind`. Never expose the built-in HTTP bearer-token listener directly to the public internet.
+The default listener is `127.0.0.1:8765`. Keep it on loopback where possible. For a remote agent host, put it behind a TLS/mTLS reverse proxy on a private network and explicitly opt in with `--allow-remote-bind`. Never expose the built-in HTTP bearer-token listener directly to the public internet. The stdlib client rejects remote plain-HTTP URLs, URL-embedded credentials, query strings and fragments, and refuses redirects so bearer tokens are not forwarded to another endpoint. Plain HTTP is accepted only for loopback hosts.
 
-The SQLite database directory must be private (0700 or stricter), and the signing-key file must be 0600 or stricter on POSIX. The service restricts SQLite database file permissions, uses WAL mode and full synchronous commits, makes capture events and their lookup index append-only, protects run IDs/contracts/token hashes from mutation, permits only open → sealed → consumed state transitions, makes signed evidence immutable, and blocks run deletion through SQLite triggers. Contract/event/trace sizes and the number of events per run are bounded.
+The HTTP service enforces a 5 MiB request-body limit before JSON parsing, including requests without a trustworthy `Content-Length` header. SQLite connections are explicitly closed after each operation. The SQLite database directory must be private (0700 or stricter), and the signing-key file must be 0600 or stricter on POSIX. The service restricts SQLite database file permissions, uses WAL mode and full synchronous commits, makes capture events and their lookup index append-only, protects run IDs/contracts/token hashes from mutation, permits only open → sealed → consumed state transitions, makes signed evidence immutable, and blocks run deletion through SQLite triggers. Contract/event/trace sizes and the number of events per run are bounded.
 
 ## Agent/evaluator flow
 
