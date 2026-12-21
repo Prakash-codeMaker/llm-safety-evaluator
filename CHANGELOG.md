@@ -4,6 +4,8 @@
 
 - Add optional detached Ed25519 signatures for GHOSTCAP trace provenance, binding the canonical trace and contract to a trusted run ID; expose Python, SDK adapter and CLI verification paths with key rotation support.
 - Add fail-closed tests for trace/contract mutation, key substitution, missing signatures and run-ID replay.
+- Add an optional standalone capture/signing service with service-allocated run IDs, server-assigned event sequence numbers, model-input-derived result visibility, append-only SQLite events, fail-closed sealing, and atomic one-time evidence consumption.
+- Stream observed OpenAI Agents SDK lifecycle events into the capture ledger and forward instrumentation diagnostics before sealing; add end-to-end service/adapter regression tests.
 
 
 All notable changes to this project will be documented here.
