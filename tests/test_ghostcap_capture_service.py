@@ -451,7 +451,8 @@ class CaptureLedgerTests(unittest.TestCase):
             with self.subTest(expected_detail=expected_detail, headers=headers):
                 forwarded, messages = invoke(headers)
                 self.assertFalse(forwarded, "ambiguous requests must not reach FastAPI")
-                self.assertEqual(messages[0]["status"], 400)
+                expected_status = 413 if expected_detail == "request body too large" else 400
+                self.assertEqual(messages[0]["status"], expected_status)
                 response_body = next(
                     message["body"]
                     for message in messages
