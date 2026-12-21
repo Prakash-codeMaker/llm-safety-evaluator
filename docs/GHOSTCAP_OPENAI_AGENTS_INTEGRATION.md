@@ -20,6 +20,8 @@ Official references:
 
 The adapter does not treat tool completion as proof that the model saw the result. It checks the subsequent model input for the matching function_call_output item.
 
+Use `hooks.evaluate(contract, initial_state, final_state)` rather than passing `hooks.to_trace()` directly to the scorer. The adapter evaluation method includes `instrumentation_errors` and `instrumentation_complete` in the report and forces `strict_success=false` whenever any hook, snapshot, result classifier, serializer, visibility recorder or effect observer reports an instrumentation error. This prevents an otherwise well-formed partial trace from being treated as a passing evaluation.
+
 ## Installation
 
 Install the core package with the optional, pinned integration extra:
@@ -80,7 +82,7 @@ This installs openai-agents 0.28.0. The core scorer does not need this optional 
         hooks=hooks,
     )
     final_state = snapshot()
-    report = evaluate(contract, hooks.to_trace(), initial_state, final_state)
+    report = hooks.evaluate(contract, initial_state, final_state)
 
 This is an integration pattern, not a complete end-to-end product demo. The customer's contract, state observer and tool behavior must match the actual workflow.
 
@@ -113,7 +115,7 @@ State and effect callbacks must read the customer's authoritative sandbox or rep
 - The adapter targets local FunctionTool calls for which the SDK supplies ToolContext metadata.
 - It does not claim automatic coverage of hosted MCP tools, remote tools, handoffs, computer-use tools, streaming chunks or distributed workers.
 - It observes; it does not block or authorise tool calls.
-- If an exception propagates without an SDK result output, the call can remain without a matching result event; the trace is incomplete and must not pass. When the SDK formats an exception as a result output, the `result_success` classifier must reject that output.
+- If an exception propagates without an SDK result output, the call can remain without a matching result event; the trace is incomplete and must not pass. When the SDK formats an exception as a result output, the `result_success` classifier must reject that output. Any instrumentation error also forces the adapter's `evaluate()` result to fail closed.
 - Callback behavior must be checked against the exact SDK version used by the customer. The 0.28.0 CI integration job verifies the adapter class and unit hook semantics; a live model/runtime demonstration remains a separate gate.
 
 ## Safe validation
