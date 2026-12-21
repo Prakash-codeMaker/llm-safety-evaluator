@@ -243,11 +243,8 @@ hooks = OpenAIAgentsHooks(
 )
 
 # Run the agent with hooks=hooks, then capture final_state.
-# Always flush diagnostics before sealing.
-if not await hooks.flush_capture_diagnostics() or hooks.instrumentation_errors:
-    raise RuntimeError("GHOSTCAP instrumentation did not complete cleanly")
-
-capture.seal_run(run_id)
+# Preferred: flush diagnostics and refuse to seal unless the adapter is clean.
+await capture.seal_run_after_hooks(run_id, hooks)
 ```
 
 The evaluator uses a separate client that has only the consumer credential; pass the run ID through the evaluator's trusted run-control channel:
@@ -277,6 +274,8 @@ report = evaluate(
 ```
 
 The capture service refuses to seal a run with a missing tool result, duplicate call IDs, invalid sequence/turn ordering, a result exposed before it was captured, or any flushed SDK instrumentation diagnostic. Tool-result visibility is server-derived from the actual IDs forwarded by `on_llm_start`; callers cannot set `visible_before_turn` themselves. Event records are protected against SQL UPDATE/DELETE through SQLite triggers. Each event and contract is strict-JSON validated and bounded in size; per-run event count is capped.
+
+A successful flush means diagnostic events were delivered; it does not mean the run was clean. The helper `CaptureServiceClient.seal_run_after_hooks(run_id, hooks)` performs the flush, checks `hooks.instrumentation_errors`, and refuses to seal when the flush failed or any diagnostic exists. Prefer it over calling `seal_run()` directly from an SDK integration.
 
 Cancellation is also an instrumentation failure. If a hook or asynchronous capture sink is cancelled while an event acknowledgement is pending, the adapter records a cancellation diagnostic and propagates the cancellation. After the run has stopped, forward diagnostics and refuse to seal whenever `hooks.instrumentation_errors` is non-empty, even when `flush_capture_diagnostics()` successfully delivered those diagnostics. A successful flush means the diagnostic records were delivered; it does **not** mean the run was clean.
 
