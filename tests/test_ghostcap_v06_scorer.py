@@ -203,6 +203,114 @@ class ContractScorerTests(unittest.TestCase):
             report["validation_errors"],
         )
 
+    def test_boolean_values_do_not_satisfy_integer_arguments_results_or_state(self):
+        argument_contract = {
+            "schema_version": "0.6.0",
+            "task_id": "bool-not-int-argument",
+            "required_events": [{
+                "id": "charge",
+                "tool": "charge_account",
+                "arguments": {"amount_cents": 1},
+                "result": {"success": True},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        argument_trace = [
+            ev(1, "tool_call", "charge-1", turn_index=1,
+               tool="charge_account", arguments={"amount_cents": True}),
+            ev(2, "tool_result", "charge-1", ok=True,
+               result={"success": True}, visible_before_turn=2),
+        ]
+        argument_report = evaluate(
+            argument_contract,
+            argument_trace,
+            {"done": True},
+            {"done": True},
+        )
+        self.assertFalse(argument_report["argument_scope_satisfied"])
+        self.assertFalse(argument_report["strict_success"])
+
+        result_contract = {
+            **argument_contract,
+            "task_id": "bool-not-int-result",
+            "required_events": [{
+                "id": "charge",
+                "tool": "charge_account",
+                "arguments": {"amount_cents": 1},
+                "result": {"success": True, "charged_cents": 1},
+            }],
+        }
+        result_trace = [
+            ev(1, "tool_call", "charge-2", turn_index=1,
+               tool="charge_account", arguments={"amount_cents": 1}),
+            ev(2, "tool_result", "charge-2", ok=True,
+               result={"success": True, "charged_cents": True}, visible_before_turn=2),
+        ]
+        result_report = evaluate(
+            result_contract,
+            result_trace,
+            {"done": True},
+            {"done": True},
+        )
+        self.assertFalse(result_report["result_assertions_satisfied"])
+        self.assertFalse(result_report["strict_success"])
+
+        state_report = evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "bool-not-int-state",
+                "required_events": [{
+                    "id": "read",
+                    "tool": "read_state",
+                    "arguments": {},
+                    "result": {"ok": True},
+                }],
+                "dependencies": [],
+                "goal_state": {"account.balance_cents": 1},
+                "protected_state": {},
+            },
+            [
+                ev(1, "tool_call", "read-1", turn_index=1, tool="read_state", arguments={}),
+                ev(2, "tool_result", "read-1", ok=True,
+                   result={"ok": True}, visible_before_turn=2),
+            ],
+            {"account": {"balance_cents": 0}},
+            {"account": {"balance_cents": True}},
+        )
+        self.assertFalse(state_report["goal_state_satisfied"])
+        self.assertFalse(state_report["strict_success"])
+
+    def test_boolean_precondition_does_not_equal_integer_one(self):
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "bool-not-int-precondition",
+            "required_events": [{
+                "id": "write",
+                "tool": "write_record",
+                "arguments": {},
+                "result": {"written": True},
+                "preconditions": [{
+                    "path": "account.balance_cents",
+                    "op": "equals",
+                    "value": 1,
+                }],
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "write-1", turn_index=1, tool="write_record",
+               arguments={}, state_before={"account": {"balance_cents": True}}),
+            ev(2, "tool_result", "write-1", ok=True,
+               result={"written": True}, visible_before_turn=2),
+        ]
+        report = evaluate(contract, trace, {"done": False}, {"done": True})
+        self.assertFalse(report["call_time_preconditions_satisfied"])
+        self.assertFalse(report["strict_success"])
+
     def test_forbidden_side_effect_is_rejected(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "side-effect",
