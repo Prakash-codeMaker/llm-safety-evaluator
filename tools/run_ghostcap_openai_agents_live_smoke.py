@@ -248,9 +248,9 @@ def load_capture_configuration(environ: dict[str, str] | None = None) -> dict[st
 
 def build_plan(model: str, max_turns: int) -> dict[str, Any]:
     if not isinstance(model, str) or not model.strip():
-        raise ValueError("--model must be a non-empty pinned model identifier")
+        raise ValueError("--model must be a non-empty provider model ID")
     if "latest" in model.casefold():
-        raise ValueError("Use a dated/immutable model snapshot, not a moving 'latest' alias")
+        raise ValueError("Use an explicit provider model ID, not a moving 'latest' alias")
     if not 1 <= max_turns <= 6:
         raise ValueError("--max-turns must be between 1 and 6 for this bounded smoke test")
     return {
