@@ -59,7 +59,9 @@ class CaptureLedgerTests(unittest.TestCase):
             private_key_pem=self.private_pem,
             key_id="capture-test-key-1",
         )
-        self.run_id = self.ledger.create_run(contract())["run_id"]
+        created = self.ledger.create_run(contract())
+        self.run_id = created["run_id"]
+        self.capture_token = created["capture_token"]
 
     def tearDown(self):
         self.temp.cleanup()
@@ -116,6 +118,18 @@ class CaptureLedgerTests(unittest.TestCase):
                 self.run_id,
                 {"kind": "model_turn_input", "turn_index": 3, "function_call_output_ids": []},
             )
+
+    def test_writer_capability_is_scoped_to_one_run(self):
+        other_run = self.ledger.create_run(contract())
+        self.assertTrue(self.ledger.authenticate_capture_token(self.run_id, self.capture_token))
+        self.assertFalse(self.ledger.authenticate_capture_token(self.run_id, other_run["capture_token"]))
+        self.assertFalse(self.ledger.authenticate_capture_token(other_run["run_id"], self.capture_token))
+        self.record_complete_run()
+        self.ledger.seal_run(self.run_id)
+        self.assertTrue(self.ledger.authenticate_capture_token(self.run_id, self.capture_token))
+        evidence = self.ledger.consume_run(self.run_id)
+        self.assertEqual(evidence["run_id"], self.run_id)
+        self.assertFalse(self.ledger.authenticate_capture_token(self.run_id, self.capture_token))
 
     def test_server_assigns_sequence_and_rejects_caller_visibility_fields(self):
         self.assertEqual(
