@@ -68,6 +68,69 @@ The default is dry-run. It makes no provider request and does not execute the to
 
 OpenAI currently describes [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) as its most efficient model for focused tasks. Its model page lists function calling and the Responses API as supported, with published Standard rates of **$0.10 per million input tokens and $0.50 per million output tokens**. This small two-tool sandbox task is a bounded use case for that model. Check the [current API pricing page](https://developers.openai.com/api/docs/pricing) before running; actual cost depends on tokens, retries and processing tier. The runner records the requested model ID, not an independently verified served-model ID.
 
+### Zero-cost local inference with Ollama
+
+For a no-hosted-token-cost live model run, use Ollama on the same machine as the GHOSTCAP runner. Ollama serves an OpenAI-compatible Chat Completions endpoint, and the Agents SDK supports a custom `AsyncOpenAI` client plus `OpenAIChatCompletionsModel`. The runner's `--provider ollama` mode uses that path and disables SDK tracing. It does not require `OPENAI_API_KEY`.
+
+This is still a real model inference: it uses your computer's CPU/RAM/GPU, power and disk, and the first model pull downloads model data. It is not an OpenAI-hosted inference and results must be labelled as a local Ollama run. The `qwen3:4b-instruct` quantized model is a modest starting point (about 2.5 GB on the Ollama library listing); inference speed and tool reliability depend on hardware. Ollama documents tool calling for Qwen3. If the model fails to call tools correctly, preserve the failed report and investigate rather than weakening the scorer.
+
+Install Ollama for Windows using its [official installer](https://ollama.com/download), then in PowerShell:
+
+```powershell
+ollama pull qwen3:4b-instruct
+ollama list
+```
+
+The Ollama app normally starts its local service. Confirm the local endpoint is reachable at `http://127.0.0.1:11434`. The runner intentionally rejects remote Ollama endpoints in this local-cost mode.
+
+#### Start the signing/capture service in a separate PowerShell window
+
+From the repository root:
+
+```powershell
+python -m pip install ".[capture-service]"
+New-Item -ItemType Directory -Force private-data | Out-Null
+
+openssl genpkey -algorithm ED25519 -out private-data/capture-signing-key.pem
+openssl pkey -in private-data/capture-signing-key.pem -pubout -out private-data/capture-public-key.pem
+
+$controlToken = python -c "import secrets; print(secrets.token_urlsafe(48))"
+$consumerToken = python -c "import secrets; print(secrets.token_urlsafe(48))"
+$env:GHOSTCAP_CAPTURE_SIGNING_KEY_FILE = "$PWD/private-data/capture-signing-key.pem"
+$env:GHOSTCAP_CAPTURE_KEY_ID = "capture-local-1"
+$env:GHOSTCAP_CAPTURE_BEARER_TOKEN = $controlToken
+$env:GHOSTCAP_CAPTURE_CONSUMER_TOKEN = $consumerToken
+
+Write-Host "Copy these two values into the runner window; keep them private."
+Write-Host "Control-plane token: $controlToken"
+Write-Host "Evaluator-consumer token: $consumerToken"
+
+ghostcap-capture --database "$PWD/private-data/ghostcap-local.sqlite3"
+```
+
+Keep this window running. The private signing key stays here. Do not copy it to the runner. Only the public key is shared.
+
+#### Run the local model from another PowerShell window
+
+In a second PowerShell window, from the same repository root, install the runner extras and set the same control-plane and consumer token values printed in the capture-service window:
+
+```powershell
+python -m pip install ".[openai-agents,trace-signatures]"
+
+$env:GHOSTCAP_CAPTURE_URL = "http://127.0.0.1:8765"
+$env:GHOSTCAP_CAPTURE_BEARER_TOKEN = "PASTE_CONTROL_PLANE_TOKEN"
+$env:GHOSTCAP_CAPTURE_CONSUMER_TOKEN = "PASTE_EVALUATOR_CONSUMER_TOKEN"
+$env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE = "$PWD/private-data/capture-public-key.pem"
+$env:GHOSTCAP_CAPTURE_KEY_ID = "capture-local-1"
+$env:GHOSTCAP_CAPTURE_TIMEOUT = "10"
+
+python tools/run_ghostcap_openai_agents_live_smoke.py --provider ollama --model "qwen3:4b-instruct" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_ollama_smoke.json
+```
+
+No `OPENAI_API_KEY` is needed for this Ollama path. The capture service still requires its local control-plane/consumer credentials and Ed25519 keypair so the output can be independently verified. The runner's consumer client is a separate credential role but remains in the same runner process for this alpha smoke test; this is not the final production trust-domain separation.
+
+The CLI's default Ollama URL is `http://127.0.0.1:11434/v1`. A custom `--base-url` is accepted only for loopback HTTP and must end in `/v1`; remote URLs, credentials in URLs, query strings and fragments are rejected. The offline tests validate provider selection and these endpoint restrictions; CI does not download or run Ollama models.
+
 ### Run one live inference
 
 The capture service must already be running in a separate trust domain, using the same key ID and distinct control-plane/consumer tokens. Install its server-side dependencies with `python -m pip install ".[capture-service]"` and follow the [capture-service operations runbook](GHOSTCAP_CAPTURE_SERVICE_OPERATIONS.md). The runner host needs `.[openai-agents,trace-signatures]` so it can execute the pinned SDK and verify Ed25519 signatures. Copy only its public key to the runner host. For remote hosts, use HTTPS; loopback HTTP is allowed for local testing. Never place the private signing key on the agent runner.
