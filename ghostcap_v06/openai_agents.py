@@ -344,6 +344,8 @@ class OpenAIAgentsHooks(_RunHooksBase):
         contract: dict[str, Any],
         initial_state: dict[str, Any],
         final_state: dict[str, Any],
+        *,
+        expected_trace_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Score this run and fail closed if any instrumentation error occurred.
 
@@ -362,7 +364,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
             # remains false so callers can distinguish the cause.
             trace = []
         errors = deepcopy(self.instrumentation_errors)
-        report = evaluate_contract(contract, trace, initial_state, final_state)
+        report = evaluate_contract(
+            contract, trace, initial_state, final_state,
+            expected_trace_sha256=expected_trace_sha256,
+        )
         report["instrumentation_complete"] = not errors
         report["instrumentation_errors"] = errors
         if errors:
