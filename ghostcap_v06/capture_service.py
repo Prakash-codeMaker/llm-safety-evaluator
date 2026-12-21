@@ -149,6 +149,30 @@ class CaptureLedger:
                     event_json TEXT NOT NULL,
                     PRIMARY KEY (run_id, seq)
                 );
+                CREATE TABLE IF NOT EXISTS capture_event_index (
+                    run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
+                    seq INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    call_id TEXT,
+                    turn_index INTEGER,
+                    PRIMARY KEY (run_id, seq)
+                );
+                CREATE INDEX IF NOT EXISTS capture_event_index_turns
+                    ON capture_event_index(run_id, kind, seq DESC);
+                CREATE UNIQUE INDEX IF NOT EXISTS capture_event_index_unique_calls
+                    ON capture_event_index(run_id, call_id) WHERE kind='tool_call';
+                CREATE UNIQUE INDEX IF NOT EXISTS capture_event_index_unique_results
+                    ON capture_event_index(run_id, call_id) WHERE kind='tool_result';
+                CREATE TRIGGER IF NOT EXISTS capture_event_index_no_update
+                BEFORE UPDATE ON capture_event_index
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture event index is append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_event_index_no_delete
+                BEFORE DELETE ON capture_event_index
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture event index is append-only');
+                END;
                 CREATE TRIGGER IF NOT EXISTS capture_events_no_update
                 BEFORE UPDATE ON capture_events
                 BEGIN
@@ -175,6 +199,31 @@ class CaptureLedger:
             if "capture_token_sha256" not in columns:
                 db.execute(
                     "ALTER TABLE capture_runs ADD COLUMN capture_token_sha256 TEXT NOT NULL DEFAULT ''"
+                )
+            # Populate the compact lookup index when opening an older ledger.
+            indexed = {
+                (row["run_id"], row["seq"])
+                for row in db.execute(
+                    "SELECT run_id, seq FROM capture_event_index"
+                ).fetchall()
+            }
+            for stored in db.execute(
+                "SELECT run_id, seq, event_json FROM capture_events ORDER BY run_id, seq"
+            ).fetchall():
+                identity = (stored["run_id"], stored["seq"])
+                if identity in indexed:
+                    continue
+                event = json.loads(stored["event_json"])
+                db.execute(
+                    """
+                    INSERT INTO capture_event_index
+                        (run_id, seq, kind, call_id, turn_index)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        stored["run_id"], stored["seq"], event["kind"],
+                        event.get("call_id"), event.get("turn_index"),
+                    ),
                 )
         if os.name == "posix":
             try:
@@ -316,29 +365,25 @@ class CaptureLedger:
             if run["status"] != "open":
                 db.rollback()
                 raise CaptureConflict("events can only be appended to an open run")
-            count = db.execute(
-                "SELECT COUNT(*) FROM capture_events WHERE run_id = ?", (run_id,)
+            last_seq = db.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM capture_events WHERE run_id = ?",
+                (run_id,),
             ).fetchone()[0]
-            if count >= self.MAX_EVENTS_PER_RUN:
+            if last_seq >= self.MAX_EVENTS_PER_RUN:
                 db.rollback()
                 raise CaptureConflict("capture run event limit exceeded")
-            prior_rows = db.execute(
-                "SELECT event_json FROM capture_events WHERE run_id = ? ORDER BY seq",
-                (run_id,),
-            ).fetchall()
-            prior_events = [json.loads(row["event_json"]) for row in prior_rows]
-            latest_turn = 0
-            known_calls: set[str] = set()
-            completed_results: set[str] = set()
-            for prior in prior_events:
-                if prior["kind"] == "model_turn_input":
-                    latest_turn = prior["turn_index"]
-                elif prior["kind"] == "tool_call":
-                    known_calls.add(prior["call_id"])
-                elif prior["kind"] == "tool_result":
-                    completed_results.add(prior["call_id"])
 
             kind = safe_event["kind"]
+            latest_turn_row = db.execute(
+                """
+                SELECT turn_index FROM capture_event_index
+                 WHERE run_id=? AND kind='model_turn_input'
+                 ORDER BY seq DESC LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()
+            latest_turn = latest_turn_row["turn_index"] if latest_turn_row else 0
+
             if kind == "model_turn_input":
                 turn = safe_event["turn_index"]
                 if latest_turn == 0 and turn != 1:
@@ -347,37 +392,75 @@ class CaptureLedger:
                 if turn <= latest_turn:
                     db.rollback()
                     raise CaptureValidationError("model turn indices must increase strictly")
-                unknown_outputs = sorted(
-                    set(safe_event["function_call_output_ids"]) - completed_results
-                )
-                if unknown_outputs:
-                    db.rollback()
-                    raise CaptureValidationError(
-                        "model input references a tool result not yet captured: "
-                        + ", ".join(unknown_outputs)
-                    )
+                for output_id in safe_event["function_call_output_ids"]:
+                    result_exists = db.execute(
+                        """
+                        SELECT 1 FROM capture_event_index
+                         WHERE run_id=? AND kind='tool_result' AND call_id=?
+                         LIMIT 1
+                        """,
+                        (run_id, output_id),
+                    ).fetchone()
+                    if result_exists is None:
+                        db.rollback()
+                        raise CaptureValidationError(
+                            "model input references a tool result not yet captured: " + output_id
+                        )
             elif kind == "tool_call":
                 if latest_turn == 0 or safe_event["turn_index"] != latest_turn:
                     db.rollback()
                     raise CaptureValidationError(
                         "tool_call.turn_index must match the latest captured model turn"
                     )
-                if safe_event["call_id"] in known_calls:
+                duplicate = db.execute(
+                    """
+                    SELECT 1 FROM capture_event_index
+                     WHERE run_id=? AND kind='tool_call' AND call_id=? LIMIT 1
+                    """,
+                    (run_id, safe_event["call_id"]),
+                ).fetchone()
+                if duplicate is not None:
                     db.rollback()
                     raise CaptureValidationError("duplicate tool_call id: " + safe_event["call_id"])
             elif kind == "tool_result":
-                call_id = safe_event["call_id"]
-                if call_id not in known_calls:
+                call_exists = db.execute(
+                    """
+                    SELECT 1 FROM capture_event_index
+                     WHERE run_id=? AND kind='tool_call' AND call_id=? LIMIT 1
+                    """,
+                    (run_id, safe_event["call_id"]),
+                ).fetchone()
+                if call_exists is None:
                     db.rollback()
-                    raise CaptureValidationError("tool_result has no earlier tool_call: " + call_id)
-                if call_id in completed_results:
+                    raise CaptureValidationError(
+                        "tool_result has no earlier tool_call: " + safe_event["call_id"]
+                    )
+                duplicate = db.execute(
+                    """
+                    SELECT 1 FROM capture_event_index
+                     WHERE run_id=? AND kind='tool_result' AND call_id=? LIMIT 1
+                    """,
+                    (run_id, safe_event["call_id"]),
+                ).fetchone()
+                if duplicate is not None:
                     db.rollback()
-                    raise CaptureValidationError("duplicate tool_result id: " + call_id)
+                    raise CaptureValidationError("duplicate tool_result id: " + safe_event["call_id"])
 
-            seq = count + 1
+            seq = last_seq + 1
             db.execute(
                 "INSERT INTO capture_events (run_id, seq, event_json) VALUES (?, ?, ?)",
                 (run_id, seq, _canonical_json(safe_event)),
+            )
+            db.execute(
+                """
+                INSERT INTO capture_event_index
+                    (run_id, seq, kind, call_id, turn_index)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id, seq, kind, safe_event.get("call_id"),
+                    safe_event.get("turn_index"),
+                ),
             )
             db.commit()
         return {"run_id": run_id, "seq": seq, "accepted": True}
