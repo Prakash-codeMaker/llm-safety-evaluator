@@ -301,7 +301,7 @@ def build_plan(
             )
         provider_credential = "No hosted provider key; local Ollama process only"
         note = (
-            "Local inference has no per-token API charge. Model download, local hardware, "
+            "local inference has no per-token API charge. Model download, local hardware, "
             "electricity and performance are the user's responsibility. Capture-service setup is still required."
         )
     else:
@@ -589,7 +589,7 @@ async def _run_live(
         "status": status,
         "evidence_class": "single_live_model_signed_capture_smoke_run",
         "provider": provider,
-        "model_endpoint": base_url or "http://127.0.0.1:11434/v1" if provider == "ollama" else "OpenAI hosted API",
+        "model_endpoint": (base_url or "http://127.0.0.1:11434/v1") if provider == "ollama" else "OpenAI hosted API",
         "model_requested": model,
         "openai_agents_sdk_version": sdk_version,
         "max_turns": max_turns,
