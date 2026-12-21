@@ -465,5 +465,48 @@ class CaptureLedgerTests(unittest.TestCase):
         asyncio.run(run_and_capture())
 
 
+    def test_cancelled_sink_acknowledgement_is_forwarded_and_blocks_sealing(self):
+        async def run_and_capture():
+            run_id = self.ledger.create_run(contract())["run_id"]
+            cancelled_once = False
+
+            async def sink(event):
+                nonlocal cancelled_once
+                self.ledger.append_event(run_id, event)
+                if event["kind"] == "tool_result" and not cancelled_once:
+                    cancelled_once = True
+                    # Simulate a remote commit followed by a lost/cancelled
+                    # acknowledgement. The local adapter cannot assume delivery
+                    # status is clean merely because the server has the event.
+                    raise asyncio.CancelledError()
+
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+                capture_event_sink=sink,
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            context = SimpleNamespace(
+                tool_call_id="sdk-cancelled-call",
+                tool_name="lookup_record",
+                tool_arguments='{"record_id":"A-17"}',
+            )
+            await hooks.on_tool_start(context, None, None)
+            with self.assertRaises(asyncio.CancelledError):
+                await hooks.on_tool_end(context, None, None, {"success": True})
+
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+            self.assertTrue(hooks.instrumentation_errors)
+            self.assertEqual(
+                hooks.instrumentation_errors[0]["source"],
+                "capture_event_sink_cancelled",
+            )
+            with self.assertRaisesRegex(CaptureValidationError, "instrumentation reported an error"):
+                self.ledger.seal_run(run_id)
+
+            self.assertEqual(self.ledger.status(run_id)["status"], "open")
+
+        asyncio.run(run_and_capture())
+
+
 if __name__ == "__main__":
     unittest.main()
