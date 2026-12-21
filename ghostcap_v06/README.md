@@ -12,6 +12,8 @@ Draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38
 
 The adapter captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and marks a result visible only when the next `on_llm_start` `input_items` contains the matching `function_call_output` call ID. Supply `result_success` to classify the final SDK output. Without a classifier, or if it raises or returns a non-boolean value, the adapter records `ok: false` and reports an instrumentation error. See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope, examples and limitations.
 
+Use `hooks.evaluate(contract, initial_state, final_state)` to score an adapter run. It includes instrumentation diagnostics in the report and forces `strict_success=false` if any instrumentation error occurred; do not bypass this check by calling the core scorer on `hooks.to_trace()` alone.
+
 Install the optional integration dependency with:
 
     python -m pip install ".[openai-agents]"
