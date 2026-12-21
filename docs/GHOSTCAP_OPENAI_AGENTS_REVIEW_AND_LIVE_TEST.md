@@ -56,7 +56,7 @@ From the repository root:
 
 \`\`\`bash
 python -m pip install ".[openai-agents]"
-python tools/run_ghostcap_openai_agents_live_smoke.py --model <dated-model-snapshot> --max-turns 5
+python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5
 \`\`\`
 
 The default is dry-run. It makes no provider request and does not execute the tools. Replace the placeholder with a provider-documented immutable model snapshot. Do not use a moving alias such as \`latest\`.
@@ -69,7 +69,7 @@ PowerShell:
 
 \`\`\`powershell
 $env:OPENAI_API_KEY = "YOUR_KEY_IN_YOUR_LOCAL_TERMINAL"
-python tools/run_ghostcap_openai_agents_live_smoke.py --model <dated-model-snapshot> --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
+python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
 \`\`\`
 
 macOS/Linux:
