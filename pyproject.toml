@@ -24,6 +24,7 @@ classifiers = [
 
 [project.optional-dependencies]
 openai-agents = ["openai-agents==0.28.0"]
+trace-signatures = ["cryptography>=41.0"]
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
