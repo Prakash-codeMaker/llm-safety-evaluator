@@ -131,6 +131,14 @@ No `OPENAI_API_KEY` is needed for this Ollama path. The capture service still re
 
 The CLI's default Ollama URL is `http://127.0.0.1:11434/v1`. A custom `--base-url` is accepted only for loopback HTTP and must end in `/v1`; remote URLs, credentials in URLs, query strings and fragments are rejected. The offline tests validate provider selection and these endpoint restrictions; CI does not download or run Ollama models.
 
+### One-shot GitHub Actions execution with no hosted-model token charge
+
+The optional `.github/workflows/ollama-live-smoke.yml` runs the same local Ollama model and signed capture path on a standard GitHub-hosted Ubuntu runner. GitHub currently lists standard runners for public repositories as free; this uses the standard `ubuntu-latest` runner, not a billed larger runner. The Qwen3 model is downloaded to the temporary runner for the run and is not retained in the repository. This still uses GitHub-hosted compute and network bandwidth, and availability is subject to GitHub Actions service limits.
+
+To prevent a model download/inference on every ordinary push, the job is deliberately gated: it runs only for a push to `ghostcap-fail-closed-hardening` where the commit message contains the exact marker `[run-ollama-live-smoke]`. The workflow creates ephemeral random control-plane/consumer tokens and an Ed25519 keypair on the runner, starts the capture service on loopback, downloads `qwen3:4b-instruct`, executes one bounded inference, verifies signed evidence and uploads the JSON report as a seven-day artifact. No OpenAI key, Ollama cloud key or repository secret is used. The private key and local SQLite database remain on the ephemeral runner and are not uploaded.
+
+The workflow is experimental. A failed strict score is preserved as a failed run/artifact; it does not weaken the scorer or silently retry. A green result validates one synthetic Qwen3 local-model run only, not OpenAI hosted inference, customer runtime behavior or production readiness.
+
 ### Run one live inference
 
 The capture service must already be running in a separate trust domain, using the same key ID and distinct control-plane/consumer tokens. Install its server-side dependencies with `python -m pip install ".[capture-service]"` and follow the [capture-service operations runbook](GHOSTCAP_CAPTURE_SERVICE_OPERATIONS.md). The runner host needs `.[openai-agents,trace-signatures]` so it can execute the pinned SDK and verify Ed25519 signatures. Copy only its public key to the runner host. For remote hosts, use HTTPS; loopback HTTP is allowed for local testing. Never place the private signing key on the agent runner.
