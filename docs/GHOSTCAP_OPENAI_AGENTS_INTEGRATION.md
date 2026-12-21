@@ -2,7 +2,7 @@
 
 **Integration:** OpenAI Agents SDK for Python, local FunctionTool calls  
 **Pinned compatibility target:** openai-agents 0.28.0  
-**Status:** adapter added on branch ghostcap-action-assurance; pending CI and reproducible runtime validation.
+**Status:** implemented on branch `ghostcap-fail-closed-hardening`, draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38); pinned 0.28.0 CI and ScriptedModel Runner tests passed. Not yet merged; live-model and customer-runtime validation remain open.
 
 ## What is captured
 
