@@ -101,7 +101,19 @@ A model answer that merely claims success does not pass. A run that fails, times
 
 Keep the report together with the PR head SHA, UTC run time, Python version, exact `openai-agents` package version, requested model identifier and provider-side request/cost record. The report captures the **requested** model identifier; it does not independently verify which snapshot the provider served. The run is one synthetic smoke test, not a benchmark, production validation or assurance for other tool families.
 
-## 3. Release decision
+## 3. Deterministic end-to-end adversarial pipeline tests
+
+The capture-service test module exercises the complete offline evidence path: the OpenAI Agents hooks emit lifecycle events into the capture ledger, the ledger derives visibility and signs the trace, one-time consumption returns the evidence package, and the scorer evaluates it against a pinned public key and trusted run ID.
+
+The following regression scenarios are included:
+
+- **Failed attempt followed by retry:** the SDK hook records an explicit failed result, observes that output in the next model input, then records a distinct successful retry. The signed trace preserves both attempts; only the successful attempt satisfies the required contract, while the explicitly allowed extra call is accounted for.
+- **Missing dependency observation:** a lookup succeeds, but its function-call output is deliberately omitted from the next model input before a dependent update. The ledger faithfully preserves the missing visibility as null; signature verification succeeds, but the scorer rejects the dependency and strict success remains false.
+- **Instrumentation gap:** the result classifier is intentionally omitted. The adapter records the missing-classifier diagnostic, the diagnostic is forwarded to the capture ledger, and sealing is rejected so no signed evidence can be consumed as a clean run.
+
+These are deterministic local/CI tests and make no model-provider requests. They validate declared semantics with controlled SDK lifecycle callbacks; they are not a substitute for the separately documented one-run live SDK smoke test or an independent reviewer.
+
+## 4. Release decision
 
 Do not merge or make broader assurance claims solely because CI is green or this one smoke test passes. The release sequence remains:
 
