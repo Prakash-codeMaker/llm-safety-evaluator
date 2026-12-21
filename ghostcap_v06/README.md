@@ -22,6 +22,13 @@ For detached Ed25519 trace signatures, install the separate optional extra:
 
     python -m pip install ".[trace-signatures]"
 
+For the standalone HTTP capture/signing service and its stdlib client:
+
+    python -m pip install ".[capture-service]"
+    ghostcap-capture --help
+
+The service keeps the Ed25519 private key in its own process, allocates UUID run IDs, persists append-only events in a private SQLite database, derives result visibility from model-input events, and allows a sealed evidence package to be consumed once. Pass `capture_event_sink` to `OpenAIAgentsHooks`; after the run call `await hooks.flush_capture_diagnostics()`, refuse to seal if `hooks.instrumentation_errors` is non-empty, then call `seal_run()` and `consume_run()`. Verify the consumed bundle against a separately pinned public key and its `expected_run_id`. Full setup and security limits are in the [capture service integration guide](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md#standalone-capture-service-and-one-time-evidence-consumption).
+
 Use `create_trace_signature()` only in an isolated capture/signing service. During evaluation, require `require_trace_signature: true` and pass the detached envelope, pinned public key map and independently retrieved `expected_run_id` to `evaluate()` or `OpenAIAgentsHooks.evaluate()`. The signature binds the canonical trace and contract to the run ID. The evaluator does not establish capture completeness, execution truth or signer honesty; see the [provenance specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#4-signed-trace-provenance-optional-gate).
 
 It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
