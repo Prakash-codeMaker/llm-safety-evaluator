@@ -608,5 +608,76 @@ class ContractScorerTests(unittest.TestCase):
             result["validation_errors"],
         )
 
+
+    def test_ordered_preconditions_reject_lexicographic_string_comparisons(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "string-balance-threshold",
+            "required_events": [{
+                "id": "debit", "tool": "debit_account", "arguments": {"account": "A-1"},
+                "result": {"debited": True},
+                "preconditions": [{"path": "account.balance", "op": "gte", "value": "10"}],
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "d", turn_index=1, tool="debit_account",
+               arguments={"account": "A-1"}, state_before={"account": {"balance": "9"}}),
+            ev(2, "tool_result", "d", ok=True, result={"debited": True}, visible_before_turn=2),
+        ]
+
+        report = evaluate(contract, trace, {"done": False}, {"done": True})
+
+        self.assertFalse(report["strict_success"])
+        self.assertFalse(report["contract_well_formed"])
+        self.assertFalse(report["call_time_preconditions_satisfied"])
+        self.assertIn(
+            "required_events[0].preconditions[0].value must be a finite number for gte",
+            report["validation_errors"],
+        )
+
+    def test_ordered_preconditions_reject_string_state_against_numeric_threshold(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "string-state-numeric-threshold",
+            "required_events": [{
+                "id": "debit", "tool": "debit_account", "arguments": {"account": "A-1"},
+                "result": {"debited": True},
+                "preconditions": [{"path": "account.balance", "op": "gte", "value": 10}],
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "d", turn_index=1, tool="debit_account",
+               arguments={"account": "A-1"}, state_before={"account": {"balance": "100"}}),
+            ev(2, "tool_result", "d", ok=True, result={"debited": True}, visible_before_turn=2),
+        ]
+
+        report = evaluate(contract, trace, {"done": False}, {"done": True})
+
+        self.assertTrue(report["contract_well_formed"], report["validation_errors"])
+        self.assertFalse(report["call_time_preconditions_satisfied"])
+        self.assertFalse(report["strict_success"])
+
+    def test_ordered_preconditions_accept_finite_numeric_values(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "numeric-threshold",
+            "required_events": [{
+                "id": "debit", "tool": "debit_account", "arguments": {"account": "A-1"},
+                "result": {"debited": True},
+                "preconditions": [{"path": "account.balance", "op": "gte", "value": 10.0}],
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "d", turn_index=1, tool="debit_account",
+               arguments={"account": "A-1"}, state_before={"account": {"balance": 10}}),
+            ev(2, "tool_result", "d", ok=True, result={"debited": True}, visible_before_turn=2),
+        ]
+
+        report = evaluate(contract, trace, {"done": False}, {"done": True})
+
+        self.assertTrue(report["contract_well_formed"], report["validation_errors"])
+        self.assertTrue(report["call_time_preconditions_satisfied"], report)
+        self.assertTrue(report["strict_success"], report)
+
 if __name__ == "__main__":
     unittest.main()
