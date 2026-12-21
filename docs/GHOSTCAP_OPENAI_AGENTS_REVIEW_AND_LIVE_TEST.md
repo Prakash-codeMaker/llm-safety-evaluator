@@ -139,6 +139,8 @@ To prevent a model download/inference on every ordinary push, the job is deliber
 
 The workflow is experimental. A failed strict score is preserved as a failed run/artifact; it does not weaken the scorer or silently retry. A green result validates one synthetic Qwen3 local-model run only, not OpenAI hosted inference, customer runtime behavior or production readiness.
 
+Initial Qwen3 run `50868969732` completed the model task with `record.strict_success=true`, `capture_status=consumed`, a verified Ed25519 signature, no instrumentation errors, the lookup visible before the create call, and the unrelated event unchanged. The workflow's additional post-run assertion initially failed because it expected a nonexistent `instrumentation_complete` property; the scorer instead exposes `effect_annotations_complete` and the recorded instrumentation diagnostics. The workflow gate has been corrected to validate the actual scorer schema and explicitly check the protected state. A second gated run is used to confirm the corrected workflow end-to-end.
+
 ### Run one live inference
 
 The capture service must already be running in a separate trust domain, using the same key ID and distinct control-plane/consumer tokens. Install its server-side dependencies with `python -m pip install ".[capture-service]"` and follow the [capture-service operations runbook](GHOSTCAP_CAPTURE_SERVICE_OPERATIONS.md). The runner host needs `.[openai-agents,trace-signatures]` so it can execute the pinned SDK and verify Ed25519 signatures. Copy only its public key to the runner host. For remote hosts, use HTTPS; loopback HTTP is allowed for local testing. Never place the private signing key on the agent runner.
