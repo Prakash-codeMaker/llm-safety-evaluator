@@ -23,6 +23,10 @@ All notable changes to this project will be documented here.
 
 ## Unreleased — open-source readiness
 
+- Added a no-hosted-token-cost local Ollama provider path to the signed OpenAI Agents SDK smoke runner. It uses the SDK's OpenAI-compatible Chat Completions model adapter, requires no `OPENAI_API_KEY`, and restricts the configured endpoint to loopback HTTP.
+- Added offline regression tests for Ollama provider planning, no-key configuration, explicit model IDs and loopback-only endpoint validation; documented a local Qwen3 + SQLite + Ed25519 runbook.
+
+
 - Added an on-demand/version-tag CycloneDX 1.6 SBOM workflow.
 
 - Added an Apache-2.0 licence, NOTICE and citation metadata for the first-party project assets.
