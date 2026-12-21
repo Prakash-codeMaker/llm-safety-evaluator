@@ -986,7 +986,17 @@ class _RequestBodyLimitMiddleware:
             if not declared_length or not declared_length.isdigit():
                 await self._reject(send, status=400, detail="invalid Content-Length")
                 return
-            if int(declared_length) > self.max_body_bytes:
+            # Compare decimal strings rather than parsing attacker-controlled
+            # header lengths into an unbounded Python integer.
+            normalized_length = declared_length.lstrip(b"0") or b"0"
+            maximum_length = str(self.max_body_bytes).encode("ascii")
+            if (
+                len(normalized_length) > len(maximum_length)
+                or (
+                    len(normalized_length) == len(maximum_length)
+                    and normalized_length > maximum_length
+                )
+            ):
                 await self._reject(send)
                 return
 
