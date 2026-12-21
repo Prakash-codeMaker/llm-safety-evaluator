@@ -62,6 +62,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
     State/effect callbacks should read the customer-owned sandbox or source of
     truth. on_llm_start marks a result visible only when the actual input_items
     contains a matching function_call_output item.
+
+    Supply result_success to classify the final SDK output. Without a classifier,
+    or if it fails, the result is recorded with ok=False so the scorer cannot
+    treat an unclassified output as a successful tool execution.
     """
 
     def __init__(
