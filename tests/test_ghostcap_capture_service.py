@@ -261,6 +261,47 @@ class CaptureLedgerTests(unittest.TestCase):
                     (self.run_id,),
                 )
 
+    def test_capture_service_client_requires_tls_for_remote_hosts(self):
+        from ghostcap_v06.capture_service import CaptureServiceClient
+
+        token = "t" * 48
+        with self.assertRaisesRegex(ValueError, "must use HTTPS"):
+            CaptureServiceClient("http://capture.example.com", token)
+        with self.assertRaisesRegex(ValueError, "embedded credentials"):
+            CaptureServiceClient("https://user:secret@capture.example.com", token)
+        with self.assertRaisesRegex(ValueError, "query or fragment"):
+            CaptureServiceClient("https://capture.example.com/api?token=bad", token)
+        with self.assertRaisesRegex(ValueError, "finite positive"):
+            CaptureServiceClient("https://capture.example.com", token, timeout=float("inf"))
+
+        self.assertEqual(
+            CaptureServiceClient("http://127.0.0.1:8765", token).base_url,
+            "http://127.0.0.1:8765",
+        )
+        self.assertEqual(
+            CaptureServiceClient("https://capture.example.com", token).base_url,
+            "https://capture.example.com",
+        )
+
+    def test_http_api_rejects_oversized_request_before_json_parsing(self):
+        from fastapi.testclient import TestClient
+
+        app = create_app(self.ledger, bearer_token="control-plane-token-" + ("x" * 40))
+        client = TestClient(app)
+        response = client.post(
+            "/v1/runs",
+            content=b"x" * (5 * 1024 * 1024 + 1),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status_code, 413, response.text)
+
+    def test_sqlite_connections_are_closed_after_context_exit(self):
+        connection = None
+        with self.ledger._connect() as connection:
+            connection.execute("SELECT 1")
+        with self.assertRaisesRegex(Exception, "closed"):
+            connection.execute("SELECT 1")
+
     def test_http_api_requires_scoped_writer_token_and_admin_consumer_token(self):
         from fastapi.testclient import TestClient
 
