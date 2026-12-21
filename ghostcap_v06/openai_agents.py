@@ -1,0 +1,231 @@
+"""Passive instrumentation hooks for local OpenAI Agents SDK FunctionTools.
+
+The adapter records only evidence exposed at the SDK lifecycle boundaries. It does
+not block tools, inspect hosted MCP internals, or infer model-visible results from
+tool completion alone.
+"""
+from __future__ import annotations
+
+import inspect
+import json
+from collections.abc import Mapping
+from copy import deepcopy
+from typing import Any, Callable
+
+try:  # Optional integration dependency; the core scorer does not require it.
+    from agents import RunHooks as _RunHooksBase
+except ImportError:  # Keep the core package importable without openai-agents.
+    class _RunHooksBase:  # type: ignore[no-redef]
+        pass
+
+from .recorder import TraceRecorder
+
+
+StateSnapshot = Callable[[], dict[str, Any] | None | Any]
+EffectObserver = Callable[
+    [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
+    list[dict[str, Any]] | None | Any,
+]
+
+
+def _field(value: Any, name: str) -> Any:
+    if isinstance(value, Mapping):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    """Return a detached JSON object without storing arbitrary Python reprs."""
+    if isinstance(value, Mapping):
+        candidate: Any = dict(value)
+    else:
+        model_dump = getattr(value, "model_dump", None)
+        if callable(model_dump):
+            try:
+                candidate = model_dump(mode="json")
+            except TypeError:
+                candidate = model_dump()
+        else:
+            candidate = value
+
+    try:
+        safe = json.loads(json.dumps(candidate, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError, OverflowError):
+        return {"_ghostcap_unserializable_type": type(value).__name__}
+    return safe if isinstance(safe, dict) else {"_ghostcap_value": safe}
+
+
+class OpenAIAgentsHooks(_RunHooksBase):
+    """Capture local FunctionTool calls through OpenAI Agents SDK RunHooks.
+
+    Create one instance per Runner.run invocation and pass it as hooks=.
+    State/effect callbacks should read the customer-owned sandbox or source of
+    truth. on_llm_start marks a result visible only when the actual input_items
+    contains a matching function_call_output item.
+    """
+
+    def __init__(
+        self,
+        *,
+        recorder: TraceRecorder | None = None,
+        state_snapshot: StateSnapshot | None = None,
+        effect_observer: EffectObserver | None = None,
+    ) -> None:
+        self.recorder = recorder or TraceRecorder()
+        self._state_snapshot = state_snapshot
+        self._effect_observer = effect_observer
+        self._turn_index = 0
+        self._pending: dict[str, dict[str, Any]] = {}
+        self._completed: set[str] = set()
+        self._visible: set[str] = set()
+        self.instrumentation_errors: list[dict[str, str]] = []
+
+    def _error(self, source: str, error: Exception, call_id: str | None = None) -> None:
+        event = {"source": source, "error_type": type(error).__name__}
+        if call_id:
+            event["call_id"] = call_id
+        self.instrumentation_errors.append(event)
+
+    async def _resolve(self, value: Any) -> Any:
+        if inspect.isawaitable(value):
+            return await value
+        return value
+
+    async def _snapshot(self, call_id: str, phase: str) -> dict[str, Any] | None:
+        if self._state_snapshot is None:
+            return None
+        try:
+            value = await self._resolve(self._state_snapshot())
+            if not isinstance(value, dict):
+                raise TypeError("state_snapshot must return a dictionary")
+            return deepcopy(value)
+        except Exception as exc:
+            self._error(f"{phase}_state_snapshot", exc, call_id)
+            return None
+
+    @staticmethod
+    def _visible_function_call_ids(input_items: Any) -> list[str]:
+        """Extract IDs from actual Responses function_call_output input items."""
+        if not isinstance(input_items, (list, tuple)):
+            return []
+        found: list[str] = []
+        for item in input_items:
+            if _field(item, "type") != "function_call_output":
+                continue
+            call_id = _field(item, "call_id") or _field(item, "tool_call_id")
+            if isinstance(call_id, str) and call_id and call_id not in found:
+                found.append(call_id)
+        return found
+
+    async def on_llm_start(
+        self,
+        context: Any,
+        agent: Any,
+        system_prompt: str | None,
+        input_items: list[Any],
+    ) -> None:
+        """Open a model turn and record only newly visible function results."""
+        del context, agent, system_prompt
+        self._turn_index += 1
+        visible_now = [
+            call_id
+            for call_id in self._visible_function_call_ids(input_items)
+            if call_id in self._completed and call_id not in self._visible
+        ]
+        try:
+            self.recorder.begin_turn(self._turn_index, visible_call_ids=visible_now)
+            self._visible.update(visible_now)
+        except Exception as exc:
+            self._error("model_input_visibility", exc)
+
+    async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
+        """Record the call and its pre-invocation state at the SDK boundary."""
+        del agent
+        call_id = _field(context, "tool_call_id")
+        tool_name = _field(context, "tool_name") or _field(tool, "name")
+        raw_arguments = _field(context, "tool_arguments")
+
+        if not isinstance(call_id, str) or not call_id:
+            self._error("tool_start_missing_call_id", ValueError("ToolContext call ID unavailable"))
+            return
+        if not isinstance(tool_name, str) or not tool_name:
+            self._error("tool_start_missing_tool_name", ValueError("Tool name unavailable"), call_id)
+            return
+        try:
+            if isinstance(raw_arguments, str):
+                arguments = json.loads(raw_arguments)
+            elif isinstance(raw_arguments, Mapping):
+                arguments = dict(raw_arguments)
+            else:
+                raise TypeError("ToolContext.tool_arguments must be JSON text or an object")
+            if not isinstance(arguments, dict):
+                raise TypeError("tool arguments must decode to an object")
+            before = await self._snapshot(call_id, "pre_call")
+            self.recorder.record_tool_call(
+                call_id,
+                tool_name,
+                arguments,
+                **({"state_before": before} if before is not None else {}),
+            )
+            self._pending[call_id] = {
+                "tool": tool_name,
+                "arguments": deepcopy(arguments),
+                "state_before": before,
+            }
+        except Exception as exc:
+            self._error("tool_start", exc, call_id)
+
+    async def on_tool_end(self, context: Any, agent: Any, tool: Any, result: Any) -> None:
+        """Record the tool result, post-state and optional observed effects."""
+        del agent, tool
+        call_id = _field(context, "tool_call_id")
+        if not isinstance(call_id, str) or not call_id:
+            self._error("tool_end_missing_call_id", ValueError("ToolContext call ID unavailable"))
+            return
+        pending = self._pending.get(call_id)
+        if pending is None:
+            self._error("tool_end_without_recorded_start", ValueError("No matching tool start"), call_id)
+            return
+
+        after = await self._snapshot(call_id, "post_call")
+        result_object = _json_object(result)
+        effects: list[dict[str, Any]] | None = None
+
+        if self._effect_observer is not None:
+            try:
+                observed = await self._resolve(
+                    self._effect_observer(
+                        pending["tool"],
+                        deepcopy(pending["arguments"]),
+                        deepcopy(pending["state_before"]),
+                        deepcopy(after),
+                        deepcopy(result_object),
+                    )
+                )
+                if observed is not None:
+                    if not isinstance(observed, list) or any(
+                        not isinstance(effect, dict)
+                        or not isinstance(effect.get("path"), str)
+                        or not effect.get("path")
+                        for effect in observed
+                    ):
+                        raise ValueError("effect_observer must return None or effect objects with paths")
+                    effects = deepcopy(observed)
+            except Exception as exc:
+                self._error("effect_observer", exc, call_id)
+
+        try:
+            self.recorder.record_tool_result(
+                call_id,
+                ok=True,
+                result=result_object,
+                **({"effects": effects} if effects is not None else {}),
+            )
+            self._completed.add(call_id)
+            del self._pending[call_id]
+        except Exception as exc:
+            self._error("tool_end", exc, call_id)
+
+    def to_trace(self) -> list[dict[str, Any]]:
+        """Return a detached copy of the recorded trace."""
+        return self.recorder.to_list()

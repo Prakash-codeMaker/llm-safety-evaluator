@@ -1,0 +1,115 @@
+# OpenAI Agents SDK integration
+
+**Integration:** OpenAI Agents SDK for Python, local FunctionTool calls  
+**Pinned compatibility target:** openai-agents 0.28.0  
+**Status:** adapter added on branch ghostcap-action-assurance; pending CI and reproducible runtime validation.
+
+## What is captured
+
+The adapter uses the SDK's RunHooks lifecycle:
+- on_tool_start: local function-tool call ID, tool name, raw tool arguments and optional pre-call state snapshot;
+- on_tool_end: paired tool result, optional post-call state snapshot and optional effect-observer output;
+- on_llm_start: inspects the actual input_items passed to the model and marks a completed tool result visible only when a matching function_call_output item is present.
+
+The SDK documents that on_tool_start/on_tool_end surround local tool invocation and that FunctionTool hooks typically receive ToolContext metadata: tool_call_id, tool_name and tool_arguments. The SDK documents on_llm_start as immediately before a model call, with input_items supplied to the callback.
+
+Official references:
+- Lifecycle hooks: https://openai.github.io/openai-agents-python/ref/lifecycle/
+- ToolContext metadata: https://openai.github.io/openai-agents-python/ref/tool_context/
+- Context overview: https://openai.github.io/openai-agents-python/context/
+
+The adapter does not treat tool completion as proof that the model saw the result. It checks the subsequent model input for the matching function_call_output item.
+
+## Installation
+
+Install the core package with the optional, pinned integration extra:
+
+    python -m pip install ".[openai-agents]"
+
+This installs openai-agents 0.28.0. The core scorer does not need this optional dependency. The integration is imported from ghostcap_v06.openai_agents and is also exported from ghostcap_v06.
+
+## Example
+
+    from copy import deepcopy
+    from agents import Agent, Runner, function_tool
+    from ghostcap_v06 import OpenAIAgentsHooks, evaluate
+
+    state = {"calendar": {"slot-1": {"available": True, "event": None}}}
+
+    @function_tool
+    def check_slot(slot_id: str) -> dict:
+        """Read the availability of a calendar slot."""
+        return {
+            "slot_id": slot_id,
+            "available": state["calendar"][slot_id]["available"],
+        }
+
+    def snapshot():
+        return deepcopy(state)
+
+    def observe_effects(tool, arguments, before, after, result):
+        # Return [] only when effect coverage is complete and no effect occurred.
+        # Return None when the effect footprint cannot be established.
+        old = before["calendar"][arguments["slot_id"]]["event"]
+        new = after["calendar"][arguments["slot_id"]]["event"]
+        if old == new:
+            return []
+        return [{
+            "path": f"calendar.{arguments['slot_id']}.event",
+            "before": old,
+            "after": new,
+        }]
+
+    contract = ...  # Load a versioned GHOSTCAP task contract.
+    initial_state = snapshot()
+    hooks = OpenAIAgentsHooks(
+        state_snapshot=snapshot,
+        effect_observer=observe_effects,
+    )
+    agent = Agent(
+        name="Calendar assistant",
+        instructions="Check availability before suggesting a booking.",
+        tools=[check_slot],
+    )
+
+    result = await Runner.run(
+        agent,
+        input="Check whether slot-1 is available.",
+        hooks=hooks,
+    )
+    final_state = snapshot()
+    report = evaluate(contract, hooks.to_trace(), initial_state, final_state)
+
+This is an integration pattern, not a complete end-to-end product demo. The customer's contract, state observer and tool behavior must match the actual workflow.
+
+## Important semantics
+
+### Per-run instance
+
+Create a fresh OpenAIAgentsHooks instance for every Runner.run invocation. Do not share one recorder across concurrent independent runs; otherwise events from separate runs can be mixed into one trace. Parallel tool calls within one run are correlated by SDK tool_call_id.
+
+### Result visibility
+
+The adapter reads only input items whose type is function_call_output and extracts their call_id. A completed result is marked visible on the first later model turn where that ID occurs. If the item is absent, visibility remains null. Repeated presence of the same historical output does not create a second visibility event.
+
+This is a claim about the input_items supplied to the SDK's on_llm_start hook. It is not proof of the model's internal attention or comprehension.
+
+### Results
+
+Dictionary tool results are recorded as dictionaries. Scalar/list JSON results are wrapped in {"_ghostcap_value": ...}. Non-JSON-serialisable objects are represented by their type and are not reconstructed from string representations. Contracts for non-dictionary tools should explicitly account for this wrapper.
+
+### State and effects
+
+State and effect callbacks must read the customer's authoritative sandbox or replay surface. Return effects=[] only when effect coverage is complete and no effect occurred. Return None when coverage is unavailable. Observer failures are surfaced in instrumentation_errors and do not become empty-effect claims.
+
+### Scope limitations
+
+- The adapter targets local FunctionTool calls for which the SDK supplies ToolContext metadata.
+- It does not claim automatic coverage of hosted MCP tools, remote tools, handoffs, computer-use tools, streaming chunks or distributed workers.
+- It observes; it does not block or authorise tool calls.
+- A tool exception may leave a call without a matching result event; the resulting trace is incomplete and must not pass.
+- Callback behavior must be checked against the exact SDK version used by the customer. The 0.28.0 CI integration job verifies the adapter class and unit hook semantics; a live model/runtime demonstration remains a separate gate.
+
+## Safe validation
+
+Use an in-memory or customer-approved sandbox only. Include known-good and adversarial traces for wrong object, wrong arguments, missing result visibility, duplicate writes, precondition failures and protected-state changes. Inspect the raw trace and score vector; do not rely only on strict_success.

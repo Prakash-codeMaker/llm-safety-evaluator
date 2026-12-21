@@ -22,6 +22,9 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.optional-dependencies]
+openai-agents = ["openai-agents==0.28.0"]
+
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
 

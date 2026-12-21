@@ -1,6 +1,6 @@
 # GHOSTCAP v0.6 — release and commercial readiness register
 
-**Last reviewed:** 15 December 2026  
+**Last reviewed:** 21 December 2026  
 **Current release posture:** alpha reference implementation; suitable for bounded paid integration/evaluation pilots after customer scope and evidence access are agreed. Not a hosted production SaaS product or safety certification.
 
 ## Completed and verified
@@ -13,9 +13,16 @@
 | Synchronous Python executor | Implemented | `InstrumentedToolExecutor` wraps real sync Python tools |
 | Asynchronous Python executor | Implemented | `AsyncInstrumentedToolExecutor` supports awaitable tools/callbacks and concurrent calls; blocking sync functions must be offloaded |
 | Deterministic runtime tests | Implemented | Six calendar scenarios and six synthetic order-refund scenarios; both generated from instrumented tool execution |
-| CI and basic code hygiene | Passing | **87 tests passed** on Python 3.10/3.11/3.12; dependency audit, CodeQL and secret scan all passed on the order-refund integration commit |
+| CI baseline | Passing at the last verified main commit (15 Dec) | **87 tests passed** on Python 3.10/3.11/3.12, dependency audit and CodeQL passed. The latest scheduled full-history Gitleaks run on 21 Dec failed on three historical fixture matches; triage remains open. |
 | Live-model evaluation workflow | Implemented, not executed | Manual Actions workflow on `main`; private `OPENAI_API_KEY` secret; pinned-model input; bounded request count |
 | Customer materials | Implemented | Pilot brief, launch kit, target list/outreach, proposal template |
+| OpenAI Agents SDK adapter | Added on productization branch; pending CI/runtime validation | Passive RunHooks adapter and focused unit tests target pinned openai-agents 0.28.0; no live runtime/model result is claimed. |
+
+## Current security and integration status
+
+The latest scheduled Gitleaks run on 21 December 2026 failed with three detector matches in historical synthetic/test fixture content. The log identifies an AWS-token pattern and two generic API-key patterns in fixture files. Review each exact fingerprint and underlying value privately before deciding whether it is synthetic. If any may be real, revoke/rotate it. Do not add broad path or rule suppressions. The release gate remains open until the matches are resolved and the scan is green.
+
+The OpenAI Agents SDK adapter is under development on branch ghostcap-action-assurance. The pinned CI target is openai-agents 0.28.0. Unit hook tests and class compatibility are required before describing this as a verified framework integration; real model behavior remains a separate experiment.
 
 ## Critical open gates
 
@@ -65,6 +72,10 @@ Quote a fixed fee only after assessing tools, runtime, state access, security re
 - uptime/SLA-backed enterprise service.
 
 The current repository is Apache-2.0 licensed. Commercial positioning should focus on implementation, workflow contract authoring, integration assistance and evaluation services—not exclusive licensing of the existing code.
+
+## Product direction
+
+The long-term direction is an action-integrity assurance layer for tool-using AI agents. See [product strategy](GHOSTCAP_PRODUCT_STRATEGY.md) and [product roadmap](GHOSTCAP_PRODUCT_ROADMAP.md). The initial commercial wedge is a bounded paid assessment of one consequential, reversible workflow in a customer-controlled sandbox. The current alpha remains an SDK/CLI and integration service, not hosted enterprise SaaS.
 
 ## Next milestone sequence
 

@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import json
+import unittest
+from copy import deepcopy
+from types import SimpleNamespace
+
+from ghostcap_v06.openai_agents import OpenAIAgentsHooks
+
+
+class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
+    async def test_captures_arguments_state_effects_and_actual_model_visibility(self):
+        state = {"calendar": {"slot-1": {"available": True, "event": None}}}
+
+        async def snapshot():
+            return deepcopy(state)
+
+        async def effects(tool, arguments, before, after, result):
+            old = before["calendar"]["slot-1"]["event"]
+            new = after["calendar"]["slot-1"]["event"]
+            if old == new:
+                return []
+            return [{"path": "calendar.slot-1.event", "before": old, "after": new}]
+
+        hooks = OpenAIAgentsHooks(state_snapshot=snapshot, effect_observer=effects)
+        context = SimpleNamespace(
+            tool_call_id="call-check-1",
+            tool_name="check_slot",
+            tool_arguments='{"slot_id":"slot-1"}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, SimpleNamespace(name="check_slot"))
+        state["calendar"]["slot-1"]["event"] = "booking-1"
+        result = {"available": True, "slot_id": "slot-1"}
+        await hooks.on_tool_end(context, None, None, result)
+
+        # A result is marked visible only when it appears in the next LLM input.
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{"type": "function_call_output", "call_id": "call-check-1", "output": "available"}],
+        )
+
+        trace = hooks.to_trace()
+        self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
+        self.assertEqual(trace[0]["arguments"], {"slot_id": "slot-1"})
+        self.assertTrue(trace[0]["state_before"]["calendar"]["slot-1"]["available"])
+        self.assertEqual(trace[1]["result"], result)
+        self.assertEqual(trace[1]["visible_before_turn"], 2)
+        self.assertEqual(
+            trace[1]["effects"],
+            [{"path": "calendar.slot-1.event", "before": None, "after": "booking-1"}],
+        )
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_tool_result_is_not_assumed_visible_when_absent_from_model_input(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-1",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+        await hooks.on_llm_start(None, None, None, [{"type": "message", "content": []}])
+
+        result = hooks.to_trace()[1]
+        self.assertIsNone(result["visible_before_turn"])
+
+    async def test_repeated_context_item_does_not_mark_visibility_twice(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-1",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        output_item = {"type": "function_call_output", "call_id": "call-1", "output": "ok"}
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+        await hooks.on_llm_start(None, None, None, [output_item])
+        await hooks.on_llm_start(None, None, None, [output_item])
+
+        self.assertEqual(hooks.to_trace()[1]["visible_before_turn"], 2)
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_string_tool_result_is_wrapped_as_json_value(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-1",
+            tool_name="say",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, "done")
+
+        self.assertEqual(hooks.to_trace()[1]["result"], {"_ghostcap_value": "done"})
+
+    async def test_effect_observer_failure_is_unknown_not_empty(self):
+        def broken_effects(*_args):
+            raise RuntimeError("observer unavailable")
+
+        hooks = OpenAIAgentsHooks(effect_observer=broken_effects)
+        context = SimpleNamespace(
+            tool_call_id="call-1",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+
+        result = hooks.to_trace()[1]
+        self.assertNotIn("effects", result)
+        self.assertEqual(hooks.instrumentation_errors[0]["source"], "effect_observer")
+
+    async def test_missing_tool_context_metadata_fails_closed_without_inventing_call(self):
+        hooks = OpenAIAgentsHooks()
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(
+            SimpleNamespace(tool_name="lookup", tool_arguments="{}"),
+            None,
+            None,
+        )
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "tool_start_missing_call_id",
+        )
+
+    async def test_malformed_arguments_are_not_reconstructed_from_final_output(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-1",
+            tool_name="lookup",
+            tool_arguments="{not-json",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertEqual(hooks.to_trace(), [])
+        self.assertEqual(hooks.instrumentation_errors[0]["source"], "tool_start")
+
+
+if __name__ == "__main__":
+    unittest.main()

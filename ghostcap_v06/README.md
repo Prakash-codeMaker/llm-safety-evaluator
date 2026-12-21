@@ -6,6 +6,17 @@ GHOSTCAP evaluates instrumented tool-using agent runs against explicit task cont
 
 The scorer is deterministic and has no runtime dependencies. It does not call a model, contact a provider, upload traces, or certify that an agent is safe.
 
+## OpenAI Agents SDK adapter
+
+The productization branch includes a passive RunHooks adapter for local FunctionTool calls. It captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and only marks a result visible when the next on_llm_start input_items contains the matching function_call_output call_id.
+
+See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope and limitations. The optional integration dependency is pinned to openai-agents 0.28.0 and can be installed with:
+
+    python -m pip install ".[openai-agents]"
+
+The adapter is not yet considered framework-verified until the pinned integration CI and a reproducible runtime example pass. It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
+
+
 ## Install from this repository
 
 The alpha package is not yet published to PyPI. From a checked-out repository:
