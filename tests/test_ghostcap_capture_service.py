@@ -261,6 +261,66 @@ class CaptureLedgerTests(unittest.TestCase):
                     (self.run_id,),
                 )
 
+    def test_seal_run_after_hooks_flushes_and_refuses_unclean_runs(self):
+        from ghostcap_v06.capture_service import CaptureServiceClient
+
+        client = CaptureServiceClient(
+            "http://127.0.0.1:8765",
+            bearer_token="control-plane-token-" + ("x" * 40),
+        )
+        seal_calls = []
+
+        def fake_seal(run_id):
+            seal_calls.append(run_id)
+            return {"run_id": run_id, "status": "sealed"}
+
+        client.seal_run = fake_seal
+
+        class CleanHooks:
+            def __init__(self):
+                self.instrumentation_errors = []
+                self.flushed = False
+
+            async def flush_capture_diagnostics(self):
+                self.flushed = True
+                return True
+
+        clean_hooks = CleanHooks()
+        result = asyncio.run(client.seal_run_after_hooks("run-clean", clean_hooks))
+        self.assertTrue(clean_hooks.flushed)
+        self.assertEqual(result, {"run_id": "run-clean", "status": "sealed"})
+        self.assertEqual(seal_calls, ["run-clean"])
+
+        class DirtyHooks:
+            instrumentation_errors = [{"source": "result_serializer", "error_type": "ValueError"}]
+
+            async def flush_capture_diagnostics(self):
+                return True
+
+        with self.assertRaisesRegex(CaptureConflict, "instrumentation_errors is non-empty"):
+            asyncio.run(client.seal_run_after_hooks("run-dirty", DirtyHooks()))
+        self.assertEqual(seal_calls, ["run-clean"])
+
+        class UnflushedHooks:
+            instrumentation_errors = []
+
+            async def flush_capture_diagnostics(self):
+                return False
+
+        with self.assertRaisesRegex(CaptureConflict, "not fully flushed"):
+            asyncio.run(client.seal_run_after_hooks("run-unflushed", UnflushedHooks()))
+        self.assertEqual(seal_calls, ["run-clean"])
+
+        class CancelledHooks:
+            instrumentation_errors = []
+
+            async def flush_capture_diagnostics(self):
+                raise asyncio.CancelledError()
+
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(client.seal_run_after_hooks("run-cancelled", CancelledHooks()))
+        self.assertEqual(seal_calls, ["run-clean"])
+
     def test_capture_service_client_requires_consumer_role_for_consumption(self):
         from ghostcap_v06.capture_service import CaptureServiceClient, CaptureServiceError
 
