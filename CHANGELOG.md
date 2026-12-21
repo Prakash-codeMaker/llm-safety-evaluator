@@ -8,6 +8,7 @@
 - Stream observed OpenAI Agents SDK lifecycle events into the capture ledger and forward instrumentation diagnostics before sealing; add end-to-end service/adapter regression tests.
 - Enforce database-level immutability for pinned run identity/contracts and signed evidence, one-way run-state transitions, single-write lifecycle timestamps, and no-delete capture records.
 - Bound HTTP request bodies before JSON parsing; require HTTPS for remote capture clients, reject embedded URL credentials/query/fragment and disable redirects; explicitly close SQLite connections.
+- Split capture authorization into separate control-plane, per-run writer and evaluator-consumer credentials; only the evaluator-consumer credential can perform one-time evidence consumption.
 
 
 All notable changes to this project will be documented here.
