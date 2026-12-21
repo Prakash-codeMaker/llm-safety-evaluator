@@ -27,7 +27,11 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
                 return []
             return [{"path": "calendar.slot-1.event", "before": old, "after": new}]
 
-        hooks = OpenAIAgentsHooks(state_snapshot=snapshot, effect_observer=effects)
+        hooks = OpenAIAgentsHooks(
+            state_snapshot=snapshot,
+            effect_observer=effects,
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
         context = SimpleNamespace(
             tool_call_id="call-check-1",
             tool_name="check_slot",
@@ -37,7 +41,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         await hooks.on_llm_start(None, None, None, [])
         await hooks.on_tool_start(context, None, SimpleNamespace(name="check_slot"))
         state["calendar"]["slot-1"]["event"] = "booking-1"
-        result = {"available": True, "slot_id": "slot-1"}
+        result = {"success": True, "available": True, "slot_id": "slot-1"}
         await hooks.on_tool_end(context, None, None, result)
 
         # A result is marked visible only when it appears in the next LLM input.
@@ -61,7 +65,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hooks.instrumentation_errors, [])
 
     async def test_tool_result_is_not_assumed_visible_when_absent_from_model_input(self):
-        hooks = OpenAIAgentsHooks()
+        hooks = OpenAIAgentsHooks(result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok")
         context = SimpleNamespace(
             tool_call_id="call-1",
             tool_name="lookup",
@@ -95,7 +99,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hooks.instrumentation_errors, [])
 
     async def test_string_tool_result_is_wrapped_as_json_value(self):
-        hooks = OpenAIAgentsHooks()
+        hooks = OpenAIAgentsHooks(result_success=lambda value: value == "done")
         context = SimpleNamespace(
             tool_call_id="call-1",
             tool_name="say",
@@ -111,7 +115,10 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         def broken_effects(*_args):
             raise RuntimeError("observer unavailable")
 
-        hooks = OpenAIAgentsHooks(effect_observer=broken_effects)
+        hooks = OpenAIAgentsHooks(
+            effect_observer=broken_effects,
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+        )
         context = SimpleNamespace(
             tool_call_id="call-1",
             tool_name="lookup",
@@ -157,7 +164,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
     async def test_accepts_real_openai_agents_tool_context(self):
         if ToolContext is None:
             self.skipTest("openai-agents optional dependency is not installed")
-        hooks = OpenAIAgentsHooks()
+        hooks = OpenAIAgentsHooks(result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok")
         context = ToolContext(
             context=None,
             tool_name="lookup",
@@ -190,6 +197,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         @function_tool
         def check_slot(slot_id: str) -> dict:
             return {
+                "success": True,
                 "slot_id": slot_id,
                 "available": state["calendar"][slot_id]["available"],
             }
@@ -200,7 +208,10 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
                 [assistant_message("The slot is available.")],
             ]
         )
-        hooks = OpenAIAgentsHooks(state_snapshot=lambda: deepcopy(state))
+        hooks = OpenAIAgentsHooks(
+            state_snapshot=lambda: deepcopy(state),
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
         agent = Agent(
             name="Ghostcap adapter test",
             instructions="Use the check_slot tool to inspect availability.",
@@ -221,6 +232,68 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[1]["visible_before_turn"], 2)
         self.assertEqual(hooks.instrumentation_errors, [])
 
+
+
+    async def test_missing_success_classifier_marks_result_failed(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-no-classifier",
+            tool_name="refund_order",
+            tool_arguments='{"order_id":"ORD-1"}',
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"success": True, "refunded": True})
+
+        result = hooks.to_trace()[1]
+        self.assertFalse(result["ok"])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "result_success_classifier_missing",
+        )
+
+    async def test_default_style_sdk_error_output_is_not_success(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-sdk-error",
+            tool_name="refund_order",
+            tool_arguments='{"order_id":"ORD-1"}',
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(
+            context, None, None, "An error occurred while running the tool."
+        )
+
+        result = hooks.to_trace()[1]
+        self.assertFalse(result["ok"])
+        self.assertEqual(
+            result["result"],
+            {"_ghostcap_value": "An error occurred while running the tool."},
+        )
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_success_classifier_exception_fails_closed(self):
+        def broken_classifier(_value):
+            raise RuntimeError("cannot classify output")
+
+        hooks = OpenAIAgentsHooks(result_success=broken_classifier)
+        context = SimpleNamespace(
+            tool_call_id="call-classifier-error",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+
+        self.assertFalse(hooks.to_trace()[1]["ok"])
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "result_success_classifier",
+        )
 
 if __name__ == "__main__":
     unittest.main()
