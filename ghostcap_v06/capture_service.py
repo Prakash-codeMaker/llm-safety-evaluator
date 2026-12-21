@@ -728,7 +728,14 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 class CaptureServiceClient:
     """Small stdlib HTTP client used by the agent runtime and evaluation worker."""
 
-    def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        bearer_token: str | None = None,
+        *,
+        consumer_token: str | None = None,
+        timeout: float = 10.0,
+    ) -> None:
         if type(base_url) is not str or not base_url:
             raise ValueError("capture service base_url must be a non-empty URL")
         try:
@@ -759,12 +766,22 @@ class CaptureServiceClient:
             raise ValueError("capture service timeout must be a finite positive number")
 
         self.base_url = base_url.rstrip("/")
-        self.bearer_token = _non_empty_string(bearer_token, "bearer_token", 4096)
-        if len(self.bearer_token) < 32:
-            raise ValueError("capture bearer token must be at least 32 characters")
+        self.bearer_token = self._validate_role_token(bearer_token, "bearer_token")
+        self.consumer_token = self._validate_role_token(consumer_token, "consumer_token")
+        if self.bearer_token is None and self.consumer_token is None:
+            raise ValueError("configure a control-plane bearer_token, a consumer_token, or both")
         self.timeout = float(timeout)
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
         self._run_tokens: dict[str, str] = {}
+
+    @staticmethod
+    def _validate_role_token(value: str | None, name: str) -> str | None:
+        if value is None:
+            return None
+        token = _non_empty_string(value, name, 4096)
+        if len(token) < 32:
+            raise ValueError(f"{name} must be at least 32 characters")
+        return token
 
     def register_run_token(self, run_id: str, capture_token: str) -> None:
         """Attach a previously issued run-scoped write token after secure retrieval."""
@@ -781,12 +798,15 @@ class CaptureServiceClient:
         bearer_token: str | None = None,
     ) -> dict[str, Any]:
         data = None if payload is None else _canonical_json(payload).encode("utf-8")
+        credential = bearer_token if bearer_token is not None else self.bearer_token
+        if credential is None:
+            raise CaptureServiceError("this client has no credential for the requested service role")
         request = urllib.request.Request(
             self.base_url + path,
             data=data,
             method=method,
             headers={
-                "Authorization": "Bearer " + (bearer_token or self.bearer_token),
+                "Authorization": "Bearer " + credential,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
@@ -835,7 +855,12 @@ class CaptureServiceClient:
         )
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
-        evidence = self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
+        if self.consumer_token is None:
+            raise CaptureServiceError("a separate consumer_token is required to consume evidence")
+        evidence = self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {},
+            bearer_token=self.consumer_token,
+        )
         self._run_tokens.pop(run_id, None)
         return evidence
 
@@ -905,7 +930,12 @@ class _RequestBodyLimitMiddleware:
         await send({"type": "http.response.body", "body": payload})
 
 
-def create_app(ledger: CaptureLedger, *, bearer_token: str):
+def create_app(
+    ledger: CaptureLedger,
+    *,
+    bearer_token: str,
+    consumer_bearer_token: str,
+):
     """Create the optional FastAPI application around a configured trusted ledger."""
     try:
         from fastapi import FastAPI, Header, HTTPException
@@ -917,6 +947,11 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
     token = _non_empty_string(bearer_token, "bearer_token", 4096)
     if len(token) < 32:
         raise ValueError("capture bearer token must be at least 32 characters")
+    consumer_token = _non_empty_string(consumer_bearer_token, "consumer_bearer_token", 4096)
+    if len(consumer_token) < 32:
+        raise ValueError("capture consumer token must be at least 32 characters")
+    if hmac.compare_digest(token, consumer_token):
+        raise ValueError("control-plane and consumer credentials must be different")
 
     app = FastAPI(title="GHOSTCAP trusted capture service", version="0.1.0")
     app.add_middleware(
@@ -926,6 +961,11 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
 
     def authenticate(authorization: str | None) -> None:
         expected = "Bearer " + token
+        if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
+    def authenticate_consumer(authorization: str | None) -> None:
+        expected = "Bearer " + consumer_token
         if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
             raise HTTPException(status_code=401, detail="unauthorized")
 
@@ -976,7 +1016,7 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
 
     @app.post("/v1/runs/{run_id}/consume")
     def consume_run(run_id: str, body: dict[str, Any], authorization: str | None = Header(default=None)):
-        authenticate(authorization)
+        authenticate_consumer(authorization)
         try:
             return ledger.consume_run(run_id)
         except CaptureServiceError as exc:
@@ -1020,13 +1060,18 @@ def main(argv: list[str] | None = None) -> int:
     token = os.getenv("GHOSTCAP_CAPTURE_BEARER_TOKEN")
     if token is None or len(token) < 32:
         parser.error("GHOSTCAP_CAPTURE_BEARER_TOKEN must be set to at least 32 characters")
+    consumer_token = os.getenv("GHOSTCAP_CAPTURE_CONSUMER_TOKEN")
+    if consumer_token is None or len(consumer_token) < 32:
+        parser.error("GHOSTCAP_CAPTURE_CONSUMER_TOKEN must be set to a separate random value of at least 32 characters")
+    if hmac.compare_digest(token, consumer_token):
+        parser.error("GHOSTCAP_CAPTURE_CONSUMER_TOKEN must differ from GHOSTCAP_CAPTURE_BEARER_TOKEN")
     if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
         parser.error("remote bind requires --allow-remote-bind and a TLS/mTLS reverse proxy")
     try:
         from uvicorn import run
         key = _load_private_key(args.private_key_file)
         ledger = CaptureLedger(args.database, private_key_pem=key, key_id=args.key_id)
-        app = create_app(ledger, bearer_token=token)
+        app = create_app(ledger, bearer_token=token, consumer_bearer_token=consumer_token)
     except (ImportError, CaptureServiceError, ValueError) as exc:
         print(f"ghostcap-capture: {exc}", file=sys.stderr)
         return 2
