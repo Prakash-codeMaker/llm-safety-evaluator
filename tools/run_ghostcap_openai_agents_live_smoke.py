@@ -195,7 +195,7 @@ def build_plan(model: str, max_turns: int) -> dict[str, Any]:
     if not 1 <= max_turns <= 6:
         raise ValueError("--max-turns must be between 1 and 6 for this bounded smoke test")
     return {
-        "mode": "live" if False else "dry-run",
+        "mode": "dry-run",
         "model_requested": model,
         "max_turns": max_turns,
         "tools": ["check_calendar_slot", "create_calendar_event"],
