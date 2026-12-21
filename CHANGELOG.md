@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add optional detached Ed25519 signatures for GHOSTCAP trace provenance, binding the canonical trace and contract to a trusted run ID; expose Python, SDK adapter and CLI verification paths with key rotation support.
+- Add fail-closed tests for trace/contract mutation, key substitution, missing signatures and run-ID replay.
+
+
 All notable changes to this project will be documented here.
 
 ## Unreleased — open-source readiness
