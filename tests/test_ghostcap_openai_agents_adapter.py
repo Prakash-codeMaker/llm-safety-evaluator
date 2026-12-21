@@ -57,6 +57,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[0]["arguments"], {"slot_id": "slot-1"})
         self.assertTrue(trace[0]["state_before"]["calendar"]["slot-1"]["available"])
         self.assertEqual(trace[1]["result"], result)
+        self.assertTrue(trace[1]["ok"])
         self.assertEqual(trace[1]["visible_before_turn"], 2)
         self.assertEqual(
             trace[1]["effects"],
@@ -81,7 +82,9 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["visible_before_turn"])
 
     async def test_repeated_context_item_does_not_mark_visibility_twice(self):
-        hooks = OpenAIAgentsHooks()
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
         context = SimpleNamespace(
             tool_call_id="call-1",
             tool_name="lookup",
