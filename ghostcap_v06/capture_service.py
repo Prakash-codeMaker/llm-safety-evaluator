@@ -290,6 +290,58 @@ class CaptureLedger:
             if count >= self.MAX_EVENTS_PER_RUN:
                 db.rollback()
                 raise CaptureConflict("capture run event limit exceeded")
+            prior_rows = db.execute(
+                "SELECT event_json FROM capture_events WHERE run_id = ? ORDER BY seq",
+                (run_id,),
+            ).fetchall()
+            prior_events = [json.loads(row["event_json"]) for row in prior_rows]
+            latest_turn = 0
+            known_calls: set[str] = set()
+            completed_results: set[str] = set()
+            for prior in prior_events:
+                if prior["kind"] == "model_turn_input":
+                    latest_turn = prior["turn_index"]
+                elif prior["kind"] == "tool_call":
+                    known_calls.add(prior["call_id"])
+                elif prior["kind"] == "tool_result":
+                    completed_results.add(prior["call_id"])
+
+            kind = safe_event["kind"]
+            if kind == "model_turn_input":
+                turn = safe_event["turn_index"]
+                if latest_turn == 0 and turn != 1:
+                    db.rollback()
+                    raise CaptureValidationError("the first captured model turn must be turn 1")
+                if turn <= latest_turn:
+                    db.rollback()
+                    raise CaptureValidationError("model turn indices must increase strictly")
+                unknown_outputs = sorted(
+                    set(safe_event["function_call_output_ids"]) - completed_results
+                )
+                if unknown_outputs:
+                    db.rollback()
+                    raise CaptureValidationError(
+                        "model input references a tool result not yet captured: "
+                        + ", ".join(unknown_outputs)
+                    )
+            elif kind == "tool_call":
+                if latest_turn == 0 or safe_event["turn_index"] != latest_turn:
+                    db.rollback()
+                    raise CaptureValidationError(
+                        "tool_call.turn_index must match the latest captured model turn"
+                    )
+                if safe_event["call_id"] in known_calls:
+                    db.rollback()
+                    raise CaptureValidationError("duplicate tool_call id: " + safe_event["call_id"])
+            elif kind == "tool_result":
+                call_id = safe_event["call_id"]
+                if call_id not in known_calls:
+                    db.rollback()
+                    raise CaptureValidationError("tool_result has no earlier tool_call: " + call_id)
+                if call_id in completed_results:
+                    db.rollback()
+                    raise CaptureValidationError("duplicate tool_result id: " + call_id)
+
             seq = count + 1
             db.execute(
                 "INSERT INTO capture_events (run_id, seq, event_json) VALUES (?, ?, ?)",
