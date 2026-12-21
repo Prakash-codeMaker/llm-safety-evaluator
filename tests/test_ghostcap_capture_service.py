@@ -15,6 +15,7 @@ from ghostcap_v06.capture_service import (
     CaptureConflict,
     CaptureLedger,
     CaptureValidationError,
+    create_app,
 )
 
 
@@ -219,6 +220,92 @@ class CaptureLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "append-only"):
             with self.ledger._connect() as db:
                 db.execute("UPDATE capture_events SET event_json='{}' WHERE run_id=?", (self.run_id,))
+
+    def test_http_api_requires_scoped_writer_token_and_admin_consumer_token(self):
+        from fastapi.testclient import TestClient
+
+        admin_token = "control-plane-token-" + ("x" * 40)
+        app = create_app(self.ledger, bearer_token=admin_token)
+        client = TestClient(app)
+        created = client.post(
+            "/v1/runs",
+            headers={"Authorization": "Bearer " + admin_token},
+            json={"contract": contract()},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        run_id = created.json()["run_id"]
+        writer_token = created.json()["capture_token"]
+
+        first_turn = {
+            "event": {
+                "kind": "model_turn_input", "turn_index": 1,
+                "function_call_output_ids": [],
+            }
+        }
+        denied = client.post(
+            f"/v1/runs/{run_id}/events",
+            headers={"Authorization": "Bearer " + admin_token},
+            json=first_turn,
+        )
+        self.assertEqual(denied.status_code, 401)
+
+        writer_headers = {"Authorization": "Bearer " + writer_token}
+        accepted = client.post(
+            f"/v1/runs/{run_id}/events", headers=writer_headers, json=first_turn
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        client.post(
+            f"/v1/runs/{run_id}/events",
+            headers=writer_headers,
+            json={"event": {
+                "kind": "tool_call", "call_id": "http-call-1", "turn_index": 1,
+                "tool": "lookup_record", "arguments": {"record_id": "A-17"},
+            }},
+        ).raise_for_status()
+        client.post(
+            f"/v1/runs/{run_id}/events",
+            headers=writer_headers,
+            json={"event": {
+                "kind": "tool_result", "call_id": "http-call-1", "ok": True,
+                "result": {"success": True},
+            }},
+        ).raise_for_status()
+        client.post(
+            f"/v1/runs/{run_id}/events",
+            headers=writer_headers,
+            json={"event": {
+                "kind": "model_turn_input", "turn_index": 2,
+                "function_call_output_ids": ["http-call-1"],
+            }},
+        ).raise_for_status()
+
+        denied_seal = client.post(
+            f"/v1/runs/{run_id}/seal",
+            headers={"Authorization": "Bearer " + admin_token},
+            json={},
+        )
+        self.assertEqual(denied_seal.status_code, 401)
+        sealed = client.post(
+            f"/v1/runs/{run_id}/seal", headers=writer_headers, json={}
+        )
+        self.assertEqual(sealed.status_code, 200, sealed.text)
+
+        denied_consume = client.post(
+            f"/v1/runs/{run_id}/consume", headers=writer_headers, json={}
+        )
+        self.assertEqual(denied_consume.status_code, 401)
+        consumed = client.post(
+            f"/v1/runs/{run_id}/consume",
+            headers={"Authorization": "Bearer " + admin_token},
+            json={},
+        )
+        self.assertEqual(consumed.status_code, 200, consumed.text)
+        again = client.post(
+            f"/v1/runs/{run_id}/consume",
+            headers={"Authorization": "Bearer " + admin_token},
+            json={},
+        )
+        self.assertEqual(again.status_code, 409)
 
     def test_openai_agents_hooks_stream_directly_into_the_capture_ledger(self):
         async def run_and_capture():
