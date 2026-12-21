@@ -76,6 +76,7 @@ class CaptureLedger:
 
     MAX_CONTRACT_BYTES = 4 * 1024 * 1024
     MAX_EVENT_BYTES = 1024 * 1024
+    MAX_TRACE_BYTES = 25 * 1024 * 1024
     MAX_EVENTS_PER_RUN = 20000
 
     def __init__(
@@ -427,6 +428,8 @@ class CaptureLedger:
             raise CaptureValidationError("run contains no tool calls")
         for call_id, turn in visible_turns.items():
             results[call_id]["visible_before_turn"] = turn
+        if len(_canonical_json(trace).encode("utf-8")) > self.MAX_TRACE_BYTES:
+            raise CaptureValidationError("sealed trace exceeds the 25 MiB capture service limit")
         _, _, errors = _trace_index(trace)
         if errors:
             raise CaptureValidationError("captured trace failed scorer structure validation: " + "; ".join(errors))
@@ -552,14 +555,14 @@ class CaptureServiceClient:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                raw = response.read(8 * 1024 * 1024 + 1)
+                raw = response.read(32 * 1024 * 1024 + 1)
         except urllib.error.HTTPError as exc:
             detail = exc.read(4096).decode("utf-8", errors="replace")
             raise CaptureServiceError(f"capture service returned HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise CaptureServiceError(f"capture service request failed: {exc}") from exc
-        if len(raw) > 8 * 1024 * 1024:
-            raise CaptureServiceError("capture service response exceeds the 8 MiB client limit")
+        if len(raw) > 32 * 1024 * 1024:
+            raise CaptureServiceError("capture service response exceeds the 32 MiB client limit")
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeError, json.JSONDecodeError) as exc:
