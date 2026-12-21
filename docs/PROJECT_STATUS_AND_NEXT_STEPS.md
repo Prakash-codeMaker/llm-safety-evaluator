@@ -21,7 +21,7 @@ The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identi
 ### Next gates for GHOSTCAP
 
 1. Gitleaks triage is complete: all three historical findings were verified as synthetic test fixtures, narrowly allowlisted, and the full-history scan passed (more than 400 commits, no leaks).
-2. Complete independent review of PR #38 and its fail-closed semantics; automated Python matrix, adapter tests, dependency audit, CodeQL and both secret scans have passed.
+2. Obtain an independent review of PR #38 and its fail-closed semantics; rerun the full Python matrix, capture-service and SDK adapter jobs, dependency audit, CodeQL and both secret scans on the exact current PR head. Earlier green runs do not validate later commits.
 3. Run a pinned live-model experiment and validate call/result IDs and model-input visibility in a customer-approved reversible sandbox; the current SDK integration test uses ScriptedModel, not a live model.
 4. Have an independent reviewer examine scorer semantics, contract validation, trace provenance and counterexample fixtures.
 5. Author a new task suite independently of the historic v0.5.2 cases and run a pinned, reproducible live-model batch with explicit spend controls.
