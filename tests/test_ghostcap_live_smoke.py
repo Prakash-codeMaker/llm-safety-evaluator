@@ -41,6 +41,33 @@ class LiveSmokeConfigurationTests(unittest.TestCase):
         self.assertNotIn("writer-" + ("w" * 48), str(plan))
         self.assertTrue(_build_contract()["require_trace_signature"])
 
+    def test_ollama_plan_requires_no_openai_api_key_and_uses_loopback(self):
+        plan = build_plan("qwen3:4b-instruct", 5, provider="ollama")
+        self.assertEqual(plan["provider"], "ollama")
+        self.assertEqual(plan["model_endpoint"], "http://127.0.0.1:11434/v1")
+        self.assertIn("No hosted provider key", plan["provider_credential"])
+        self.assertIn("local inference", plan["note"])
+        self.assertIn("GHOSTCAP_CAPTURE_URL", plan["capture_configuration"])
+
+    def test_ollama_plan_rejects_remote_or_non_local_endpoint(self):
+        for endpoint in (
+            "https://ollama.example.com/v1",
+            "http://192.168.1.20:11434/v1",
+            "http://127.0.0.1:11434/v1?token=not-allowed",
+            "http://user:pass@127.0.0.1:11434/v1",
+        ):
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaisesRegex(ValueError, "local HTTP endpoint"):
+                    build_plan("qwen3:4b-instruct", 5, provider="ollama", base_url=endpoint)
+
+    def test_ollama_plan_rejects_latest_alias(self):
+        with self.assertRaisesRegex(ValueError, "moving 'latest' alias"):
+            build_plan("qwen3:latest", 5, provider="ollama")
+
+    def test_openai_plan_rejects_custom_base_url(self):
+        with self.assertRaisesRegex(ValueError, "only supported with"):
+            build_plan("gpt-6-luna", 5, provider="openai", base_url="http://127.0.0.1:11434/v1")
+
     def test_capture_configuration_requires_all_environment_values(self):
         with self.assertRaisesRegex(ValueError, "GHOSTCAP_CAPTURE_URL"):
             load_capture_configuration({})
