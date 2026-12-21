@@ -525,7 +525,7 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, help="Provider-documented dated/immutable model snapshot")
+    parser.add_argument("--model", required=True, help="Provider-documented model ID; prefer a dated snapshot when available")
     parser.add_argument("--max-turns", type=int, default=5)
     parser.add_argument("--run-live", action="store_true", help="Make real provider calls; default is dry-run")
     parser.add_argument(
