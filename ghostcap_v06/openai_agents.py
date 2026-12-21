@@ -28,6 +28,7 @@ EffectObserver = Callable[
     [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
     list[dict[str, Any]] | None | Any,
 ]
+CaptureEventSink = Callable[[dict[str, Any]], Any]
 
 
 def _field(value: Any, name: str) -> Any:
@@ -118,11 +119,14 @@ class OpenAIAgentsHooks(_RunHooksBase):
         state_snapshot: StateSnapshot | None = None,
         effect_observer: EffectObserver | None = None,
         result_success: Callable[[Any], Any] | None = None,
+        capture_event_sink: CaptureEventSink | None = None,
     ) -> None:
         self.recorder = recorder or TraceRecorder()
         self._state_snapshot = state_snapshot
         self._effect_observer = effect_observer
         self._result_success = result_success
+        self._capture_event_sink = capture_event_sink
+        self._capture_diagnostics_flushed = 0
         self._turn_index = 0
         self._pending: dict[str, dict[str, Any]] = {}
         self._completed: set[str] = set()
@@ -139,6 +143,46 @@ class OpenAIAgentsHooks(_RunHooksBase):
         if inspect.isawaitable(value):
             return await value
         return value
+
+    async def _emit_capture_event(self, event: dict[str, Any]) -> None:
+        """Forward one observed lifecycle event to the isolated capture service."""
+        if self._capture_event_sink is None:
+            return
+        try:
+            await self._resolve(self._capture_event_sink(_strict_json_copy(event)))
+        except Exception as exc:
+            call_id = event.get("call_id")
+            self._error(
+                "capture_event_sink",
+                exc,
+                call_id if isinstance(call_id, str) else None,
+            )
+
+    async def flush_capture_diagnostics(self) -> bool:
+        """Forward adapter diagnostics before the capture service seals the run.
+
+        The capture ledger refuses to seal a run containing any diagnostic
+        event. Call this after Runner.run and before CaptureServiceClient.seal_run.
+        """
+        if self._capture_event_sink is None:
+            return not self.instrumentation_errors
+        limit = len(self.instrumentation_errors)
+        for index in range(self._capture_diagnostics_flushed, limit):
+            error = self.instrumentation_errors[index]
+            event = {
+                "kind": "instrumentation_error",
+                "source": error["source"],
+                "error_type": error["error_type"],
+            }
+            if "call_id" in error:
+                event["call_id"] = error["call_id"]
+            try:
+                await self._resolve(self._capture_event_sink(_strict_json_copy(event)))
+                self._capture_diagnostics_flushed = index + 1
+            except Exception as exc:
+                self._error("capture_diagnostic_flush", exc)
+                return False
+        return self._capture_diagnostics_flushed == len(self.instrumentation_errors)
 
     async def _classify_result_success(self, call_id: str, result: Any) -> bool:
         """Classify the final SDK tool output; unknown status fails closed."""
@@ -198,11 +242,19 @@ class OpenAIAgentsHooks(_RunHooksBase):
         del context, agent, system_prompt
         self._turn_index += 1
         try:
-            visible_now = [
-                call_id
-                for call_id in self._visible_function_call_ids(input_items)
-                if call_id in self._completed and call_id not in self._visible
+            captured_output_ids = [
+                call_id for call_id in self._visible_function_call_ids(input_items)
+                if call_id in self._completed
             ]
+            visible_now = [
+                call_id for call_id in captured_output_ids
+                if call_id not in self._visible
+            ]
+            await self._emit_capture_event({
+                "kind": "model_turn_input",
+                "turn_index": self._turn_index,
+                "function_call_output_ids": captured_output_ids,
+            })
             self.recorder.begin_turn(self._turn_index, visible_call_ids=visible_now)
             self._visible.update(visible_now)
         except Exception as exc:
@@ -263,6 +315,16 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 arguments,
                 **({"state_before": before} if before is not None else {}),
             )
+            capture_call_event = {
+                "kind": "tool_call",
+                "call_id": call_id,
+                "turn_index": self._turn_index,
+                "tool": tool_name,
+                "arguments": arguments,
+            }
+            if before is not None:
+                capture_call_event["state_before"] = before
+            await self._emit_capture_event(capture_call_event)
             self._pending[call_id] = {
                 "tool": tool_name,
                 "arguments": deepcopy(arguments),
@@ -330,6 +392,15 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 result=result_object,
                 **({"effects": effects} if effects is not None else {}),
             )
+            capture_result_event = {
+                "kind": "tool_result",
+                "call_id": call_id,
+                "ok": result_ok,
+                "result": result_object,
+            }
+            if effects is not None:
+                capture_result_event["effects"] = effects
+            await self._emit_capture_event(capture_result_event)
             self._completed.add(call_id)
             del self._pending[call_id]
         except Exception as exc:
