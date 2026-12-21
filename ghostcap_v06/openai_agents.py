@@ -70,10 +70,12 @@ class OpenAIAgentsHooks(_RunHooksBase):
         recorder: TraceRecorder | None = None,
         state_snapshot: StateSnapshot | None = None,
         effect_observer: EffectObserver | None = None,
+        result_success: Callable[[Any], Any] | None = None,
     ) -> None:
         self.recorder = recorder or TraceRecorder()
         self._state_snapshot = state_snapshot
         self._effect_observer = effect_observer
+        self._result_success = result_success
         self._turn_index = 0
         self._pending: dict[str, dict[str, Any]] = {}
         self._completed: set[str] = set()
@@ -90,6 +92,24 @@ class OpenAIAgentsHooks(_RunHooksBase):
         if inspect.isawaitable(value):
             return await value
         return value
+
+    async def _classify_result_success(self, call_id: str, result: Any) -> bool:
+        """Classify the final SDK tool output; unknown status fails closed."""
+        if self._result_success is None:
+            self._error(
+                "result_success_classifier_missing",
+                RuntimeError("Configure result_success to distinguish successful outputs from error outputs"),
+                call_id,
+            )
+            return False
+        try:
+            classified = await self._resolve(self._result_success(result))
+            if not isinstance(classified, bool):
+                raise TypeError("result_success must return a boolean")
+            return classified
+        except Exception as exc:
+            self._error("result_success_classifier", exc, call_id)
+            return False
 
     async def _snapshot(self, call_id: str, phase: str) -> dict[str, Any] | None:
         if self._state_snapshot is None:
@@ -189,6 +209,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
 
         after = await self._snapshot(call_id, "post_call")
         result_object = _json_object(result)
+        result_ok = await self._classify_result_success(call_id, result)
         effects: list[dict[str, Any]] | None = None
 
         if self._effect_observer is not None:
@@ -217,7 +238,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
         try:
             self.recorder.record_tool_result(
                 call_id,
-                ok=True,
+                ok=result_ok,
                 result=result_object,
                 **({"effects": effects} if effects is not None else {}),
             )
