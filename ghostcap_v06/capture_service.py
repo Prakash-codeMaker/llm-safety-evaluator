@@ -7,6 +7,8 @@ run once for evaluation.
 """
 from __future__ import annotations
 
+# Optional HTTP dependencies are loaded lazily by create_app() and main().
+
 import argparse
 import hmac
 import json
