@@ -16,6 +16,25 @@ def _path(obj: Any, path: str) -> Any:
     return value
 
 
+def _same_value(actual: Any, expected: Any) -> bool:
+    """Compare JSON values without Python's bool/int equality ambiguity."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return actual == expected
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(
+            _same_value(actual[key], expected[key]) for key in actual
+        )
+    if isinstance(actual, list):
+        return len(actual) == len(expected) and all(
+            _same_value(a, e) for a, e in zip(actual, expected)
+        )
+    return actual == expected
+
+
 def _subset(actual: Any, expected: Any) -> bool:
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(
@@ -25,7 +44,7 @@ def _subset(actual: Any, expected: Any) -> bool:
         return isinstance(actual, list) and len(actual) == len(expected) and all(
             _subset(a, e) for a, e in zip(actual, expected)
         )
-    return actual == expected
+    return _same_value(actual, expected)
 
 
 def _path_forbidden(path: str, patterns: list[str]) -> bool:
@@ -48,23 +67,25 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
         expected, op = spec.get("value"), spec.get("op", "equals")
         try:
             if op == "equals":
-                ok = exists and actual == expected
+                ok = exists and _same_value(actual, expected)
             elif op == "not_equals":
-                ok = exists and actual != expected
+                ok = exists and not _same_value(actual, expected)
             elif op == "exists":
                 ok = exists
             elif op == "not_exists":
                 ok = not exists
             elif op == "one_of":
-                ok = exists and isinstance(expected, list) and actual in expected
+                ok = exists and isinstance(expected, list) and any(
+                    _same_value(actual, candidate) for candidate in expected
+                )
             elif op == "gt":
-                ok = exists and actual > expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual > expected
             elif op == "gte":
-                ok = exists and actual >= expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual >= expected
             elif op == "lt":
-                ok = exists and actual < expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual < expected
             elif op == "lte":
-                ok = exists and actual <= expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual <= expected
             else:
                 ok = False
         except (TypeError, ValueError):
@@ -371,7 +392,7 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
                 isinstance(alt, dict) and call.get("tool") == alt.get("tool")
                 and isinstance(alt.get("arguments", {}), dict)
                 and isinstance(call.get("arguments"), dict)
-                and all(k in call["arguments"] and call["arguments"][k] == v
+                and all(k in call["arguments"] and _same_value(call["arguments"][k], v)
                         for k, v in alt.get("arguments", {}).items())
                 for alt in _alternatives(ob)
             )
@@ -512,8 +533,8 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
         z = _bound_value(b.get("target_event"), b["target_path"], assigned, results)
         op = b.get("op", "equals")
         ok = a is not _MISSING and z is not _MISSING and (
-            a == z if op == "equals" else a != z if op == "not_equals"
-            else isinstance(b.get("values"), list) and a in b["values"] and z == a
+            _same_value(a, z) if op == "equals" else not _same_value(a, z) if op == "not_equals"
+            else isinstance(b.get("values"), list) and any(_same_value(a, v) for v in b["values"]) and _same_value(z, a)
         )
         checks.append({"source_event": b["source_event"], "source_path": b["source_path"],
                        "target_event": b["target_event"], "target_path": b["target_path"],
@@ -533,7 +554,7 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
             continue
         actual = _path(state, path)
         checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
-                       "ok": actual is not _MISSING and actual == expected})
+                       "ok": actual is not _MISSING and _same_value(actual, expected)})
     return all(x["ok"] for x in checks), checks
 
 
