@@ -301,6 +301,21 @@ class CaptureLedgerTests(unittest.TestCase):
             asyncio.run(client.seal_run_after_hooks("run-dirty", DirtyHooks()))
         self.assertEqual(seal_calls, ["run-clean"])
 
+        class LateDirtyHooks:
+            def __init__(self):
+                self.instrumentation_errors = []
+
+            async def flush_capture_diagnostics(self):
+                self.instrumentation_errors.append(
+                    {"source": "late_callback", "error_type": "RuntimeError"}
+                )
+                return True
+
+        late_dirty = LateDirtyHooks()
+        with self.assertRaisesRegex(CaptureConflict, "instrumentation_errors is non-empty"):
+            asyncio.run(client.seal_run_after_hooks("run-late-dirty", late_dirty))
+        self.assertEqual(seal_calls, ["run-clean"])
+
         class UnflushedHooks:
             instrumentation_errors = []
 
