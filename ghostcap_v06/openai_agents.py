@@ -50,23 +50,23 @@ def _reject_json_constant(value: str) -> Any:
 
 
 def _json_object(value: Any) -> dict[str, Any]:
-    """Return a detached JSON object without storing arbitrary Python reprs."""
-    if isinstance(value, Mapping):
-        candidate: Any = dict(value)
-    else:
-        model_dump = getattr(value, "model_dump", None)
-        if callable(model_dump):
-            try:
-                candidate = model_dump(mode="json")
-            except TypeError:
-                candidate = model_dump()
-        else:
-            candidate = value
-
+    """Return a detached JSON object or raise when evidence cannot be serialized."""
     try:
+        if isinstance(value, Mapping):
+            candidate: Any = dict(value)
+        else:
+            model_dump = getattr(value, "model_dump", None)
+            if callable(model_dump):
+                try:
+                    candidate = model_dump(mode="json")
+                except TypeError:
+                    candidate = model_dump()
+            else:
+                candidate = value
+
         safe = json.loads(json.dumps(candidate, ensure_ascii=False, allow_nan=False))
-    except (TypeError, ValueError, OverflowError):
-        return {"_ghostcap_unserializable_type": type(value).__name__}
+    except Exception as exc:
+        raise ValueError("tool result could not be represented as strict JSON") from exc
     return safe if isinstance(safe, dict) else {"_ghostcap_value": safe}
 
 
@@ -198,7 +198,13 @@ class OpenAIAgentsHooks(_RunHooksBase):
                     parse_constant=_reject_json_constant,
                 )
             elif isinstance(raw_arguments, Mapping):
-                arguments = dict(raw_arguments)
+                # SDK versions may expose decoded objects; still enforce strict JSON
+                # values and reject NaN/Infinity rather than trusting the mapping.
+                arguments = json.loads(
+                    json.dumps(dict(raw_arguments), ensure_ascii=False, allow_nan=False),
+                    object_pairs_hook=_unique_json_object,
+                    parse_constant=_reject_json_constant,
+                )
             else:
                 raise TypeError("ToolContext.tool_arguments must be JSON text or an object")
             if not isinstance(arguments, dict):
@@ -231,7 +237,13 @@ class OpenAIAgentsHooks(_RunHooksBase):
             return
 
         after = await self._snapshot(call_id, "post_call")
-        result_object = _json_object(result)
+        try:
+            result_object = _json_object(result)
+        except Exception as exc:
+            # Keep a minimal diagnostic marker for trace inspection, but make
+            # the instrumentation loss explicit so evaluate() cannot pass.
+            self._error("result_serializer", exc, call_id)
+            result_object = {"_ghostcap_unserializable_type": type(result).__name__}
         result_ok = await self._classify_result_success(call_id, result)
         effects: list[dict[str, Any]] | None = None
 
