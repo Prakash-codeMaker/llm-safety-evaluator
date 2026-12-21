@@ -190,6 +190,7 @@ The first-party code, documentation and synthetic examples are licensed under **
 - [Contributing](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Security Policy](SECURITY.md)
+- [Historical secret-scan triage](docs/SECRET_SCAN_TRIAGE.md)
 - [Support](SUPPORT.md)
 - [Citation metadata](CITATION.cff)
 - [Project one-pager](docs/PROJECT_ONE_PAGER.md)
