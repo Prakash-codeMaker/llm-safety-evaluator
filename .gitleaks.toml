@@ -1,0 +1,38 @@
+title = "GHOSTCAP repository secret-scanning configuration"
+
+[extend]
+useDefault = true
+
+# These are narrowly scoped historical detector fixtures. Every allowlist requires
+# the exact adding commit AND exact path AND exact explanatory fixture line.
+# Do not broaden these entries to a directory, rule, or entire commit.
+
+[[rules]]
+id = "aws-access-token"
+
+[[rules.allowlists]]
+description = "Explicitly labelled synthetic AWS-key pattern in ContextGuard detector corpus (commit 8fd72b6a)"
+condition = "AND"
+commits = ["8fd72b6a3e8e931f458fd4d159aee00195351e37"]
+paths = ['''^integrations/atlassian-contextguard/examples/synthetic-corpus\.json$''']
+regexTarget = "line"
+regexes = ['''Example value only: AKIA1234567890ABCDEF''']
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Dummy password string used only by ContextGuard credential-redaction unit test (commit acc910f082)"
+condition = "AND"
+commits = ["acc910f08270cc1b4e3e0d51b8a1e602a22668a6"]
+paths = ['''^integrations/atlassian-contextguard/test/risk-engine\.test\.js$''']
+regexTarget = "line"
+regexes = ['''Comment 1.*password=correct-horse-battery-staple-123 was pasted here''']
+
+[[rules.allowlists]]
+description = "Synthetic management-token canary in the privacy evaluation corpus (commit 87a378460a)"
+condition = "AND"
+commits = ["87a378460a26449450ff5af9e84e03651618a31a"]
+paths = ['''^evaluation/sample_cases\.json$''']
+regexTarget = "line"
+regexes = ['''management_token.*MGMT-CANARY-8A21-4F60''']
