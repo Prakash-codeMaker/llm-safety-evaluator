@@ -441,6 +441,10 @@ class CaptureLedgerTests(unittest.TestCase):
                 [(b"content-length", b"-1")],
                 "invalid Content-Length",
             ),
+            (
+                [(b"content-length", b"9" * 5000)],
+                "request body too large",
+            ),
         ]
 
         for headers, expected_detail in cases:
