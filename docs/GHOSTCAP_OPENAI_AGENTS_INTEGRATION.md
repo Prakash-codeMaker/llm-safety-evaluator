@@ -213,10 +213,11 @@ openssl pkey -in capture-signing-key.pem -pubout -out capture-public-key.pem
 export GHOSTCAP_CAPTURE_SIGNING_KEY_FILE="$PWD/capture-signing-key.pem"
 export GHOSTCAP_CAPTURE_KEY_ID="capture-prod-1"
 export GHOSTCAP_CAPTURE_BEARER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export GHOSTCAP_CAPTURE_CONSUMER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
 ```
 
-The HTTP listener defaults to loopback on port 8765. To reach it from a separate host, bind only behind a TLS/mTLS reverse proxy and explicitly pass `--allow-remote-bind`. Do not expose the built-in HTTP listener directly to an untrusted network. The control-plane token can create runs and consume sealed evidence; it is not accepted for event writes or sealing. Each run's writer token is stored only as a SHA-256 hash in SQLite, is scoped to that run, and is rejected after consumption. `CaptureServiceClient` retains the token in memory; use `register_run_token(run_id, capture_token)` only when restoring a token from secure application storage. This is an alpha single-tenant authorization model, not a multi-tenant service.
+The HTTP listener defaults to loopback on port 8765. To reach it from a separate host, bind only behind a TLS/mTLS reverse proxy and explicitly pass `--allow-remote-bind`. Do not expose the built-in HTTP listener directly to an untrusted network. Use three distinct credentials: the control-plane token creates runs and reads status; the run-scoped writer token appends events and seals one run; the separate consumer token is reserved for the evaluator to consume sealed evidence. The agent process should not receive the consumer token, and the evaluator should not receive the control-plane or writer token. Each run's writer token is stored only as a SHA-256 hash in SQLite, is scoped to that run, and is rejected after consumption. `CaptureServiceClient` retains the token in memory; use `register_run_token(run_id, capture_token)` only when restoring a token from secure application storage. This is an alpha single-tenant authorization model, not a multi-tenant service.
 
 In the agent application, create the run before starting the model and stream events from the SDK lifecycle hooks. The sink can be asynchronous; this example moves the synchronous HTTP client off the event loop:
 
@@ -247,7 +248,16 @@ if not await hooks.flush_capture_diagnostics() or hooks.instrumentation_errors:
     raise RuntimeError("GHOSTCAP instrumentation did not complete cleanly")
 
 capture.seal_run(run_id)
-evidence = capture.consume_run(run_id)
+```
+
+The evaluator uses a separate client that has only the consumer credential; pass the run ID through the evaluator's trusted run-control channel:
+
+```python
+consumer = CaptureServiceClient(
+    "https://capture.example.com",
+    consumer_token=os.environ["GHOSTCAP_CAPTURE_CONSUMER_TOKEN"],
+)
+evidence = consumer.consume_run(trusted_run_id)
 ```
 
 Evaluate only the evidence returned by the one-time consume operation. Use a public key pinned in evaluator configuration and the run ID allocated by the trusted capture service:
@@ -268,7 +278,7 @@ report = evaluate(
 
 The capture service refuses to seal a run with a missing tool result, duplicate call IDs, invalid sequence/turn ordering, a result exposed before it was captured, or any flushed SDK instrumentation diagnostic. Tool-result visibility is server-derived from the actual IDs forwarded by `on_llm_start`; callers cannot set `visible_before_turn` themselves. Event records are protected against SQL UPDATE/DELETE through SQLite triggers. Each event and contract is strict-JSON validated and bounded in size; per-run event count is capped.
 
-**Operational and security limits:** the HTTP service authenticates callers with a shared bearer token, but does not yet provide per-run roles, rate limiting, an external secrets manager/KMS/HSM signer, encrypted database storage, automatic retention/deletion, or a hardened production deployment. Back up the database securely and protect the host, token, private key and public-key registry. A trusted expected run ID should come from the caller's run-control record, not be copied from the evidence envelope. The service marks evidence consumed before sending the response; a lost response requires a new run rather than replaying the old one. Most importantly, the signing service must receive the events directly from the trusted SDK lifecycle boundary and the signing host must be isolated from the agent app. If an attacker can fabricate the event stream before it reaches the service, a signature only authenticates that fabricated stream.
+**Operational and security limits:** the HTTP service uses separate shared control-plane and consumer bearer credentials plus per-run writer tokens, but does not yet provide per-user/tenant identity, per-run consumer scopes, rate limiting, an external secrets manager/KMS/HSM signer, encrypted database storage, automatic retention/deletion, or a hardened production deployment. Back up the database securely and protect the host, token, private key and public-key registry. A trusted expected run ID should come from the caller's run-control record, not be copied from the evidence envelope. The service marks evidence consumed before sending the response; a lost response requires a new run rather than replaying the old one. Most importantly, the signing service must receive the events directly from the trusted SDK lifecycle boundary and the signing host must be isolated from the agent app. If an attacker can fabricate the event stream before it reaches the service, a signature only authenticates that fabricated stream.
 
 ### State and effects
 
