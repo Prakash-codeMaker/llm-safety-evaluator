@@ -10,6 +10,7 @@ from __future__ import annotations
 # Optional HTTP dependencies are loaded lazily by create_app() and main().
 
 import argparse
+import asyncio
 import hmac
 import ipaddress
 import json
@@ -853,6 +854,30 @@ class CaptureServiceClient:
             "POST", f"/v1/runs/{quote(run_id, safe='')}/seal", {},
             bearer_token=token,
         )
+
+    async def seal_run_after_hooks(self, run_id: str, hooks: Any) -> dict[str, Any]:
+        """Flush SDK diagnostics and seal only when adapter instrumentation is clean.
+
+        This is the preferred async integration path. A successful diagnostic
+        flush means all diagnostics were delivered; it does not mean that there
+        were no diagnostics. Any recorded instrumentation error blocks sealing.
+        """
+        flush = getattr(hooks, "flush_capture_diagnostics", None)
+        errors = getattr(hooks, "instrumentation_errors", None)
+        if not callable(flush) or not isinstance(errors, list):
+            raise CaptureValidationError(
+                "seal_run_after_hooks requires an adapter with flush_capture_diagnostics "
+                "and instrumentation_errors"
+            )
+
+        flushed = await flush()
+        if flushed is not True or errors:
+            raise CaptureConflict(
+                "refusing to seal: adapter diagnostics were not fully flushed "
+                "or instrumentation_errors is non-empty"
+            )
+        # The HTTP client is synchronous; keep network I/O off the event loop.
+        return await asyncio.to_thread(self.seal_run, run_id)
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
         if self.consumer_token is None:
