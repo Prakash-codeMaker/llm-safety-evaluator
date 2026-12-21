@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 from copy import deepcopy
@@ -223,6 +224,17 @@ def load_capture_configuration(environ: dict[str, str] | None = None) -> dict[st
         timeout = float(source.get("GHOSTCAP_CAPTURE_TIMEOUT", "10"))
     except (TypeError, ValueError) as exc:
         raise ValueError("GHOSTCAP_CAPTURE_TIMEOUT must be a finite positive number") from exc
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("GHOSTCAP_CAPTURE_TIMEOUT must be a finite positive number")
+
+    # Validate the URL, token lengths and transport policy before a live model
+    # request or run allocation. Constructing the client sends no network call.
+    CaptureServiceClient(
+        source["GHOSTCAP_CAPTURE_URL"],
+        bearer_token=writer_token,
+        consumer_token=consumer_token,
+        timeout=timeout,
+    )
 
     return {
         "base_url": source["GHOSTCAP_CAPTURE_URL"],
