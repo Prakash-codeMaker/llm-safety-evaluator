@@ -22,7 +22,7 @@ class LiveSmokeConfigurationTests(unittest.TestCase):
         }
 
     def test_live_plan_declares_external_signed_capture_without_secrets(self):
-        plan = build_plan("openai/dated-model-snapshot-2026-12-21", 5)
+        plan = build_plan("gpt-6-luna", 5)
         self.assertIn("GHOSTCAP_CAPTURE_URL", plan["capture_configuration"])
         self.assertIn("GHOSTCAP_CAPTURE_CONSUMER_TOKEN", plan["capture_configuration"])
         self.assertIn("separate GHOSTCAP capture service", plan["signed_evidence"])
