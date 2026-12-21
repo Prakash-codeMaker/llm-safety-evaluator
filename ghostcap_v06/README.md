@@ -18,6 +18,12 @@ Install the optional integration dependency with:
 
     python -m pip install ".[openai-agents]"
 
+For detached Ed25519 trace signatures, install the separate optional extra:
+
+    python -m pip install ".[trace-signatures]"
+
+Use `create_trace_signature()` only in an isolated capture/signing service. During evaluation, require `require_trace_signature: true` and pass the detached envelope, pinned public key map and independently retrieved `expected_run_id` to `evaluate()` or `OpenAIAgentsHooks.evaluate()`. The signature binds the canonical trace and contract to the run ID. The evaluator does not establish capture completeness, execution truth or signer honesty; see the [provenance specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#4-signed-trace-provenance-optional-gate).
+
 It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
 
 
@@ -85,7 +91,7 @@ Important semantics:
 - `state_before` is the state snapshot captured immediately before the tool invocation.
 - `visible_before_turn` is set only when the host runtime confirms the result was included in a model-visible turn. A result that was never exposed remains explicit `null`; a dependency requiring observation will fail.
 - `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
-- The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, trace provenance, and integration with its model runtime. The optional `require_trace_integrity` contract flag plus `--expected-trace-sha256` CLI argument can detect post-capture modification when the expected digest is stored separately in a trusted system; it does not authenticate a compromised recorder.
+- The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, trace provenance, and integration with its model runtime. The optional `require_trace_integrity` contract flag plus `--expected-trace-sha256` CLI argument can detect post-capture modification when the expected digest is stored separately in a trusted system; it does not authenticate a compromised recorder. The stronger optional `require_trace_signature` gate verifies a detached Ed25519 envelope against pinned public keys and a trusted expected run ID; it still depends on signer isolation and authentic event capture.
 
 ## Wrap actual Python tool calls
 
