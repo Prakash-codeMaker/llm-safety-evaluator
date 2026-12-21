@@ -5,7 +5,10 @@ import unittest
 from copy import deepcopy
 from types import SimpleNamespace
 
-from agents.tool_context import ToolContext
+try:
+    from agents.tool_context import ToolContext
+except ImportError:  # The OpenAI Agents SDK is an optional integration dependency.
+    ToolContext = None
 
 from ghostcap_v06.openai_agents import OpenAIAgentsHooks
 
@@ -152,6 +155,8 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_accepts_real_openai_agents_tool_context(self):
+        if ToolContext is None:
+            self.skipTest("openai-agents optional dependency is not installed")
         hooks = OpenAIAgentsHooks()
         context = ToolContext(
             context=None,
