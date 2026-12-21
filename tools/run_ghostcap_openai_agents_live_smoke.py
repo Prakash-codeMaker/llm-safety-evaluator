@@ -349,7 +349,7 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
         timeout=capture_config["timeout"],
     )
     contract = _build_contract()
-    run_id = capture_writer.create_run(contract)
+    run_id = await asyncio.to_thread(capture_writer.create_run, contract)
 
     async def capture_event_sink(event: dict[str, Any]) -> dict[str, Any]:
         # The stdlib HTTP client is synchronous; keep capture I/O off the
