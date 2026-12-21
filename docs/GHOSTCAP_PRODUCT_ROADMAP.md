@@ -17,13 +17,13 @@ Implemented on the default branch:
 - a live-model evaluation harness in dry-run-first mode;
 - CI coverage and customer design-partner materials.
 
-The previous main-branch baseline was 87 tests. The productization PR head passes 104 tests each on Python 3.10, 3.11 and 3.12; the pinned OpenAI Agents SDK 0.28.0 adapter has 15 passing tests. Dependency audit and CodeQL pass. The full-history Gitleaks scan passed over 365 commits with the three exact fixture allowlists; the separate PR-range scan passed over 30 commits.
+The previous main-branch baseline was 87 tests. The productization PR head passes 104 tests each on Python 3.10, 3.11 and 3.12; the pinned OpenAI Agents SDK 0.28.0 adapter has 15 passing tests. Dependency audit and CodeQL pass. The full-history Gitleaks scan passed over more than 350 commits with the three exact fixture allowlists; the separate PR-range scan passed over 30 commits.
 
 PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is ready for review. It adds the OpenAI Agents SDK RunHooks adapter and passes its pinned `openai-agents==0.28.0` CI job. The job verifies the hook base class and runs 15 adapter tests, including an SDK Runner/ScriptedModel cycle, strict argument parsing and fail-closed instrumentation reporting. This verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The PR is not yet merged.
 
 ## P0 — establish a trustworthy release candidate
 
-1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over 365 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.
+1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over more than 350 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.
 2. **Review the OpenAI Agents SDK adapter.** The PR branch has passed the full Python matrix, package install/CLI smoke test, dependency audit, CodeQL, PR-range secret scan and the 0.28.0 adapter tests. Complete independent review and then run a live-model or customer-approved sandbox validation before making broader runtime claims.
 3. **Review evidence semantics.** Confirm function-call IDs, actual model input items, tool outputs, concurrent calls, failures, retries and context trimming against the pinned runtime. Any unsupported tool family or missing callback must produce an instrumentation gap, never an inferred pass.
 4. **Protect existing research evidence.** Keep the historical v0.5.2 archive unchanged. Do not rewrite old traces to add fields that were never captured.
