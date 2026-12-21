@@ -215,6 +215,20 @@ class OpenAIAgentsHooks(_RunHooksBase):
             if not isinstance(arguments, dict):
                 raise TypeError("tool arguments must decode to an object")
             before = await self._snapshot(call_id, "pre_call")
+            if self._pending and (
+                self._state_snapshot is not None or self._effect_observer is not None
+            ):
+                # Whole-state snapshots around overlapping tools cannot reliably
+                # attribute mutations/preconditions to one call without host-side
+                # serialisation or a per-call audit source. Retain the trace but
+                # make the instrumentation gap explicit and fail closed.
+                self._error(
+                    "concurrent_state_effect_attribution",
+                    RuntimeError(
+                        "overlapping tool calls require serialized state/effect instrumentation"
+                    ),
+                    call_id,
+                )
             self.recorder.record_tool_call(
                 call_id,
                 tool_name,
