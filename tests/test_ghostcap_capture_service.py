@@ -396,6 +396,25 @@ class CaptureLedgerTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 413, response.text)
 
+    def test_json_nesting_limit_is_consistent_and_ignores_string_contents(self):
+        from ghostcap_v06.capture_service import (
+            MAX_JSON_NESTING_DEPTH,
+            _has_excessive_json_nesting,
+        )
+
+        within_limit = (
+            b"[" * MAX_JSON_NESTING_DEPTH + b"0" + b"]" * MAX_JSON_NESTING_DEPTH
+        )
+        over_limit = (
+            b"[" * (MAX_JSON_NESTING_DEPTH + 1)
+            + b"0"
+            + b"]" * (MAX_JSON_NESTING_DEPTH + 1)
+        )
+        brackets_in_string = b'{"text":"' + (b"[" * 2000) + b'"}'
+        self.assertFalse(_has_excessive_json_nesting(within_limit))
+        self.assertTrue(_has_excessive_json_nesting(over_limit))
+        self.assertFalse(_has_excessive_json_nesting(brackets_in_string))
+
     def test_http_api_rejects_duplicate_json_object_keys_before_fastapi_normalizes_them(self):
         from fastapi.testclient import TestClient
 
