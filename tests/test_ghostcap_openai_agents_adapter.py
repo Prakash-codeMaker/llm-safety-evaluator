@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import unittest
 from copy import deepcopy
@@ -223,6 +224,47 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report["instrumentation_complete"])
         self.assertEqual(report["instrumentation_errors"][0]["source"], "trace_export")
         self.assertFalse(report["strict_success"])
+
+    async def test_overlapping_start_reservation_precedes_async_capture_sink(self):
+        entered_tool_events = 0
+        both_tool_events_entered = asyncio.Event()
+
+        async def capture_sink(event):
+            nonlocal entered_tool_events
+            if event["kind"] != "tool_call":
+                return
+            entered_tool_events += 1
+            if entered_tool_events == 2:
+                both_tool_events_entered.set()
+            await asyncio.wait_for(both_tool_events_entered.wait(), timeout=2)
+
+        hooks = OpenAIAgentsHooks(
+            state_snapshot=lambda: {"counter": 0},
+            capture_event_sink=capture_sink,
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
+        first = SimpleNamespace(
+            tool_call_id="call-async-overlap-1",
+            tool_name="write_a",
+            tool_arguments="{}",
+        )
+        second = SimpleNamespace(
+            tool_call_id="call-async-overlap-2",
+            tool_name="write_b",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await asyncio.gather(
+            hooks.on_tool_start(first, None, None),
+            hooks.on_tool_start(second, None, None),
+        )
+
+        self.assertEqual(entered_tool_events, 2)
+        self.assertIn(
+            "concurrent_state_effect_attribution",
+            [error["source"] for error in hooks.instrumentation_errors],
+        )
 
     async def test_overlapping_calls_with_state_snapshots_fail_closed(self):
         state = {"counter": 0}
