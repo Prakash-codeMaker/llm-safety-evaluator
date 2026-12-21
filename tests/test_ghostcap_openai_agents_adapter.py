@@ -200,6 +200,40 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             "tool_start",
         )
 
+    async def test_cancelled_capture_sink_is_recorded_and_forces_failure(self):
+        captured_events = []
+
+        async def sink(event):
+            captured_events.append(deepcopy(event))
+            if event["kind"] == "tool_result":
+                # Model the ambiguous case where the remote ledger accepted the
+                # event but the local await was cancelled before acknowledgement.
+                raise asyncio.CancelledError()
+
+        hooks = OpenAIAgentsHooks(
+            capture_event_sink=sink,
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-cancelled-sink",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await hooks.on_tool_end(context, None, None, {"success": True})
+
+        self.assertTrue(any(event["kind"] == "tool_result" for event in captured_events))
+        self.assertIn(
+            "capture_event_sink_cancelled",
+            [error["source"] for error in hooks.instrumentation_errors],
+        )
+        # The cancellation must not be converted to a clean adapter run.
+        self.assertTrue(await hooks.flush_capture_diagnostics())
+        self.assertTrue(hooks.instrumentation_errors)
+
     async def test_trace_export_failure_returns_fail_closed_report(self):
         class BrokenRecorder:
             def to_list(self):
