@@ -198,7 +198,8 @@ class RealAgentStudyExecutionTests(unittest.TestCase):
         class FakeRateLimitError(Exception):
             status_code = 429
 
-            def __init__(self):
+            def __init__(self, *args):
+                super().__init__(*args)
                 self.response = type("Response", (), {
                     "status_code": 429,
                     "headers": {
