@@ -1,10 +1,18 @@
 """GHOSTCAP v0.6 deterministic scorer; required tool-result assertions are explicit and non-empty."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 SCHEMA_VERSION = "0.6.0"
 _MISSING = object()
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Return true only for finite JSON numeric values (excluding booleans)."""
+    if type(value) is int:
+        return True
+    return type(value) is float and math.isfinite(value)
 
 
 def _path(obj: Any, path: str) -> Any:
@@ -79,13 +87,13 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
                     _same_value(actual, candidate) for candidate in expected
                 )
             elif op == "gt":
-                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual > expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual > expected
             elif op == "gte":
-                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual >= expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual >= expected
             elif op == "lt":
-                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual < expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual < expected
             elif op == "lte":
-                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual <= expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual <= expected
             else:
                 ok = False
         except (TypeError, ValueError):
@@ -246,6 +254,10 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
                     errors.append(f"required_events[{i}].preconditions[{j}] needs value")
                 elif op == "one_of" and not isinstance(spec.get("value"), list):
                     errors.append(f"required_events[{i}].preconditions[{j}].value must be a list for one_of")
+                elif op in {"gt", "gte", "lt", "lte"} and not _is_finite_number(spec["value"]):
+                    errors.append(
+                        f"required_events[{i}].preconditions[{j}].value must be a finite number for {op}"
+                    )
 
         lo, hi = ob.get("min_occurs", 1), ob.get("max_occurs", 1)
         if (not isinstance(lo, int) or isinstance(lo, bool) or not isinstance(hi, int)
