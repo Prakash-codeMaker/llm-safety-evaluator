@@ -946,23 +946,48 @@ class _RequestBodyLimitMiddleware:
             return
 
         raw_headers = scope.get("headers", [])
-        headers = dict(raw_headers)
+        header_values: dict[bytes, list[bytes]] = {}
+        for name, value in raw_headers:
+            header_values.setdefault(name.lower(), []).append(value)
+
+        # Reject ambiguous security/framing headers instead of allowing the
+        # middleware, ASGI server, and framework to choose different values.
+        critical_headers = (
+            (b"authorization", "Authorization"),
+            (b"content-type", "Content-Type"),
+            (b"content-length", "Content-Length"),
+            (b"transfer-encoding", "Transfer-Encoding"),
+        )
+        for header_name, display_name in critical_headers:
+            if len(header_values.get(header_name, [])) > 1:
+                await self._reject(
+                    send,
+                    status=400,
+                    detail=f"multiple {display_name} headers are not allowed",
+                )
+                return
+
+        declared_length_values = header_values.get(b"content-length", [])
+        transfer_encoding_values = header_values.get(b"transfer-encoding", [])
+        if declared_length_values and transfer_encoding_values:
+            await self._reject(
+                send,
+                status=400,
+                detail="Content-Length and Transfer-Encoding cannot be combined",
+            )
+            return
+
         content_type_values = [
             value.split(b";", 1)[0].strip().lower()
-            for name, value in raw_headers
-            if name.lower() == b"content-type"
+            for value in header_values.get(b"content-type", [])
         ]
-        if len(content_type_values) > 1:
-            await self._reject(send, status=400, detail="multiple Content-Type headers are not allowed")
-            return
-        declared_length = headers.get(b"content-length")
+        declared_length = declared_length_values[0] if declared_length_values else None
         if declared_length is not None:
-            try:
-                if int(declared_length) > self.max_body_bytes:
-                    await self._reject(send)
-                    return
-            except ValueError:
+            if not declared_length or not declared_length.isdigit():
                 await self._reject(send, status=400, detail="invalid Content-Length")
+                return
+            if int(declared_length) > self.max_body_bytes:
+                await self._reject(send)
                 return
 
         body_parts = []
