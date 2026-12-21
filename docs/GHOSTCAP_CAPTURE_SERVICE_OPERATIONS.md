@@ -44,8 +44,8 @@ The HTTP service enforces a 5 MiB request-body limit before JSON parsing, includ
 
 1. The agent creates a run using the control-plane token. The service returns a UUID run ID and scoped writer token.
 2. The agent passes a `capture_event_sink` to `OpenAIAgentsHooks`. Stream model-turn input, tool-call and tool-result events to the run using the scoped token.
-3. After `Runner.run`, call `await hooks.flush_capture_diagnostics()`. Refuse to seal if this returns false or `hooks.instrumentation_errors` is non-empty. The service also refuses to seal if any instrumentation diagnostic event was received. Cancellation during a hook or asynchronous sink is recorded and re-raised; do not swallow it and proceed with sealing. A `true` flush result means diagnostics were delivered, not that the run was clean.
-4. Seal using the run-scoped token. The service derives `visible_before_turn`, validates call/result structure and signs the canonical trace and contract.
+3. After `Runner.run`, call `await capture.seal_run_after_hooks(run_id, hooks)`. This preferred helper flushes diagnostics and refuses to seal if the flush fails or `hooks.instrumentation_errors` is non-empty. A `true` flush result means diagnostics were delivered, not that the run was clean. Cancellation during a hook or asynchronous sink is recorded and re-raised; do not swallow it and proceed with sealing.
+4. The helper seals using the run-scoped token. The service derives `visible_before_turn`, validates call/result structure and signs the canonical trace and contract.
 5. The separate evaluator process consumes using only the consumer token. This atomically changes the run from `sealed` to `consumed` before returning the evidence package. A second consume is rejected.
 6. Evaluate the returned trace with the pinned public key and the separately retained `expected_run_id`. Never copy the expected ID from the untrusted envelope.
 
