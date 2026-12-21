@@ -413,6 +413,33 @@ class ContractScorerTests(unittest.TestCase):
         self.assertIn("obligation_id_must_be_non_empty_string", result["obligation_results"][0]["reason"])
 
     
+    def test_failed_result_status_cannot_satisfy_required_event(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "failed-tool-result",
+            "required_events": [{
+                "id": "refund", "tool": "refund_order",
+                "arguments": {"order_id": "ORD-1"},
+                "result": {"success": True, "refunded": True},
+            }],
+            "dependencies": [],
+            "goal_state": {"order.status": "refunded"},
+            "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="refund_order",
+               arguments={"order_id": "ORD-1"}),
+            # The payload alone looks successful, but the instrumentation classifier rejected it.
+            ev(2, "tool_result", "r", ok=False,
+               result={"success": True, "refunded": True}, visible_before_turn=2),
+        ]
+        result = evaluate(
+            contract, trace, {"order": {"status": "paid"}},
+            {"order": {"status": "refunded"}},
+        )
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["required_events_satisfied"])
+        self.assertFalse(result["result_assertions_satisfied"])
+
     def test_empty_result_assertions_are_rejected_as_unbounded(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "empty-result-assertion",
