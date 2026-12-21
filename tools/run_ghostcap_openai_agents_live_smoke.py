@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -265,20 +266,63 @@ def load_capture_configuration(environ: dict[str, str] | None = None) -> dict[st
     }
 
 
-def build_plan(model: str, max_turns: int) -> dict[str, Any]:
+def build_plan(
+    model: str,
+    max_turns: int,
+    provider: str = "openai",
+    base_url: str | None = None,
+) -> dict[str, Any]:
     if not isinstance(model, str) or not model.strip():
         raise ValueError("--model must be a non-empty provider model ID")
     if "latest" in model.casefold():
         raise ValueError("Use an explicit provider model ID, not a moving 'latest' alias")
     if not 1 <= max_turns <= 6:
         raise ValueError("--max-turns must be between 1 and 6 for this bounded smoke test")
+    if provider not in {"openai", "ollama"}:
+        raise ValueError("--provider must be either 'openai' or 'ollama'")
+
+    if provider == "ollama":
+        endpoint = base_url or "http://127.0.0.1:11434/v1"
+        parsed = urlsplit(endpoint)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path.rstrip("/") != "/v1"
+        ):
+            raise ValueError(
+                "Ollama mode only permits a local HTTP endpoint such as "
+                "http://127.0.0.1:11434/v1; remote endpoints are not allowed"
+            )
+        if base_url is not None and not isinstance(base_url, str):
+            raise ValueError("--base-url must be a local Ollama /v1 URL")
+        provider_credential = "No hosted provider key; local Ollama process only"
+        note = (
+            "Local inference has no per-token API charge. Model download, local hardware, "
+            "electricity and performance are the user's responsibility. Capture-service setup is still required."
+        )
+    else:
+        if base_url is not None:
+            raise ValueError("--base-url is only supported with --provider ollama")
+        endpoint = "OpenAI hosted API"
+        provider_credential = "OPENAI_API_KEY read from environment only; never a CLI argument"
+        note = (
+            "Provider usage may be billed. Runner turn limit is not a guaranteed dollar/request cap; "
+            "configure a provider-side spend limit before live use."
+        )
+
     return {
         "mode": "dry-run",
+        "provider": provider,
         "model_requested": model,
+        "model_endpoint": endpoint,
         "max_turns": max_turns,
         "tools": ["check_calendar_slot", "create_calendar_event"],
         "tool_backend": "in-memory only; no external calendar or database access",
-        "provider_credential": "OPENAI_API_KEY read from environment only; never a CLI argument",
+        "provider_credential": provider_credential,
         "signed_evidence": "live mode requires the separate GHOSTCAP capture service, distinct writer/consumer credentials and a pinned public-key file",
         "capture_configuration": [
             "GHOSTCAP_CAPTURE_URL",
@@ -289,13 +333,25 @@ def build_plan(model: str, max_turns: int) -> dict[str, Any]:
         ],
         "tracing": "disabled for this smoke test",
         "maximum_runner_turns": max_turns,
-        "note": "Runner turn limit is not a guaranteed dollar/request cap; configure a provider-side spend limit before live use.",
+        "note": note,
     }
 
 
-async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) -> dict[str, Any]:
+async def _run_live(
+    model: str,
+    max_turns: int,
+    capture_config: dict[str, Any],
+    provider: str = "openai",
+    base_url: str | None = None,
+) -> dict[str, Any]:
     try:
-        from agents import Agent, Runner, set_tracing_disabled
+        from agents import (
+            Agent,
+            AsyncOpenAI,
+            OpenAIChatCompletionsModel,
+            Runner,
+            set_tracing_disabled,
+        )
         from agents.tool import function_tool
     except ImportError as exc:
         raise RuntimeError(
@@ -308,6 +364,23 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
         sdk_version = "unknown"
 
     set_tracing_disabled(disabled=True)
+
+    model_client = None
+    if provider == "ollama":
+        # Ollama exposes a local OpenAI-compatible Chat Completions API.
+        # The static placeholder key is required by the SDK client but is not
+        # sent as a billable credential or used for authentication by Ollama.
+        model_client = AsyncOpenAI(
+            api_key="ollama",
+            base_url=base_url or "http://127.0.0.1:11434/v1",
+            max_retries=0,
+        )
+        agent_model = OpenAIChatCompletionsModel(
+            model=model,
+            openai_client=model_client,
+        )
+    else:
+        agent_model = model
 
     state: dict[str, Any] = {
         "calendar": {
@@ -430,7 +503,7 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
     agent = Agent(
         name="GHOSTCAP live smoke-test agent",
         instructions=SYSTEM_PROMPT,
-        model=model,
+        model=agent_model,
         tools=[check_calendar_slot, create_calendar_event],
     )
 
@@ -450,6 +523,9 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
         # Preserve any partial trace, but never count an interrupted run as a pass.
         status = "unscored_provider_or_runner_error"
         error_type = type(exc).__name__
+    finally:
+        if model_client is not None:
+            await model_client.close()
 
     final_state = deepcopy(state)
     final_output_present = isinstance(final_output, str) and bool(final_output.strip())
@@ -512,6 +588,8 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
     return {
         "status": status,
         "evidence_class": "single_live_model_signed_capture_smoke_run",
+        "provider": provider,
+        "model_endpoint": base_url or "http://127.0.0.1:11434/v1" if provider == "ollama" else "OpenAI hosted API",
         "model_requested": model,
         "openai_agents_sdk_version": sdk_version,
         "max_turns": max_turns,
@@ -533,6 +611,7 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
         "instrumentation_errors": hooks.instrumentation_errors,
         "limitations": [
             "This is one live inference run on a synthetic task, not a benchmark or production validation.",
+            "A local Ollama run has no hosted-token charge but depends on local hardware and model quality; its results are not interchangeable with an OpenAI-hosted model run.",
             "Only the model inference is live; both tools use an in-memory backend and cannot contact external systems.",
             "The signing key is held by the separately configured capture service; the agent script has distinct control-plane and consumer credentials but runs both clients in one process.",
             "The report records the requested model identifier, not an independently verified served-model identifier.",
@@ -544,9 +623,14 @@ async def _run_live(model: str, max_turns: int, capture_config: dict[str, Any]) 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, help="Provider-documented model ID; prefer a dated snapshot when available")
+    parser.add_argument("--model", required=True, help="Explicit model ID installed at the selected provider")
+    parser.add_argument("--provider", choices=("openai", "ollama"), default="openai")
+    parser.add_argument(
+        "--base-url",
+        help="Local Ollama OpenAI-compatible endpoint; only loopback HTTP is accepted",
+    )
     parser.add_argument("--max-turns", type=int, default=5)
-    parser.add_argument("--run-live", action="store_true", help="Make real provider calls; default is dry-run")
+    parser.add_argument("--run-live", action="store_true", help="Make real model requests; default is dry-run")
     parser.add_argument(
         "--output",
         type=Path,
@@ -555,7 +639,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        plan = build_plan(args.model, args.max_turns)
+        plan = build_plan(args.model, args.max_turns, args.provider, args.base_url)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -566,7 +650,7 @@ def main() -> int:
         print("Dry run only: no provider request or tool execution was made.")
         return 0
 
-    if not os.environ.get("OPENAI_API_KEY"):
+    if args.provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY in the environment; do not pass the key as a command-line argument or commit it.")
 
     try:
@@ -575,7 +659,15 @@ def main() -> int:
         parser.error(str(exc))
 
     try:
-        record = asyncio.run(_run_live(args.model, args.max_turns, capture_config))
+        record = asyncio.run(
+            _run_live(
+                args.model,
+                args.max_turns,
+                capture_config,
+                provider=args.provider,
+                base_url=plan["model_endpoint"] if args.provider == "ollama" else None,
+            )
+        )
     except Exception as exc:
         record = {
             "status": "unscored_setup_error",
