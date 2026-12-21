@@ -19,16 +19,16 @@ Implemented on the default branch:
 
 The latest main-branch test workflow identified during this review completed on 15 December 2026 with 87 tests passing across Python 3.10, 3.11 and 3.12. A scheduled full-history Gitleaks run on 21 December failed with three historical matches in synthetic/test fixtures. Those matches still require individual review; they have not been dismissed or allowlisted.
 
-This productization branch adds an OpenAI Agents SDK RunHooks adapter and its tests. The integration is not considered framework-verified until CI passes with the exact pinned SDK version and its callback/event semantics are checked in a reproducible example.
+Draft PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds the OpenAI Agents SDK RunHooks adapter and has passed its pinned `openai-agents==0.28.0` CI job. The job verifies the hook base class and runs 12 adapter tests, including an SDK Runner/ScriptedModel cycle. This verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The PR is not yet merged.
 
 ## P0 — establish a trustworthy release candidate
 
 1. **Resolve Gitleaks findings.** Review the three exact fingerprints in the historical synthetic corpus/test files. Confirm the values are generated fixtures, not active credentials. If any could be real, revoke/rotate them first and follow incident handling. If confirmed synthetic, replace current examples with unmistakable non-secret placeholders and use a narrowly scoped, documented fingerprint allowlist or another audited history treatment. Never suppress an entire path or broad token pattern.
-2. **Validate the OpenAI Agents SDK adapter.** Run the full Python matrix, package install/CLI smoke test, dependency audit, CodeQL and secret scan. Test against a pinned SDK version in an isolated example app before calling it framework-verified.
+2. **Review the OpenAI Agents SDK adapter.** The PR branch has passed the full Python matrix, package install/CLI smoke test, dependency audit, CodeQL, PR-range secret scan and the 0.28.0 adapter tests. Complete independent review and then run a live-model or customer-approved sandbox validation before making broader runtime claims.
 3. **Review evidence semantics.** Confirm function-call IDs, actual model input items, tool outputs, concurrent calls, failures, retries and context trimming against the pinned runtime. Any unsupported tool family or missing callback must produce an instrumentation gap, never an inferred pass.
 4. **Protect existing research evidence.** Keep the historical v0.5.2 archive unchanged. Do not rewrite old traces to add fields that were never captured.
 
-Exit criteria: green latest-head CI and security scan; adapter tests passing; documented supported runtime/API versions; no unresolved secret findings.
+Exit criteria: PR checks remain green; independent review approves event semantics; documented supported runtime/API versions; full-history Gitleaks findings are separately triaged; live-model/customer-runtime limitations remain explicit.
 
 ## P1 — first real runtime validation
 
