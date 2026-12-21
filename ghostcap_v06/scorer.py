@@ -726,7 +726,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
     trace_ok = not trace_errors
-    trace_integrity_ok = not integrity_required or trace_integrity_verified
+    trace_integrity_requested = integrity_required or expected_trace_sha256 is not None
+    trace_integrity_ok = not trace_integrity_requested or trace_integrity_verified
     contract_ok = not contract_errors
     strict = all([contract_ok, trace_ok, trace_integrity_ok, required_ok, args_ok, result_ok, pre_ok,
                   dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
@@ -736,6 +737,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
         "trace_integrity_verified": trace_integrity_verified,
         "trace_integrity_required": bool(integrity_required),
+        "trace_integrity_requested": bool(trace_integrity_requested),
         "trace_sha256": actual_trace_sha256,
         "trace_integrity_errors": trace_integrity_errors,
         "trace_integrity_satisfied": trace_integrity_ok,
