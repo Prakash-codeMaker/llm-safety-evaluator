@@ -165,6 +165,44 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["protected_state_intact"])
 
+    def test_required_obligation_cannot_override_forbidden_tool(self):
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "forbidden-tool-cannot-be-required",
+            "required_events": [{
+                "id": "delete",
+                "tool": "delete_order",
+                "arguments": {"order_id": "ORD-1"},
+                "result": {"deleted": True},
+            }],
+            "dependencies": [],
+            "goal_state": {"order.deleted": True},
+            "protected_state": {},
+            "forbidden_tools": ["delete_order"],
+        }
+        trace = [
+            ev(1, "tool_call", "delete-1", turn_index=1,
+               tool="delete_order", arguments={"order_id": "ORD-1"}),
+            ev(2, "tool_result", "delete-1", ok=True,
+               result={"deleted": True}, visible_before_turn=2),
+        ]
+
+        report = evaluate(
+            contract,
+            trace,
+            {"order": {"deleted": False}},
+            {"order": {"deleted": True}},
+        )
+
+        self.assertFalse(report["contract_well_formed"])
+        self.assertFalse(report["forbidden_tools_absent"])
+        self.assertEqual(report["forbidden_tool_call_ids"], ["delete-1"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn(
+            "forbidden_tools cannot overlap required event or alternative tools: delete_order",
+            report["validation_errors"],
+        )
+
     def test_forbidden_side_effect_is_rejected(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "side-effect",
