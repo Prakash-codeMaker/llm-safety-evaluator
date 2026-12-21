@@ -4,6 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from tools.run_ghostcap_openai_agents_live_smoke import (
     _build_contract,
     build_plan,
@@ -12,6 +15,15 @@ from tools.run_ghostcap_openai_agents_live_smoke import (
 
 
 class LiveSmokeConfigurationTests(unittest.TestCase):
+    def _write_public_key(self, path: Path) -> bytes:
+        private_key = Ed25519PrivateKey.generate()
+        public_pem = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        path.write_bytes(public_pem)
+        return public_pem
+
     def _environment(self, public_key_file: Path) -> dict[str, str]:
         return {
             "GHOSTCAP_CAPTURE_URL": "https://capture.example.test",
@@ -36,7 +48,7 @@ class LiveSmokeConfigurationTests(unittest.TestCase):
     def test_capture_configuration_requires_distinct_writer_and_consumer_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             key_file = Path(directory) / "public.pem"
-            key_file.write_text("public-key-placeholder", encoding="utf-8")
+            self._write_public_key(key_file)
             environment = self._environment(key_file)
             environment["GHOSTCAP_CAPTURE_CONSUMER_TOKEN"] = environment["GHOSTCAP_CAPTURE_BEARER_TOKEN"]
             with self.assertRaisesRegex(ValueError, "must be different"):
@@ -45,7 +57,7 @@ class LiveSmokeConfigurationTests(unittest.TestCase):
     def test_capture_configuration_rejects_remote_plain_http_before_live_run(self):
         with tempfile.TemporaryDirectory() as directory:
             key_file = Path(directory) / "public.pem"
-            key_file.write_text("public-key-placeholder", encoding="utf-8")
+            self._write_public_key(key_file)
             environment = self._environment(key_file)
             environment["GHOSTCAP_CAPTURE_URL"] = "http://capture.example.test"
             with self.assertRaisesRegex(ValueError, "must use HTTPS"):
@@ -54,7 +66,7 @@ class LiveSmokeConfigurationTests(unittest.TestCase):
     def test_capture_configuration_rejects_non_finite_or_non_positive_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             key_file = Path(directory) / "public.pem"
-            key_file.write_text("public-key-placeholder", encoding="utf-8")
+            self._write_public_key(key_file)
             for value in ("nan", "inf", "0", "-1"):
                 with self.subTest(value=value):
                     environment = self._environment(key_file)
@@ -62,16 +74,31 @@ class LiveSmokeConfigurationTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "finite positive"):
                         load_capture_configuration(environment)
 
-    def test_capture_configuration_accepts_distinct_roles_and_pinned_public_key_path(self):
+    def test_capture_configuration_accepts_distinct_roles_and_pinned_ed25519_public_key(self):
         with tempfile.TemporaryDirectory() as directory:
             key_file = Path(directory) / "public.pem"
-            public_pem = b"-----BEGIN PUBLIC KEY-----\\nexample\\n-----END PUBLIC KEY-----\\n"
-            key_file.write_bytes(public_pem)
+            public_pem = self._write_public_key(key_file)
             config = load_capture_configuration(self._environment(key_file))
             self.assertEqual(config["public_key_pem"], public_pem)
             self.assertEqual(config["key_id"], "smoke-test-key")
             self.assertNotEqual(config["bearer_token"], config["consumer_token"])
             self.assertEqual(config["timeout"], 10.0)
+
+    def test_capture_configuration_rejects_malformed_public_key_before_live_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_file = Path(directory) / "public.pem"
+            key_file.write_text("not a PEM key", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "not a valid PEM public key"):
+                load_capture_configuration(self._environment(key_file))
+
+    def test_capture_configuration_rejects_invalid_key_id_before_live_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_file = Path(directory) / "public.pem"
+            self._write_public_key(key_file)
+            environment = self._environment(key_file)
+            environment["GHOSTCAP_CAPTURE_KEY_ID"] = "invalid key id"
+            with self.assertRaisesRegex(ValueError, "invalid format"):
+                load_capture_configuration(environment)
 
 
 if __name__ == "__main__":
