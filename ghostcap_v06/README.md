@@ -12,7 +12,7 @@ PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is r
 
 The adapter captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and marks a result visible only when the next `on_llm_start` `input_items` contains the matching `function_call_output` call ID. Overlapping calls with whole-state observers are conservatively failed closed unless the host serializes state/effect instrumentation. Supply `result_success` to classify the final SDK output. Without a classifier, or if it raises or returns a non-boolean value, the adapter records `ok: false` and reports an instrumentation error. See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope, examples and limitations.
 
-Use `hooks.evaluate(contract, initial_state, final_state)` to score an adapter run. It includes instrumentation diagnostics in the report and forces `strict_success=false` if any instrumentation error occurred; do not bypass this check by calling the core scorer on `hooks.to_trace()` alone.
+Use `hooks.evaluate(contract, initial_state, final_state)` to score an adapter run. It includes instrumentation diagnostics in the report and forces `strict_success=false` if any instrumentation error occurred; do not bypass this check by calling the core scorer on `hooks.to_trace()` alone. For workflows requiring post-capture tamper evidence, set `require_trace_integrity: true`, persist `trace_sha256(hooks.to_trace())` in a separate trusted audit store, and pass the retrieved value as `expected_trace_sha256` to `hooks.evaluate`. The digest does not prove recorder honesty or tool execution; see the integration guide.
 
 Install the optional integration dependency with:
 
@@ -85,7 +85,7 @@ Important semantics:
 - `state_before` is the state snapshot captured immediately before the tool invocation.
 - `visible_before_turn` is set only when the host runtime confirms the result was included in a model-visible turn. A result that was never exposed remains explicit `null`; a dependency requiring observation will fail.
 - `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
-- The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
+- The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, trace provenance, and integration with its model runtime. The optional `require_trace_integrity` contract flag plus `--expected-trace-sha256` CLI argument can detect post-capture modification when the expected digest is stored separately in a trusted system; it does not authenticate a compromised recorder.
 
 ## Wrap actual Python tool calls
 
@@ -265,7 +265,7 @@ Dependencies form a directed acyclic graph. Independent events can occur in eith
 - v0.6 is an alpha reference implementation. It has not yet been integrated into a hosted production runner, and no new v0.6 model-evaluation result is claimed.
 - The v0.5.2 archive is a separate historical experiment. It does not contain model-turn visibility, call-time snapshots, or complete effect annotations; these fields must not be backfilled or inferred.
 - Deterministic fixtures test known failure modes. They are not evidence of model-population accuracy, benchmark representativeness, or general safety.
-- The scorer trusts the runtime's event capture. A forged or incomplete trace can lead to a misleading result.
+- By default, the scorer trusts the runtime's event capture. A forged trace can still satisfy the contract if its source is not trusted. Set `require_trace_integrity: true` and compare against a digest independently anchored at capture time to detect post-capture edits. This cannot prove that the recorder was honest or that a tool actually executed.
 - Effect checks are only as complete as the instrumented effect surface. A missing effect record is not proof that no side effect occurred.
 - Exact state predicates are not semantic state equivalence. There is no distributed transaction model, rollback verifier, or formal certification.
 - Trace and report objects can contain tool arguments, state values, identifiers, and effect before/after values. Keep them in customer-controlled storage, redact data before use, and apply customer retention and access policies.
