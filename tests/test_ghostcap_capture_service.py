@@ -409,17 +409,32 @@ class CaptureLedgerTests(unittest.TestCase):
         encoded_contract = json.dumps(contract(), separators=(",", ":")).encode("utf-8")
         # Both values are valid contracts. A conventional last-key-wins JSON
         # parser would silently accept this ambiguous top-level object.
-        body = b'{"contract":' + encoded_contract + b',"contract":' + encoded_contract + b'}'
-        response = client.post(
-            "/v1/runs",
-            content=body,
-            headers={
-                "Authorization": "Bearer " + admin_token,
-                "Content-Type": "application/json",
-            },
+        duplicate_top_level = (
+            b'{"contract":' + encoded_contract
+            + b',"contract":' + encoded_contract + b'}'
         )
-        self.assertEqual(response.status_code, 400, response.text)
-        self.assertEqual(response.json()["detail"], "invalid JSON request body")
+        duplicate_nested = (
+            b'{"contract":{"schema_version":"0.6.0","task_id":"first",'
+            b'"task_id":"second"}}'
+        )
+        cases = [
+            ("top-level duplicate with JSON content type", duplicate_top_level,
+             {"Content-Type": "application/json"}),
+            ("nested duplicate with JSON content type", duplicate_nested,
+             {"Content-Type": "application/json; charset=utf-8"}),
+            # FastAPI treats a body without Content-Type as JSON when the
+            # endpoint declares a body model, so the middleware must too.
+            ("top-level duplicate without content type", duplicate_top_level, {}),
+        ]
+        for label, raw_body, extra_headers in cases:
+            with self.subTest(label=label):
+                response = client.post(
+                    "/v1/runs",
+                    content=raw_body,
+                    headers={"Authorization": "Bearer " + admin_token, **extra_headers},
+                )
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["detail"], "invalid JSON request body")
 
     def test_sqlite_connections_are_closed_after_context_exit(self):
         connection = None
