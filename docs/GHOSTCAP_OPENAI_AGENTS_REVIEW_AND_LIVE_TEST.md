@@ -59,10 +59,14 @@ From the repository root:
 
 ```bash
 python -m pip install ".[openai-agents]"
-python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5
+python tools/run_ghostcap_openai_agents_live_smoke.py --model "gpt-6-luna" --max-turns 5
 ```
 
-The default is dry-run. It makes no provider request and does not execute the tools. Replace the placeholder with a provider-documented immutable model snapshot. Do not use a moving alias such as `latest`.
+The default is dry-run. It makes no provider request and does not execute the tools. Use an explicit model ID from the current API catalog; prefer a dated immutable snapshot when the catalog exposes one, and do not use a moving `latest` alias. The command examples use `gpt-6-luna` as a cost-conscious first-run candidate.
+
+### Suggested first-run model
+
+OpenAI currently describes [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) as its most efficient model for focused tasks. Its model page lists function calling and the Responses API as supported, with published Standard rates of **$0.10 per million input tokens and $0.50 per million output tokens**. This small two-tool sandbox task is a bounded use case for that model. Check the [current API pricing page](https://developers.openai.com/api/docs/pricing) before running; actual cost depends on tokens, retries and processing tier. The runner records the requested model ID, not an independently verified served-model ID.
 
 ### Run one live inference
 
@@ -80,7 +84,7 @@ $env:GHOSTCAP_CAPTURE_CONSUMER_TOKEN = "SEPARATE_CONSUMER_TOKEN"
 $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE = "C:\secure\capture-public-key.pem"
 $env:GHOSTCAP_CAPTURE_KEY_ID = "capture-prod-1"
 $env:GHOSTCAP_CAPTURE_TIMEOUT = "10"
-python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
+python tools/run_ghostcap_openai_agents_live_smoke.py --model "gpt-6-luna" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
 ```
 
 macOS/Linux:
@@ -93,7 +97,7 @@ export GHOSTCAP_CAPTURE_CONSUMER_TOKEN="SEPARATE_CONSUMER_TOKEN"
 export GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE="/secure/capture-public-key.pem"
 export GHOSTCAP_CAPTURE_KEY_ID="capture-prod-1"
 export GHOSTCAP_CAPTURE_TIMEOUT="10"
-python tools/run_ghostcap_openai_agents_live_smoke.py --model "YOUR_DATED_MODEL_SNAPSHOT" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
+python tools/run_ghostcap_openai_agents_live_smoke.py --model "gpt-6-luna" --max-turns 5 --run-live --output artifacts/ghostcap_openai_agents_live_smoke.json
 ```
 
 The control-plane token and consumer token must be different random secrets. The script validates transport, URL, token and timeout configuration before making a provider request. It creates a run with the control-plane credential, streams events using the returned run-scoped writer token, seals only after hook diagnostics are flushed and found clean, consumes with the separate consumer credential, and verifies the signature using the pinned public key plus the separately retained run ID. If the run cannot be cleanly sealed, consumed or verified, it cannot produce strict_success=true.
