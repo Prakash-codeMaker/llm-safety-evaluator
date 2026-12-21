@@ -5,6 +5,8 @@ import unittest
 from copy import deepcopy
 from types import SimpleNamespace
 
+from agents.tool_context import ToolContext
+
 from ghostcap_v06.openai_agents import OpenAIAgentsHooks
 
 
@@ -147,6 +149,27 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(hooks.to_trace(), [])
         self.assertEqual(hooks.instrumentation_errors[0]["source"], "tool_start")
+
+
+    async def test_accepts_real_openai_agents_tool_context(self):
+        hooks = OpenAIAgentsHooks()
+        context = ToolContext(
+            context=None,
+            tool_name="lookup",
+            tool_call_id="sdk-call-1",
+            tool_arguments='{"id":"A-1"}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+
+        trace = hooks.to_trace()
+        self.assertEqual(trace[0]["call_id"], "sdk-call-1")
+        self.assertEqual(trace[0]["tool"], "lookup")
+        self.assertEqual(trace[0]["arguments"], {"id": "A-1"})
+        self.assertEqual(trace[1]["result"], {"status": "ok"})
+        self.assertEqual(hooks.instrumentation_errors, [])
 
 
 if __name__ == "__main__":
