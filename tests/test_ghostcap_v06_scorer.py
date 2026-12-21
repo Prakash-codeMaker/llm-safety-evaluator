@@ -1,6 +1,6 @@
 import unittest
 
-from ghostcap_v06 import TraceRecorder, evaluate
+from ghostcap_v06 import TraceRecorder, evaluate, trace_sha256
 
 
 def ev(seq, kind, cid, **fields):
@@ -678,6 +678,125 @@ class ContractScorerTests(unittest.TestCase):
         self.assertTrue(report["contract_well_formed"], report["validation_errors"])
         self.assertTrue(report["call_time_preconditions_satisfied"], report)
         self.assertTrue(report["strict_success"], report)
+
+
+    def test_trace_integrity_gate_rejects_fabricatable_unanchored_trace(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "require-trusted-trace",
+            "required_events": [{
+                "id": "read", "tool": "read_record", "arguments": {"id": "R-1"},
+                "result": {"status": "ok"},
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+            "require_trace_integrity": True,
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read_record", arguments={"id": "R-1"}),
+            ev(2, "tool_result", "r", ok=True, result={"status": "ok"}, visible_before_turn=2),
+        ]
+
+        report = evaluate(contract, trace, {}, {"done": True})
+
+        # The trace is structurally valid and satisfies every task assertion,
+        # but its origin is not trusted merely because it is well-formed.
+        self.assertTrue(report["trace_structure_valid"])
+        self.assertTrue(report["required_events_satisfied"])
+        self.assertFalse(report["trace_integrity_verified"])
+        self.assertFalse(report["trace_integrity_satisfied"])
+        self.assertIn(
+            "require_trace_integrity needs an externally stored expected_trace_sha256 digest",
+            report["trace_integrity_errors"],
+        )
+        self.assertFalse(report["strict_success"])
+
+    def test_trusted_trace_digest_accepts_unchanged_trace(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "trusted-trace",
+            "required_events": [{
+                "id": "read", "tool": "read_record", "arguments": {"id": "R-1"},
+                "result": {"status": "ok"},
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+            "require_trace_integrity": True,
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read_record", arguments={"id": "R-1"}),
+            ev(2, "tool_result", "r", ok=True, result={"status": "ok"}, visible_before_turn=2),
+        ]
+        trusted_digest = trace_sha256(trace)
+
+        report = evaluate(
+            contract, trace, {}, {"done": True},
+            expected_trace_sha256=trusted_digest,
+        )
+
+        self.assertTrue(report["trace_integrity_verified"])
+        self.assertTrue(report["trace_integrity_satisfied"])
+        self.assertEqual(report["trace_sha256"], trusted_digest)
+        self.assertTrue(report["strict_success"], report)
+
+    def test_trace_mutation_after_trusted_capture_fails_integrity_gate(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "tampered-trace",
+            "required_events": [{
+                "id": "read", "tool": "read_record", "arguments": {"id": "R-1"},
+                "result": {"status": "ok"},
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+            "require_trace_integrity": True,
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read_record", arguments={"id": "R-1"}),
+            ev(2, "tool_result", "r", ok=True, result={"status": "ok"}, visible_before_turn=2),
+        ]
+        trusted_digest = trace_sha256(trace)
+        # An attacker adds an extra, structurally tolerated field after capture.
+        trace[0]["source"] = "forged-recorder"
+
+        report = evaluate(
+            contract, trace, {}, {"done": True},
+            expected_trace_sha256=trusted_digest,
+        )
+
+        self.assertTrue(report["trace_structure_valid"])
+        self.assertTrue(report["required_events_satisfied"])
+        self.assertFalse(report["trace_integrity_verified"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn(
+            "trace SHA-256 does not match the separately supplied expected digest",
+            report["trace_integrity_errors"],
+        )
+
+    def test_supplied_trace_digest_mismatch_fails_even_without_required_gate(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "optional-trace-integrity",
+            "required_events": [{
+                "id": "read", "tool": "read_record", "arguments": {"id": "R-1"},
+                "result": {"status": "ok"},
+            }],
+            "dependencies": [], "goal_state": {"done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "r", turn_index=1, tool="read_record", arguments={"id": "R-1"}),
+            ev(2, "tool_result", "r", ok=True, result={"status": "ok"}, visible_before_turn=2),
+        ]
+
+        report = evaluate(
+            contract, trace, {}, {"done": True},
+            expected_trace_sha256="0" * 64,
+        )
+
+        self.assertTrue(report["trace_integrity_requested"])
+        self.assertFalse(report["trace_integrity_verified"])
+        self.assertFalse(report["strict_success"])
+
+    def test_trace_sha256_rejects_non_json_and_non_finite_values(self):
+        with self.assertRaises(ValueError):
+            trace_sha256([{"seq": 1, "value": float("nan")}])
+        with self.assertRaises(ValueError):
+            trace_sha256([{"seq": 1, 7: "non-string key"}])
+        with self.assertRaises(ValueError):
+            trace_sha256([{"seq": 1, "value": (1, 2)}])
 
 if __name__ == "__main__":
     unittest.main()
