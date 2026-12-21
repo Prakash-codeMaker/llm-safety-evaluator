@@ -173,23 +173,23 @@ report = hooks.evaluate(
 )
 ```
 
-The API helper accepts PEM keys. A deployment using a non-exportable KMS/HSM key should implement the same documented envelope signing payload with the provider's native signing operation; do not export a hardware-protected private key just to call the helper. Public keys are selected by `key_id`, which supports deliberate key rotation.
+The current helper accepts unencrypted PEM private keys and PEM public keys. A provider-backed KMS/HSM signer is not included in this implementation; it would need a separate provider-specific signing adapter and conformance tests. Do not export a protected private key merely to use this helper. Public keys are selected by `key_id`, which supports deliberate key rotation.
 
 The CLI supports the same verification:
 
 ```bash
-ghostcap \\
-  --contract contract.json \\
-  --trace trace.json \\
-  --initial-state initial-state.json \\
-  --final-state final-state.json \\
-  --trace-signature trace-signature.json \\
-  --trusted-public-key capture-prod-1=keys/capture-prod-1.pub.pem \\
-  --expected-run-id run-2026-12-21-0001 \\
+ghostcap \
+  --contract contract.json \
+  --trace trace.json \
+  --initial-state initial-state.json \
+  --final-state final-state.json \
+  --trace-signature trace-signature.json \
+  --trusted-public-key capture-prod-1=keys/capture-prod-1.pub.pem \
+  --expected-run-id run-2026-12-21-0001 \
   --out report.json
 ```
 
-The verifier fails closed if the signature is missing, malformed, signed by an unknown/wrong key, bound to another task or contract, does not match the trace, or carries a different run ID. The expected run ID must come from the trusted run context—not be copied from the untrusted envelope. Use a unique one-time ID for each run to prevent replay. The signed `issued_at` value is provenance metadata only: local verification does not establish trusted time or enforce expiration.
+The verifier fails closed if the signature is missing, malformed, signed by an unknown/wrong key, bound to another task or contract, does not match the trace, or carries a different run ID. The expected run ID must come from the trusted run context—not be copied from the untrusted envelope. Use a unique one-time ID for each run to prevent replay, and mark it consumed in the trusted run registry after evaluation so the same envelope cannot be accepted again. The signed `issued_at` value is provenance metadata only: local verification does not establish trusted time or enforce expiration.
 
 **Limits:** a valid signature demonstrates that the holder of the trusted private key signed this trace/contract/run envelope. It does not establish that the recorder was complete, that a tool really executed against an external system, or that a compromised signer did not fabricate events. Assurance still depends on signer isolation, key custody and how runtime events reach the capture service.
 
