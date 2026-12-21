@@ -261,7 +261,13 @@ class OpenAIAgentsHooks(_RunHooksBase):
             self._error("model_input_visibility", exc)
 
     async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
-        """Record the call and its pre-invocation state at the SDK boundary."""
+        """Record a call and reserve its ID before any asynchronous work.
+
+        Reserving first is important: two SDK callbacks can overlap while a
+        snapshot provider or remote capture-event sink is awaiting. Without an
+        early reservation, both callbacks can observe an empty pending set and
+        miss the concurrency diagnostic.
+        """
         del agent
         call_id = None
         try:
@@ -278,6 +284,35 @@ class OpenAIAgentsHooks(_RunHooksBase):
         if not isinstance(tool_name, str) or not tool_name:
             self._error("tool_start_missing_tool_name", ValueError("Tool name unavailable"), call_id)
             return
+        if call_id in self._pending or call_id in self._completed:
+            self._error(
+                "tool_start_duplicate_call_id",
+                ValueError("Tool call ID was already started or completed"),
+                call_id,
+            )
+            return
+
+        overlapping = bool(self._pending)
+        # Reserve synchronously, before parsing callbacks that may await. A
+        # failed start remains reserved so its matching end cannot be mistaken
+        # for a complete, correctly instrumented call.
+        pending_entry: dict[str, Any] = {"_status": "starting"}
+        self._pending[call_id] = pending_entry
+
+        if overlapping and (
+            self._state_snapshot is not None or self._effect_observer is not None
+        ):
+            # Whole-state snapshots around overlapping tools cannot reliably
+            # attribute mutations/preconditions to one call without host-side
+            # serialisation or a per-call audit source.
+            self._error(
+                "concurrent_state_effect_attribution",
+                RuntimeError(
+                    "overlapping tool calls require serialized state/effect instrumentation"
+                ),
+                call_id,
+            )
+
         try:
             if isinstance(raw_arguments, str):
                 arguments = json.loads(
@@ -294,21 +329,8 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 raise TypeError("ToolContext.tool_arguments must be JSON text or an object")
             if not isinstance(arguments, dict):
                 raise TypeError("tool arguments must decode to an object")
+
             before = await self._snapshot(call_id, "pre_call")
-            if self._pending and (
-                self._state_snapshot is not None or self._effect_observer is not None
-            ):
-                # Whole-state snapshots around overlapping tools cannot reliably
-                # attribute mutations/preconditions to one call without host-side
-                # serialisation or a per-call audit source. Retain the trace but
-                # make the instrumentation gap explicit and fail closed.
-                self._error(
-                    "concurrent_state_effect_attribution",
-                    RuntimeError(
-                        "overlapping tool calls require serialized state/effect instrumentation"
-                    ),
-                    call_id,
-                )
             self.recorder.record_tool_call(
                 call_id,
                 tool_name,
@@ -325,14 +347,14 @@ class OpenAIAgentsHooks(_RunHooksBase):
             if before is not None:
                 capture_call_event["state_before"] = before
             await self._emit_capture_event(capture_call_event)
-            self._pending[call_id] = {
+            pending_entry.update({
+                "_status": "started",
                 "tool": tool_name,
                 "arguments": deepcopy(arguments),
                 "state_before": before,
-            }
+            })
         except Exception as exc:
             self._error("tool_start", exc, call_id)
-
     async def on_tool_end(self, context: Any, agent: Any, tool: Any, result: Any) -> None:
         """Record the tool result, post-state and optional observed effects."""
         del agent, tool
