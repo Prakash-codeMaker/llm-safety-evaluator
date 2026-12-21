@@ -2,7 +2,7 @@
 
 **Integration:** OpenAI Agents SDK for Python, local FunctionTool calls  
 **Pinned compatibility target:** openai-agents 0.28.0  
-**Status:** implemented on branch `ghostcap-fail-closed-hardening`, PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) ready for review; pinned 0.28.0 CI and fail-closed regression tests passed. Not yet merged; live-model and customer-runtime validation remain open. See the [external review and live-model smoke-test plan](GHOSTCAP_OPENAI_AGENTS_REVIEW_AND_LIVE_TEST.md) for the review checklist and SDK-specific opt-in test.
+**Status:** implemented on branch `ghostcap-fail-closed-hardening`, PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) open for review. The earlier pinned 0.28.0 CI run passed before the latest concurrency and cancellation hardening; the latest commits still require a fresh CI run. Not yet merged; live-model and customer-runtime validation remain open. See the [external review and live-model smoke-test plan](GHOSTCAP_OPENAI_AGENTS_REVIEW_AND_LIVE_TEST.md) for the review checklist and SDK-specific opt-in test.
 
 ## What is captured
 
@@ -277,6 +277,8 @@ report = evaluate(
 ```
 
 The capture service refuses to seal a run with a missing tool result, duplicate call IDs, invalid sequence/turn ordering, a result exposed before it was captured, or any flushed SDK instrumentation diagnostic. Tool-result visibility is server-derived from the actual IDs forwarded by `on_llm_start`; callers cannot set `visible_before_turn` themselves. Event records are protected against SQL UPDATE/DELETE through SQLite triggers. Each event and contract is strict-JSON validated and bounded in size; per-run event count is capped.
+
+Cancellation is also an instrumentation failure. If a hook or asynchronous capture sink is cancelled while an event acknowledgement is pending, the adapter records a cancellation diagnostic and propagates the cancellation. After the run has stopped, forward diagnostics and refuse to seal whenever `hooks.instrumentation_errors` is non-empty, even when `flush_capture_diagnostics()` successfully delivered those diagnostics. A successful flush means the diagnostic records were delivered; it does **not** mean the run was clean.
 
 **Operational and security limits:** the HTTP service uses separate shared control-plane and consumer bearer credentials plus per-run writer tokens, but does not yet provide per-user/tenant identity, per-run consumer scopes, rate limiting, an external secrets manager/KMS/HSM signer, encrypted database storage, automatic retention/deletion, or a hardened production deployment. Back up the database securely and protect the host, token, private key and public-key registry. A trusted expected run ID should come from the caller's run-control record, not be copied from the evidence envelope. The service marks evidence consumed before sending the response; a lost response requires a new run rather than replaying the old one. Most importantly, the signing service must receive the events directly from the trusted SDK lifecycle boundary and the signing host must be isolated from the agent app. If an attacker can fabricate the event stream before it reaches the service, a signature only authenticates that fabricated stream.
 
