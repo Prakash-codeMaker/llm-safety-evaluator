@@ -106,6 +106,33 @@ The adapter does **not** infer that a tool succeeded merely because the SDK invo
 
 Use structured results such as `{"success": true, "data": {...}}` and `{"success": false, "error": {...}}` where possible. Keep the contract's result assertion non-empty and require the exact success fields needed by the workflow; `{}` is not an acceptable result assertion.
 
+### Trusted trace integrity
+
+For workflows that need post-capture tamper evidence, set `require_trace_integrity: true` in the contract and keep a digest outside the process that holds the trace:
+
+```python
+from ghostcap_v06 import trace_sha256
+
+# Capture immediately after the run, then persist this digest separately
+# in a trusted/immutable audit store before the trace leaves the process.
+captured_trace = hooks.to_trace()
+captured_digest = trace_sha256(captured_trace)
+trusted_audit_store.put(run_id, captured_digest)
+
+# At evaluation time, retrieve the independently retained value.
+stored_digest = trusted_audit_store.get(run_id)
+report = hooks.evaluate(
+    contract,
+    initial_state,
+    final_state,
+    expected_trace_sha256=stored_digest,
+)
+```
+
+The CLI supports the same check with `--expected-trace-sha256`. A required digest that is missing, malformed or mismatched forces `strict_success=false`.
+
+This is tamper evidence **after the trusted digest was captured**, not proof that the recorder or runtime is honest. If the same compromised process can fabricate both a trace and its digest, the check cannot distinguish that forgery. Anchor the digest in a separate trust domain (for example, an append-only audit log or signed capture service). Integrity is opt-in for existing v0.6 contracts; set `require_trace_integrity: true` for workflows that need this gate.
+
 ### State and effects
 
 State snapshots and effect annotations must be JSON-compatible values: finite numbers, strings, booleans, nulls, lists and objects with string keys. Non-finite values, non-string keys and arbitrary Python objects are rejected and fail the adapter evaluation. State and effect callbacks must read the customer's authoritative sandbox or replay surface. Return effects=[] only when effect coverage is complete and no effect occurred. Return None when coverage is unavailable. Observer failures are surfaced in instrumentation_errors and do not become empty-effect claims.
@@ -117,6 +144,7 @@ State snapshots and effect annotations must be JSON-compatible values: finite nu
 - It observes; it does not block or authorise tool calls.
 - If an exception propagates without an SDK result output, the call can remain without a matching result event; the trace is incomplete and must not pass. When the SDK formats an exception as a result output, the `result_success` classifier must reject that output. Any instrumentation error also forces the adapter's `evaluate()` result to fail closed.
 - Callback behavior must be checked against the exact SDK version used by the customer. The 0.28.0 CI integration job verifies the adapter class and unit hook semantics; a live model/runtime demonstration remains a separate gate.
+- The optional trace digest detects post-capture mutation only when the expected digest is retrieved from a separate trusted store; it does not authenticate a compromised runtime or prove a recorded tool action actually occurred.
 
 ## Safe validation
 
