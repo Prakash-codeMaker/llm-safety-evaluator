@@ -16,7 +16,7 @@ The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identi
 - The scheduled full-history Gitleaks scan on 21 December 2026 reported three findings. Their source lines were inspected and confirmed as an explicitly labelled synthetic cloud-key example, a dummy password in a credential-redaction test, and a synthetic management-token canary. Exact rule/commit/path/line allowlists are documented in `.gitleaks.toml` and [the triage register](SECRET_SCAN_TRIAGE.md). The final PR workflow passed the full-history scan across 355 commits and the PR-range scan across 30 commits; no leaks were found.
 - The v0.6 live-model harness is implemented and dry-run tested, but no fresh pinned live-model run is claimed.
 - No independent external review, customer runtime pilot or representative benchmark is claimed.
-- PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive OpenAI Agents SDK RunHooks adapter for local FunctionTool calls. Pinned `openai-agents==0.28.0` checks passed: 25 adapter tests including a Runner/ScriptedModel path, strict JSON parsing and fail-closed instrumentation evaluation; 140 unit tests each on Python 3.10, 3.11 and 3.12 (two skipped per run); dependency audit; CodeQL; PR-range secret scan (30 commits); and full-history Gitleaks scan (more than 400 commits). The PR remains unmerged; independent review and live-model/customer-runtime validation remain open.
+- PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive OpenAI Agents SDK RunHooks adapter for local FunctionTool calls. Earlier pinned `openai-agents==0.28.0` CI passed 25 adapter tests (including a Runner/ScriptedModel path), the prior Python 3.10/3.11/3.12 matrix, dependency audit, CodeQL and secret scans. Those results predate the latest concurrency and cancellation hardening and must not be treated as validation of the current branch head. The current PR head is `0596b1f2a084fe0356bb177322e02487d5e9c70d`; no Actions runs or check-runs are currently reported for that exact commit. The PR remains unmerged; fresh CI, independent review and live-model/customer-runtime validation remain open.
 
 ### Next gates for GHOSTCAP
 
@@ -30,6 +30,17 @@ The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identi
 The sensible early commercial offer is a scoped action-integrity assessment and integration service, not hosted production write-control, a universal benchmark or safety certification.
 
 See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [OpenAI Agents SDK integration](GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md), [product strategy](GHOSTCAP_PRODUCT_STRATEGY.md), [product roadmap](GHOSTCAP_PRODUCT_ROADMAP.md), [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md), and [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md).
+
+### Latest PR #38 hardening status — 21 December 2026
+
+Two additional fail-closed edge cases were addressed on the open PR branch:
+
+- Concurrent SDK `on_tool_start` callbacks now reserve their call IDs before asynchronous snapshot/sink work, preventing an interleaving from bypassing the whole-state attribution diagnostic. A deterministic async-sink regression test covers the race.
+- Cancellation during snapshot, result classification, effect observation, capture-event delivery or diagnostic flushing is recorded as an instrumentation failure and propagated. A capture-service regression test simulates a committed tool-result event whose acknowledgement is cancelled; the diagnostic is then forwarded and the ledger refuses to seal the run.
+
+The integration and operations guides now state that a successful diagnostic flush means the diagnostics were delivered, not that the run was clean. Never seal when `hooks.instrumentation_errors` is non-empty.
+
+**Verification boundary:** these changes are committed, but fresh CI for the current branch head is still outstanding. The current head has no associated Actions run or check-run result. A local checkout/test execution was not possible in this environment, so do not report these new tests as executed. Keep PR #38 open until the full Python matrix, capture-service and SDK adapter jobs, dependency audit, CodeQL and secret scan pass on the exact latest head.
 
 ## 1. Current position
 
