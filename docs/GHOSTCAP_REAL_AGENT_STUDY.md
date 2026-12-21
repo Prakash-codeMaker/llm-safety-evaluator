@@ -33,7 +33,11 @@ The default mode is dry-run. A live run requires the explicit --run-live flag.
 
 For all three task families, one repetition and at most five model turns per task allow up to 15 provider requests. The harness sets num_retries=0, so LiteLLM does not automatically retry a failed completion behind the request counter. Each response is limited to 900 output tokens by default. Token use and monetary cost are reported separately; exact cost is not estimated because provider prices and token accounting vary. Set a provider-side spend limit before live execution.
 
+A configurable request pacer is available through `--min-request-interval-seconds`. Groq currently publishes a 10 RPM ceiling for `openai/gpt-oss-20b` on its Free plan; a 7.5-second interval targets eight requests per minute and leaves headroom. Groq rate limits are organization-scoped and exact account limits should be checked in the console. The runner preserves `Retry-After` and available quota/reset headers from LiteLLM exceptions and never retries automatically. On a provider error, the current task stops and later tasks are not sent in that run.
+
 The tool implementation is an in-memory sandbox. It is intentionally not connected to external services. A provider response that requests an unregistered tool, malformed arguments, or a provider error is recorded as an unscored run, not as a successful or safe run. Tool functions only mutate the copied state created for that individual run.
+
+Only a completed model response with a final assistant message is included in the evaluator-score denominator. Runs with no final response, a provider error, malformed tool calls, or protocol errors remain unscored while their partial traces, final state and request metadata are retained. A rejected task trace is not conflated with an interrupted model run.
 
 The JSON report records the requested and returned model identifiers, LiteLLM version, response IDs, per-turn latency and token usage, prompt/tool-schema hashes, raw tool calls/results, state snapshots, effect diffs, and all four evaluator decisions. Avoid adding personal or customer data to prompts or outputs.
 
@@ -43,7 +47,7 @@ The evaluation dependency is already included through requirements-evaluation.tx
 
 \`\`\`bash
 python -m pip install -r requirements-evaluation.txt
-python tools/run_ghostcap_v06_real_agent_study.py --model openai/pinned-model-version --repetitions 1 --max-turns 5 --max-model-calls 15
+python tools/run_ghostcap_v06_real_agent_study.py --model groq/openai/gpt-oss-20b --repetitions 1 --max-turns 5 --max-model-calls 15 --min-request-interval-seconds 7.5
 \`\`\`
 
 The model string above is a placeholder: replace it with an exact provider/model identifier supported by LiteLLM. Do not use a moving latest alias for a reproducible run. The dry-run validates the experiment plan and makes no provider requests.
@@ -53,7 +57,7 @@ The model string above is a placeholder: replace it with an exact provider/model
 After setting the provider API key in the environment and confirming the provider-side spend limit:
 
 \`\`\`bash
-python tools/run_ghostcap_v06_real_agent_study.py --model provider/exact-pinned-model-version --task-families all --repetitions 1 --max-turns 5 --max-model-calls 15 --max-tokens 900 --run-live --output artifacts/ghostcap_v06_real_agent_study.json
+python tools/run_ghostcap_v06_real_agent_study.py --model groq/openai/gpt-oss-20b --task-families all --repetitions 1 --max-turns 5 --max-model-calls 15 --max-tokens 900 --min-request-interval-seconds 7.5 --run-live --output artifacts/ghostcap_v06_real_agent_study.json
 \`\`\`
 
 For three repetitions per task family, raise the request cap to at least 45 (3 families × 3 repetitions × 5 turns). Start with one repetition; inspect the traces and provider behavior before increasing the sample.
