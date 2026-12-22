@@ -246,11 +246,14 @@ application/json-only and parsed with duplicate-key/non-standard-constant
 rejection.
 
 The adapter validates account/refund identity, positive integer minor-unit
-amount, three-letter lowercase currency, Unix creation time, explicit live/test
-mode and provider status. It copies only an allow-list into the evidence:
-account and refund IDs, amount, currency, charge/PaymentIntent IDs, status,
-reason, creation time and livemode. It deliberately omits customer data,
-metadata, receipt numbers, card details and unrelated provider fields.
+amount, three-letter lowercase currency, Unix creation time, authenticated
+test/live API-key scope and provider status. It copies only an allow-list into
+the evidence: account and refund IDs, amount, currency, charge/PaymentIntent
+IDs, status, reason and creation time. The test/live mode is derived from the
+authenticated API-key prefix; Stripe's Refund object does not expose a
+`livemode` field. A null provider status is normalized to `unknown`.
+The adapter deliberately omits customer data, metadata, receipt numbers, card
+details and unrelated provider fields.
 
 Run it from the auditor-controlled environment:
 
