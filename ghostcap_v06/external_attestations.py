@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import hashlib
 import hmac
 import json
@@ -324,8 +325,13 @@ class ExternalAttestationReplayStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._identity: tuple[int, int] | None = None
-        self._prepare_database_path()
-        self._initialize()
+        try:
+            self._prepare_database_path()
+            self._initialize()
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(
+                "replay database is corrupt or incompatible; refusing automatic repair"
+            ) from exc
 
     def _prepare_database_path(self) -> None:
         parent = self.path.parent
@@ -351,7 +357,7 @@ class ExternalAttestationReplayStore:
             except FileExistsError:
                 fd = os.open(self.path, flags)
         except OSError as exc:
-            if exc.errno == getattr(os, "ELOOP", 40):
+            if exc.errno == errno.ELOOP:
                 raise ValueError("replay database path must not be a symlink") from None
             raise
 
@@ -541,6 +547,10 @@ class ExternalAttestationReplayStore:
                 )
             connection.commit()
             return report
+        except sqlite3.DatabaseError as exc:
+            if connection.in_transaction:
+                connection.rollback()
+            raise ValueError("replay database operation failed; verification was not recorded") from exc
         except BaseException:
             if connection.in_transaction:
                 connection.rollback()
