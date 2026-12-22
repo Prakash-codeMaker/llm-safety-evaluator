@@ -195,6 +195,7 @@ class TransparencyLogTests(unittest.TestCase):
         )
         self.assertTrue(verify_witness_statement(
             first_statement, first,
+            trusted_log_public_keys={"log-prod-1": self.log_public},
             trusted_witness_public_keys={"witness-east-1": self.witness_public},
             expected_log_id=first["log_id"],
         )["verified"])
@@ -215,6 +216,7 @@ class TransparencyLogTests(unittest.TestCase):
         )
         self.assertTrue(verify_witness_statement(
             second_statement, second,
+            trusted_log_public_keys={"log-prod-1": self.log_public},
             trusted_witness_public_keys={"witness-east-1": self.witness_public},
             expected_log_id=first["log_id"],
         )["verified"])
@@ -314,7 +316,11 @@ class TransparencyLogTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"symlinks unavailable: {exc}")
         with self.assertRaisesRegex(ValueError, "must not be a symlink"):
-            self.append(1)
+            append_receipt(
+                link, self.make_receipt(1),
+                trusted_verifier_public_keys={"review-node-1": self.verifier_public},
+                expected_run_id="run-0001",
+            )
         self.assertEqual(target.read_bytes(), b"untouched")
 
 
