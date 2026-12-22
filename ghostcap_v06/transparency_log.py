@@ -714,6 +714,7 @@ def verify_witness_statement(
     statement: Any,
     checkpoint: dict[str, Any],
     *,
+    trusted_log_public_keys: dict[str, str | bytes],
     trusted_witness_public_keys: dict[str, str | bytes],
     expected_log_id: str,
 ) -> dict[str, Any]:
@@ -729,6 +730,9 @@ def verify_witness_statement(
         return result
     if statement.get("schema") != WITNESS_SCHEMA or statement.get("algorithm") != "Ed25519":
         errors.append("witness statement schema or algorithm is unsupported")
+    log_verification = verify_signed_checkpoint(checkpoint, trusted_log_public_keys=trusted_log_public_keys, expected_log_id=expected_log_id)
+    if not log_verification.get("verified"):
+        errors.append("checkpoint failed log authentication: " + "; ".join(log_verification.get("errors", [])))
     checkpoint_digest = hashlib.sha256(_canonical_json_bytes(checkpoint)).hexdigest()
     if statement.get("checkpoint_sha256") != checkpoint_digest:
         errors.append("witness statement is for a different checkpoint")
@@ -742,6 +746,11 @@ def verify_witness_statement(
     for field in ("tree_size", "previous_tree_size"):
         if type(statement.get(field)) is not int or statement[field] < 0:
             errors.append(f"witness {field} must be a non-negative integer")
+    if type(statement.get("tree_size")) is int and type(statement.get("previous_tree_size")) is int:
+        if statement["previous_tree_size"] > statement["tree_size"]:
+            errors.append("witness statement claims tree rollback")
+        if statement["previous_tree_size"] == statement["tree_size"] and statement.get("previous_root_hash") != statement.get("root_hash"):
+            errors.append("same-size witness checkpoints must have identical roots")
     for field in ("root_hash", "previous_root_hash"):
         try:
             _hex_hash(statement.get(field), field)
@@ -867,6 +876,7 @@ def log_main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "checkpoint":
             if args.log_private_key.stat().st_size > 64 * 1024:
                 raise ValueError("log private key exceeds 64 KiB")
+            _refuse_output_overwrite(args.out, [args.database, args.log_private_key])
             checkpoint_value = create_signed_checkpoint(
                 args.database, log_key_id=args.log_key_id,
                 log_private_key_pem=args.log_private_key.read_bytes(),
@@ -874,8 +884,10 @@ def log_main(argv: Sequence[str] | None = None) -> int:
             _write_json(args.out, checkpoint_value)
             print(json.dumps({"tree_size": checkpoint_value["tree_size"], "root_hash": checkpoint_value["root_hash"], "out": str(args.out)}, sort_keys=True))
         elif args.command == "inclusion-proof":
+            _refuse_output_overwrite(args.out, [args.database])
             _write_json(args.out, create_inclusion_proof(args.database, args.leaf_index))
         else:
+            _refuse_output_overwrite(args.out, [args.database])
             _write_json(args.out, create_consistency_proof(args.database, args.old_tree_size, args.new_tree_size))
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
         print(f"ghostcap-log: {exc}", file=sys.stderr)
@@ -901,6 +913,7 @@ def witness_main(argv: Sequence[str] | None = None) -> int:
         if args.witness_private_key.stat().st_size > 64 * 1024:
             raise ValueError("witness private key exceeds 64 KiB")
         consistency = _read_json(args.consistency_proof) if args.consistency_proof else None
+        _refuse_output_overwrite(args.out, [args.database, args.checkpoint, args.witness_private_key] + ([args.consistency_proof] if args.consistency_proof is not None else []) + [Path(spec.split("=", 1)[1]) for spec in args.trusted_log_public_key if "=" in spec])
         statement = witness_accept_checkpoint(
             args.database,
             _read_json(args.checkpoint),
@@ -915,6 +928,40 @@ def witness_main(argv: Sequence[str] | None = None) -> int:
         print(f"ghostcap-witness-checkpoint: {exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def verify_witness_main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ghostcap-verify-witness", description="Verify a signed transparency checkpoint and independent witness statement.")
+    parser.add_argument("--checkpoint", required=True, type=Path)
+    parser.add_argument("--statement", required=True, type=Path)
+    parser.add_argument("--expected-log-id", required=True)
+    parser.add_argument("--trusted-log-public-key", action="append", default=[])
+    parser.add_argument("--trusted-witness-public-key", action="append", default=[])
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        log_keys = _read_key_specs(args.trusted_log_public_key, "--trusted-log-public-key")
+        witness_keys = _read_key_specs(args.trusted_witness_public_key, "--trusted-witness-public-key")
+        if not log_keys or not witness_keys:
+            raise ValueError("independently trusted log and witness public keys are both required")
+        protected = [args.checkpoint, args.statement]
+        protected.extend(Path(spec.split("=", 1)[1]) for spec in args.trusted_log_public_key + args.trusted_witness_public_key if "=" in spec)
+        if args.out is not None:
+            _refuse_output_overwrite(args.out, protected)
+        result = verify_witness_statement(
+            _read_json(args.statement), _read_json(args.checkpoint),
+            trusted_log_public_keys=log_keys,
+            trusted_witness_public_keys=witness_keys,
+            expected_log_id=args.expected_log_id,
+        )
+        if args.out is not None:
+            _write_json(args.out, result)
+        else:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result["verified"] else 1
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
+        print(f"ghostcap-verify-witness: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
