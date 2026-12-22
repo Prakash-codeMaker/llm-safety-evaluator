@@ -13,7 +13,9 @@ try:
 except ImportError:
     Agent = None
     HostedMCPTool = None
-    MCPServer = None
+    class MCPServer:  # type: ignore[no-redef]
+        """Placeholder base so optional-SDK tests can be collected and skipped."""
+        pass
     MCPUtil = None
     ToolContext = None
     MCPTool = None
@@ -184,6 +186,7 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
             self.server,
             False,
             agent=Agent(name="GHOSTCAP MCP integration test"),
+            failure_error_function=None,
         )
 
     async def _invoke(self, tool, call_id, arguments):
@@ -236,7 +239,14 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
             "mcp-create-valid",
             {"slot_id": "slot-1", "title": "Lab Handover"},
         )
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(
+            len(self.calls),
+            2,
+            "valid MCP call did not reach upstream; "
+            f"decisions={self.guard.decisions!r}; "
+            f"matched={self.guard._matched!r}; "
+            f"observed={self.guard._observed_call_ids!r}",
+        )
         self.assertTrue(self.state["calendar"]["created"])
         self.assertEqual(self.guard.summary()["matched_obligations"], 2)
 
