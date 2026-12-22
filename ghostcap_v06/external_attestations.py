@@ -30,7 +30,7 @@ _TIMESTAMP_SEMANTICS = {
     "auditor_observation_time",
     "unknown",
 }
-_OUTCOMES = {"succeeded", "failed", "rejected", "pending", "reversed", "unknown"}
+_OUTCOMES = {"succeeded", "failed", "rejected", "pending", "canceled", "reversed", "unknown"}
 _FIELDS = {
     "schema", "algorithm", "issuer_id", "key_id", "source_system",
     "attestation_id", "source_record_id", "run_id", "task_id", "action_id",
