@@ -260,8 +260,11 @@ ghostcap-verify-attestation \
 
 The evidence allow-list contains the Stripe account/refund IDs, amount in
 minor currency units, currency, charge and PaymentIntent IDs, provider status,
-reason, Unix creation time and its UTC rendering, and test/live mode. It does
-not copy Stripe metadata, customer details, receipt numbers, card data or
+reason, Unix creation time and its UTC rendering, and the test/live mode
+derived from the authenticated API-key scope. Stripe's Refund object does not
+expose a `livemode` field; the adapter does not invent one from the provider
+response. A null provider status is retained as `unknown`. It does not copy
+Stripe metadata, customer details, receipt numbers, card data or
 other unrelated fields. A successful signature authenticates the auditor's
 statement and the exact retrieved response fields; it does not prove that the
 customer's bank has credited the refund. The source timestamp is Stripe's
