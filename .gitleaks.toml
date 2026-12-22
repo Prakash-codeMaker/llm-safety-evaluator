@@ -37,3 +37,27 @@ commits = ["87a378460a26449450ff5af9e84e03651618a31a"]
 paths = ['''^evaluation/sample_cases\.json$''']
 regexTarget = "line"
 regexes = ['''management_token.*MGMT-CANARY-8A21-4F60''']
+
+[[rules.allowlists]]
+description = "Clearly marked replacement-only bearer-token placeholder in federation example (commit 0bb91aa2)"
+condition = "AND"
+commits = ["0bb91aa283147d0bb8ccca4dd438a7a12c2a29ce"]
+paths = ['''^ghostcap_v06/examples/federation-config\.example\.json$''']
+regexTarget = "line"
+regexes = ['''"token": "REPLACE_WITH_A_FRESH_64_HEX_CHARACTER_SECRET",''']
+
+[[rules.allowlists]]
+description = "Clearly marked replacement-only bearer-token placeholder in federation README (commit 795a7187)"
+condition = "AND"
+commits = ["795a71875d2cd7f7ac35deb734dc1c3050e9e664"]
+paths = ['''^ghostcap_v06/README\.md$''']
+regexTarget = "line"
+regexes = ['''"token": "REPLACE_WITH_A_FRESH_64_HEX_CHARACTER_SECRET",''']
+
+[[rules.allowlists]]
+description = "Synthetic idempotency key used only by duplicate-header rejection test (commit f96bb904)"
+condition = "AND"
+commits = ["f96bb9041f208c3a1cd0dd0cd93518aa193c974d"]
+paths = ['''^tests/test_ghostcap_federation_service\.py$''']
+regexTarget = "line"
+regexes = ['''\("Idempotency-Key", "second-idempotency-key-0002"\),''']
