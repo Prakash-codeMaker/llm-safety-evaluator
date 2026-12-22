@@ -11,7 +11,6 @@ import hmac
 import json
 import os
 import re
-import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -19,7 +18,6 @@ from typing import Any, Mapping, Sequence
 
 from .capture_service import (
     _RequestBodyLimitMiddleware,
-    _non_empty_string,
     _strict_json_object_pairs,
     _reject_nonstandard_json_constant,
 )
@@ -33,7 +31,6 @@ from .verification_bundle import (
     _canonical_json_bytes,
     _load_private_key,
     _load_public_key,
-    _read_json,
     verify_verification_receipt,
 )
 
@@ -72,8 +69,8 @@ def _normalize_organizations(
 
     trusted_keys: dict[str, bytes] = {}
     for key_id, pem in trusted_verifier_public_keys.items():
-        if type(key_id) is not str or not key_id or len(key_id) > 128:
-            raise FederationConfigurationError("trusted verifier key IDs must be non-empty strings of at most 128 characters")
+        if type(key_id) is not str or re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key_id) is None:
+            raise FederationConfigurationError("trusted verifier key IDs must contain 1-128 letters, digits, dot, underscore, colon or hyphen")
         if isinstance(pem, str):
             pem = pem.encode("utf-8")
         if type(pem) is not bytes or not pem or len(pem) > 64 * 1024:
@@ -307,7 +304,7 @@ def create_federation_app(
     @app.get("/v1/receipts")
     def list_receipts(
         authorization: str | None = Header(default=None),
-        cursor: int = Query(default=-1, ge=-1),
+        cursor: int = Query(default=-1, ge=-1, le=9223372036854775807),
         limit: int = Query(default=50, ge=1, le=MAX_PAGE_SIZE),
     ):
         organization_id, config = authorized(authorization)
