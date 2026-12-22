@@ -8,6 +8,12 @@ from .capture_service import CaptureLedger, CaptureServiceClient
 from .openai_agents import OpenAIAgentsHooks
 from .verification_bundle import create_verification_receipt, verify_bundle, verify_verification_receipt
 from .federation_service import create_federation_app, FederationConfigurationError
+from .external_attestations import (
+    create_external_attestation,
+    verify_external_attestation,
+    evaluate_external_corroboration,
+    attach_external_corroboration,
+)
 from .transparency_log import (
     append_receipt, create_signed_checkpoint, create_inclusion_proof,
     create_consistency_proof, verify_signed_checkpoint,
@@ -42,4 +48,8 @@ __all__ = [
     "verify_witness_statement",
     "create_federation_app",
     "FederationConfigurationError",
+    "create_external_attestation",
+    "verify_external_attestation",
+    "evaluate_external_corroboration",
+    "attach_external_corroboration",
 ]
