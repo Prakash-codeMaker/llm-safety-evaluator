@@ -250,9 +250,11 @@ def create_verification_receipt(
             raise ValueError(f"bundle member changed after verification: {filename}")
 
     timestamp = issued_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if type(timestamp) is not str:
+        raise ValueError("issued_at must be a timezone-aware ISO-8601 string")
     try:
         parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-        if type(timestamp) is not str or parsed.tzinfo is None or parsed.utcoffset() is None:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ValueError("issued_at must be a timezone-aware ISO-8601 string") from None
@@ -344,7 +346,7 @@ def verify_verification_receipt(
         public_key = _load_public_key(trusted_verifier_public_keys[key_id])
         payload = {field: receipt[field] for field in _RECEIPT_PAYLOAD_FIELDS}
         public_key.verify(signature, _canonical_json_bytes(payload))
-    except ImportError as exc:
+    except (ImportError, RuntimeError) as exc:
         errors.append(str(exc))
         return result
     except InvalidSignature:
@@ -402,7 +404,7 @@ def verify_receipt_main(argv: Sequence[str] | None = None) -> int:
         else:
             print(rendered, end="")
         return 0 if result["verified"] else 1
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RuntimeError) as exc:
         print(f"ghostcap-verify-receipt: {exc}", file=sys.stderr)
         return 2
 
@@ -450,7 +452,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(rendered, encoding="utf-8")
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RuntimeError) as exc:
         print(f"ghostcap-verify-bundle: {exc}", file=sys.stderr)
         return 2
     if not args.quiet:
