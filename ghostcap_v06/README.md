@@ -231,9 +231,11 @@ openssl pkey -in stripe-auditor-key.pem -pubout -out stripe-auditor-public.pem
 ```
 
 Set a Stripe **secret or restricted key** in the environment. For initial
-testing, use a Stripe test-mode key and test-mode refund. The key needs read
-access to the account and refunds being checked. Do not put the key on the
-command line, in a config file committed to Git, or in the evidence package:
+testing, use a Stripe test-mode key and test-mode refund. Include
+`--test-mode-only` on the CLI to make it refuse live-mode key prefixes before
+any provider request. The key needs read access to the account and refunds
+being checked. Do not put the key on the command line, in a config file
+committed to Git, or in the evidence package:
 
 ```bash
 export GHOSTCAP_STRIPE_SECRET_KEY="sk_test_..."
@@ -251,6 +253,7 @@ ghostcap-stripe-refund-attest \
   --issuer-id "payments-auditor" \
   --key-id "payments-auditor-key-1" \
   --issuer-private-key-file ./stripe-auditor-key.pem \
+  --test-mode-only \
   --out ./stripe-refund-attestation.json
 ```
 
