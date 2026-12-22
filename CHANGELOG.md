@@ -18,7 +18,8 @@
 - Require the live OpenAI Agents SDK smoke runner to stream events to the separate capture service, seal and consume evidence with distinct roles, and verify signed provenance against a pinned public key and trusted run ID before reporting strict success.
 - Validate the capture public key as Ed25519 and validate the configured key ID and timeout before any live provider request; add regression tests for invalid verifier configuration.
 - Reject SQLite ledger symlink/non-regular-file paths and run a fail-closed integrity check before schema migrations; add regressions proving corrupt evidence is not automatically repaired or overwritten.
-- Add explicit overlapping-key rotation and trust-store revocation regression coverage; document controlled signer rotation and fail-closed public-key revocation.\n- Add a portable offline evidence-bundle verifier with per-file SHA-256 checks, independently supplied run-ID/key trust anchors and fail-closed bundle regression tests.
+- Add explicit overlapping-key rotation and trust-store revocation regression coverage; document controlled signer rotation and fail-closed public-key revocation.
+- Add a portable offline evidence-bundle verifier with per-file SHA-256 checks, independently supplied run-ID/key trust anchors and fail-closed bundle regression tests.
 
 
 All notable changes to this project will be documented here.
