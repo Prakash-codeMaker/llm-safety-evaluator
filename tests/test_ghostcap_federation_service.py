@@ -21,6 +21,7 @@ except ImportError:
 
 from ghostcap_v06.federation_service import (
     FederationConfigurationError,
+    _load_config,
     create_federation_app,
 )
 from ghostcap_v06.transparency_log import (
@@ -338,6 +339,39 @@ class FederationApiTests(unittest.TestCase):
                 log_key_id="federation-log-1",
                 log_private_key_pem=self.log_private,
             )
+
+    def test_config_loader_requires_private_config_and_private_log_key(self):
+        log_key_path = self.root / "log-private.pem"
+        log_key_path.write_bytes(self.log_private)
+        log_key_path.chmod(0o600)
+        verifier_key_path = self.root / "verifier-a.pub.pem"
+        verifier_key_path.write_bytes(self.verifier_a_public)
+        config_path = self.root / "federation-config.json"
+        config = {
+            "database": "./var/federation.sqlite3",
+            "log_key_id": "federation-log-1",
+            "log_private_key_file": str(log_key_path),
+            "trusted_verifier_public_key_files": {
+                "verifier-a": str(verifier_key_path),
+            },
+            "organizations": {
+                "org-a": {
+                    "token": self.token_a,
+                    "verifier_key_ids": ["verifier-a"],
+                    "can_submit": True,
+                    "read_all": False,
+                },
+            },
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        config_path.chmod(0o600)
+        loaded = _load_config(config_path)
+        self.assertEqual(loaded["database"], self.root / "var/federation.sqlite3")
+        self.assertEqual(loaded["log_key_id"], "federation-log-1")
+        self.assertEqual(loaded["trusted_verifier_public_keys"]["verifier-a"], self.verifier_a_public)
+        config_path.chmod(0o644)
+        with self.assertRaisesRegex(FederationConfigurationError, "permissions must be 0600"):
+            _load_config(config_path)
 
     def test_configuration_rejects_shared_verifier_key_and_duplicate_tokens(self):
         shared = {
