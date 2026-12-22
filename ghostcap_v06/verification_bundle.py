@@ -30,6 +30,8 @@ def _read_json(path: Path) -> Any:
     return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
 
 def _sha256(path: Path) -> str:
+    if path.stat().st_size > MAX_FILE_BYTES:
+        raise ValueError(f"{path.name}: exceeds the {MAX_FILE_BYTES}-byte input limit")
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""): digest.update(chunk)
@@ -48,7 +50,10 @@ def verify_bundle(bundle_dir: Path, *, expected_run_id: str, trusted_public_keys
     if type(expected_run_id) is not str or not expected_run_id: raise ValueError("expected_run_id must be a non-empty trusted value")
     root = bundle_dir.resolve(strict=True)
     if not root.is_dir(): raise ValueError("bundle path must be a directory")
-    manifest = _read_json(root / "manifest.json")
+    manifest_path = root / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError("manifest.json must be a regular non-symlink file")
+    manifest = _read_json(manifest_path)
     if type(manifest) is not dict or set(manifest) != {"schema","task_id","run_id","files"}: raise ValueError("manifest has missing or unsupported fields")
     if manifest.get("schema") != BUNDLE_SCHEMA: raise ValueError("unsupported evidence bundle schema")
     if type(manifest.get("task_id")) is not str or not manifest["task_id"]: raise ValueError("manifest task_id must be a non-empty string")
