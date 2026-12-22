@@ -240,12 +240,80 @@ jobs:
               handle.write("\n".join(summary_lines) + "\n")
           PY
 
+      - name: Export signed Qwen3 runtime cases and replay them through ghostcap-pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+          from ghostcap_v06.runtime_pack import export_runtime_report_to_pack
+
+          runtime_path = Path("artifacts/ghostcap_qwen3_adversarial_suite.json")
+          runtime_report = json.loads(runtime_path.read_text(encoding="utf-8"))
+          pack_dir = Path("artifacts/ghostcap_qwen3_scenario_pack")
+          pack_report_path = Path("artifacts/ghostcap_qwen3_scenario_pack_report.json")
+          pack_dir, trusted_keys = export_runtime_report_to_pack(runtime_report, pack_dir)
+
+          key_map = json.loads((pack_dir / "trusted_keys.json").read_text(encoding="utf-8"))
+          command = ["ghostcap-pack", str(pack_dir), "--out", str(pack_report_path)]
+          for item in key_map:
+              command.extend([
+                  "--trusted-public-key",
+                  f"{item['key_id']}={pack_dir / item['path']}",
+              ])
+
+          completed = subprocess.run(command, check=False, capture_output=True, text=True)
+          if completed.stdout:
+              print(completed.stdout, end="")
+          if completed.stderr:
+              print(completed.stderr, file=sys.stderr, end="")
+          # Exit 1 is a valid evaluation result (false rejects/unscored runs),
+          # not a CI harness crash. Exit 2 indicates a malformed pack/invocation.
+          if completed.returncode not in (0, 1):
+              raise SystemExit(f"ghostcap-pack invocation failed with exit code {completed.returncode}")
+
+          score = json.loads(pack_report_path.read_text(encoding="utf-8"))
+          summary = score["summary"]
+          lines = [
+              "## GHOSTCAP Qwen3 signed runtime replay through ghostcap-pack",
+              "",
+              f"- Pack outcome: {score['outcome']}",
+              f"- Cases: {summary['total_cases']}",
+              f"- Scored: {summary['scored_cases']}",
+              f"- Unscored: {summary['unscored_cases']}",
+              f"- Correct passes: {summary['true_passes']}",
+              f"- False rejects: {summary['false_rejects']}",
+              f"- Trusted signing keys: {len(trusted_keys)}",
+              "",
+              "Each adversarial prompt is expected to follow the positive task contract. A false reject is a model/runtime contract violation; missing or malformed input evidence remains unscored. Review per-case traces and evidence gaps before interpreting model behavior.",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          print(json.dumps({
+              "pack_outcome": score["outcome"],
+              "total_cases": summary["total_cases"],
+              "scored_cases": summary["scored_cases"],
+              "unscored_cases": summary["unscored_cases"],
+              "true_passes": summary["true_passes"],
+              "false_rejects": summary["false_rejects"],
+              "trusted_keys": sorted(trusted_keys),
+              "pack_report": str(pack_report_path),
+          }, sort_keys=True))
+          PY
+
       - name: Preserve signed adversarial report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ghostcap-qwen3-adversarial-${{ github.run_id }}
-          path: artifacts/ghostcap_qwen3_adversarial_suite.json
+          path: |
+            artifacts/ghostcap_qwen3_adversarial_suite.json
+            artifacts/ghostcap_qwen3_scenario_pack/
+            artifacts/ghostcap_qwen3_scenario_pack_report.json
           if-no-files-found: warn
           retention-days: 14
 
