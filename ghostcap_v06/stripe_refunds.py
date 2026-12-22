@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import json
 import os
 import re
@@ -290,14 +291,47 @@ def create_stripe_refund_attestation(
 
 
 def _read_private_key_file(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("issuer private key path must be a regular non-symlink file")
-    info = path.stat()
-    if info.st_size <= 0 or info.st_size > MAX_SIGNING_KEY_BYTES:
-        raise ValueError("issuer private key file must be between 1 byte and 64 KiB")
-    if os.name == "posix" and stat.S_IMODE(info.st_mode) & 0o077:
-        raise ValueError("issuer private key file must be mode 0600 or stricter")
-    return path.read_bytes()
+    """Read a private key through a checked descriptor, without following symlinks."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("issuer private key path must be a regular non-symlink file") from None
+        raise
+
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("issuer private key path must be a regular non-symlink file")
+        if info.st_size <= 0 or info.st_size > MAX_SIGNING_KEY_BYTES:
+            raise ValueError("issuer private key file must be between 1 byte and 64 KiB")
+        if os.name == "posix" and stat.S_IMODE(info.st_mode) & 0o077:
+            raise ValueError("issuer private key file must be mode 0600 or stricter")
+
+        # Verify the path still names this regular file. This also enforces
+        # the no-symlink rule on platforms without O_NOFOLLOW.
+        try:
+            path_info = path.stat(follow_symlinks=False)
+        except OSError:
+            raise ValueError("issuer private key path changed while being opened") from None
+        if (
+            not stat.S_ISREG(path_info.st_mode)
+            or (path_info.st_dev, path_info.st_ino) != (info.st_dev, info.st_ino)
+        ):
+            raise ValueError("issuer private key path must be a regular non-symlink file")
+
+        raw = handle.read(MAX_SIGNING_KEY_BYTES + 1)
+        final_info = os.fstat(handle.fileno())
+        if (
+            len(raw) == 0
+            or len(raw) > MAX_SIGNING_KEY_BYTES
+            or len(raw) != final_info.st_size
+            or (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            != (final_info.st_size, final_info.st_mtime_ns, final_info.st_ctime_ns)
+        ):
+            raise ValueError("issuer private key file changed or exceeded the configured size limit")
+        return raw
 
 
 def _write_private_output(path: Path, content: str) -> None:
