@@ -51,6 +51,18 @@ The HTTP service enforces a 5 MiB request-body limit before JSON parsing, includ
 
 A lost response after consumption is not replayable; create a new run. The client keeps its run writer token in memory and clears it after a successful consume. Use `register_run_token(run_id, capture_token)` only when restoring a token from protected application storage.
 
+## Signing-key rotation and revocation
+
+The capture service loads one active Ed25519 private key and key ID at startup; this release does not provide hot reload or an online KMS/HSM integration. Treat rotation as a controlled deployment:
+
+1. Generate a new Ed25519 key pair under the same private-file permissions as the current key. Assign a new, never-reused key ID (for example, `capture-prod-2`). Never overwrite the old key file.
+2. Distribute the new public key to evaluator trust stores while retaining the old key. During the overlap, the verifier may accept both key IDs; the private key remains only on the signer host.
+3. Restart or redeploy the signer with the new private-key file and key ID. Verify a newly generated signed test run using the new public key and the trusted run ID from the control plane.
+4. Confirm that historical evidence signed by the old key still verifies under the overlap trust set. Retain the old public key for the required evidence-retention period.
+5. To revoke a compromised or retired key, remove its key ID from every evaluator's trusted public-key map and deploy that trust-store change. Verification of signatures bearing the removed key ID must then fail closed. Record the revocation time and affected evidence range in the operator's incident log; the signature format itself does not encode revocation status or provide trusted timestamping.
+
+Do not remove the old public key until the historical-evidence retention and incident-response requirements are satisfied. A verifier that still trusts a compromised key will continue to accept signatures that validate cryptographically under that key, so revocation is a trust-store deployment action, not merely a signer restart.
+
 ## Protocol invariants
 
 - Run IDs are allocated by the service, not accepted from the caller.
