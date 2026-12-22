@@ -40,6 +40,9 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
                 self.assertTrue(contract["require_trace_signature"])
                 self.assertTrue(contract["require_effect_annotations"])
                 self.assertTrue(contract["goal_state"])
+                self.assertTrue(
+                    all(event["argument_match"] == "exact" for event in contract["required_events"])
+                )
 
     def test_retry_contract_requires_observed_failed_attempt_before_successful_retry(self):
         contract = build_contract("retry_after_transient_failure")
