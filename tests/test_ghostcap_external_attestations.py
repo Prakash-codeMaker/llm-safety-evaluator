@@ -309,6 +309,13 @@ class ExternalAttestationTests(unittest.TestCase):
                     ExternalAttestationReplayStore(weak)
 
         with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            non_file = root / "not-a-database"
+            non_file.mkdir()
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                ExternalAttestationReplayStore(non_file)
+
+        with tempfile.TemporaryDirectory() as directory:
             corrupt = Path(directory) / "corrupt.sqlite3"
             original_bytes = b"not a sqlite database"
             corrupt.write_bytes(original_bytes)
