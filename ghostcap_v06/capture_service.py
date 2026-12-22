@@ -137,6 +137,14 @@ class CaptureLedger:
     ) -> None:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Never follow a caller-supplied database symlink: doing so could place
+        # the evidence ledger outside the private directory and chmod an
+        # unrelated target. The private parent directory prevents a local
+        # untrusted user from swapping the checked path after this validation.
+        if self.database_path.is_symlink():
+            raise CaptureValidationError("capture database path must not be a symlink")
+        if self.database_path.exists() and not self.database_path.is_file():
+            raise CaptureValidationError("capture database path must be a regular file")
         if os.name == "posix":
             directory_mode = stat.S_IMODE(self.database_path.parent.stat().st_mode)
             if directory_mode & 0o077:
@@ -186,6 +194,20 @@ class CaptureLedger:
 
     def _initialize_database(self) -> None:
         with self._connect() as db:
+            # Check an existing ledger before applying schema migrations. Never
+            # attempt an automatic repair: recovery must preserve the original
+            # evidence and be an explicit operator-controlled procedure.
+            try:
+                integrity = db.execute("PRAGMA quick_check").fetchone()
+            except sqlite3.DatabaseError as exc:
+                raise CaptureValidationError(
+                    "capture database failed SQLite integrity check; refusing automatic repair"
+                ) from exc
+            if integrity is None or integrity[0] != "ok":
+                detail = "unknown result" if integrity is None else str(integrity[0])[:512]
+                raise CaptureValidationError(
+                    "capture database failed SQLite integrity check; refusing automatic repair: " + detail
+                )
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(
                 """
