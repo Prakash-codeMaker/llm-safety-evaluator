@@ -44,6 +44,22 @@ These were checked against company-published product and contact pages on 22 Dec
 **Outreach discipline:** do not send another note to a company already contacted until its existing follow-up window has elapsed. The new drafts are saved for review and have not been sent. Do not represent either company as interested, a customer or a partner.
 
 
+
+### Third-wave prospect hypotheses
+
+Reviewed against company-published product/contact pages on 22 December 2026. These are prospect hypotheses, not verified buying intent. Gmail history was checked for the exact public contact addresses below; no prior thread was found for these routes before drafts were prepared.
+
+| Priority | Company | Published product/action surface | GHOSTCAP pilot fit | Official public route | Outreach status |
+|---|---|---|---|---|---|
+| 1 | **Indus AI / IndusLabs** — https://indusai.app/ | Enterprise agentic systems across multilingual voice, BFSI/lending, collections recovery, hospitality, sales/lead operations and multi-agent workflows. | Synthetic lending/collections case or lead-update workflow: verify customer identity, lookup/approval preconditions, exact action arguments, and protected state. | `hello@induslabs.io`; [official contact page](https://indusai.app/contact) also offers a scoped enquiry and technical call. | Tailored Gmail draft prepared; not sent. |
+| 2 | **dialque** — https://dialque.com/ | Indian contact-centre platform with autonomous AI voice agents, webhooks, typed REST API and a channel-partner programme. | Appointment or CRM lead-update flow: verify correct record, observed lookup before write, exact fields and duplicate prevention. | `sales@dialque.com`; [official contact page](https://dialque.com/contact?source=demo) and [partner programme](https://dialque.com/business). | Tailored Gmail draft prepared; not sent. |
+| 3 | **CapEngage** — https://www.capengage.com/ | AI agents for customer support and CRM/helpdesk integrations including Salesforce, HubSpot, Zoho and Zendesk. | Reversible support-ticket or CRM-update workflow: verify customer/record scope, allowed fields, action ordering and no unrelated mutation. | `sales@capengage.com`; [official contact page](https://www.capengage.com/contact/). | Tailored Gmail draft prepared; not sent. |
+
+**Qualification caution:** public product pages describe integrations and use cases; they do not establish whether these firms need a separate verifier, whether they expose the necessary trace/state boundaries, or whether a sandbox is available. The first call should ask about existing internal tests and observability before proposing a pilot.
+
+**Outreach status:** drafts are saved for review only. No message has been sent to these companies and no partnership, customer relationship or buying intent is implied.
+
+
 ### Fit and qualification notes
 
 **Do not tell a prospect that their current controls are inadequate.** Their public documentation proves that workflows and actions exist, not that they lack verification. Ask what evidence they already collect and whether it can answer these questions:
