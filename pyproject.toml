@@ -32,6 +32,9 @@ ghostcap = "ghostcap_v06.cli:main"
 ghostcap-capture = "ghostcap_v06.capture_service:main"
 ghostcap-verify-bundle = "ghostcap_v06.verification_bundle:main"
 ghostcap-verify-receipt = "ghostcap_v06.verification_bundle:verify_receipt_main"
+ghostcap-log = "ghostcap_v06.transparency_log:log_main"
+ghostcap-witness-checkpoint = "ghostcap_v06.transparency_log:witness_main"
+ghostcap-verify-witness = "ghostcap_v06.transparency_log:verify_witness_main"
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
