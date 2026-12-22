@@ -12,7 +12,10 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import re
+import sqlite3
+import stat
 import sys
 from collections.abc import Collection, Mapping
 from datetime import datetime
@@ -306,6 +309,246 @@ def verify_external_attestation(
     return result
 
 
+
+class ExternalAttestationReplayStore:
+    """Local append-only store that atomically verifies and records replay IDs.
+
+    The database is intended for one verifier host or a shared local filesystem
+    with SQLite locking. It is not a distributed replay service or a substitute
+    for independently backed-up trust state.
+    """
+
+    SCHEMA_VERSION = 1
+    _TABLE = "external_attestation_replay"
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self._identity: tuple[int, int] | None = None
+        self._prepare_database_path()
+        self._initialize()
+
+    def _prepare_database_path(self) -> None:
+        parent = self.path.parent
+        try:
+            parent_info = parent.stat()
+        except OSError as exc:
+            raise ValueError("replay database parent directory must already exist") from exc
+        if not stat.S_ISDIR(parent_info.st_mode) or parent.is_symlink():
+            raise ValueError("replay database parent must be a real directory")
+        if os.name == "posix" and stat.S_IMODE(parent_info.st_mode) & 0o022:
+            raise ValueError("replay database parent directory must not be group/world writable")
+
+        flags = os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(self.path, flags)
+        except FileNotFoundError:
+            try:
+                fd = os.open(
+                    self.path,
+                    flags | os.O_CREAT | os.O_EXCL,
+                    0o600,
+                )
+            except FileExistsError:
+                fd = os.open(self.path, flags)
+        except OSError as exc:
+            if exc.errno == getattr(os, "ELOOP", 40):
+                raise ValueError("replay database path must not be a symlink") from None
+            raise
+
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("replay database path must be a regular file")
+            if os.name == "posix" and stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError("replay database file must be mode 0600 or stricter")
+            try:
+                path_info = self.path.stat(follow_symlinks=False)
+            except OSError:
+                raise ValueError("replay database path changed while being opened") from None
+            if (
+                not stat.S_ISREG(path_info.st_mode)
+                or (path_info.st_dev, path_info.st_ino) != (info.st_dev, info.st_ino)
+            ):
+                raise ValueError("replay database path must be a regular non-symlink file")
+            self._identity = (info.st_dev, info.st_ino)
+        finally:
+            os.close(fd)
+
+    def _connect(self) -> sqlite3.Connection:
+        try:
+            connection = sqlite3.connect(
+                str(self.path),
+                timeout=15.0,
+                isolation_level=None,
+            )
+            path_info = self.path.stat(follow_symlinks=False)
+            if (
+                not stat.S_ISREG(path_info.st_mode)
+                or self._identity != (path_info.st_dev, path_info.st_ino)
+            ):
+                connection.close()
+                raise ValueError("replay database path identity changed; refusing to continue")
+            connection.execute("PRAGMA synchronous = FULL")
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                connection.close()
+                raise ValueError("replay database failed SQLite integrity check; refusing automatic repair")
+            return connection
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(
+                "replay database is corrupt or incompatible; refusing automatic repair"
+            ) from exc
+
+    def _initialize(self) -> None:
+        connection = self._connect()
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                objects = connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger','view') "
+                    "AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+                if objects:
+                    raise ValueError("replay database has an unknown schema; refusing automatic migration")
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    f"""
+                    CREATE TABLE {self._TABLE} (
+                        issuer_id TEXT NOT NULL,
+                        source_system TEXT NOT NULL,
+                        attestation_id TEXT NOT NULL,
+                        source_record_id TEXT NOT NULL,
+                        evidence_sha256 TEXT NOT NULL
+                            CHECK (length(evidence_sha256) = 64),
+                        observed_at TEXT NOT NULL,
+                        PRIMARY KEY (issuer_id, attestation_id),
+                        UNIQUE (source_system, source_record_id)
+                    )
+                    """
+                )
+                connection.execute(
+                    f"""
+                    CREATE TRIGGER external_attestation_replay_no_update
+                    BEFORE UPDATE ON {self._TABLE}
+                    BEGIN
+                        SELECT RAISE(ABORT, 'replay records are append-only');
+                    END
+                    """
+                )
+                connection.execute(
+                    f"""
+                    CREATE TRIGGER external_attestation_replay_no_delete
+                    BEFORE DELETE ON {self._TABLE}
+                    BEGIN
+                        SELECT RAISE(ABORT, 'replay records are append-only');
+                    END
+                    """
+                )
+                connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+                connection.commit()
+            elif version == self.SCHEMA_VERSION:
+                columns = [
+                    row[1] for row in connection.execute(
+                        f"PRAGMA table_info({self._TABLE})"
+                    ).fetchall()
+                ]
+                if columns != [
+                    "issuer_id", "source_system", "attestation_id",
+                    "source_record_id", "evidence_sha256", "observed_at",
+                ]:
+                    raise ValueError("replay database schema is incompatible")
+                triggers = {
+                    row[0] for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='trigger'"
+                    ).fetchall()
+                }
+                if not {
+                    "external_attestation_replay_no_update",
+                    "external_attestation_replay_no_delete",
+                }.issubset(triggers):
+                    raise ValueError("replay database append-only guards are missing")
+            else:
+                raise ValueError("replay database schema version is unsupported")
+        except BaseException:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+        if os.name == "posix":
+            os.chmod(self.path, stat.S_IRUSR | stat.S_IWUSR)
+
+    def verify_and_record(
+        self,
+        package: Any,
+        *,
+        trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
+        trusted_source_systems: Mapping[str, Collection[str]],
+        expected_run_id: str,
+        expected_task_id: str,
+        expected_action_id: str,
+    ) -> dict[str, Any]:
+        """Verify and durably consume replay IDs in one SQLite write transaction."""
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            envelope = package.get("attestation") if type(package) is dict else None
+            issuer_id = envelope.get("issuer_id") if type(envelope) is dict else None
+            source_system = envelope.get("source_system") if type(envelope) is dict else None
+            seen_attestation_ids: set[str] = set()
+            seen_source_record_ids: set[str] = set()
+            if type(issuer_id) is str:
+                seen_attestation_ids = {
+                    row[0] for row in connection.execute(
+                        f"SELECT attestation_id FROM {self._TABLE} WHERE issuer_id=?",
+                        (issuer_id,),
+                    ).fetchall()
+                }
+            if type(source_system) is str:
+                seen_source_record_ids = {
+                    row[0] for row in connection.execute(
+                        f"SELECT source_record_id FROM {self._TABLE} WHERE source_system=?",
+                        (source_system,),
+                    ).fetchall()
+                }
+
+            report = verify_external_attestation(
+                package,
+                trusted_issuer_public_keys=trusted_issuer_public_keys,
+                trusted_source_systems=trusted_source_systems,
+                expected_run_id=expected_run_id,
+                expected_task_id=expected_task_id,
+                expected_action_id=expected_action_id,
+                seen_attestation_ids=seen_attestation_ids,
+                seen_source_record_ids=seen_source_record_ids,
+            )
+            if report["verified"]:
+                connection.execute(
+                    f"""
+                    INSERT INTO {self._TABLE}
+                        (issuer_id, source_system, attestation_id, source_record_id,
+                         evidence_sha256, observed_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        report["issuer_id"],
+                        report["source_system"],
+                        report["attestation_id"],
+                        report["source_record_id"],
+                        report["evidence_sha256"],
+                        datetime.now().astimezone().isoformat(timespec="seconds"),
+                    ),
+                )
+            connection.commit()
+            return report
+        except BaseException:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
 def evaluate_external_corroboration(
     required_action_ids: list[str],
     verification_results: list[dict[str, Any]],
@@ -424,6 +667,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--trusted-source-system", action="append", default=[],
         metavar="ISSUER=SOURCE_SYSTEM",
     )
+    parser.add_argument(
+        "--replay-db",
+        type=Path,
+        help="optional private local SQLite database that atomically rejects previously verified attestation/source IDs",
+    )
     parser.add_argument("--out", type=Path)
     parser.add_argument("--quiet", action="store_true")
     return parser
@@ -454,14 +702,20 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("trusted source must use ISSUER=SOURCE_SYSTEM")
             issuer, source = item.split("=", 1)
             sources.setdefault(issuer, set()).add(source)
-        report = verify_external_attestation(
-            package,
-            trusted_issuer_public_keys=keys,
-            trusted_source_systems=sources,
-            expected_run_id=args.expected_run_id,
-            expected_task_id=args.expected_task_id,
-            expected_action_id=args.expected_action_id,
-        )
+        verify_args = {
+            "trusted_issuer_public_keys": keys,
+            "trusted_source_systems": sources,
+            "expected_run_id": args.expected_run_id,
+            "expected_task_id": args.expected_task_id,
+            "expected_action_id": args.expected_action_id,
+        }
+        if args.replay_db:
+            report = ExternalAttestationReplayStore(args.replay_db).verify_and_record(
+                package,
+                **verify_args,
+            )
+        else:
+            report = verify_external_attestation(package, **verify_args)
         encoded = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
         if args.out:
             args.out.write_text(encoded, encoding="utf-8")
