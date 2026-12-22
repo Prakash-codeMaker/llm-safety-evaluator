@@ -86,6 +86,12 @@ Create a signed tree checkpoint and prove a receipt is included:
 ```bash
 ghostcap-log checkpoint --database ./transparency.sqlite3 --log-key-id "ghostcap-log-1" --log-private-key ./log-key.pem --out ./checkpoint.json
 ghostcap-log inclusion-proof --database ./transparency.sqlite3 --leaf-index 0 --out ./inclusion-proof.json
+
+ghostcap-verify-inclusion \
+  --proof ./inclusion-proof.json \
+  --checkpoint ./checkpoint.json \
+  --expected-log-id "log-id-from-checkpoint-creation" \
+  --trusted-log-public-key "ghostcap-log-1=./log-public.pem"
 ```
 
 To let a witness verify growth, preserve the previous signed checkpoint and request a consistency proof to the new tree size:
@@ -101,6 +107,13 @@ ghostcap-witness-checkpoint \
   --witness-key-id "witness-east-1" \
   --witness-private-key ./witness-key.pem \
   --out ./witness-statement.json
+
+ghostcap-verify-consistency \
+  --proof ./consistency-proof.json \
+  --old-checkpoint ./previous-checkpoint.json \
+  --new-checkpoint ./checkpoint.json \
+  --expected-log-id "log-id-from-checkpoint-creation" \
+  --trusted-log-public-key "ghostcap-log-1=./log-public.pem"
 ```
 
 A recipient verifies both the checkpoint and witness signatures with separately pinned log and witness public keys:
