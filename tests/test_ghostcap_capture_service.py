@@ -67,6 +67,34 @@ class CaptureLedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_database_symlink_is_rejected_before_opening_target(self):
+        target = self.root / "outside-ledger.sqlite3"
+        target.write_bytes(b"")
+        link = self.root / "linked-ledger.sqlite3"
+        try:
+            link.symlink_to(target)
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"symlink creation is unavailable: {exc}")
+        with self.assertRaisesRegex(CaptureValidationError, "must not be a symlink"):
+            CaptureLedger(
+                link,
+                private_key_pem=self.private_pem,
+                key_id="capture-test-key-1",
+            )
+        self.assertEqual(target.read_bytes(), b"")
+
+    def test_corrupt_database_fails_closed_without_automatic_repair(self):
+        corrupt = self.root / "corrupt.sqlite3"
+        original = b"not a sqlite database; preserve this evidence"
+        corrupt.write_bytes(original)
+        with self.assertRaisesRegex(CaptureValidationError, "integrity check"):
+            CaptureLedger(
+                corrupt,
+                private_key_pem=self.private_pem,
+                key_id="capture-test-key-1",
+            )
+        self.assertEqual(corrupt.read_bytes(), original)
+
     def record_complete_run(self):
         events = [
             {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
