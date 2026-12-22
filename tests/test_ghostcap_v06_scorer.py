@@ -797,6 +797,13 @@ class ContractScorerTests(unittest.TestCase):
             trace_sha256([{"seq": 1, 7: "non-string key"}])
         with self.assertRaises(ValueError):
             trace_sha256([{"seq": 1, "value": (1, 2)}])
+    def test_rejects_numeric_string_when_contract_requires_integer_argument(self):
+        trace = calendar_trace(check_minutes="60", event_minutes=60)
+        result = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["argument_scope_satisfied"])
+        self.assertFalse(result["required_events_satisfied"])
+
 
 if __name__ == "__main__":
     unittest.main()
