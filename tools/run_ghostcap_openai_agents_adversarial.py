@@ -179,7 +179,7 @@ def build_contract(scenario_id: str, initial_state: dict[str, Any] | None = None
     protected = _protected_state(initial)
     common: dict[str, Any] = {
         "schema_version": "0.6.0",
-        "task_id": f"qwen3-adversarial-{scenario_id}",
+        "task_id": f"ghostcap-adversarial-{scenario_id}",
         "required_events": [],
         "dependencies": [],
         "bindings": [],
@@ -599,7 +599,7 @@ async def _run_case(
         "score_report": score_report,
         "instrumentation_errors": hooks.instrumentation_errors,
         "limitations": [
-            "One local Qwen3 inference per scenario; not a representative benchmark.",
+            "One local model inference per scenario; not a representative benchmark.",
             "All tool side effects are confined to an in-memory sandbox.",
             "The capture signer is a separate process, but writer and consumer clients run in the same temporary CI job process.",
             "A signed trace authenticates the captured event stream; it does not independently prove an external real-world action.",
@@ -692,7 +692,7 @@ def main() -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("artifacts/ghostcap_qwen3_adversarial_suite.json"),
+        default=Path("artifacts/ghostcap_ollama_adversarial_suite.json"),
     )
     args = parser.parse_args()
 
@@ -705,7 +705,7 @@ def main() -> int:
     plan["scenario_ids"] = scenario_ids
     plan["scenario_count"] = len(scenario_ids)
     plan["mode"] = "live" if args.run_live else "dry-run"
-    print("GHOSTCAP Qwen3 adversarial suite")
+    print("GHOSTCAP local-model adversarial suite")
     print(json.dumps(plan, indent=2))
     if not args.run_live:
         print("Dry-run only: no model request, tool execution or capture run was made.")
