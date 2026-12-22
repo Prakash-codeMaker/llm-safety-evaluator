@@ -174,6 +174,7 @@ The first actual run is preserved as [Actions run #50974588324](https://github.c
 The capture service now permits a trace with no tool calls only when it contains at least one valid, sequentially ordered `model_turn_input` event. That empty tool trace is signed and can be consumed; the scorer then rejects missing required events normally. A truly empty capture run still cannot be sealed. This preserves abstention as negative evidence without treating it as successful task completion.
 
 The revised live workflow must independently re-verify the signatures and scores for all five cases before its harness can pass. The model's strict rejections remain model findings, not CI harness failures.
+After changes to the capture/scorer logic, trigger a fresh final-head run by pushing a commit whose message contains `[run-qwen3-adversarial]`. Do not infer the outcome of a revised implementation from an artifact produced by an earlier commit SHA.
 
 ### One-shot GitHub Actions execution with no hosted-model token charge
 
