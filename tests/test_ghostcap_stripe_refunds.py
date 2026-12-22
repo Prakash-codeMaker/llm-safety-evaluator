@@ -292,6 +292,22 @@ class StripeRefundAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-symlink"):
                 _read_private_key_file(link_path)
 
+            with self.assertRaisesRegex(ValueError, "regular non-symlink"):
+                _read_private_key_file(Path(directory))
+
+            if os.name == "posix":
+                key_path.chmod(0o644)
+                with self.assertRaisesRegex(ValueError, "mode 0600"):
+                    _read_private_key_file(key_path)
+                key_path.chmod(0o600)
+
+            oversized_path = Path(directory) / "oversized.pem"
+            oversized_path.write_bytes(b"x" * (64 * 1024 + 1))
+            if os.name == "posix":
+                oversized_path.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "between 1 byte and 64 KiB"):
+                _read_private_key_file(oversized_path)
+
 
 if __name__ == "__main__":
     unittest.main()
