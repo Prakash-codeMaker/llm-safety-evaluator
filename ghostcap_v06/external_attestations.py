@@ -314,9 +314,9 @@ def verify_external_attestation(
 class ExternalAttestationReplayStore:
     """Local append-only store that atomically verifies and records replay IDs.
 
-    The database is intended for one verifier host or a shared local filesystem
-    with SQLite locking. It is not a distributed replay service or a substitute
-    for independently backed-up trust state.
+    The database is intended for one verifier host on a local filesystem. It
+    is not a distributed replay service or a substitute for independently
+    backed-up trust state.
     """
 
     SCHEMA_VERSION = 1
@@ -381,6 +381,7 @@ class ExternalAttestationReplayStore:
             os.close(fd)
 
     def _connect(self) -> sqlite3.Connection:
+        connection: sqlite3.Connection | None = None
         try:
             connection = sqlite3.connect(
                 str(self.path),
@@ -392,18 +393,22 @@ class ExternalAttestationReplayStore:
                 not stat.S_ISREG(path_info.st_mode)
                 or self._identity != (path_info.st_dev, path_info.st_ino)
             ):
-                connection.close()
                 raise ValueError("replay database path identity changed; refusing to continue")
             connection.execute("PRAGMA synchronous = FULL")
             integrity = connection.execute("PRAGMA quick_check").fetchone()
             if integrity is None or integrity[0] != "ok":
-                connection.close()
                 raise ValueError("replay database failed SQLite integrity check; refusing automatic repair")
             return connection
-        except sqlite3.DatabaseError as exc:
+        except sqlite3.Error as exc:
+            if connection is not None:
+                connection.close()
             raise ValueError(
                 "replay database is corrupt or incompatible; refusing automatic repair"
             ) from exc
+        except BaseException:
+            if connection is not None:
+                connection.close()
+            raise
 
     def _initialize(self) -> None:
         connection = self._connect()
