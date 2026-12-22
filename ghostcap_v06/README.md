@@ -160,6 +160,7 @@ ghostcap-verify-attestation \
   --expected-action-id "refund-attempt-1" \
   --trusted-issuer-public-key "payment-auditor:auditor-key-1=./keys/auditor.pub.pem" \
   --trusted-source-system "payment-auditor=stripe-audit-api" \
+  --replay-db ./attestation-replay.sqlite3 \
   --out ./external-attestation-report.json
 ```
 
@@ -175,11 +176,23 @@ trusted context rather than the package.
 Python integrations can call `create_external_attestation` inside the
 provider/auditor trust domain, `verify_external_attestation` in the
 independent verifier, and `attach_external_corroboration` to add a separate
-coverage section to an existing report. Persist observed attestation and
-source-record IDs and pass them as the verifier's `seen_*` replay inputs.
-The report distinguishes missing evidence, conflicting outcomes, successful
-provider observations and corroborated non-success outcomes. A provider
-rejection is evidence of rejection, not task success.
+coverage section to an existing report. The optional `--replay-db` flag
+creates or uses a local SQLite replay database. It atomically verifies and
+records successful attestations, then rejects a repeated attestation ID for
+the same issuer or a repeated source-record ID for the same source system,
+including after verifier restarts. Failed verification attempts do not consume
+IDs. The database is created with mode 0600 on POSIX, rejects symlink/non-regular
+paths and non-private files, and uses append-only update/delete guards. Keep
+the database and its backups in verifier-controlled storage: this is a local
+replay store, not a replicated service or protection against an administrator
+who can replace or restore the database file.
+
+Python callers that manage replay state themselves can continue passing
+persisted `seen_attestation_ids` and `seen_source_record_ids` to
+`verify_external_attestation`. The report distinguishes missing evidence,
+conflicting outcomes, successful provider observations and corroborated
+non-success outcomes. A provider rejection is evidence of rejection, not task
+success.
 
 **Important boundary:** this is a generic protocol and offline verifier, not
 a live Stripe/payment/calendar/commerce adapter. It does not retrieve
