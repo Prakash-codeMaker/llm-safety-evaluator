@@ -135,14 +135,95 @@ The current API is one configured registry endpoint. Organization enrollment and
 
 ### Stage D — Evidence-backed external action corroboration
 
-- Add adapters for authoritative provider-side audit records and transaction receipts.
-- Bind external records to the same run/task context with explicit source identity and timestamp semantics.
-- Report corroboration coverage and gaps separately from trace-contract success.
-- Never infer external truth solely from multiple verifiers re-scoring the same capture trace.
+**Stage D1 protocol foundation implemented in this branch:** a generic signed
+attestation envelope, independent issuer/source trust configuration, strict
+run/task/action binding, evidence-digest verification, caller-supplied replay
+checks, and a corroboration report that cannot alter `strict_success`.
+
+**Stage D2 remains future work:** adapters for authoritative provider-side
+audit records and transaction receipts; provider-specific authentication and
+record retrieval; stable mapping from provider records to GHOSTCAP action IDs;
+and end-to-end tests against a provider sandbox or independently supplied
+audit export. Never infer external truth solely from multiple verifiers
+re-scoring the same capture trace.
 
 Each stage requires a separate threat model and interoperability review. No stage should silently expand the claim made by the underlying evidence.
 
-## 9. Security and privacy invariants
+## 9. Stage D1 — signed external-action attestations
+
+The current branch adds a generic, offline Ed25519 attestation protocol in
+`ghostcap_v06/external_attestations.py`. This is the protocol/verification
+foundation for Stage D, not a live payment, calendar, commerce or cloud-provider
+adapter. A real adapter must obtain records from an authoritative provider-side
+audit/export/API under a separately reviewed credential and trust model.
+
+Each package contains an `attestation` envelope and an `evidence` JSON object.
+The signed envelope binds:
+
+- issuer ID and key ID, plus a caller-configured allow-list of source systems
+  that issuer is authorized to attest;
+- stable attestation and source-record IDs;
+- the independently expected run ID, task ID and action ID;
+- source timestamp and its explicit semantics
+  (`provider_event_time`, `provider_record_time`,
+  `auditor_observation_time` or `unknown`);
+- a normalized external outcome (`succeeded`, `failed`, `rejected`,
+  `pending`, `reversed` or `unknown`);
+- SHA-256 of the exact canonical strict-JSON evidence object; and
+- issuer-local `issued_at`, which is not a trusted timestamp.
+
+Verification requires both (1) issuer public keys pinned out of band and
+(2) an explicit issuer-to-source-system allow-list. The expected run, task and
+action IDs are separately supplied by the caller. Optional
+`seen_attestation_ids` and `seen_source_record_ids` reject replay against
+caller-maintained history; this library does not silently create a global replay
+database. The evidence object is bounded to 1 MiB after canonical serialization.
+
+Install the signature extra and verify a package:
+
+```bash
+python -m pip install ".[trace-signatures]"
+ghostcap-verify-attestation \
+  --attestation ./provider-attestation.json \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --expected-task-id "refund-order-17" \
+  --expected-action-id "refund-attempt-1" \
+  --trusted-issuer-public-key "payment-auditor:auditor-key-1=./keys/auditor.pub.pem" \
+  --trusted-source-system "payment-auditor=stripe-audit-api" \
+  --out ./external-attestation-report.json
+```
+
+The package has exactly two top-level fields: `attestation` and `evidence`.
+The envelope is strict and versioned; duplicate JSON object keys and
+non-standard JSON constants are rejected by the CLI. Python callers can use
+`create_external_attestation`, `verify_external_attestation`,
+`evaluate_external_corroboration` and `attach_external_corroboration`.
+A production issuer should sign only after fetching or independently validating
+the authoritative external record. Do not generate attestations inside the agent
+runtime from the same untrusted tool response being evaluated.
+
+The corroboration report is separate from the normal scorer result. It reports
+`complete`, `partial`, `conflict` or `not_configured` coverage and labels
+individual action evidence as `corroborated_succeeded`,
+`corroborated_non_success`, `conflict` or `missing`. A valid signed
+`failed` or `rejected` outcome is still valid external evidence, but it is
+not a successful action. `attach_external_corroboration` returns a report
+copy and preserves `strict_success` exactly; it never promotes or demotes
+the task-contract score.
+
+**What this does not establish:** an issuer signature proves possession of a
+pinned key and integrity of the signed statement. It does not prove the issuer
+is honest, the source system is authentic, a payment settled, a calendar event
+occurred, or the source clock is correct. The verifier checks timestamp syntax,
+not freshness or trusted time. Source identity is only as strong as the
+out-of-band issuer/source authorization policy. There are no provider adapters,
+automatic source lookups, provider credential management, persistent global
+replay service, trusted timestamp authority, or built-in conflict-resolution
+policy in this Stage D1 foundation. A later Stage D2 must add one provider
+adapter at a time with an adapter-specific threat model and independent
+end-to-end tests.
+
+## 10. Security and privacy invariants
 
 - A bundle or receipt cannot nominate its own trusted public key or expected run ID.
 - Capture and verifier private keys are distinct and independently controlled.
@@ -154,6 +235,6 @@ Each stage requires a separate threat model and interoperability review. No stag
 - Unknown or revoked key IDs fail closed at verification time.
 - A registry, if later added, must not silently rewrite, delete or conceal conflicting receipts.
 
-## 10. Release boundary
+## 11. Release boundary
 
 GHOSTCAP remains an alpha evaluation toolkit. This protocol foundation is suitable for controlled experiments between trusted reviewers, not a production compliance registry, safety certification, decentralized consensus system or proof of real-world action execution. The next engineering gate is a separately reviewed transparency-log design and independent verifier interoperability tests.
