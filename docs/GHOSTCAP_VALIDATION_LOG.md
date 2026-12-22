@@ -158,3 +158,25 @@ The general Python matrix ran **283 tests on each of Python 3.10, 3.11 and 3.12*
 The optional local Ollama and model-family workflows, plus the OpenAI-hosted live smoke, were skipped. These are not model-inference results. No paid OpenAI inference or live Stripe request was made.
 
 **Dependency decision:** keep `0.28.0` as the explicitly pinned default for reproducibility for now; `0.29.0` is verified as forward-compatible by this CI lane. A future default-pin change should be a deliberate dependency update with a full release/test review, not an inference from the compatibility job alone.
+
+## Exact-head verification — 22 December 2026 (prospect-dossier update)
+
+**Verified code/documentation head:** `3adbbc6a2a61db46fa07538e0102a43ceaa39f1a`  
+**PR:** [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) — open, unmerged, mergeable.
+
+Both push and pull-request Actions workflows completed successfully on this exact head.
+
+- Push Tests: [#51066508437](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066508437) — all nine jobs passed, including the pinned `0.28.0` adapter, the `0.29.0` forward-compatibility lane, Python 3.10/3.11/3.12 unit tests, capture-service tests and dependency audit.
+- Pull-request Tests: [#51066529536](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066529536) — all nine jobs passed.
+- Push CodeQL: [#51066508389](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066508389) — passed.
+- Pull-request CodeQL: [#51066529478](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066529478) — passed.
+- Push secret scan: [#51066508424](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066508424) — passed.
+- Pull-request secret scan: [#51066529514](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066529514) — passed.
+- Push SBOM: [#51066508401](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066508401) — passed.
+- Pull-request SBOM: [#51066529458](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51066529458) — passed.
+
+The test matrix retains the following transparent qualifications: 283 tests ran on each Python version, with two optional-SDK tests skipped in each general unit-test job; the dedicated SDK jobs run the full 27-test adapter suite against both 0.28.0 and 0.29.0. The capture-service matrix passed 31 tests on each Python version. Dependency audit passed with only the documented temporary ignored Pillow advisory `CVE-2026-137940`.
+
+The OpenAI-hosted smoke and optional local-model suites were skipped; no paid model call was made. No live Stripe request, independent review or customer sandbox integration is claimed by these results.
+
+The same day, the prospect dossier added a third-wave list (Indus AI/IndusLabs, dialque and CapEngage) based on company-published workflow/integration pages and official contact routes. Tailored Gmail drafts were prepared only; no unsolicited messages were sent.
