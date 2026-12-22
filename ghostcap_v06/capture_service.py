@@ -1061,6 +1061,7 @@ class _RequestBodyLimitMiddleware:
         # middleware, ASGI server, and framework to choose different values.
         critical_headers = (
             (b"authorization", "Authorization"),
+            (b"idempotency-key", "Idempotency-Key"),
             (b"content-type", "Content-Type"),
             (b"content-length", "Content-Length"),
             (b"transfer-encoding", "Transfer-Encoding"),
