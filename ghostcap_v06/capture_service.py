@@ -181,7 +181,17 @@ class CaptureLedger:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA busy_timeout = 15000")
-            connection.execute("PRAGMA synchronous = FULL")
+            try:
+                connection.execute("PRAGMA synchronous = FULL")
+            except sqlite3.DatabaseError as exc:
+                # SQLite may reject this configuration pragma before the
+                # integrity check runs when the existing file is not a DB.
+                message = str(exc).lower()
+                if "not a database" in message or "malformed" in message:
+                    raise CaptureValidationError(
+                        "capture database failed SQLite integrity check; refusing automatic repair"
+                    ) from exc
+                raise
             yield connection
             if connection.in_transaction:
                 connection.commit()
@@ -841,7 +851,16 @@ class CaptureLedger:
             contract = evidence["contract"]
             if contract.get("require_state_commitment", False):
                 rows = db.execute(
-                    "SELECT event_json FROM capture_events WHERE run_id=? AND kind='run_state_snapshot' ORDER BY seq",
+                    """
+                    SELECT events.event_json
+                    FROM capture_events AS events
+                    JOIN capture_event_index AS event_index
+                      ON event_index.run_id = events.run_id
+                     AND event_index.seq = events.seq
+                    WHERE events.run_id = ?
+                      AND event_index.kind = 'run_state_snapshot'
+                    ORDER BY events.seq
+                    """,
                     (run_id,),
                 ).fetchall()
                 snapshots = {item["role"]: item["state"] for item in (json.loads(row["event_json"]) for row in rows)}
