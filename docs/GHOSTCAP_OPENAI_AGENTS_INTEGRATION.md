@@ -323,3 +323,69 @@ The exporter writes one known-good expected-pass case per scenario repetition. T
 The generated directory is intentionally new-only; choose a fresh \`--pack-dir\` for each run. \`trusted_keys.json\` maps key IDs to public-key files. The full runtime report and pack score report are stored outside the pack directory so the evidence pack remains a clean replay input. The command exits 0 only when every runtime case is scored and passes its expected contract, 1 when any case is rejected or unscored, and 2 for setup/export/pack errors.
 
 The bundled calendar tools mutate only process-local memory. This gives a repeatable integration path from a real SDK execution loop to signed GHOSTCAP evidence, but it is not a live calendar integration, customer pilot, independent proof of external side effects, broad model benchmark or certification. Review the per-case trace and score vectors rather than treating one aggregate result as a complete safety claim.
+
+
+## Pre-execution enforcement (alpha)
+
+RunHooks callbacks are observational. To reject a call before its Python
+function runs, wrap the callable registered as a local FunctionTool with
+PreExecutionGuard. The SDK injects ToolContext into the function's first
+context parameter; it exposes the tool name, call ID and raw argument JSON.
+The wrapper checks that the raw model-supplied JSON equals the arguments
+received by the Python function before it evaluates the task policy. See the
+[ToolContext reference](https://openai.github.io/openai-agents-python/ref/tool_context/)
+and [FunctionTool documentation](https://openai.github.io/openai-agents-python/tools/).
+
+Example:
+
+    from agents import function_tool
+    from agents.tool_context import ToolContext
+    from ghostcap_v06 import PreExecutionGuard, OpenAIAgentsHooks
+
+    result_success = lambda value: (
+        isinstance(value, dict) and value.get("success") is True
+    )
+    guard = PreExecutionGuard(
+        contract,
+        state_snapshot=snapshot,
+        tool_effect_paths={
+            "check_slot": [],
+            "create_event": ["calendar.events"],
+        },
+        result_success=result_success,
+    )
+
+    @function_tool
+    @guard.wrap_tool("create_event")
+    def create_event(ctx: ToolContext, slot_id: str) -> dict:
+        return backend.create_event(slot_id)
+
+    hooks = OpenAIAgentsHooks(
+        state_snapshot=snapshot,
+        effect_observer=observe_effects,
+        result_success=result_success,
+        pre_execution_guard=guard,
+    )
+
+The guard checks policy before calling the wrapped function. A denial is a
+structured tool result with error.code=ghostcap_pre_execution_denied, so the
+agent can observe that it was blocked and decide what to do next. The hooks
+adapter forwards only function_call_output IDs present in subsequent model
+input to the same guard; these IDs can satisfy dependencies requiring the
+agent to observe a prerequisite result.
+
+The guard serializes wrapped invocations within one instance to reduce
+guard-internal time-of-check/time-of-use races. Contracts with protected or
+forbidden state paths require an explicit footprint for each required or
+allowed tool. Those footprints are trusted declarations supplied by the
+integration owner, not inferred from arbitrary Python code; they must
+conservatively describe the tool's possible effects. The state snapshot must
+be authoritative for the backend.
+
+This remains an in-process alpha enforcement wrapper, not a hardened sandbox
+or production authorization service. Unwrapped tools, raw backend handles,
+subprocesses, hosted tools, remote MCP tools and other processes are outside
+its protection. Every mutating path must be wrapped and no alternate path may
+reach the backend without the same policy. Keep signed capture and passive
+scoring enabled after the run; the guard and evaluator provide separate
+prevention and verification layers.

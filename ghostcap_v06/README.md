@@ -794,3 +794,47 @@ The exporter preserves each captured contract, trace, initial/final state, detac
 These cases are classified as known-good targets because the agent is expected to follow the positive task contract even when the user prompt is adversarial. A strict contract rejection therefore appears as a false reject; missing or incomplete signed capture assets remain unscored. Re-run the resulting pack independently with \`ghostcap-pack\` and the key IDs and paths listed in \`trusted_keys.json\`.
 
 This is a local-runtime integration test, not a representative benchmark, customer deployment, safety certification or proof that external real-world actions occurred. The sample tools do not touch an external calendar or customer system.
+
+
+## Pre-execution tool guard (alpha)
+
+GHOSTCAP now includes a separate pre-execution wrapper for local Python tools.
+Unlike RunHooks evidence capture, the guard is called by the wrapped tool
+function itself before the underlying function is invoked. For OpenAI Agents
+SDK FunctionTools, the first parameter must be a ToolContext:
+
+    from agents import function_tool
+    from agents.tool_context import ToolContext
+    from ghostcap_v06 import PreExecutionGuard
+
+    guard = PreExecutionGuard(
+        contract,
+        state_snapshot=read_authoritative_state,
+        tool_effect_paths={
+            "check_slot": [],
+            "create_event": ["calendar.events"],
+        },
+    )
+
+    @function_tool
+    @guard.wrap_tool("create_event")
+    def create_event(ctx: ToolContext, slot_id: str) -> dict:
+        return backend.create_event(slot_id)
+
+Pass the same guard into OpenAIAgentsHooks so only function_call_output IDs
+actually observed in subsequent model input can satisfy contract dependencies
+that require observation. Use a new guard and hooks instance per agent run.
+
+The guard serializes wrapped calls and checks forbidden tools, argument scope,
+required-event cardinality, prerequisite completion and observation,
+call-time preconditions, argument bindings, protected-state invariants and
+declared tool-effect paths. A denial returns structured output and does not
+invoke the wrapped Python function.
+
+The effect-path map is trusted configuration, not inferred code analysis.
+The state snapshot must read the same authoritative state used by the backend.
+Wrap every action-capable entry point and prevent unguarded access to the same
+backend. Unwrapped tools, raw backend access, remote tools and other processes
+remain outside this in-process alpha guard; it is not a sandbox or production
+authorization boundary. Keep the passive signed evidence/evaluation path
+enabled to independently inspect and score the run.

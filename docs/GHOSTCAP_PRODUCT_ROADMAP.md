@@ -23,6 +23,23 @@ The branch also adds opt-in detached Ed25519 trace provenance, binding the canon
 
 PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds the OpenAI Agents SDK RunHooks adapter, an optional signed capture service, three credential roles, request-size and transport protections, and database-level evidence invariants. The earlier SDK CI run verifies the narrow local FunctionTool integration path at the SDK test-runtime level; live-model behavior and customer-runtime coverage remain separate gates. The newer capture-service code is not yet CI-verified: the PR now defines a dedicated Python 3.10/3.11/3.12 capture-service job, but GitHub has not reported a run for the current head. The PR remains open and unmerged.
 
+## Pre-execution enforcement milestone — alpha implementation
+
+PR #38 adds a separate PreExecutionGuard wrapper for local Python
+FunctionTools. It evaluates tool identity, strict argument scope, forbidden
+tools, prerequisite completion and model observation, argument bindings,
+call-time preconditions, protected-state invariants and declared effect
+footprints before invoking the wrapped callable. Denials return structured
+tool output without calling the wrapped function. Wrapped calls are serialized
+within a guard instance to reduce guard-internal time-of-check/time-of-use races.
+
+This is not a general sandbox or production authorization boundary. Coverage
+depends on every action-capable entry point being wrapped, complete trusted
+tool-effect declarations, and an authoritative state snapshot. Unwrapped tools,
+direct backend access, remote tool families and external processes remain
+outside its protection. Keep passive signed evidence capture enabled and
+require independent review of the guard semantics before broader claims.
+
 ## P0 — establish a trustworthy release candidate
 
 1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over more than 400 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.
@@ -86,6 +103,6 @@ Before any stable release:
 - [ ] False-accept / false-reject analysis completed for the release evidence.
 - [ ] Privacy, retention and data-sensitivity guidance reviewed.
 - [ ] Changelog, release notes and known limitations updated.
-- [ ] Independent reviewer has examined evaluator and instrumentation semantics.
+- [ ] Independent reviewer has examined evaluator, instrumentation and pre-execution guard semantics.
 
 A green synthetic test suite proves the code paths exercised by those fixtures work; it does not prove that all production agent actions are safe.

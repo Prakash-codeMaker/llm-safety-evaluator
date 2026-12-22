@@ -121,12 +121,14 @@ class OpenAIAgentsHooks(_RunHooksBase):
         effect_observer: EffectObserver | None = None,
         result_success: Callable[[Any], Any] | None = None,
         capture_event_sink: CaptureEventSink | None = None,
+        pre_execution_guard: Any | None = None,
     ) -> None:
         self.recorder = recorder or TraceRecorder()
         self._state_snapshot = state_snapshot
         self._effect_observer = effect_observer
         self._result_success = result_success
         self._capture_event_sink = capture_event_sink
+        self._pre_execution_guard = pre_execution_guard
         self._capture_diagnostics_flushed = 0
         self._turn_index = 0
         self._pending: dict[str, dict[str, Any]] = {}
@@ -275,6 +277,8 @@ class OpenAIAgentsHooks(_RunHooksBase):
             })
             self.recorder.begin_turn(self._turn_index, visible_call_ids=visible_now)
             self._visible.update(visible_now)
+            if self._pre_execution_guard is not None:
+                self._pre_execution_guard.observe_function_call_outputs(visible_now)
         except Exception as exc:
             self._error("model_input_visibility", exc)
 
