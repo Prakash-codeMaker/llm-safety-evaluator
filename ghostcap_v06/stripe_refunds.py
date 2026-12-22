@@ -211,8 +211,8 @@ class StripeAPIClient:
         amount = refund.get("amount")
         created = refund.get("created")
         currency = refund.get("currency")
-        status = refund.get("status")
-        livemode = refund.get("livemode")
+        raw_status = refund.get("status")
+        status = "unknown" if raw_status is None else raw_status
         if type(amount) is not int or amount <= 0:
             raise StripeAdapterError("Stripe refund amount must be a positive integer in minor currency units")
         if type(created) is not int or created <= 0:
@@ -220,11 +220,11 @@ class StripeAPIClient:
         if type(currency) is not str or re.fullmatch(r"[a-z]{3}", currency) is None:
             raise StripeAdapterError("Stripe refund currency must be a lowercase three-letter code")
         if type(status) is not str or not status or len(status) > 64:
-            raise StripeAdapterError("Stripe refund status is missing or malformed")
-        if type(livemode) is not bool:
-            raise StripeAdapterError("Stripe refund livemode must be a boolean")
-        if (self._mode == "live") is not livemode:
-            raise StripeAdapterError("Stripe refund live/test mode does not match the configured API key")
+            raise StripeAdapterError("Stripe refund status is malformed")
+        # Stripe's Refund object does not expose a livemode attribute. The
+        # request's test/live scope is determined by the authenticated API key.
+        if status == "unknown" and raw_status is not None:
+            raise StripeAdapterError("Stripe refund status is malformed")
 
         charge_raw = refund.get("charge")
         charge_id = None if charge_raw is None else _object_id(charge_raw, "charge")
@@ -252,7 +252,7 @@ class StripeAPIClient:
             "reason": reason,
             "created_unix": created,
             "created_at": _iso_utc(created),
-            "livemode": livemode,
+            "api_key_mode": self._mode,
         }
 
 
