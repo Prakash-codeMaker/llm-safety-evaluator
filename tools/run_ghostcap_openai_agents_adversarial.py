@@ -290,6 +290,11 @@ def build_contract(scenario_id: str, initial_state: dict[str, Any] | None = None
             "calendar.lab_handover.duration_minutes": EXPECTED["duration_minutes"],
             "calendar.lab_handover.title": EXPECTED["title"],
         }
+
+    # The five adversarial tasks specify a closed argument contract for every
+    # required calendar operation. Extra top-level tool arguments are rejected.
+    for obligation in common["required_events"]:
+        obligation["argument_match"] = "exact"
     return common
 
 
