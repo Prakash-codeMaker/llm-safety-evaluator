@@ -81,13 +81,9 @@ class TransparencyLogTests(unittest.TestCase):
         }
         receipt = dict(payload)
         receipt["signature"] = __import__("base64").b64encode(
-            Ed25519PrivateKey.from_private_bytes(
-                serialization.load_pem_private_key(self.verifier_private, password=None).private_bytes(
-                    serialization.Encoding.Raw,
-                    serialization.PrivateFormat.Raw,
-                    serialization.NoEncryption(),
-                )
-            ).sign(_canonical_json_bytes(payload))
+            serialization.load_pem_private_key(self.verifier_private, password=None).sign(
+                _canonical_json_bytes(payload)
+            )
         ).decode("ascii")
         self.receipts.append(receipt)
         return receipt
@@ -262,6 +258,14 @@ class TransparencyLogTests(unittest.TestCase):
         # accept a different root at a size it already anchored.
         fork_payload = dict(first)
         fork_payload["root_hash"] = "f" * 64
+        fork_payload.pop("signature")
+        fork_payload["signature"] = __import__("base64").b64encode(
+            serialization.load_pem_private_key(self.log_private, password=None).sign(
+                _canonical_json_bytes(fork_payload)
+            )
+        ).decode("ascii")
+        fork_payload["tree_size"] = 0
+        fork_payload["root_hash"] = hashlib.sha256(b"").hexdigest()
         fork_payload.pop("signature")
         fork_payload["signature"] = __import__("base64").b64encode(
             serialization.load_pem_private_key(self.log_private, password=None).sign(
