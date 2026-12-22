@@ -93,8 +93,8 @@ def _normalize_organizations(
         if not isinstance(config, Mapping):
             raise FederationConfigurationError(f"organization {organization_id!r} configuration must be an object")
         token = config.get("token")
-        if type(token) is not str or len(token) < 32 or len(token) > 4096:
-            raise FederationConfigurationError(f"organization {organization_id!r} token must be 32-4096 characters")
+        if type(token) is not str or re.fullmatch(r"[A-Za-z0-9._~-]{32,4096}", token) is None:
+            raise FederationConfigurationError(f"organization {organization_id!r} token must be 32-4096 ASCII bearer-token characters")
         if any(hmac.compare_digest(token, previous) for previous in seen_tokens):
             raise FederationConfigurationError("organization bearer tokens must be unique")
         seen_tokens.append(token)
@@ -174,7 +174,7 @@ def create_federation_app(
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="unauthorized")
         presented = authorization[7:]
-        if len(presented) < 32 or len(presented) > 4096:
+        if len(presented) < 32 or len(presented) > 4096 or not presented.isascii():
             raise HTTPException(status_code=401, detail="unauthorized")
         principal = None
         for organization_id, config in orgs.items():
