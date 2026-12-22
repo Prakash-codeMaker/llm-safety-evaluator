@@ -82,8 +82,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
-      - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+      # Temporary single-CVE exception: Pillow 13.0.0 is affected by CVE-2026-137940.
+      # The project source does not call PIL.ImageMath or process TIFF files; upstream lists 13.1.0 as patched,
+      # but the PyPI release is scheduled for 2027-01-02. Remove this exception once 13.1.0 is published.
+      - name: Audit declared dependency trees (temporary Pillow advisory exception)
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
 
   capture-service:
     runs-on: ubuntu-latest
