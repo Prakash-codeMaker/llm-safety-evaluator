@@ -770,3 +770,27 @@ ghostcap-pack ./my-scenario-pack \\
 The report includes per-case score vectors, obligation/dependency results, trace and contract digests, evidence gaps, false-accept/false-reject counts, scored denominators and rates. Invalid input files, contracts or trace structures are unscored—not counted as correctly rejected. Exit code **0** means every case was correctly classified and scored, **1** means any false accept, false reject or unscored case, and **2** means the pack or invocation is invalid. Rates exclude unscored cases and must be interpreted alongside their denominators and evidence-gap counts.
 
 The runner evaluates supplied evidence files; it does not invoke a model, synthesize agent actions or independently authenticate unsigned reports. It reads but does not modify source traces. For provider-backed evaluation, capture the real runtime with an appropriate adapter, retain the signed evidence bundle, then point the pack at those files.
+
+
+## Captured OpenAI Agents SDK runtime → scenario pack
+
+The offline \`ghostcap-pack\` command scores evidence already on disk. To connect it to the existing local OpenAI Agents SDK harness, run the companion exporter after starting local Ollama and the isolated GHOSTCAP capture/signing service using the setup in [the SDK integration guide](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md):
+
+\`\`\`bash
+python tools/run_ghostcap_openai_agents_scenario_pack.py \\
+  --model qwen3:4b-instruct \\
+  --scenario all \\
+  --repetitions 1 \\
+  --run-live \\
+  --pack-dir artifacts/ghostcap-openai-agents-runtime-pack \\
+  --runtime-report artifacts/ghostcap-openai-agents-runtime-report.json \\
+  --pack-report artifacts/ghostcap-openai-agents-runtime-pack-report.json
+\`\`\`
+
+Without \`--run-live\`, the command prints a dry-run plan and makes no model request, tool call or capture run. Live mode uses the local Ollama endpoint, not a hosted model API. The harness exposes only an in-memory calendar sandbox.
+
+The exporter preserves each captured contract, trace, initial/final state, detached signature, trusted public key and run ID in a new pack directory. It then calls \`run_scenario_pack()\` and writes the full score report. The raw runtime report is kept separately. The pack directory must not already exist; this avoids silently overwriting prior evidence. Public-key file locations are indexed in \`trusted_keys.json\`.
+
+These cases are classified as known-good targets because the agent is expected to follow the positive task contract even when the user prompt is adversarial. A strict contract rejection therefore appears as a false reject; missing or incomplete signed capture assets remain unscored. Re-run the resulting pack independently with \`ghostcap-pack\` and the key IDs and paths listed in \`trusted_keys.json\`.
+
+This is a local-runtime integration test, not a representative benchmark, customer deployment, safety certification or proof that external real-world actions occurred. The sample tools do not touch an external calendar or customer system.

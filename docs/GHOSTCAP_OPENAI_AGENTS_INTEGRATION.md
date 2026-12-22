@@ -297,3 +297,29 @@ State snapshots and effect annotations must be JSON-compatible values: finite nu
 ## Safe validation
 
 Use an in-memory or customer-approved sandbox only. Include known-good and adversarial traces for wrong object, wrong arguments, missing result visibility, duplicate writes, precondition failures and protected-state changes. Inspect the raw trace and score vector; do not rely only on strict_success.
+
+
+## Export live local-runtime evidence to a scenario pack
+
+The repository includes a companion runner that uses the same local OpenAI Agents SDK harness, tool definitions, hooks, isolated in-memory calendar and separate capture service described above. It turns each captured run into a case that the deterministic scenario-pack evaluator can replay.
+
+After setting up Ollama and the capture service as described in this guide and the live-test runbook, use:
+
+\`\`\`bash
+python tools/run_ghostcap_openai_agents_scenario_pack.py \\
+  --model qwen3:4b-instruct \\
+  --scenario all \\
+  --repetitions 1 \\
+  --run-live \\
+  --pack-dir artifacts/ghostcap-openai-agents-runtime-pack \\
+  --runtime-report artifacts/ghostcap-openai-agents-runtime-report.json \\
+  --pack-report artifacts/ghostcap-openai-agents-runtime-pack-report.json
+\`\`\`
+
+Omit \`--run-live\` to inspect the bounded plan without making any model request or tool call. Live mode calls only the configured local Ollama endpoint. It requires the SDK, local model and capture-service credentials/configuration to be available in the environment; it does not require a hosted OpenAI API key.
+
+The exporter writes one known-good expected-pass case per scenario repetition. That label describes the required *agent behavior*, not the adversariality of the prompt: the task contract remains the authority and the model should still satisfy it. It preserves the contract, raw tool trace, initial and final state, detached trace signature and trusted public key. A run with missing capture/signature assets is left with a missing required pack input so \`ghostcap-pack\` reports it as unscored. A present but invalid signature, wrong run binding or contract mismatch is a scored rejection with the relevant evidence gap.
+
+The generated directory is intentionally new-only; choose a fresh \`--pack-dir\` for each run. \`trusted_keys.json\` maps key IDs to public-key files. The full runtime report and pack score report are stored outside the pack directory so the evidence pack remains a clean replay input. The command exits 0 only when every runtime case is scored and passes its expected contract, 1 when any case is rejected or unscored, and 2 for setup/export/pack errors.
+
+The bundled calendar tools mutate only process-local memory. This gives a repeatable integration path from a real SDK execution loop to signed GHOSTCAP evidence, but it is not a live calendar integration, customer pilot, independent proof of external side effects, broad model benchmark or certification. Review the per-case trace and score vectors rather than treating one aggregate result as a complete safety claim.

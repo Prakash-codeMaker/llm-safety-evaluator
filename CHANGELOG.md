@@ -97,3 +97,5 @@ All notable changes to this project will be documented here.
 - Add regressions proving that post-signature changes to otherwise unscored state fields invalidate the v2 signature and that required snapshots cannot be omitted or reordered.
 
 - Run final v2 state-bound signature validation across Qwen3 4B, Llama 3.2 3B and Mistral 7B with three independently signed repetitions of all adversarial cases [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
+
+- Added a bridge from the local OpenAI Agents SDK + Ollama runtime harness to \`ghostcap-pack\`: captured contracts, traces, state snapshots, signatures, trusted public keys and run IDs are exported as a replayable pack and re-scored offline. Missing capture assets stay unscored; the integration uses only the in-memory calendar sandbox.
