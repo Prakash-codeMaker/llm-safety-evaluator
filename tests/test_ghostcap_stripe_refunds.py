@@ -330,6 +330,7 @@ class StripeRefundCliTests(unittest.TestCase):
             "--issuer-id", "stripe-auditor",
             "--key-id", "stripe-auditor-key-1",
             "--issuer-private-key-file", str(key_path),
+            "--test-mode-only",
             "--out", str(output_path),
         ]
 
@@ -345,6 +346,32 @@ class StripeRefundCliTests(unittest.TestCase):
                 result = stripe_refunds.main(self._arguments(key_path, output_path))
             self.assertEqual(result, 2)
             self.assertIn("GHOSTCAP_STRIPE_SECRET_KEY", stderr.getvalue())
+            self.assertFalse(output_path.exists())
+
+
+    def test_cli_test_mode_guard_rejects_live_key_before_network_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "issuer.pem"
+            key_path.write_bytes(self.private_pem)
+            if os.name == "posix":
+                key_path.chmod(0o600)
+            output_path = Path(directory) / "attestation.json"
+            transport = FakeStripeTransport()
+            stderr = StringIO()
+            with (
+                patch.dict(
+                    os.environ,
+                    {"GHOSTCAP_STRIPE_SECRET_KEY": "sk_live_must_not_be_used"},
+                    clear=True,
+                ),
+                patch("ghostcap_v06.stripe_refunds._urllib_get", new=transport),
+                redirect_stderr(stderr),
+            ):
+                result = stripe_refunds.main(self._arguments(key_path, output_path))
+
+            self.assertEqual(result, 2)
+            self.assertIn("--test-mode-only refuses a live-mode", stderr.getvalue())
+            self.assertEqual(transport.calls, [])
             self.assertFalse(output_path.exists())
 
     def test_cli_writes_verifiable_private_attestation_without_exposing_api_key(self):
