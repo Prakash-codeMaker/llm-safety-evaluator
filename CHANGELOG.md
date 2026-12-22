@@ -43,3 +43,6 @@ All notable changes to this project will be documented here.
 - Updated PDF rendering for current FPDF2 layout semantics.
 - Refreshed LiteLLM provider aliases for OpenAI, Anthropic, Gemini, DeepSeek and xAI.
 - Added CodeQL, Dependabot and pip-audit automation.
+
+- Generalize the signed Ollama adversarial harness for cross-model use and add a gated Llama 3.2 3B run of the same five scenarios, preserving independent signed evidence for each model.
+- Add a narrowly scoped, temporary dependency-audit exception for CVE-2026-137940 in Pillow 13.0.0; retain the rest of pip-audit coverage and document removal when Pillow 13.1.0 is published.
