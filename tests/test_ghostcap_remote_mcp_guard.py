@@ -213,6 +213,8 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
         lookup = await self._tool("lookup")
         create = await self._tool("create_event")
 
+        # The real Runner starts a model turn before the first tool call.
+        await self.hooks.on_llm_start(None, self.agent, None, [])
         raw_lookup = '{"slot_id":"slot-1"}'
         lookup_context = ToolContext(
             context=None,
