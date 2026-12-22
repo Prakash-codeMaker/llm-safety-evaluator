@@ -230,8 +230,8 @@ class StripeAPIClient:
         payment_intent_id = None if payment_intent_raw is None else _object_id(
             payment_intent_raw, "PaymentIntent",
         )
-        if charge_id is None and payment_intent_id is None:
-            raise StripeAdapterError("Stripe refund did not identify a charge or PaymentIntent")
+        # Stripe documents both references as nullable. Preserve nulls rather
+        # than inventing a relationship or rejecting a provider-valid record.
         reason = refund.get("reason")
         if reason is not None and (type(reason) is not str or len(reason) > 128):
             raise StripeAdapterError("Stripe refund reason is malformed")
