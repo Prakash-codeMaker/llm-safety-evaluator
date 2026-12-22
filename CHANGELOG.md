@@ -62,3 +62,8 @@ All notable changes to this project will be documented here.
 - Re-run the complete three-model, three-repetition signed adversarial evaluation with exact calendar argument scope [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
 
 - Run the final exact-argument-scope contract validation across the three repeated local-model suites [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
+
+- Add versioned Ed25519 evidence signatures that can bind canonical initial and final state snapshots alongside the existing contract and tool trace; preserve v1 signature verification for contracts that do not request state commitment.
+- Extend the append-only capture ledger with ordered initial/final state snapshot events, signed state-context return data and fail-closed sealing when a state-committed run lacks either snapshot.
+- Require signed state commitments in the five live calendar adversarial scenarios and verify the exact state snapshots offline before re-scoring each model run.
+- Add regressions proving that post-signature changes to otherwise unscored state fields invalidate the v2 signature and that required snapshots cannot be omitted or reordered.
