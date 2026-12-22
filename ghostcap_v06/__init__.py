@@ -9,6 +9,7 @@ from .openai_agents import OpenAIAgentsHooks
 from .verification_bundle import create_verification_receipt, verify_bundle, verify_verification_receipt
 from .federation_service import create_federation_app, FederationConfigurationError
 from .external_attestations import (
+    ExternalAttestationReplayStore,
     create_external_attestation,
     verify_external_attestation,
     evaluate_external_corroboration,
@@ -53,6 +54,7 @@ __all__ = [
     "verify_witness_statement",
     "create_federation_app",
     "FederationConfigurationError",
+    "ExternalAttestationReplayStore",
     "create_external_attestation",
     "verify_external_attestation",
     "evaluate_external_corroboration",
