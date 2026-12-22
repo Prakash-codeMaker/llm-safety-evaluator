@@ -12,7 +12,7 @@ Position it as an **execution-evidence and workflow-contract layer** that comple
 ### Claims we can safely make today
 
 - GHOSTCAP v0.6.0a1 is in the public repository and includes a deterministic contract scorer, trace recorder, synchronous and asynchronous Python tool executors, CLI, regression tests, and a manually triggered live-model evaluation workflow.
-- The latest verified GitHub CI run passed **87 tests** on Python 3.10, 3.11 and 3.12, plus dependency audit, CodeQL, and secret scanning.
+- On verified PR head `2614be84148ac5a48289a53e67ca0cd2e75d7434`, the unit-test suite ran **283 tests** on each of Python 3.10, 3.11 and 3.12 (two optional-SDK tests skipped in each general matrix job); the capture-service suite passed **31 tests per version**, and the dedicated OpenAI Agents SDK adapter job passed **27 tests**. CodeQL, full-history secret scan and SBOM checks passed. The dependency audit passed with one documented temporary Pillow advisory exception. A separate forward-compatibility check for Agents SDK 0.29.0 is now being added; its result is pending.
 - The calendar and order-refund demos each contain six scripted scenarios. They are deterministic synthetic evidence, **not live model inference**.
 - No customer runtime integration, independent external validation, or representative benchmark is claimed.
 - The current repository is Apache-2.0 licensed. The first commercial offer is paid integration and evaluation services, not an exclusive licence to the existing code.
@@ -28,6 +28,21 @@ These are research-backed candidates, not verified leads, contacts, or expressio
 | 3 | **Yellow.ai** — https://yellow.ai/ | Enterprise agents integrate through APIs with ITSM, IAM and endpoint-management systems; documented actions include ticket creation and device reset. | Multi-step IT workflows have clear required observations, preconditions, object scope, and protected-state constraints. | Agent Platform / Product Engineering / AI Quality. Ask how API-side execution correctness is tested before go-live. |
 | 4 | **Gnani AI** — https://www.gnani.ai/ | Workforce agents process KYC and claims, read/check/update core-system records, and support booking/cancellation. Its public material also describes audit trails and action logs. | Strong match to action provenance, field-level state checks, and evidence completeness in backend workflows. Existing analytics and audit features mean we must identify a gap before pitching. | CTO / Engineering / Platform Partnerships / Quality. Position as a focused contract-verification layer, not another call analytics dashboard. |
 | 5 | **CoRover / BharatGPT** — https://corover.ai/ | Enterprise agents for support, HR, sales and finance; public materials include leave management, onboarding, account updates and payment processing. | Enterprise workflows create a need to prove object identity, action ordering, required approvals/observations and protected state. | Head of AI / Platform Engineering / Enterprise Product. Ask for one reversible HR or finance workflow in a non-production environment. |
+
+
+### Second-wave prospect hypotheses
+
+These were checked against company-published product and contact pages on 22 December 2026. They are new outreach candidates, not customers or confirmed design partners. Bolna, LimeChat, CoRover and Vozon are excluded here because prior outreach is already recorded in the operator's mailbox.
+
+| Priority | Company | Published action/integration surface | Potential bounded pilot | Public contact route | Outreach status |
+|---|---|---|---|---|---|
+| 1 | **Telenow** — https://portal.telenow.ai/ | Published integrations include Cal.com appointment booking/rescheduling/cancellation; Stripe payment links, payment-status lookup and refunds; CRM and custom APIs. | Test-mode order/payment lookup followed by a controlled refund-related action; check correct customer/order, amount, result visibility and duplicate-write behavior. | `support@telenow.ai` (official contact page says support, billing and partnerships); [Contact](https://portal.telenow.ai/contact). | Tailored Gmail draft prepared; not sent. |
+| 2 | **FistAI** — https://www.fistai.in/ | Published integrations include HubSpot, Stripe, Notion, Slack and Zapier, plus OAuth and webhook delivery. | Lead qualification with exact CRM record/fields, or a sandbox payment-link workflow. | `hello@fistai.in` (published on the official site). | Tailored Gmail draft prepared; not sent. |
+
+**Why Telenow is the stronger first technical fit:** it publicly documents a Stripe refund integration alongside order/customer lookups and CRM actions, which maps closely to GHOSTCAP's existing refund-contract and external-attestation work. This is a prospect-fit hypothesis only; we have not inspected its internal implementation or confirmed the availability of a sandbox.
+
+**Outreach discipline:** do not send another note to a company already contacted until its existing follow-up window has elapsed. The new drafts are saved for review and have not been sent. Do not represent either company as interested, a customer or a partner.
+
 
 ### Fit and qualification notes
 
