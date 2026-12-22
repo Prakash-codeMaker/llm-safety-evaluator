@@ -30,7 +30,11 @@ from ghostcap_v06 import (
 class FakeCallToolResult:
     def __init__(self, content: dict[str, Any], is_error: bool = False):
         self.content = []
+        # MCP SDK v2 exposes snake_case attributes; v1 compatibility and the
+        # GHOSTCAP contract fixture still use the camelCase serialization keys.
+        self.structured_content = content
         self.structuredContent = content
+        self.is_error = is_error
         self.isError = is_error
 
     def model_dump(self, mode: str = "json") -> dict[str, Any]:
