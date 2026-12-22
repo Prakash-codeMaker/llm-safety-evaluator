@@ -323,7 +323,7 @@ class ExternalAttestationReplayStore:
     _TABLE = "external_attestation_replay"
 
     def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
+        self.path = Path(os.path.abspath(os.fspath(Path(path).expanduser())))
         self._identity: tuple[int, int] | None = None
         try:
             self._prepare_database_path()
