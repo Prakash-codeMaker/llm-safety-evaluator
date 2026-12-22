@@ -139,7 +139,7 @@ class StripeAPIClient:
         self.api_version = api_version
         self.timeout = float(timeout)
         self._transport = transport or _urllib_get
-        self._mode = "test" if "_test_" in secret_key else "live"
+        self._mode = "test" if secret_key.startswith(("sk_test_", "rk_test_")) else "live"
 
     def _get_json(
         self,
