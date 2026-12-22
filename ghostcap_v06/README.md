@@ -55,6 +55,86 @@ ghostcap-verify-bundle \
 Supply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.
 
 `ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
+### Cross-organization receipt federation API (alpha)
+
+`ghostcap-federation` exposes authenticated HTTP endpoints for participating organizations to submit and retrieve verifier-signed receipts. It stores submissions in the same SQLite transaction as the transparency-log Merkle leaf, so the organization/idempotency record cannot commit separately from the receipt.
+
+Install the service extra and create separate Ed25519 keys for the log and each verifier organization:
+
+```bash
+python -m pip install ".[capture-service]"
+umask 077
+openssl genpkey -algorithm ED25519 -out federation-log-key.pem
+chmod 600 federation-log-key.pem
+openssl pkey -in federation-log-key.pem -pubout -out federation-log-public.pem
+openssl rand -hex 32  # use a fresh output as each organization's bearer token
+```
+
+Create a private JSON config file. Assign each verifier key ID to exactly one organization; do not reuse a token or verifier key ID across organizations:
+
+```json
+{
+  "database": "./var/ghostcap-transparency.sqlite3",
+  "log_key_id": "federation-log-1",
+  "log_private_key_file": "./federation-log-key.pem",
+  "trusted_verifier_public_key_files": {
+    "review-node-a": "./keys/review-node-a.pub.pem",
+    "review-node-b": "./keys/review-node-b.pub.pem"
+  },
+  "organizations": {
+    "research-lab-a": {
+      "token": "REPLACE_WITH_A_FRESH_64_HEX_CHARACTER_SECRET",
+      "verifier_key_ids": ["review-node-a"],
+      "can_submit": true,
+      "read_all": false
+    },
+    "research-lab-b": {
+      "token": "REPLACE_WITH_A_DIFFERENT_64_HEX_CHARACTER_SECRET",
+      "verifier_key_ids": ["review-node-b"],
+      "can_submit": true,
+      "read_all": true
+    }
+  },
+  "requests_per_window": 120,
+  "rate_limit_window_seconds": 60
+}
+```
+
+Keep this config and the log private key protected (`chmod 600`). Public verifier keys are loaded from the configured files. Start the API on loopback:
+
+```bash
+chmod 600 federation-config.json
+ghostcap-federation --config-file ./federation-config.json --host 127.0.0.1 --port 8766
+```
+
+For a remote deployment, use `--allow-remote-bind` only behind a TLS/mTLS reverse proxy. The application does not terminate TLS itself. Organization tokens are static configuration credentials; key/token rotation requires changing the protected config and restarting the service.
+
+**Submit a receipt** using a unique client-generated idempotency key (16-128 safe characters):
+
+```bash
+curl -X POST http://127.0.0.1:8766/v1/receipts \
+  -H "Authorization: Bearer $ORG_TOKEN" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  --data-binary @receipt-envelope.json
+```
+
+The request body is `{"receipt": <verifier-signed receipt>}`. The authenticated organization's assigned verifier key ID must match the receipt signature. Repeating the same idempotency key and exact receipt returns the original submission; reusing the key for different content returns HTTP 409. A receipt already submitted under a different key is also rejected.
+
+**List and retrieve:**
+
+```bash
+curl -H "Authorization: Bearer $ORG_TOKEN" \
+  "http://127.0.0.1:8766/v1/receipts?limit=50"
+
+curl -H "Authorization: Bearer $ORG_TOKEN" \
+  "http://127.0.0.1:8766/v1/receipts/<receipt_sha256>"
+```
+
+List pagination uses an exclusive leaf-index cursor returned as `next_cursor`. An organization sees its own submissions by default; `read_all: true` grants read access to all participating organizations' receipts. Receipt detail includes the signed log checkpoint and a Merkle inclusion proof against that exact checkpoint. Verify the checkpoint with `ghostcap-verify-inclusion` and independently pinned log and verifier keys, or run the local verifier against the original evidence bundle.
+
+The API rate-limits each authenticated organization using a SQLite-backed request window. It exposes only the signed receipt and metadata/proofs; it does not expose the original trace, tool arguments, tool results, prompts or state snapshots. The deployment is one configured federation endpoint, not peer discovery or automatic federation between independent registries. Organization enrollment, token/key management APIs, multi-registry synchronization and witness gossip are not implemented.
+
 ### Receipt transparency log and independent witnesses
 
 The alpha transparency-log implementation appends authenticated verifier receipts into an append-only SQLite ledger. It uses domain-separated Merkle leaf/node hashes and supports signed tree checkpoints, inclusion proofs for a receipt, and consistency proofs between two tree sizes.
