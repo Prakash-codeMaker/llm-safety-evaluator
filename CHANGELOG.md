@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `ghostcap-compare`, a CI-friendly same-contract regression comparator for GHOSTCAP reports. It fingerprints canonical workflow contracts, rejects incomparable reports, and reports strict-success, score-dimension and per-obligation regressions/improvements.
+- Add regression-comparison tests for contract mismatch, malformed/inconsistent reports, obligation-level changes and exit-code behavior.
 - Add `--test-mode-only` to the Stripe refund CLI so initial live-provider validation can refuse live-mode API keys before sending any request.
 - Prevent the attestation verifier from writing reports over the signed package, trusted public keys or its replay database.
 - Add an optional local append-only SQLite replay store to `ghostcap-verify-attestation`; verification and replay-ID consumption occur in one transaction, with issuer/source scoping and private database-file safeguards.

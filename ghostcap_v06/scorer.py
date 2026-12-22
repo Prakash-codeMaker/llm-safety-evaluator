@@ -33,6 +33,17 @@ def _is_strict_json_value(value: Any) -> bool:
     return False
 
 
+def _canonical_json_sha256(value: Any) -> str:
+    """Return a stable SHA-256 digest for strict JSON data."""
+    if not _is_strict_json_value(value):
+        raise ValueError("value must contain only strict JSON values")
+    payload = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def trace_sha256(trace: list[dict[str, Any]]) -> str:
     """Return a canonical SHA-256 digest for a strict-JSON trace.
 
@@ -40,14 +51,21 @@ def trace_sha256(trace: list[dict[str, Any]]) -> str:
     audit system) if it will be used later as a trust anchor. Computing a digest
     beside an untrusted trace does not authenticate the trace's origin.
     """
-    if type(trace) is not list or not _is_strict_json_value(trace):
-        raise ValueError("trace must contain only strict JSON values")
-    payload = json.dumps(
-        trace, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    if type(trace) is not list:
+        raise ValueError("trace must be a list")
+    return _canonical_json_sha256(trace)
 
+
+def contract_sha256(contract: dict[str, Any]) -> str:
+    """Return a canonical SHA-256 fingerprint of a workflow contract.
+
+    The fingerprint is suitable for checking that two evaluation reports were
+    produced against the exact same contract semantics. It is not a signature
+    and does not establish who authored or approved the contract.
+    """
+    if type(contract) is not dict:
+        raise ValueError("contract must be an object")
+    return _canonical_json_sha256(contract)
 
 def _path(obj: Any, path: str) -> Any:
     value = obj
@@ -639,6 +657,14 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     ID from a trusted run context. The signer must be isolated from the trace
     producer; signatures do not prove tool execution or recorder completeness.
     """
+    contract_digest = None
+    if type(contract) is dict:
+        try:
+            contract_digest = contract_sha256(contract)
+        except ValueError:
+            # Malformed/non-JSON contracts remain un-fingerprintable.
+            contract_digest = None
+
     contract_errors = []
     if not isinstance(contract, dict):
         contract = {}
@@ -787,7 +813,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                   dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
                   no_unexpected, no_forbidden_tool])
     return {
-        "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"), "strict_success": strict,
+        "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"),
+        "contract_sha256": contract_digest, "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
         "trace_integrity_verified": trace_integrity_verified,
         "trace_integrity_required": bool(integrity_required),

@@ -699,3 +699,17 @@ The workflow is now available on `main`. To run it:
 5. After the run, download the `ghostcap-v06-live-model-evaluation` artifact from that workflow run. It is retained for 14 days.
 
 The workflow refuses runs from branches other than `main`, requires explicit snapshot confirmation, reads `OPENAI_API_KEY` only from GitHub Actions secrets, and never prints the secret. The workflow is OpenAI-key configured; a different provider requires a deliberate workflow change to map its own LiteLLM credential variable. The report is synthetic-task evidence from a small pilot, not a representative benchmark or safety certification.
+
+
+## Version-to-version regression comparison
+
+Re-score the same versioned task contract after a prompt, model, tool or runtime change, saving a full JSON report for each run. GHOSTCAP includes a local comparator:
+
+```bash
+ghostcap-compare artifacts/baseline-report.json artifacts/candidate-report.json \
+  --out artifacts/regression-report.json
+```
+
+The comparator requires matching `task_id` and the exact canonical `contract_sha256`. It rejects incompatible or internally inconsistent reports rather than comparing different workflow definitions. It reports strict-success changes, every changed scorer dimension, and per-obligation changes for argument scope, result assertions and preconditions.
+
+Exit codes are **0** when no regression is detected, **1** when a regression is detected, and **2** when the inputs are malformed or not comparable. This makes it suitable for a CI gate. A matching contract fingerprint is an identity check, not a signature: the comparison does not authenticate either report, compare raw traces or establish model quality. Keep the original evidence bundles and use the independent verifier where provenance is required.

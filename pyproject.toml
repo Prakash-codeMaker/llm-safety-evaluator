@@ -29,6 +29,7 @@ capture-service = ["cryptography>=41.0", "fastapi>=0.110,<1.0", "uvicorn>=0.27,<
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
+ghostcap-compare = "ghostcap_v06.regression:main"
 ghostcap-capture = "ghostcap_v06.capture_service:main"
 ghostcap-verify-bundle = "ghostcap_v06.verification_bundle:main"
 ghostcap-verify-receipt = "ghostcap_v06.verification_bundle:verify_receipt_main"
