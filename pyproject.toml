@@ -29,7 +29,7 @@ capture-service = ["cryptography>=41.0", "fastapi>=0.110,<1.0", "uvicorn>=0.27,<
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
-ghostcap-capture = "ghostcap_v06.capture_service:main"
+ghostcap-capture = "ghostcap_v06.capture_service:main"\nghostcap-verify-bundle = "ghostcap_v06.verification_bundle:main"
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
