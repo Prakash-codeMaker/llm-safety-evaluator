@@ -255,6 +255,38 @@ A pass requires all of the following in the saved JSON report:
 
 A model answer that merely claims success does not pass. A run that fails, times out, returns an unclassified tool error, exceeds its turn limit or has incomplete instrumentation is not a pass. Preserve failed reports as evidence; do not rerun until the reason is understood.
 
+### Controlled OpenAI-hosted SDK smoke via GitHub Actions
+
+The optional workflow `.github/workflows/openai-agents-signed-smoke.yml` runs the dedicated
+`OpenAIAgentsHooks` adapter through one real OpenAI-hosted inference and a separately
+started local capture/signing process. It is deliberately opt-in and does not run on
+ordinary pushes.
+
+Before enabling it:
+
+1. In repository Settings → Secrets and variables → Actions, add `OPENAI_API_KEY`
+   as a repository secret. Never put this key in a commit, workflow input or chat.
+2. Set repository variable `GHOSTCAP_OPENAI_MODEL` to an explicit, provider-documented
+   model ID. Do not use a moving `latest` alias.
+3. Configure an OpenAI project-side spending limit appropriate for one smoke run.
+   Five SDK turns are a workflow bound, not a guaranteed dollar cap or a hard cap on
+   provider-side retries.
+4. Only after the spending limit is active, set repository variable
+   `GHOSTCAP_OPENAI_SMOKE_APPROVED` to the exact string `true`.
+5. Push a commit to `ghostcap-fail-closed-hardening` whose message contains the exact
+   marker `[run-openai-sdk-smoke]`. Without both the marker and approval variable,
+   the job is skipped. If the secret or model variable is absent, preflight stops
+   before model inference.
+
+The workflow creates ephemeral capture keys and separate service tokens on the runner,
+runs one bounded SDK inference, verifies the consumed Ed25519 evidence and strict score,
+and preserves a short-retention JSON artifact. It uses a local in-memory calendar and
+does not contact an external calendar or business system.
+
+Do not add the run marker until the secret, model ID and provider-side spend limit have
+been checked. A successful smoke proves one selected model run through the adapter and
+capture path; it is not a benchmark or customer-runtime validation.
+
 ### Evidence to preserve
 
 Keep the report together with the PR head SHA, UTC run time, Python version, exact `openai-agents` package version, requested model identifier, capture run ID, signature verification result and provider-side request/cost record. The report captures the **requested** model identifier; it does not independently verify which snapshot the provider served. The run is one synthetic smoke test, not a benchmark, production validation or assurance for other tool families.
