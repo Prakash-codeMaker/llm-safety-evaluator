@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import re
 from datetime import datetime, timezone
@@ -16,10 +17,12 @@ from typing import Any, Mapping
 from .scorer import _is_strict_json_value, trace_sha256
 
 SIGNATURE_SCHEMA = "ghostcap.trace-signature.v1"
-_SIGNATURE_FIELDS = {
+_SIGNATURE_FIELDS_V1 = {
     "schema", "algorithm", "key_id", "run_id", "task_id",
     "contract_sha256", "trace_sha256", "issued_at", "signature",
 }
+EVIDENCE_SIGNATURE_SCHEMA = "ghostcap.evidence-signature.v2"
+_SIGNATURE_FIELDS_V2 = _SIGNATURE_FIELDS_V1 | {"evidence_context_sha256"}
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
@@ -62,13 +65,13 @@ def _valid_timestamp(value: Any) -> bool:
 
 
 def _signing_payload(envelope: dict[str, Any]) -> bytes:
-    return _canonical_json_bytes({
-        key: envelope[key]
-        for key in (
-            "schema", "algorithm", "key_id", "run_id", "task_id",
-            "contract_sha256", "trace_sha256", "issued_at",
-        )
-    })
+    fields = [
+        "schema", "algorithm", "key_id", "run_id", "task_id",
+        "contract_sha256", "trace_sha256", "issued_at",
+    ]
+    if envelope.get("schema") == EVIDENCE_SIGNATURE_SCHEMA:
+        fields.append("evidence_context_sha256")
+    return _canonical_json_bytes({key: envelope[key] for key in fields})
 
 
 def create_trace_signature(
@@ -79,6 +82,7 @@ def create_trace_signature(
     key_id: str,
     private_key_pem: str | bytes,
     issued_at: str | None = None,
+    evidence_context: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Create a detached Ed25519 signature envelope for one trace/task/run.
 
@@ -117,7 +121,7 @@ def create_trace_signature(
 
     # trace_sha256 validates that the complete trace is strict JSON.
     envelope: dict[str, str] = {
-        "schema": SIGNATURE_SCHEMA,
+        "schema": EVIDENCE_SIGNATURE_SCHEMA if evidence_context is not None else SIGNATURE_SCHEMA,
         "algorithm": "Ed25519",
         "key_id": key_id,
         "run_id": run_id,
@@ -126,6 +130,12 @@ def create_trace_signature(
         "trace_sha256": trace_sha256(trace),
         "issued_at": timestamp,
     }
+    if evidence_context is not None:
+        if type(evidence_context) is not dict or not _is_strict_json_value(evidence_context):
+            raise ValueError("evidence_context must be a strict JSON object")
+        envelope["evidence_context_sha256"] = hashlib.sha256(
+            _canonical_json_bytes(evidence_context)
+        ).hexdigest()
     signature = private_key.sign(_signing_payload(envelope))
     envelope["signature"] = base64.b64encode(signature).decode("ascii")
     return envelope
@@ -138,6 +148,7 @@ def verify_trace_signature(
     *,
     trusted_public_keys: Mapping[str, str | bytes] | None,
     expected_run_id: str | None,
+    evidence_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Verify an Ed25519 envelope against caller-pinned public keys and run ID."""
     errors: list[str] = []
@@ -147,13 +158,23 @@ def verify_trace_signature(
         "key_id": None,
         "run_id": None,
         "issued_at": None,
+        "evidence_context_sha256": None,
     }
 
     if not isinstance(signature, dict):
         errors.append("a detached trace signature envelope is required")
         return result
-    if set(signature) != _SIGNATURE_FIELDS:
+    schema = signature.get("schema")
+    expected_fields = (
+        _SIGNATURE_FIELDS_V1 if schema == SIGNATURE_SCHEMA
+        else _SIGNATURE_FIELDS_V2 if schema == EVIDENCE_SIGNATURE_SCHEMA
+        else None
+    )
+    if expected_fields is None or set(signature) != expected_fields:
         errors.append("trace signature envelope has missing or unsupported fields")
+        return result
+    if contract.get("require_state_commitment", False) and schema != EVIDENCE_SIGNATURE_SCHEMA:
+        errors.append("contract requires a v2 signature binding initial and final state snapshots")
         return result
 
     # Exact types avoid bool/int coercion and make the signed schema unambiguous.
@@ -173,6 +194,16 @@ def verify_trace_signature(
         errors.append("unsupported trace signature schema")
     if signature["algorithm"] != "Ed25519":
         errors.append("trace signature algorithm must be Ed25519")
+    if schema == EVIDENCE_SIGNATURE_SCHEMA:
+        result["evidence_context_sha256"] = signature.get("evidence_context_sha256")
+        if evidence_context is None:
+            errors.append("v2 signature verification requires the signed evidence_context")
+        elif type(evidence_context) is not dict or not _is_strict_json_value(evidence_context):
+            errors.append("evidence_context must be a strict JSON object")
+        else:
+            actual_context_sha256 = hashlib.sha256(_canonical_json_bytes(evidence_context)).hexdigest()
+            if not hmac.compare_digest(signature["evidence_context_sha256"], actual_context_sha256):
+                errors.append("evidence_context SHA-256 does not match the signed state snapshots")
     if _KEY_ID_RE.fullmatch(signature["key_id"]) is None:
         errors.append("trace signature key_id is malformed")
     if not _valid_timestamp(signature["issued_at"]):
