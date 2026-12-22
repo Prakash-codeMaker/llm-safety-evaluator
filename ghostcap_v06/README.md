@@ -71,7 +71,7 @@ openssl rand -hex 32  # use a fresh output as each organization's bearer token
 mkdir -p ./var ./keys
 ```
 
-Create a private JSON config file. Assign each verifier key ID to exactly one organization; do not reuse a token or verifier key ID across organizations:
+A placeholder template is available at [`examples/federation-config.example.json`](examples/federation-config.example.json). Copy it to a private config file, replace every token placeholder with a fresh `openssl rand -hex 32` value, and update the key paths. Assign each verifier key ID to exactly one organization; do not reuse a token or verifier key ID across organizations:
 
 ```json
 {
