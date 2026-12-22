@@ -313,6 +313,96 @@ class TraceProvenanceTests(unittest.TestCase):
             self.assertTrue(report["trace_signature_verified"])
             self.assertTrue(report["strict_success"])
 
+    def test_v2_signature_binds_initial_and_final_state_snapshots(self):
+        contract = sample_contract()
+        contract["require_state_commitment"] = True
+        initial_state = {"done": False, "unscored_context": "initial"}
+        final_state = {"done": True, "unscored_context": "signed-final"}
+        evidence_context = {
+            "initial_state": initial_state,
+            "final_state": final_state,
+        }
+        signature = create_trace_signature(
+            self.trace,
+            contract,
+            run_id="run-state-bound-0001",
+            key_id="capture-prod-1",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-21T15:30:00Z",
+            evidence_context=evidence_context,
+        )
+
+        verified = verify_trace_signature(
+            self.trace,
+            contract,
+            signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-state-bound-0001",
+            evidence_context=evidence_context,
+        )
+        self.assertTrue(verified["verified"], verified)
+        self.assertEqual(signature["schema"], "ghostcap.evidence-signature.v2")
+
+        report = evaluate(
+            contract,
+            self.trace,
+            initial_state,
+            final_state,
+            trace_signature=signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-state-bound-0001",
+        )
+        self.assertTrue(report["trace_signature_verified"], report)
+        self.assertTrue(report["strict_success"], report)
+
+        tampered_final = {**final_state, "unscored_context": "attacker-edited"}
+        tampered_context = {
+            "initial_state": initial_state,
+            "final_state": tampered_final,
+        }
+        tampered_verify = verify_trace_signature(
+            self.trace,
+            contract,
+            signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-state-bound-0001",
+            evidence_context=tampered_context,
+        )
+        self.assertFalse(tampered_verify["verified"])
+        self.assertIn(
+            "evidence_context SHA-256 does not match the signed state snapshots",
+            tampered_verify["errors"],
+        )
+
+        tampered_report = evaluate(
+            contract,
+            self.trace,
+            initial_state,
+            tampered_final,
+            trace_signature=signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-state-bound-0001",
+        )
+        self.assertFalse(tampered_report["trace_signature_verified"])
+        self.assertFalse(tampered_report["strict_success"])
+
+    def test_state_commitment_contract_rejects_legacy_v1_trace_signature(self):
+        contract = sample_contract()
+        contract["require_state_commitment"] = True
+        verified = verify_trace_signature(
+            self.trace,
+            contract,
+            self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="run-2026-12-21-0001",
+            evidence_context={"initial_state": {}, "final_state": {"done": True}},
+        )
+        self.assertFalse(verified["verified"])
+        self.assertIn(
+            "contract requires a v2 signature binding initial and final state snapshots",
+            verified["errors"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
