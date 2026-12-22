@@ -60,3 +60,5 @@ All notable changes to this project will be documented here.
 - Add regression tests proving extra tool arguments are rejected under exact matching, remain accepted under subset matching, and invalid matching policies invalidate the contract.
 
 - Re-run the complete three-model, three-repetition signed adversarial evaluation with exact calendar argument scope [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
+
+- Run the final exact-argument-scope contract validation across the three repeated local-model suites [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
