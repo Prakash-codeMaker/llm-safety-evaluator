@@ -76,6 +76,15 @@ class PreExecutionGuardTests(unittest.IsolatedAsyncioTestCase):
             pre_execution_guard=self.guard,
         )
 
+    async def test_wrapped_callable_keeps_resolved_context_annotation(self):
+        def annotated_tool(ctx: SimpleNamespace, slot_id: str) -> dict:
+            return {"success": True, "available": True}
+
+        guarded = self.guard.wrap_tool("check_slot")(annotated_tool)
+        self.assertIs(guarded.__annotations__["ctx"], SimpleNamespace)
+        self.assertIs(guarded.__annotations__["slot_id"], str)
+        self.assertIs(guarded.__annotations__["return"], dict)
+
     async def test_wrong_arguments_are_denied_before_the_function_runs(self):
         async def real_tool(ctx, slot_id):
             self.executed.append(slot_id)

@@ -189,6 +189,15 @@ class PreExecutionGuard:
                         value = await value
                     return value
                 return await self._invoke(call_id, tool_name, raw_args, invoke)
+
+            # functools.wraps copies postponed annotations as strings, but this
+            # wrapper's __globals__ belong to this module, not the tool module.
+            # Resolve them in the original callable's namespace before the SDK
+            # inspects the wrapped function to build its FunctionTool schema.
+            try:
+                guarded.__annotations__ = inspect.get_annotations(function, eval_str=True)
+            except Exception:
+                guarded.__annotations__ = dict(getattr(function, "__annotations__", {}))
             return guarded
         return decorate
 
