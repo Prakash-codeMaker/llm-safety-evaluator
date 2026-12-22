@@ -176,10 +176,18 @@ The signed envelope binds:
 
 Verification requires both (1) issuer public keys pinned out of band and
 (2) an explicit issuer-to-source-system allow-list. The expected run, task and
-action IDs are separately supplied by the caller. Optional
-`seen_attestation_ids` and `seen_source_record_ids` reject replay against
-caller-maintained history; this library does not silently create a global replay
-database. The evidence object is bounded to 1 MiB after canonical serialization.
+action IDs are separately supplied by the caller. Python callers can provide
+persisted `seen_attestation_ids` and `seen_source_record_ids` to reject
+replays. The CLI also supports `--replay-db ./attestation-replay.sqlite3`,
+which atomically verifies and records successful attestations in a local
+append-only SQLite database. It scopes attestation IDs by issuer and source
+record IDs by source system, rejects duplicates after process restarts, and
+does not consume IDs for failed verification attempts. The local database is
+created with mode 0600 on POSIX and rejects symlink/non-regular paths, weak
+permissions, unknown schema versions and corrupt files. It is single-host/local
+state, not a replicated replay service; its durability depends on protecting
+and retaining the database and its backups. The evidence object is bounded to
+1 MiB after canonical serialization.
 
 Install the signature extra and verify a package:
 
@@ -192,6 +200,7 @@ ghostcap-verify-attestation \
   --expected-action-id "refund-attempt-1" \
   --trusted-issuer-public-key "payment-auditor:auditor-key-1=./keys/auditor.pub.pem" \
   --trusted-source-system "payment-auditor=stripe-audit-api" \
+  --replay-db ./attestation-replay.sqlite3 \
   --out ./external-attestation-report.json
 ```
 
