@@ -339,3 +339,7 @@ Run locally without provider calls:
     python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3
 
 Add `--run-live` and configure Ollama plus the local capture/signing service to execute model inference.
+
+### Exact tool argument-scope matching
+
+Required event arguments now support the contract field `argument_match`, with values `subset` and `exact`. The default remains `subset` for backwards compatibility. In `exact` mode, the recorded tool argument object's top-level key set must exactly equal the contract's expected key set, and every value still uses strict JSON type/value comparison. Invalid policy names invalidate the contract. The five calendar adversarial scenarios set `argument_match: exact` on each required tool obligation, so unexpected extra parameters cannot be silently accepted as satisfying the required call. The regression suite verifies both modes and invalid policy rejection. This is scorer-level evidence enforcement; it does not turn the observational SDK adapter into a tool authorization layer.
