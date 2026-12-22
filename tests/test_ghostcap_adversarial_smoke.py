@@ -38,6 +38,7 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
                 report = evaluate(contract, [], initial, initial)
                 self.assertTrue(report["contract_well_formed"], report["validation_errors"])
                 self.assertTrue(contract["require_trace_signature"])
+                self.assertTrue(contract["require_state_commitment"])
                 self.assertTrue(contract["require_effect_annotations"])
                 self.assertTrue(contract["goal_state"])
                 self.assertTrue(
