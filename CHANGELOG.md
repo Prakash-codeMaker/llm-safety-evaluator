@@ -24,6 +24,9 @@ All notable changes to this project will be documented here.
 ## Unreleased — open-source readiness
 
 - Added a no-hosted-token-cost local Ollama provider path to the signed OpenAI Agents SDK smoke runner. It uses the SDK's OpenAI-compatible Chat Completions model adapter, requires no `OPENAI_API_KEY`, and restricts the configured endpoint to loopback HTTP.
+- Added a five-case live Qwen3 adversarial suite for transient-failure retry, conflicting arguments, skipped prerequisite observation, protected-state mutation attempts and unavailable-slot override attempts. Each case uses a separate signed capture run and preserves its contract, trace, detached signature, trusted public key and run ID.
+- Added a gated public-runner Ollama workflow that independently re-verifies each signed trace and re-runs the deterministic scorer; model contract rejections remain visible as results rather than being hidden as harness failures.
+- Updated the one-case live smoke report to preserve detached signature evidence alongside its trusted public key and run ID for independent offline verification.
 - Added offline regression tests for Ollama provider planning, no-key configuration, explicit model IDs and loopback-only endpoint validation; documented a local Qwen3 + SQLite + Ed25519 runbook.
 
 
