@@ -226,11 +226,14 @@ class StripeAPIClient:
         if (self._mode == "live") is not livemode:
             raise StripeAdapterError("Stripe refund live/test mode does not match the configured API key")
 
-        charge_id = _object_id(refund.get("charge"), "charge")
+        charge_raw = refund.get("charge")
+        charge_id = None if charge_raw is None else _object_id(charge_raw, "charge")
         payment_intent_raw = refund.get("payment_intent")
         payment_intent_id = None if payment_intent_raw is None else _object_id(
             payment_intent_raw, "PaymentIntent",
         )
+        if charge_id is None and payment_intent_id is None:
+            raise StripeAdapterError("Stripe refund did not identify a charge or PaymentIntent")
         reason = refund.get("reason")
         if reason is not None and (type(reason) is not str or len(reason) > 128):
             raise StripeAdapterError("Stripe refund reason is malformed")
