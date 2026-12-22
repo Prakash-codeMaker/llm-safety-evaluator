@@ -1,7 +1,9 @@
 """Tests for portable, offline GHOSTCAP evidence verification and signed receipts."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -17,6 +19,7 @@ from ghostcap_v06.provenance import create_trace_signature
 from ghostcap_v06.verification_bundle import (
     BUNDLE_SCHEMA,
     create_verification_receipt,
+    main as verify_bundle_main,
     verify_bundle,
     verify_verification_receipt,
 )
@@ -215,6 +218,29 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         )
         self.assertFalse(verified["verified"])
         self.assertIn("different evidence bundle", verified["errors"][0])
+
+    def test_negative_evaluation_can_be_attested_without_becoming_a_pass(self):
+        report = self.verify()
+        report["strict_success"] = False
+        receipt = self.make_receipt(report)
+        verified = self.verify_receipt(receipt)
+        self.assertTrue(verified["verified"])
+        self.assertFalse(verified["strict_success"])
+
+    def test_cli_refuses_to_overwrite_bundle_member(self):
+        public_path = self.root / "capture-public.pem"
+        public_path.write_bytes(self.public_pem)
+        stderr = io.StringIO()
+        args = [
+            "--bundle", str(self.root),
+            "--expected-run-id", self.run_id,
+            "--trusted-public-key", f"offline-test-key={public_path}",
+            "--out", str(self.root / "trace.json"),
+        ]
+        with contextlib.redirect_stderr(stderr):
+            exit_code = verify_bundle_main(args)
+        self.assertEqual(exit_code, 2)
+        self.assertIn("must not overwrite", stderr.getvalue())
 
     def test_receipt_creation_detects_bundle_changes_after_scoring(self):
         report = self.verify()
