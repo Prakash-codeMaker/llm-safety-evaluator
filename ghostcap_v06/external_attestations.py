@@ -691,6 +691,26 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _ensure_distinct_output_path(output_path: Path, protected_paths: Collection[Path]) -> None:
+    """Refuse report output that aliases the input package, trust keys or replay DB."""
+    target = output_path.expanduser().resolve(strict=False)
+    for protected in protected_paths:
+        source = protected.expanduser().resolve(strict=False)
+        if target == source:
+            raise ValueError(
+                "verification report output must not overwrite the attestation, trusted key, or replay database"
+            )
+        try:
+            if output_path.exists() and protected.exists() and os.path.samefile(output_path, protected):
+                raise ValueError(
+                    "verification report output must not overwrite the attestation, trusted key, or replay database"
+                )
+        except OSError:
+            # Canonical path comparison above remains the conservative fallback
+            # when samefile is unavailable for a filesystem path.
+            continue
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ghostcap-verify-attestation",
@@ -729,6 +749,7 @@ def main(argv: list[str] | None = None) -> int:
         if type(package) is not dict:
             raise ValueError("attestation package must be a JSON object")
         keys: dict[str, dict[str, bytes]] = {}
+        trusted_key_paths: list[Path] = []
         for item in args.trusted_issuer_public_key:
             if "=" not in item or ":" not in item.split("=", 1)[0]:
                 raise ValueError("trusted issuer key must use ISSUER:KEY_ID=PEM_PATH")
@@ -736,13 +757,20 @@ def main(argv: list[str] | None = None) -> int:
             issuer, key_id = identity.split(":", 1)
             if issuer in keys and key_id in keys[issuer]:
                 raise ValueError("duplicate trusted issuer key assignment")
-            keys.setdefault(issuer, {})[key_id] = Path(path).read_bytes()
+            key_path = Path(path)
+            keys.setdefault(issuer, {})[key_id] = key_path.read_bytes()
+            trusted_key_paths.append(key_path)
         sources: dict[str, set[str]] = {}
         for item in args.trusted_source_system:
             if "=" not in item:
                 raise ValueError("trusted source must use ISSUER=SOURCE_SYSTEM")
             issuer, source = item.split("=", 1)
             sources.setdefault(issuer, set()).add(source)
+        if args.out:
+            protected_paths = [args.attestation, *trusted_key_paths]
+            if args.replay_db:
+                protected_paths.append(args.replay_db)
+            _ensure_distinct_output_path(args.out, protected_paths)
         verify_args = {
             "trusted_issuer_public_keys": keys,
             "trusted_source_systems": sources,
