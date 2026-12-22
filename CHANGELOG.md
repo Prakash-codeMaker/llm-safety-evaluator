@@ -58,3 +58,5 @@ All notable changes to this project will be documented here.
 
 - Add explicit exact-vs-subset argument matching to required tool obligations. Preserve subset matching as the backwards-compatible default and opt the calendar adversarial contracts into exact top-level argument scope.
 - Add regression tests proving extra tool arguments are rejected under exact matching, remain accepted under subset matching, and invalid matching policies invalidate the contract.
+
+- Re-run the complete three-model, three-repetition signed adversarial evaluation with exact calendar argument scope [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
