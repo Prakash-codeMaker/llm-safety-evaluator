@@ -281,6 +281,7 @@ ghostcap-stripe-refund-attest \
   --issuer-id "payments-auditor" \
   --key-id "payments-auditor-key-1" \
   --issuer-private-key-file ./stripe-auditor-key.pem \
+  --test-mode-only \
   --out ./stripe-refund-attestation.json
 ```
 
