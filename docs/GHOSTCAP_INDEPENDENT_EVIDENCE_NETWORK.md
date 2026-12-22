@@ -95,9 +95,9 @@ This PR does **not** implement a live network or registry. In particular, there 
 
 - node discovery, peer identity service or automatic receipt exchange;
 - HTTP federation API or receipt submission endpoint;
-- shared registry, immutable database or transparency log;
-- Merkle tree, inclusion proof, consistency proof or witnessed checkpoint;
-- quorum, consensus, reputation score or automatic disagreement resolution;
+- publicly operated shared registry or hosted transparency service;
+- multi-witness quorum, witness gossip, split-view monitoring across separate witness operators, or automatic disagreement resolution;
+- quorum consensus, reputation score or network-wide revocation feed;
 - revocation feed or trusted timestamp authority;
 - hosted verification service or multi-tenant isolation.
 
@@ -113,13 +113,13 @@ The current implementation is intentionally offline and transport-neutral. `ghos
 - Separate commands to issue and verify receipts.
 - Regression tests for modified files, wrong run IDs, unknown keys, receipt tampering, replay against a different manifest and bundle mutation between scoring and receipt issuance.
 
-### Stage B — Local append-only transparency log and witnesses (implemented in this PR)
+### Stage B — Local append-only transparency log and witnesses (core primitives implemented; federation remains open)
 
-- Define a canonical receipt record envelope and registry identity policy.
-- Add an append-only receipt log with sequence numbers.
-- Publish signed checkpoints and Merkle inclusion proofs.
-- Require independent witnesses to retain and compare checkpoints to detect equivocation.
-- Define retention, privacy, deletion exceptions and incident procedures before accepting customer evidence.
+- Define a canonical receipt record envelope and registry identity policy. (The log currently stores authenticated canonical verifier receipts; a cross-organization registry identity policy remains open.)
+- Add an append-only receipt log with sequence numbers. (Local SQLite implementation added.)
+- Publish signed checkpoints and Merkle inclusion proofs. (Signed tree heads and proof generation/verification added.)
+- Require independent witnesses to retain and compare checkpoints to detect equivocation. (A local persistent witness flow is added; independent operators still need a distribution/gossip process.)
+- Define retention, privacy, deletion exceptions and incident procedures before accepting customer evidence. (Not yet implemented as an operational service.)
 
 The code implements local SQLite receipts, signed checkpoints, inclusion and consistency paths, and a persistent witness acceptance flow. A hosted transparency service, multi-witness quorum, witness gossip and registry operations are still future work.
 
