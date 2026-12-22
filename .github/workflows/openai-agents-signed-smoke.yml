@@ -16,6 +16,8 @@ jobs:
     if: ${{ github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.event_name == 'push' && contains(github.event.head_commit.message, '[run-openai-sdk-smoke]') && vars.GHOSTCAP_OPENAI_SMOKE_APPROVED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment:
+      name: openai-live-smoke
     steps:
       - name: Require explicit approval, pinned model and provider credential
         shell: bash
@@ -30,7 +32,7 @@ jobs:
             exit 1
           fi
           if [ -z "${OPENAI_API_KEY:-}" ]; then
-            echo "::error::Configure OPENAI_API_KEY as a repository Actions secret."
+            echo "::error::Configure OPENAI_API_KEY as a secret in the openai-live-smoke environment."
             exit 1
           fi
           if [ -z "${MODEL_ID}" ]; then
