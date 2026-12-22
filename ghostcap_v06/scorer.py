@@ -402,6 +402,10 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
         errors.append("require_trace_integrity must be a boolean")
     if not isinstance(contract.get("require_trace_signature", False), bool):
         errors.append("require_trace_signature must be a boolean")
+    if not isinstance(contract.get("require_state_commitment", False), bool):
+        errors.append("require_state_commitment must be a boolean")
+    elif contract.get("require_state_commitment", False) and not contract.get("require_trace_signature", False):
+        errors.append("require_state_commitment requires require_trace_signature=true")
 
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
@@ -701,10 +705,16 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     if trace_signature_requested:
         from .provenance import verify_trace_signature
 
+        evidence_context = (
+            {"initial_state": initial_state, "final_state": final_state}
+            if contract.get("require_state_commitment", False)
+            else None
+        )
         trace_signature_report = verify_trace_signature(
             trace, contract, trace_signature,
             trusted_public_keys=trusted_public_keys,
             expected_run_id=expected_run_id,
+            evidence_context=evidence_context,
         )
     trace_signature_errors = list(trace_signature_report.get("errors", []))
     trace_signature_verified = bool(trace_signature_report.get("verified", False))
