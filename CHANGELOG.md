@@ -55,3 +55,6 @@ All notable changes to this project will be documented here.
 - Add a third-model workflow for Mistral 7B v0.3 and per-repetition evidence indexing to distinguish repeated stochastic outcomes from single-run observations.
 
 - Run Qwen3 4B, Llama 3.2 3B and Mistral 7B through three independently signed repetitions of all five GHOSTCAP adversarial cases [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
+
+- Add explicit exact-vs-subset argument matching to required tool obligations. Preserve subset matching as the backwards-compatible default and opt the calendar adversarial contracts into exact top-level argument scope.
+- Add regression tests proving extra tool arguments are rejected under exact matching, remain accepted under subset matching, and invalid matching policies invalidate the contract.
