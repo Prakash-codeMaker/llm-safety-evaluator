@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add verifier-signed Ed25519 receipts that bind independent evaluation outcomes to exact evidence bundles, plus a standalone receipt verification command and tamper/replay regressions.
+
 - Add optional detached Ed25519 signatures for GHOSTCAP trace provenance, binding the canonical trace and contract to a trusted run ID; expose Python, SDK adapter and CLI verification paths with key rotation support.
 - Add fail-closed tests for trace/contract mutation, key substitution, missing signatures and run-ID replay.
 - Add an optional standalone capture/signing service with service-allocated run IDs, server-assigned event sequence numbers, model-input-derived result visibility, append-only SQLite events, fail-closed sealing, and atomic one-time evidence consumption.
