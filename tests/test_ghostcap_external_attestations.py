@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -162,6 +163,15 @@ class ExternalAttestationTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
+            with sqlite3.connect(path) as database:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    database.execute(
+                        "UPDATE external_attestation_replay SET evidence_sha256=?",
+                        ("0" * 64,),
+                    )
+                with self.assertRaises(sqlite3.IntegrityError):
+                    database.execute("DELETE FROM external_attestation_replay")
+
             second = ExternalAttestationReplayStore(path)
             replay = second.verify_and_record(
                 self.package,
@@ -253,6 +263,29 @@ class ExternalAttestationTests(unittest.TestCase):
                 **self.expected,
             )
             self.assertTrue(accepted["verified"], accepted)
+
+
+    def test_replay_store_rejects_schema_version_with_missing_unique_guards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad-schema.sqlite3"
+            with sqlite3.connect(path) as database:
+                database.execute(
+                    """
+                    CREATE TABLE external_attestation_replay (
+                        issuer_id TEXT NOT NULL,
+                        source_system TEXT NOT NULL,
+                        attestation_id TEXT NOT NULL,
+                        source_record_id TEXT NOT NULL,
+                        evidence_sha256 TEXT NOT NULL,
+                        observed_at TEXT NOT NULL
+                    )
+                    """
+                )
+                database.execute("PRAGMA user_version = 1")
+            if os.name == "posix":
+                path.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "uniqueness constraints"):
+                ExternalAttestationReplayStore(path)
 
     def test_replay_store_rejects_symlink_weak_permissions_and_corrupt_files(self):
         with tempfile.TemporaryDirectory() as directory:
