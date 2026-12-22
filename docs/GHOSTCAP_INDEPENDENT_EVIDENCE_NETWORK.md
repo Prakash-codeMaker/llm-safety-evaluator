@@ -186,7 +186,10 @@ does not consume IDs for failed verification attempts. The local database is
 created with mode 0600 on POSIX and rejects symlink/non-regular paths, weak
 permissions, unknown schema versions and corrupt files. It is single-host/local
 state, not a replicated replay service; its durability depends on protecting
-and retaining the database and its backups. The evidence object is bounded to
+and retaining the database and its backups. The verifier also refuses report
+output paths that alias the attestation package, pinned public-key files or the
+replay database, preventing accidental destruction of evidence or replay state.
+The evidence object is bounded to
 1 MiB after canonical serialization.
 
 Install the signature extra and verify a package:
