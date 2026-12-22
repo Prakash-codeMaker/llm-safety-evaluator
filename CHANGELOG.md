@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add Stage D1 signed external-action attestations: Ed25519 issuer/source binding, run/task/action context verification, evidence digests, caller-managed replay checks, and separate corroboration reports that preserve strict scorer outcomes.
+- Add an offline `ghostcap-verify-attestation` CLI and regression coverage for external evidence tampering, issuer/source trust, replay, missing coverage and conflicting outcomes.
+
 - Add an authenticated cross-organization receipt API with per-organization verifier-key assignments, scoped retrieval, rate limiting, atomic idempotency, and checkpoint-bound inclusion proofs.
 
 - Add standalone commands to verify receipt inclusion and append-only consistency proofs against independently trusted signed log checkpoints.
