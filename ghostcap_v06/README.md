@@ -55,6 +55,68 @@ ghostcap-verify-bundle \
 Supply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.
 
 `ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
+### Receipt transparency log and independent witnesses
+
+The alpha transparency-log implementation appends authenticated verifier receipts into an append-only SQLite ledger. It uses domain-separated Merkle leaf/node hashes and supports signed tree checkpoints, inclusion proofs for a receipt, and consistency proofs between two tree sizes.
+
+Create a log signing key and use a separate witness key. Keep both private keys out of the agent runtime and distribute their public keys independently:
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -out log-key.pem
+chmod 600 log-key.pem
+openssl pkey -in log-key.pem -pubout -out log-public.pem
+openssl genpkey -algorithm ED25519 -out witness-key.pem
+chmod 600 witness-key.pem
+openssl pkey -in witness-key.pem -pubout -out witness-public.pem
+```
+
+Append a verifier receipt only after authenticating it against a trusted verifier key:
+
+```bash
+ghostcap-log append \
+  --database ./transparency.sqlite3 \
+  --receipt ./verification-receipt.json \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --trusted-verifier-public-key "review-node-1=./review-node-public.pem"
+```
+
+Create a signed tree checkpoint and prove a receipt is included:
+
+```bash
+ghostcap-log checkpoint --database ./transparency.sqlite3 --log-key-id "ghostcap-log-1" --log-private-key ./log-key.pem --out ./checkpoint.json
+ghostcap-log inclusion-proof --database ./transparency.sqlite3 --leaf-index 0 --out ./inclusion-proof.json
+```
+
+To let a witness verify growth, preserve the previous signed checkpoint and request a consistency proof to the new tree size:
+
+```bash
+ghostcap-log consistency-proof --database ./transparency.sqlite3 --old-tree-size 1 --out ./consistency-proof.json
+ghostcap-witness-checkpoint \
+  --database ./witness-state.sqlite3 \
+  --checkpoint ./checkpoint.json \
+  --consistency-proof ./consistency-proof.json \
+  --expected-log-id "log-id-from-checkpoint-creation" \
+  --trusted-log-public-key "ghostcap-log-1=./log-public.pem" \
+  --witness-key-id "witness-east-1" \
+  --witness-private-key ./witness-key.pem \
+  --out ./witness-statement.json
+```
+
+A recipient verifies both the checkpoint and witness signatures with separately pinned log and witness public keys:
+
+```bash
+ghostcap-verify-witness \
+  --checkpoint ./checkpoint.json \
+  --statement ./witness-statement.json \
+  --expected-log-id "log-id-from-checkpoint-creation" \
+  --trusted-log-public-key "ghostcap-log-1=./log-public.pem" \
+  --trusted-witness-public-key "witness-east-1=./witness-public.pem"
+```
+
+The witness stores its last accepted checkpoint in a separate append-only SQLite database. It rejects rollback, conflicting roots at the same size, and a larger checkpoint without a valid consistency proof linking it to the last witnessed root. This only helps clients that actually consult and trust that independent witness. It is not a quorum or consensus protocol, and a single registry/witness operator can still be compromised or withhold data.
+
+Transparency checkpoints and witness statements use local clock timestamps, not trusted time. The SQLite log is a local alpha implementation, not a hosted, multi-tenant or highly available registry. Operate backups and key management separately; do not publish private tool traces or sensitive receipts to a public log without an explicit disclosure policy.
 ### Independent verifier receipts
 
 An organization that independently verifies a bundle can issue a compact Ed25519-signed receipt. This is a second signature from the verification node, separate from the capture-service signature. Generate a verifier key pair and keep its private key in the verifier's own security boundary; never reuse the capture-service key.
