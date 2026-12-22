@@ -120,6 +120,107 @@ class CaptureLedgerTests(unittest.TestCase):
                 {"kind": "model_turn_input", "turn_index": 3, "function_call_output_ids": []},
             )
 
+
+    def test_state_committed_run_signs_initial_and_final_snapshots(self):
+        signed_contract = contract()
+        signed_contract["require_state_commitment"] = True
+        created = self.ledger.create_run(signed_contract)
+        run_id = created["run_id"]
+        initial_state = {"done": False, "unscored_context": "before"}
+        final_state = {"done": True, "unscored_context": "after"}
+
+        events = [
+            {"kind": "run_state_snapshot", "role": "initial", "state": initial_state},
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+            {
+                "kind": "tool_call", "call_id": "state-call-1", "turn_index": 1,
+                "tool": "lookup_record", "arguments": {"record_id": "A-17"},
+            },
+            {
+                "kind": "tool_result", "call_id": "state-call-1", "ok": True,
+                "result": {"success": True},
+            },
+            {"kind": "model_turn_input", "turn_index": 2, "function_call_output_ids": ["state-call-1"]},
+            {"kind": "run_state_snapshot", "role": "final", "state": final_state},
+        ]
+        for event in events:
+            self.ledger.append_event(run_id, event)
+
+        sealed = self.ledger.seal_run(run_id)
+        self.assertEqual(sealed["status"], "sealed")
+        self.assertEqual(sealed["signature"]["schema"], "ghostcap.evidence-signature.v2")
+        evidence = self.ledger.consume_run(run_id)
+        self.assertEqual(
+            evidence["evidence_context"],
+            {"initial_state": initial_state, "final_state": final_state},
+        )
+
+        verified = verify_trace_signature(
+            evidence["trace"],
+            evidence["contract"],
+            evidence["trace_signature"],
+            trusted_public_keys={"capture-test-key-1": self.public_pem},
+            expected_run_id=evidence["expected_run_id"],
+            evidence_context=evidence["evidence_context"],
+        )
+        self.assertTrue(verified["verified"], verified)
+
+        report = evaluate(
+            evidence["contract"],
+            evidence["trace"],
+            initial_state,
+            final_state,
+            trace_signature=evidence["trace_signature"],
+            trusted_public_keys={"capture-test-key-1": self.public_pem},
+            expected_run_id=evidence["expected_run_id"],
+        )
+        self.assertTrue(report["trace_signature_verified"], report)
+        self.assertTrue(report["strict_success"], report)
+
+        tampered_context = {
+            "initial_state": initial_state,
+            "final_state": {**final_state, "unscored_context": "edited-after-signing"},
+        }
+        tampered = verify_trace_signature(
+            evidence["trace"],
+            evidence["contract"],
+            evidence["trace_signature"],
+            trusted_public_keys={"capture-test-key-1": self.public_pem},
+            expected_run_id=evidence["expected_run_id"],
+            evidence_context=tampered_context,
+        )
+        self.assertFalse(tampered["verified"])
+        self.assertIn(
+            "evidence_context SHA-256 does not match the signed state snapshots",
+            tampered["errors"],
+        )
+
+    def test_state_committed_run_cannot_be_sealed_without_both_snapshots(self):
+        signed_contract = contract()
+        signed_contract["require_state_commitment"] = True
+        created = self.ledger.create_run(signed_contract)
+        run_id = created["run_id"]
+        self.ledger.append_event(
+            run_id,
+            {"kind": "run_state_snapshot", "role": "initial", "state": {"done": False}},
+        )
+        self.ledger.append_event(
+            run_id,
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+        )
+        with self.assertRaisesRegex(CaptureValidationError, "exactly one initial and one final"):
+            self.ledger.seal_run(run_id)
+
+    def test_state_committed_run_requires_initial_snapshot_before_model_input(self):
+        signed_contract = contract()
+        signed_contract["require_state_commitment"] = True
+        created = self.ledger.create_run(signed_contract)
+        with self.assertRaisesRegex(CaptureConflict, "initial state snapshot"):
+            self.ledger.append_event(
+                created["run_id"],
+                {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+            )
+
     def test_writer_capability_is_scoped_to_one_run(self):
         other_run = self.ledger.create_run(contract())
         self.assertTrue(self.ledger.authenticate_capture_token(self.run_id, self.capture_token))
