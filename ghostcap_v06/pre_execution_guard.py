@@ -48,6 +48,17 @@ def _parse_arguments(raw: Any) -> dict[str, Any]:
     return value
 
 
+def _paths_overlap(left: str, right: str) -> bool:
+    """Return true when two concrete/wildcard paths could refer to overlapping state."""
+    left_prefix = left[:-2] if left.endswith(".*") else left
+    right_prefix = right[:-2] if right.endswith(".*") else right
+    return (
+        left_prefix == right_prefix
+        or left_prefix.startswith(right_prefix + ".")
+        or right_prefix.startswith(left_prefix + ".")
+    )
+
+
 def _result_object(value: Any) -> dict[str, Any] | None:
     if isinstance(value, Mapping):
         candidate = dict(value)
@@ -214,8 +225,9 @@ class PreExecutionGuard:
         protected = list(self.contract.get("protected_state", {}))
         forbidden = self.contract.get("forbidden_effect_paths", [])
         return not any(
-            _path_forbidden(path, forbidden) or _path_forbidden(path, protected)
-            for path in self._effect_paths.get(tool, ())
+            _paths_overlap(footprint, policy_path)
+            for footprint in self._effect_paths.get(tool, ())
+            for policy_path in [*forbidden, *protected]
         )
 
     def _dependencies_ok(self, obligation_id: str) -> tuple[bool, str | None]:

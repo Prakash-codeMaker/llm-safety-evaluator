@@ -129,6 +129,38 @@ class PreExecutionGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.executed, [])
 
+    async def test_broad_footprint_overlapping_protected_state_is_denied(self):
+        async def real_tool(ctx, slot_id, title):
+            self.executed.append("created")
+            return {"success": True, "created": True}
+
+        broad_guard = PreExecutionGuard(
+            sample_contract(),
+            state_snapshot=self.snapshot,
+            tool_effect_paths={
+                "check_slot": [],
+                # This tool may affect any calendar path, including the protected
+                # unrelated event, so it must not be allowed to run.
+                "create_event": ["calendar"],
+            },
+        )
+        guarded = broad_guard.wrap_tool("create_event")(real_tool)
+        result = await guarded(
+            tool_context(
+                "broad-footprint",
+                "create_event",
+                {"slot_id": "slot-1", "title": "Lab Handover"},
+            ),
+            slot_id="slot-1",
+            title="Lab Handover",
+        )
+        self.assertEqual(
+            result["error"]["reason"],
+            "forbidden_or_unknown_effect_footprint",
+        )
+        self.assertEqual(self.executed, [])
+
+
     async def test_prerequisite_result_must_be_observed_before_dependent_write(self):
         async def check(ctx, slot_id):
             self.executed.append("check")
