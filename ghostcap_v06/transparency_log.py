@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -12,6 +13,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import tempfile
 from typing import Any, Iterator, Sequence
 
 from .verification_bundle import (
@@ -309,9 +311,11 @@ def create_signed_checkpoint(
     if type(log_key_id) is not str or _LOG_KEY_ID_RE.fullmatch(log_key_id) is None:
         raise ValueError("log_key_id is malformed")
     timestamp = issued_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if type(timestamp) is not str:
+        raise ValueError("issued_at must be timezone-aware ISO-8601")
     try:
         parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-        if type(timestamp) is not str or parsed.tzinfo is None or parsed.utcoffset() is None:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ValueError("issued_at must be timezone-aware ISO-8601") from None
@@ -612,9 +616,11 @@ def witness_accept_checkpoint(
         raise ValueError("witness_key_id is malformed")
     private_key = _load_private_key(witness_private_key_pem)
     timestamp = observed_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if type(timestamp) is not str:
+        raise ValueError("observed_at must be timezone-aware ISO-8601")
     try:
         parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-        if type(timestamp) is not str or parsed.tzinfo is None or parsed.utcoffset() is None:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ValueError("observed_at must be timezone-aware ISO-8601") from None
@@ -654,11 +660,12 @@ def witness_accept_checkpoint(
             if new_root != previous_root:
                 raise ValueError("witness detected conflicting roots at the same tree size")
             last_statement = connection.execute(
-                "SELECT statement_json FROM witness_observations ORDER BY observation_seq DESC LIMIT 1"
+                "SELECT checkpoint_sha256, statement_json FROM witness_observations "
+                "ORDER BY observation_seq DESC LIMIT 1"
             ).fetchone()
-            if last_statement is not None:
+            if last_statement is not None and last_statement[0] == checkpoint_digest:
                 connection.commit()
-                return json.loads(last_statement[0])
+                return json.loads(last_statement[1])
         else:
             if consistency_proof is None:
                 raise ValueError("a consistency proof is required after the first witnessed checkpoint")
@@ -800,8 +807,28 @@ def _read_key_specs(specs: Sequence[str], label: str) -> dict[str, bytes]:
 
 def _write_json(path: Path, value: Any) -> None:
     rendered = json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("output path must be a regular non-symlink file")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(rendered, encoding="utf-8")
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(rendered)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _refuse_output_overwrite(output: Path, protected: Sequence[Path]) -> None:
+    resolved = output.resolve()
+    if any(resolved == source.resolve() for source in protected):
+        raise ValueError("output path must not overwrite a database, evidence file or key")
 
 
 def log_main(argv: Sequence[str] | None = None) -> int:
