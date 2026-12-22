@@ -1,6 +1,6 @@
 # GHOSTCAP Independent Evidence Network
 
-**Status:** protocol foundation / alpha. Portable evidence bundles and verifier-signed receipts are implemented in PR #38. Network transport, shared registry and multi-node consensus are not implemented.
+**Status:** local transparency-log and independent-witness foundation / alpha. Portable evidence bundles, verifier-signed receipts, signed checkpoints, Merkle inclusion/consistency proofs and local witness acceptance are implemented in PR #38. Network transport, a shared registry and multi-node consensus are not implemented.
 
 ## 1. Objective
 
@@ -79,7 +79,17 @@ Verifier key IDs are stable identifiers and must never be reused for different k
 
 A receipt remains cryptographically verifiable under the old public key after key revocation. Whether an old receipt remains acceptable is a policy decision that must consider the incident window and the absence of trusted timestamping. Do not assume the receipt's local issued_at proves it was signed before a compromise.
 
-## 6. What is not implemented
+## 6. Implemented transparency-log foundation
+
+The current branch adds a local SQLite receipt log. It accepts only verifier receipts that pass Ed25519 verification against caller-pinned verifier keys and an independently supplied expected run ID. Exact duplicate receipts are rejected. Log leaf and checkpoint rows have database triggers that reject update/delete statements.
+
+Merkle leaf hashes use SHA-256 over a 0x00 domain byte plus canonical receipt bytes; internal nodes use SHA-256 over a 0x01 domain byte plus their two child hashes. The module can create and verify inclusion paths and append-only consistency paths. A signed checkpoint binds a log ID, key ID, tree size, root hash and local issue timestamp.
+
+An independent witness maintains a separate SQLite history. It verifies the log's checkpoint signature and, after its first accepted checkpoint, requires a valid consistency proof from its last accepted tree head. It refuses rollback and conflicting roots at the same tree size, then signs a witness statement binding the exact checkpoint digest and previous observed head. Recipients verify both the log checkpoint and witness statement using independently pinned keys.
+
+These are library/CLI primitives for controlled pilots. The local database is not a network service. The witness can only detect equivocation for clients that consult it and whose witness database has retained its state.
+
+## 7. What is not implemented
 
 This PR does **not** implement a live network or registry. In particular, there is no:
 
@@ -93,7 +103,7 @@ This PR does **not** implement a live network or registry. In particular, there 
 
 The current implementation is intentionally offline and transport-neutral. Organizations exchange bundle files, reports, receipts and public keys through their existing controlled channels.
 
-## 7. Proposed staged network roadmap
+## 8. Proposed staged network roadmap
 
 ### Stage A — Portable verification and receipts (implemented in this PR)
 
@@ -103,13 +113,15 @@ The current implementation is intentionally offline and transport-neutral. Organ
 - Separate commands to issue and verify receipts.
 - Regression tests for modified files, wrong run IDs, unknown keys, receipt tampering, replay against a different manifest and bundle mutation between scoring and receipt issuance.
 
-### Stage B — Append-only transparency log
+### Stage B — Local append-only transparency log and witnesses (implemented in this PR)
 
 - Define a canonical receipt record envelope and registry identity policy.
 - Add an append-only receipt log with sequence numbers.
 - Publish signed checkpoints and Merkle inclusion proofs.
 - Require independent witnesses to retain and compare checkpoints to detect equivocation.
 - Define retention, privacy, deletion exceptions and incident procedures before accepting customer evidence.
+
+The code implements local SQLite receipts, signed checkpoints, inclusion and consistency paths, and a persistent witness acceptance flow. A hosted transparency service, multi-witness quorum, witness gossip and registry operations are still future work.
 
 ### Stage C — Cross-organization verification
 
@@ -127,7 +139,7 @@ The current implementation is intentionally offline and transport-neutral. Organ
 
 Each stage requires a separate threat model and interoperability review. No stage should silently expand the claim made by the underlying evidence.
 
-## 8. Security and privacy invariants
+## 9. Security and privacy invariants
 
 - A bundle or receipt cannot nominate its own trusted public key or expected run ID.
 - Capture and verifier private keys are distinct and independently controlled.
@@ -139,6 +151,6 @@ Each stage requires a separate threat model and interoperability review. No stag
 - Unknown or revoked key IDs fail closed at verification time.
 - A registry, if later added, must not silently rewrite, delete or conceal conflicting receipts.
 
-## 9. Release boundary
+## 10. Release boundary
 
 GHOSTCAP remains an alpha evaluation toolkit. This protocol foundation is suitable for controlled experiments between trusted reviewers, not a production compliance registry, safety certification, decentralized consensus system or proof of real-world action execution. The next engineering gate is a separately reviewed transparency-log design and independent verifier interoperability tests.
