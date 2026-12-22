@@ -56,6 +56,20 @@ The workflow independently checked that the run completed, capture status was `c
 
 This is a successful real local-model inference through the OpenAI Agents SDK adapter and the separate capture-service path. It is **not** an OpenAI-hosted model result, a representative benchmark, or customer-runtime validation.
 
+## Prepared OpenAI-hosted SDK smoke gate
+
+The dedicated `.github/workflows/openai-agents-signed-smoke.yml` is now committed
+on the PR branch. It is intentionally not triggered by this documentation/workflow
+commit. It requires all of the following before it will run: the
+`OPENAI_API_KEY` repository secret, `GHOSTCAP_OPENAI_MODEL` repository variable,
+`GHOSTCAP_OPENAI_SMOKE_APPROVED=true` after a provider-side spend limit is set,
+and a future commit message containing `[run-openai-sdk-smoke]`.
+
+The workflow performs one OpenAI-hosted inference through the actual OpenAI Agents
+SDK adapter, local ephemeral capture service, Ed25519 verification and deterministic
+strict scorer. Its five-turn ceiling is not a guaranteed dollar cap. No OpenAI-hosted
+inference was initiated by adding this workflow.
+
 ## Remaining release gates
 
 - Independent technical review by an engineer who did not author the PR.
