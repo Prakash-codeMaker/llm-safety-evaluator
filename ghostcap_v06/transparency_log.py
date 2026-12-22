@@ -179,6 +179,7 @@ def _connect_log(database: Path) -> Iterator[sqlite3.Connection]:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=FULL")
         connection.execute("PRAGMA recursive_triggers=ON")
+        connection.execute("PRAGMA foreign_keys=ON")
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS log_meta (
