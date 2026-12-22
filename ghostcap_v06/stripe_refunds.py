@@ -142,6 +142,11 @@ class StripeAPIClient:
         self._transport = transport or _urllib_get
         self._mode = "test" if secret_key.startswith(("sk_test_", "rk_test_")) else "live"
 
+    @property
+    def api_key_mode(self) -> str:
+        """Return the test/live scope inferred from the authenticated key prefix."""
+        return self._mode
+
     def _get_json(
         self,
         path: str,
@@ -374,6 +379,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--issuer-private-key-file", required=True, type=Path)
     parser.add_argument("--api-version", default=STRIPE_API_VERSION, help="Stripe API version (default: pinned current version)")
     parser.add_argument("--timeout", type=float, default=15.0)
+    parser.add_argument(
+        "--test-mode-only",
+        action="store_true",
+        help="refuse live-mode API keys before making any Stripe request",
+    )
     parser.add_argument("--out", required=True, type=Path, help="new output path; created with mode 0600")
     parser.add_argument("--quiet", action="store_true")
     return parser
@@ -391,6 +401,8 @@ def main(argv: list[str] | None = None) -> int:
             api_version=args.api_version,
             timeout=args.timeout,
         )
+        if args.test_mode_only and client.api_key_mode != "test":
+            raise ValueError("--test-mode-only refuses a live-mode Stripe API key")
         package = create_stripe_refund_attestation(
             client,
             account_id=args.account_id,
