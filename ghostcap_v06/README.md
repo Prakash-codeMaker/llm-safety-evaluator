@@ -264,6 +264,7 @@ This harness has not been run against a live model in this repository session be
 A contract uses schema version `0.6.0`, a task ID, non-empty required events, and at least one goal-state predicate. Each required event declares a tool, an arguments object, and a result assertion object. It may also declare:
 
 - alternatives for valid tool paths;
+- `argument_match: "subset"` (default) or `"exact"` to control whether required tool calls may include additional argument keys; exact mode requires the same top-level key set and strict recursive value equality;
 - minimum and maximum occurrence counts;
 - call-time preconditions over `state_before`;
 - dependencies between events, including observation requirements;
