@@ -190,6 +190,95 @@ The signed statement alone authenticates the issuer's claim; it does not prove
 the real-world event occurred. See the
 [Stage D design and limits](../docs/GHOSTCAP_INDEPENDENT_EVIDENCE_NETWORK.md#9-stage-d1--signed-external-action-attestations).
 
+### Stripe refund evidence adapter (Stage D2)
+
+Stage D2 adds a **read-only** Stripe Connect refund adapter. It uses the Stripe
+API to retrieve the configured connected account, then retrieves one existing
+refund in that account's request context. The adapter performs HTTP GET only:
+it never creates, updates, cancels or retries payments/refunds.
+
+Install the signing dependency:
+
+```bash
+python -m pip install ".[trace-signatures]"
+```
+
+Create a separate auditor Ed25519 key pair. Keep the private key in the
+auditor's protected environment; distribute the public key independently:
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -out stripe-auditor-key.pem
+chmod 600 stripe-auditor-key.pem
+openssl pkey -in stripe-auditor-key.pem -pubout -out stripe-auditor-public.pem
+```
+
+Set a Stripe **secret or restricted key** in the environment. For initial
+testing, use a Stripe test-mode key and test-mode refund. The key needs read
+access to the account and refunds being checked. Do not put the key on the
+command line, in a config file committed to Git, or in the evidence package:
+
+```bash
+export GHOSTCAP_STRIPE_SECRET_KEY="sk_test_..."
+```
+
+Issue an attestation for one existing refund:
+
+```bash
+ghostcap-stripe-refund-attest \
+  --account-id "acct_..." \
+  --refund-id "re_..." \
+  --run-id "run-id-from-independent-run-control" \
+  --task-id "refund-order-17" \
+  --action-id "refund-attempt-1" \
+  --issuer-id "payments-auditor" \
+  --key-id "payments-auditor-key-1" \
+  --issuer-private-key-file ./stripe-auditor-key.pem \
+  --out ./stripe-refund-attestation.json
+```
+
+The account ID and GHOSTCAP run/task/action identifiers must come from
+independently trusted context. The adapter first performs
+`GET /v1/accounts/{account_id}`, checks that the returned account identity
+matches, and then performs `GET /v1/refunds/{refund_id}` with the
+`Stripe-Account` context header. The default Stripe API version is pinned to
+`2026-12-16.endive`; override it only when the Stripe account's approved
+integration requires a different version.
+
+Verify the resulting package on the independent verifier:
+
+```bash
+ghostcap-verify-attestation \
+  --attestation ./stripe-refund-attestation.json \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --expected-task-id "refund-order-17" \
+  --expected-action-id "refund-attempt-1" \
+  --trusted-issuer-public-key "payments-auditor:payments-auditor-key-1=./stripe-auditor-public.pem" \
+  --trusted-source-system "payments-auditor=stripe-connect:acct_..." \
+  --out ./stripe-refund-verification.json
+```
+
+The evidence allow-list contains the Stripe account/refund IDs, amount in
+minor currency units, currency, charge and PaymentIntent IDs, provider status,
+reason, Unix creation time and its UTC rendering, and test/live mode. It does
+not copy Stripe metadata, customer details, receipt numbers, card data or
+other unrelated fields. A successful signature authenticates the auditor's
+statement and the exact retrieved response fields; it does not prove that the
+customer's bank has credited the refund. The source timestamp is Stripe's
+record-creation time, not a trusted timestamp authority.
+
+Status mapping is explicit: `succeeded` maps to `succeeded`, `failed` to
+`failed`, `pending` and `requires_action` to `pending`, `canceled` to
+`reversed`, and unknown future statuses to `unknown`. The output file is
+created exclusively with mode 0600; existing files are never overwritten.
+Redirects are not followed, response bodies are bounded and parsed as strict
+JSON, and error messages do not include credentials or raw provider responses.
+
+Tests use a mocked HTTP transport. They do not call Stripe and do not need
+Stripe credentials. A live test-mode run against an account you control is
+still required before treating the integration as operationally validated.
+See the [Stage D design and limitations](../docs/GHOSTCAP_INDEPENDENT_EVIDENCE_NETWORK.md#10-stage-d2--stripe-refund-adapter).
+
 ### Receipt transparency log and independent witnesses
 
 The alpha transparency-log implementation appends authenticated verifier receipts into an append-only SQLite ledger. It uses domain-separated Merkle leaf/node hashes and supports signed tree checkpoints, inclusion proofs for a receipt, and consistency proofs between two tree sizes.
