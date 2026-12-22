@@ -178,7 +178,7 @@ def verify_trace_signature(
         return result
 
     # Exact types avoid bool/int coercion and make the signed schema unambiguous.
-    string_fields = _SIGNATURE_FIELDS - {"signature"}
+    string_fields = expected_fields - {"signature"}
     if (any(type(signature.get(field)) is not str or not signature[field]
             for field in string_fields)
             or type(signature.get("signature")) is not str or not signature["signature"]):
