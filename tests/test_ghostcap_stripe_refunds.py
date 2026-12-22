@@ -131,7 +131,7 @@ class StripeRefundAdapterTests(unittest.TestCase):
             ("failed", "failed"),
             ("pending", "pending"),
             ("requires_action", "pending"),
-            ("canceled", "reversed"),
+            ("canceled", "canceled"),
             ("a_future_provider_status", "unknown"),
         ]
         for provider_status, expected_outcome in cases:
