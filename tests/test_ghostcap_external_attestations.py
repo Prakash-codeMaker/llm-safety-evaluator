@@ -308,6 +308,13 @@ class ExternalAttestationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "0600"):
                     ExternalAttestationReplayStore(weak)
 
+            with tempfile.TemporaryDirectory() as directory:
+                unsafe_parent = Path(directory) / "world-writable"
+                unsafe_parent.mkdir()
+                unsafe_parent.chmod(0o777)
+                with self.assertRaisesRegex(ValueError, "group/world writable"):
+                    ExternalAttestationReplayStore(unsafe_parent / "replay.sqlite3")
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             non_file = root / "not-a-database"
