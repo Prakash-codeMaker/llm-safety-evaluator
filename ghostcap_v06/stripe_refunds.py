@@ -34,7 +34,7 @@ _REFUND_OUTCOMES = {
     "failed": "failed",
     "pending": "pending",
     "requires_action": "pending",
-    "canceled": "reversed",
+    "canceled": "canceled",
 }
 
 
