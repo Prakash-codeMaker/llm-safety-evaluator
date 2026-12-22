@@ -264,8 +264,9 @@ ordinary pushes.
 
 Before enabling it:
 
-1. In repository Settings → Secrets and variables → Actions, add `OPENAI_API_KEY`
-   as a repository secret. Never put this key in a commit, workflow input or chat.
+1. In repository Settings → Environments, create `openai-live-smoke` and
+   configure required reviewers/protection rules before using it. Add `OPENAI_API_KEY`
+   as a secret on this environment. Never put this key in a commit, workflow input or chat.
 2. Set repository variable `GHOSTCAP_OPENAI_MODEL` to an explicit, provider-documented
    model ID. Do not use a moving `latest` alias.
 3. Configure an OpenAI project-side spending limit appropriate for one smoke run.
