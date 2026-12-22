@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add a read-only Stripe Connect refund adapter that verifies connected-account identity, retrieves existing refunds over HTTPS, validates response identity/mode/status, and issues auditor-signed external-action attestations.
+- Add the `ghostcap-stripe-refund-attest` CLI, safe private output handling, pinned Stripe API version, allow-listed evidence fields, and mocked HTTP regression tests.
+- Fix capture-service state-snapshot lookup to read the event kind from the append-only event index joined to the immutable event ledger.
+- Correct external-attestation negative-case regression assertions exposed by the first hosted Stage D1 test run.
+
 - Add Stage D1 signed external-action attestations: Ed25519 issuer/source binding, run/task/action context verification, evidence digests, caller-managed replay checks, and separate corroboration reports that preserve strict scorer outcomes.
 - Add an offline `ghostcap-verify-attestation` CLI and regression coverage for external evidence tampering, issuer/source trust, replay, missing coverage and conflicting outcomes.
 
