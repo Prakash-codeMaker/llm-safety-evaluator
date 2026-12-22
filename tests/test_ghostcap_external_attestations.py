@@ -149,6 +149,29 @@ class ExternalAttestationTests(unittest.TestCase):
         self.assertIn("source_record_id has already been observed", report["errors"])
 
 
+
+    def test_concurrent_replay_store_initialization_serializes_schema_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "first-use.sqlite3"
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                stores = list(pool.map(lambda _: ExternalAttestationReplayStore(path), range(4)))
+
+            accepted = stores[0].verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            replay = stores[1].verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            self.assertTrue(accepted["verified"], accepted)
+            self.assertFalse(replay["verified"])
+            self.assertIn("attestation_id has already been observed", replay["errors"])
+
     def test_persistent_replay_store_rejects_repeated_attestation_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "replay.sqlite3"
