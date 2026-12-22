@@ -91,8 +91,12 @@ ghostcap-verify-inclusion \
   --proof ./inclusion-proof.json \
   --checkpoint ./checkpoint.json \
   --expected-log-id "log-id-from-checkpoint-creation" \
-  --trusted-log-public-key "ghostcap-log-1=./log-public.pem"
+  --expected-run-id "run-id-from-independent-run-control" \
+  --trusted-log-public-key "ghostcap-log-1=./log-public.pem" \
+  --trusted-verifier-public-key "review-node-1=./review-node-public.pem"
 ```
+
+The inclusion command checks both the Merkle path against the signed checkpoint and the verifier's Ed25519 receipt signature against its separately pinned key and expected run ID.
 
 After appending more receipts, create a new checkpoint. Keep the earlier checkpoint as the witness's previous head, then request a consistency proof from its tree size to the new one:
 
