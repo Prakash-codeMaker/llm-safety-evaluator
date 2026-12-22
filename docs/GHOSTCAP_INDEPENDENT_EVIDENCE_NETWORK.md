@@ -2,6 +2,8 @@
 
 **Status:** local transparency-log and independent-witness foundation / alpha. Portable evidence bundles, verifier-signed receipts, signed checkpoints, Merkle inclusion/consistency proofs and local witness acceptance are implemented in PR #38. Network transport, a shared registry and multi-node consensus are not implemented.
 
+For a focused review of the external-attestation verifier and persistent replay-store threat model, see the [independent review packet](GHOSTCAP_EXTERNAL_ATTESTATION_REVIEW_PACKET.md).
+
 ## 1. Objective
 
 The Independent Evidence Network is a proposed way for separate organizations to evaluate the same signed agent-run evidence and publish portable attestations of their findings. It separates three statements that must not be conflated:
