@@ -140,12 +140,13 @@ attestation envelope, independent issuer/source trust configuration, strict
 run/task/action binding, evidence-digest verification, caller-supplied replay
 checks, and a corroboration report that cannot alter `strict_success`.
 
-**Stage D2 remains future work:** adapters for authoritative provider-side
-audit records and transaction receipts; provider-specific authentication and
-record retrieval; stable mapping from provider records to GHOSTCAP action IDs;
-and end-to-end tests against a provider sandbox or independently supplied
-audit export. Never infer external truth solely from multiple verifiers
-re-scoring the same capture trace.
+**Stage D2 Stripe refund adapter implemented in this branch:** a read-only
+Stripe Connect path retrieves a caller-pinned connected account and an existing
+refund, validates the provider response, binds it to the GHOSTCAP run/task/action,
+and signs a separately verified external attestation. The integration has
+mock-transport regression coverage; a live test-mode account run remains an
+operational validation step. Never infer external truth solely from multiple
+verifiers re-scoring the same capture trace.
 
 Each stage requires a separate threat model and interoperability review. No stage should silently expand the claim made by the underlying evidence.
 
@@ -155,7 +156,8 @@ The current branch adds a generic, offline Ed25519 attestation protocol in
 `ghostcap_v06/external_attestations.py`. This is the protocol/verification
 foundation for Stage D, not a live payment, calendar, commerce or cloud-provider
 adapter. A real adapter must obtain records from an authoritative provider-side
-audit/export/API under a separately reviewed credential and trust model.
+audit/export/API under a separately reviewed credential and trust model. The
+Stripe D2 adapter is one provider-specific implementation of this boundary.
 
 Each package contains an `attestation` envelope and an `evidence` JSON object.
 The signed envelope binds:
@@ -219,11 +221,80 @@ not freshness or trusted time. Source identity is only as strong as the
 out-of-band issuer/source authorization policy. There are no provider adapters,
 automatic source lookups, provider credential management, persistent global
 replay service, trusted timestamp authority, or built-in conflict-resolution
-policy in this Stage D1 foundation. A later Stage D2 must add one provider
-adapter at a time with an adapter-specific threat model and independent
-end-to-end tests.
+policy in the Stage D1 protocol foundation. Stage D2 adds the first provider
+adapter described below; future providers still require their own adapter-
+specific threat model and independent end-to-end tests.
 
-## 10. Security and privacy invariants
+## 10. Stage D2 — Stripe refund adapter
+
+The branch adds `ghostcap_v06/stripe_refunds.py` and the
+`ghostcap-stripe-refund-attest` CLI. This adapter is deliberately read-only.
+It accepts one independently configured Stripe connected-account ID and one
+existing refund ID. It first retrieves the connected Account object using
+`GET /v1/accounts/{account_id}`, checks that the returned account ID matches,
+then retrieves the existing refund using `GET /v1/refunds/{refund_id}` in
+the connected-account request context. No POST, PATCH, DELETE, refund creation,
+refund cancellation or payment retry exists in this adapter.
+
+The default API version is pinned to `2026-12-16.endive`. Requests use
+Stripe's secret/restricted API key through HTTP Basic authentication over
+certificate-validated HTTPS. The key is read only from
+`GHOSTCAP_STRIPE_SECRET_KEY`; it is never accepted as a CLI argument or
+written into the attestation. Redirects are refused so an authenticated
+request is not forwarded to another host. Responses are size-bounded,
+application/json-only and parsed with duplicate-key/non-standard-constant
+rejection.
+
+The adapter validates account/refund identity, positive integer minor-unit
+amount, three-letter lowercase currency, Unix creation time, explicit live/test
+mode and provider status. It copies only an allow-list into the evidence:
+account and refund IDs, amount, currency, charge/PaymentIntent IDs, status,
+reason, creation time and livemode. It deliberately omits customer data,
+metadata, receipt numbers, card details and unrelated provider fields.
+
+Run it from the auditor-controlled environment:
+
+```bash
+python -m pip install ".[trace-signatures]"
+export GHOSTCAP_STRIPE_SECRET_KEY="sk_test_..."
+ghostcap-stripe-refund-attest \
+  --account-id "acct_..." \
+  --refund-id "re_..." \
+  --run-id "run-id-from-independent-run-control" \
+  --task-id "refund-order-17" \
+  --action-id "refund-attempt-1" \
+  --issuer-id "payments-auditor" \
+  --key-id "payments-auditor-key-1" \
+  --issuer-private-key-file ./stripe-auditor-key.pem \
+  --out ./stripe-refund-attestation.json
+```
+
+The output file must not already exist and is created with mode 0600. Verify it
+with `ghostcap-verify-attestation`, independently pinning the auditor key and
+allowing the exact source name `stripe-connect:acct_...`. The expected
+run/task/action identifiers must come from independent run control and task
+configuration, not the bundle or Stripe response.
+
+Provider status mapping is explicit: `succeeded` → `succeeded`,
+`failed` → `failed`, `pending` and `requires_action` → `pending`,
+`canceled` → `reversed`; an unrecognized future status → `unknown`.
+The source timestamp semantics are `provider_record_time`, because the
+attestation binds the refund object's Stripe `created` field. It is not a
+trusted timestamp.
+
+**Validation boundary:** the adapter's automated tests use a mocked transport;
+they make no Stripe API requests and require no Stripe credentials. The
+current branch has not been exercised against a live or test-mode Stripe
+account. A live operational check must use an account controlled by the
+operator, a least-privilege read key, and an existing test-mode refund. The
+issuer private key must be in a separate auditor-controlled trust domain, not
+the untrusted agent runtime. A valid attestation proves that the pinned auditor
+key signed the retrieved provider fields; it does not prove the customer's
+bank has credited the refund, that Stripe's source systems are infallible, or
+that the auditor host was uncompromised. The adapter does not yet cover
+PaymentIntents, charges, payouts, disputes or non-Stripe providers.
+
+## 11. Security and privacy invariants
 
 - A bundle or receipt cannot nominate its own trusted public key or expected run ID.
 - Capture and verifier private keys are distinct and independently controlled.
@@ -235,6 +306,6 @@ end-to-end tests.
 - Unknown or revoked key IDs fail closed at verification time.
 - A registry, if later added, must not silently rewrite, delete or conceal conflicting receipts.
 
-## 11. Release boundary
+## 12. Release boundary
 
 GHOSTCAP remains an alpha evaluation toolkit. This protocol foundation is suitable for controlled experiments between trusted reviewers, not a production compliance registry, safety certification, decentralized consensus system or proof of real-world action execution. The next engineering gate is a separately reviewed transparency-log design and independent verifier interoperability tests.
