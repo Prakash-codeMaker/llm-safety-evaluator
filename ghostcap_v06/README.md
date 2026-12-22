@@ -142,6 +142,54 @@ List pagination uses an exclusive leaf-index cursor returned as `next_cursor`. A
 
 The API rate-limits each authenticated organization using a SQLite-backed request window. It exposes only the signed receipt and metadata/proofs; it does not expose the original trace, tool arguments, tool results, prompts or state snapshots. The deployment is one configured federation endpoint, not peer discovery or automatic federation between independent registries. Organization enrollment, token/key management APIs, multi-registry synchronization and witness gossip are not implemented.
 
+### External action attestations (Stage D1)
+
+The external-attestation layer lets an independently trusted provider auditor
+or evidence issuer sign a statement tied to one GHOSTCAP run, task and action.
+It is separate from the agent trace and does not change the scorer's
+`strict_success` result.
+
+Install the Ed25519 dependency and verify an issuer-signed package offline:
+
+```bash
+python -m pip install ".[trace-signatures]"
+ghostcap-verify-attestation \
+  --attestation ./provider-attestation.json \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --expected-task-id "refund-order-17" \
+  --expected-action-id "refund-attempt-1" \
+  --trusted-issuer-public-key "payment-auditor:auditor-key-1=./keys/auditor.pub.pem" \
+  --trusted-source-system "payment-auditor=stripe-audit-api" \
+  --out ./external-attestation-report.json
+```
+
+The input JSON package contains exactly `attestation` and `evidence`.
+The signed envelope binds the issuer/key, allowed source-system identity,
+attestation and source-record IDs, run/task/action IDs, timestamp plus its
+semantics, normalized outcome, evidence SHA-256 and issuer-local issue time.
+The evidence object is strict JSON and limited to 1 MiB after canonical
+serialization. The issuer public key and the issuer-to-source allow-list must
+be pinned independently; the expected run/task/action IDs must come from
+trusted context rather than the package.
+
+Python integrations can call `create_external_attestation` inside the
+provider/auditor trust domain, `verify_external_attestation` in the
+independent verifier, and `attach_external_corroboration` to add a separate
+coverage section to an existing report. Persist observed attestation and
+source-record IDs and pass them as the verifier's `seen_*` replay inputs.
+The report distinguishes missing evidence, conflicting outcomes, successful
+provider observations and corroborated non-success outcomes. A provider
+rejection is evidence of rejection, not task success.
+
+**Important boundary:** this is a generic protocol and offline verifier, not
+a live Stripe/payment/calendar/commerce adapter. It does not retrieve
+provider records, authenticate to providers, provide trusted timestamps, or
+prove an issuer is honest. A provider adapter must obtain evidence from an
+authoritative provider-side source under a separately reviewed trust model.
+The signed statement alone authenticates the issuer's claim; it does not prove
+the real-world event occurred. See the
+[Stage D design and limits](../docs/GHOSTCAP_INDEPENDENT_EVIDENCE_NETWORK.md#9-stage-d1--signed-external-action-attestations).
+
 ### Receipt transparency log and independent witnesses
 
 The alpha transparency-log implementation appends authenticated verifier receipts into an append-only SQLite ledger. It uses domain-separated Merkle leaf/node hashes and supports signed tree checkpoints, inclusion proofs for a receipt, and consistency proofs between two tree sizes.
