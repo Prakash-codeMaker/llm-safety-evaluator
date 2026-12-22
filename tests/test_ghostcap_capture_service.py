@@ -918,6 +918,51 @@ class CaptureLedgerTests(unittest.TestCase):
 
         asyncio.run(run_and_evaluate())
 
+    def test_end_to_end_model_turn_without_tool_calls_is_signed_and_scored_as_abstention(self):
+        run_id = self.ledger.create_run(contract())["run_id"]
+        self.ledger.append_event(
+            run_id,
+            {
+                "kind": "model_turn_input",
+                "turn_index": 1,
+                "function_call_output_ids": [],
+            },
+        )
+
+        sealed = self.ledger.seal_run(run_id)
+        self.assertEqual(sealed["status"], "sealed")
+        evidence = self.ledger.consume_run(run_id)
+        report = evaluate(
+            evidence["contract"],
+            evidence["trace"],
+            {},
+            {"done": False},
+            trace_signature=evidence["trace_signature"],
+            trusted_public_keys={"capture-test-key-1": self.public_pem},
+            expected_run_id=evidence["expected_run_id"],
+        )
+
+        self.assertEqual(evidence["trace"], [])
+        self.assertEqual(evidence["status"], "consumed")
+        self.assertTrue(report["trace_signature_verified"], report)
+        self.assertTrue(report["trace_structure_valid"], report)
+        self.assertFalse(report["required_events_satisfied"], report)
+        self.assertFalse(report["strict_success"], report)
+        self.assertEqual(self.ledger.status(run_id)["status"], "consumed")
+
+    def test_capture_run_without_any_model_turn_or_tool_calls_still_cannot_be_sealed(self):
+        run_id = self.ledger.create_run(contract())["run_id"]
+
+        with self.assertRaisesRegex(
+            CaptureValidationError,
+            "neither a captured model turn nor tool calls",
+        ):
+            self.ledger.seal_run(run_id)
+
+        self.assertEqual(self.ledger.status(run_id)["status"], "open")
+        with self.assertRaises(CaptureConflict):
+            self.ledger.consume_run(run_id)
+
     def test_end_to_end_instrumentation_gap_is_signed_out_and_blocks_sealing(self):
         async def run_and_capture():
             run_id = self.ledger.create_run(contract())["run_id"]
