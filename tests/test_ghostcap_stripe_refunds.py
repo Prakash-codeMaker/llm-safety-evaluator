@@ -356,25 +356,17 @@ class StripeRefundCliTests(unittest.TestCase):
             output_path = Path(directory) / "attestation.json"
             api_key = "sk_test_cli_secret_must_not_be_written"
             stdout = StringIO()
+            fake_transport = FakeStripeTransport()
             with (
                 patch.dict(os.environ, {"GHOSTCAP_STRIPE_SECRET_KEY": api_key}, clear=True),
-                patch(
-                    "ghostcap_v06.stripe_refunds.StripeAPIClient",
-                    return_value=StripeAPIClient(
-                        api_key,
-                        transport=FakeStripeTransport(),
-                    ),
-                ) as client_factory,
+                patch("ghostcap_v06.stripe_refunds._urllib_get", new=fake_transport),
                 redirect_stdout(stdout),
             ):
                 result = stripe_refunds.main(self._arguments(key_path, output_path))
 
             self.assertEqual(result, 0, stdout.getvalue())
-            client_factory.assert_called_once_with(
-                api_key,
-                api_version=STRIPE_API_VERSION,
-                timeout=15.0,
-            )
+            self.assertEqual(len(fake_transport.calls), 2)
+            self.assertTrue(all(call[0] == "GET" for call in fake_transport.calls))
             encoded = output_path.read_text(encoding="utf-8")
             self.assertNotIn(api_key, encoded)
             self.assertNotIn(api_key, stdout.getvalue())
@@ -408,13 +400,7 @@ class StripeRefundCliTests(unittest.TestCase):
             stderr = StringIO()
             with (
                 patch.dict(os.environ, {"GHOSTCAP_STRIPE_SECRET_KEY": api_key}, clear=True),
-                patch(
-                    "ghostcap_v06.stripe_refunds.StripeAPIClient",
-                    return_value=StripeAPIClient(
-                        api_key,
-                        transport=FakeStripeTransport(),
-                    ),
-                ),
+                patch("ghostcap_v06.stripe_refunds._urllib_get", new=FakeStripeTransport()),
                 redirect_stderr(stderr),
             ):
                 result = stripe_refunds.main(self._arguments(key_path, output_path))
