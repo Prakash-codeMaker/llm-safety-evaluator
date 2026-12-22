@@ -321,7 +321,7 @@ def create_federation_app(
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT f.organization_id, f.receipt_sha256, f.leaf_index, f.submitted_at, l.receipt_json "
+                    "SELECT f.organization_id, f.receipt_sha256, f.leaf_index, f.submitted_at, l.receipt_json, l.leaf_hash "
                     "FROM log_federation_submissions AS f JOIN log_leaves AS l ON l.leaf_index=f.leaf_index "
                     "WHERE f.organization_id = ? AND f.leaf_index > ? ORDER BY f.leaf_index LIMIT ?",
                     (organization_id, cursor, limit + 1),
@@ -335,7 +335,7 @@ def create_federation_app(
                 encoded = _canonical_json_bytes(receipt)
             except (TypeError, ValueError, json.JSONDecodeError):
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation") from None
-            if hashlib.sha256(encoded).hexdigest() != row[1] or hashlib.sha256(b"\\x00" + encoded).hexdigest() != row[5]:
+            if hashlib.sha256(encoded).hexdigest() != row[1] or hashlib.sha256(b"\x00" + encoded).hexdigest() != row[5]:
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation")
             records.append({
                 "organization_id": row[0],
