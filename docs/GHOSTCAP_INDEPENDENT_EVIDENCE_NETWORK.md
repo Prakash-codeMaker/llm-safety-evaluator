@@ -91,19 +91,17 @@ These are library/CLI primitives for controlled pilots. The local database is no
 
 ## 7. What is not implemented
 
-This PR does **not** implement a live network or registry. In particular, there is no:
+This PR implements a single configured HTTP API for controlled cross-organization receipt exchange, but it does **not** implement a decentralized or multi-registry network. In particular, there is no:
 
-- node discovery, peer identity service, registry discovery or automatic receipt exchange between independent registry instances;
-- publicly operated shared registry or hosted transparency service;
-- multi-witness quorum, witness gossip, split-view monitoring across separate witness operators, or automatic disagreement resolution;
-- quorum consensus, reputation scoring or automatic disagreement resolution;
+- node discovery, registry discovery or automatic receipt exchange between independent registry instances;
+- publicly operated shared registry or hosted, highly available transparency service;
+- multi-witness quorum, witness gossip or split-view monitoring across separate witness operators;
+- consensus, reputation scoring or automatic disagreement resolution;
 - trusted timestamp authority;
-- multi-registry synchronization, peer discovery or witness gossip;
-- built-in TLS termination/mTLS or an external identity-provider integration;
-- dynamic organization enrollment, credential issuance/rotation endpoints or per-organization signing-key revocation API;
-- hosted highly available service or automated dispute resolution.
+- built-in TLS termination/mTLS or external identity-provider integration;
+- dynamic organization enrollment, credential issuance/rotation endpoints or per-organization signing-key revocation API.
 
-The current implementation includes a single-endpoint HTTP API for controlled cross-organization receipt exchange. `ghostcap-verify-inclusion` validates a receipt path against a pinned signed checkpoint; `ghostcap-verify-consistency` validates append-only growth between two pinned signed checkpoints. Multiple independent registry instances do not yet discover, synchronize or exchange records automatically.
+The API requires static organization bearer credentials and verifier public-key assignments supplied out of band. Remote deployments must place it behind a TLS/mTLS reverse proxy. `ghostcap-verify-inclusion` validates a receipt path against a pinned signed checkpoint; `ghostcap-verify-consistency` validates append-only growth between two pinned signed checkpoints. Multiple independent registry instances do not yet discover, synchronize or exchange records automatically.
 
 ## 8. Proposed staged network roadmap
 
