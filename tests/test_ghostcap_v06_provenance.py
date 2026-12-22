@@ -175,6 +175,55 @@ class TraceProvenanceTests(unittest.TestCase):
             verified["errors"],
         )
 
+    def test_key_rotation_overlap_and_revocation_are_explicit(self):
+        next_private, next_public = pem_keypair()
+        next_signature = create_trace_signature(
+            self.trace,
+            self.contract,
+            run_id="run-2026-12-21-0001",
+            key_id="capture-prod-2",
+            private_key_pem=next_private,
+            issued_at="2026-12-22T09:00:00Z",
+        )
+
+        # During a planned rotation, the verifier can trust both the old and
+        # new public keys while the signer moves to the new key ID.
+        overlapping_keys = {
+            "capture-prod-1": self.public_pem,
+            "capture-prod-2": next_public,
+        }
+        old_during_overlap = verify_trace_signature(
+            self.trace, self.contract, self.signature,
+            trusted_public_keys=overlapping_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        new_during_overlap = verify_trace_signature(
+            self.trace, self.contract, next_signature,
+            trusted_public_keys=overlapping_keys,
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertTrue(old_during_overlap["verified"], old_during_overlap)
+        self.assertTrue(new_during_overlap["verified"], new_during_overlap)
+
+        # Revocation is enforced by removing the compromised/retired key ID
+        # from the verifier's independently managed trust set.
+        revoked_old_key = verify_trace_signature(
+            self.trace, self.contract, self.signature,
+            trusted_public_keys={"capture-prod-2": next_public},
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertFalse(revoked_old_key["verified"])
+        self.assertIn(
+            "trace signature key_id is not present in trusted_public_keys",
+            revoked_old_key["errors"],
+        )
+        still_trusted_new_key = verify_trace_signature(
+            self.trace, self.contract, next_signature,
+            trusted_public_keys={"capture-prod-2": next_public},
+            expected_run_id="run-2026-12-21-0001",
+        )
+        self.assertTrue(still_trusted_new_key["verified"], still_trusted_new_key)
+
     def test_untrusted_or_wrong_public_key_is_rejected(self):
         _other_private, other_public = pem_keypair()
         unknown_key = verify_trace_signature(
