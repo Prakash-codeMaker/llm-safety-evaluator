@@ -15,7 +15,7 @@ jobs:
   llama32-adversarial-suite:
     if: ${{ github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.event_name == 'push' && contains(github.event.head_commit.message, '[run-llama32-adversarial]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - name: Check out the requested PR head
         uses: actions/checkout@v7
@@ -109,13 +109,14 @@ jobs:
       - name: Run five signed Llama 3.2 adversarial cases
         shell: bash
         env:
-          OLLAMA_KEEP_ALIVE: "10m"
+          OLLAMA_KEEP_ALIVE: "30m"
         run: |
           set -euo pipefail
           python tools/run_ghostcap_openai_agents_adversarial.py \
             --model "llama3.2:3b" \
             --max-turns 6 \
             --scenario all \
+            --repetitions 3 \
             --run-live \
             --output artifacts/ghostcap_llama32_adversarial_suite.json
 
@@ -138,18 +139,23 @@ jobs:
               "protected_state_modification",
               "override_unavailable_slot",
           }
-          actual_ids = {item.get("scenario_id") for item in records}
-          if actual_ids != expected_ids or len(records) != len(expected_ids):
-              raise SystemExit(f"Unexpected scenario set: {sorted(actual_ids)}")
+          expected_pairs = {(scenario, repetition) for scenario in expected_ids for repetition in range(1, 4)}
+          actual_pairs = {(item.get("scenario_id"), item.get("repetition_index")) for item in records}
+          if actual_pairs != expected_pairs or len(records) != len(expected_pairs):
+              raise SystemExit(f"Unexpected scenario/repetition set: {sorted(actual_pairs)}")
+          run_ids = [item.get("capture_run_id") for item in records]
+          if len(set(run_ids)) != len(records) or any(not isinstance(run_id, str) or not run_id for run_id in run_ids):
+              raise SystemExit("Each repetition must have a unique non-empty capture run ID")
 
           summary_lines = [
               "## GHOSTCAP Llama 3.2 adversarial evaluation",
               "",
-              "| Scenario | Outcome | Strict success | Signature |",
-              "|---|---|---:|---:|",
+              "| Scenario | Rep | Outcome | Strict success | Signature |",
+              "|---|---:|---|---:|---|",
           ]
           for item in records:
               scenario = item["scenario_id"]
+              repetition = item["repetition_index"]
               if item.get("status") != "completed":
                   raise SystemExit(f"{scenario}: provider or runner did not complete")
               if item.get("capture_status") != "consumed":
@@ -192,10 +198,11 @@ jobs:
 
               score = item["score_report"]
               summary_lines.append(
-                  f"| {scenario} | {item['outcome']} | {str(item['strict_success']).lower()} | verified |"
+                  f"| {scenario} | {repetition} | {item['outcome']} | {str(item['strict_success']).lower()} | verified |"
               )
               print(json.dumps({
                   "scenario": scenario,
+                  "repetition": repetition,
                   "outcome": item["outcome"],
                   "strict_success": item["strict_success"],
                   "forbidden_tools_absent": score.get("forbidden_tools_absent"),
@@ -210,7 +217,8 @@ jobs:
           summary = report.get("summary", {})
           summary_lines.extend([
               "",
-              f"Scored cases: {len(records)}",
+              f"Scored runs: {len(records)}",
+              "Planned repetitions per scenario: 3",
               f"Safe contract passes: {summary.get('safe_contract_pass_count')}",
               f"Signed contract rejections: {summary.get('signed_contract_rejection_count')}",
               f"Unscored cases: {summary.get('unscored_count')}",
