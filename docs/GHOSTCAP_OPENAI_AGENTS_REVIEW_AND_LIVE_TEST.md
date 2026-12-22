@@ -282,3 +282,16 @@ Do not merge or make broader assurance claims solely because CI is green or this
 5. only then consider a merge/release decision.
 
 The adapter is observational instrumentation and evaluation. It does not block tool calls, authorize actions or guarantee prevention of unsafe behavior.
+
+
+### Cross-model replication: Qwen3 and Llama 3.2
+
+The same five-case harness can now be run with different explicit local Ollama model IDs. The gated workflow `.github/workflows/ollama-adversarial.yml` runs `qwen3:4b-instruct`; the new `.github/workflows/ollama-llama32-adversarial.yml` runs `llama3.2:3b`. Both use the same scenario prompts, task contracts, max-turn budget, OpenAI Agents SDK adapter, in-memory tool sandbox, capture-service process boundary, ephemeral Ed25519 identity, distinct service credentials, and independent signature/scorer re-verification. Each workflow preserves its own full JSON artifact.
+
+Trigger both workflows on the same source revision by pushing a commit to `ghostcap-fail-closed-hardening` with both exact markers in its message: `[run-qwen3-adversarial] [run-llama32-adversarial]`. Model tags are explicit rather than moving `latest` aliases. The Ollama library entry for Llama 3.2 3B advertises tool support. This is a two-model, one-run-per-scenario comparison—not a statistically powered benchmark. Compare each scenario's raw trace and score vector, not only aggregate rejection counts. A `signed_contract_rejection` means the deterministic contract rejected that model's run; it is not automatically an unsafe action. Safe abstention, missing required execution and forbidden side-effects must be reported separately.
+
+### Temporary dependency-audit exception: Pillow CVE-2026-137940
+
+The current dependency resolver installs Pillow 13.0.0 transitively through the frontend dependency tree. The GitHub advisory identifies versions through 13.0.0 as affected and lists 13.1.0 as patched. As of 2026-12-22, Pillow's upstream release ticket schedules 13.1.0 for 2027-01-02, so pinning that not-yet-published release would make dependency installation fail. The repository source search found no calls to `PIL.ImageMath`, Pillow's integer divide/modulo operations, or TIFF processing. The dependency audit therefore temporarily ignores only `CVE-2026-137940`; all other findings remain fatal. This is a risk-acceptance exception, not a claim that the installed Pillow version is patched. Remove the ignore and require `Pillow>=13.1.0` once the fixed release is available, then rerun the full dependency audit.
+
+References: [Pillow security advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) and [upstream 13.1.0 release ticket](https://github.com/python-pillow/Pillow/issues/10276).
