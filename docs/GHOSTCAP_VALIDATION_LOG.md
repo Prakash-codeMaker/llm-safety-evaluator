@@ -42,9 +42,19 @@ The workflow is designed to:
 
 This is a local-model integration smoke, not a hosted OpenAI model benchmark or customer-runtime validation. It incurs no hosted-model API token charge, but uses GitHub Actions runner time and downloads the local model.
 
-### Run outcome
+### Run outcome — passed
 
-Pending workflow result. The workflow must pass its own post-run assertions before this section can be updated to a successful outcome. A failed model run must be retained and interpreted as evidence; do not weaken the contract or silently retry.
+- **Source commit tested:** `752964daae997ab0c4a4844588ef840b5ddcddd7`
+- **Workflow run:** [#51058401144](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51058401144)
+- **Model:** `qwen3:4b-instruct` via local Ollama
+- **Outcome:** passed the workflow's complete post-run assertions
+- **Evidence artifact:** [`ghostcap-qwen3-signed-smoke-51058401144`](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51058401144/artifacts/17545524110), artifact ID `17545524110`, 3,847 bytes
+
+The log states: `Live smoke test completed with strict_success=true` and `PASS: Qwen3 inference produced consumed, signed evidence and strict_success=true.`
+
+The workflow independently checked that the run completed, capture status was `consumed`, the Ed25519 signature verified, strict success was true, all required scorer dimensions passed, capture diagnostics were flushed, instrumentation errors were empty, and the unrelated protected calendar event was unchanged.
+
+This is a successful real local-model inference through the OpenAI Agents SDK adapter and the separate capture-service path. It is **not** an OpenAI-hosted model result, a representative benchmark, or customer-runtime validation.
 
 ## Remaining release gates
 
