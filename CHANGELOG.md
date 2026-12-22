@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an optional local append-only SQLite replay store to `ghostcap-verify-attestation`; verification and replay-ID consumption occur in one transaction, with issuer/source scoping and private database-file safeguards.
+- Add persistent replay regressions for process restarts, duplicate source records, failed-verification non-consumption, symlink/permission/corruption rejection, and CLI use.
 - Add a read-only Stripe Connect refund adapter that verifies connected-account identity, retrieves existing refunds over HTTPS, validates response identity/mode/status, and issues auditor-signed external-action attestations.
 - Preserve Stripe's `canceled` refund status as a distinct external attestation outcome rather than conflating it with a reversal.
 - Add the `ghostcap-stripe-refund-attest` CLI, safe private output handling, pinned Stripe API version, allow-listed evidence fields, and mocked HTTP regression tests.
