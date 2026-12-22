@@ -390,6 +390,13 @@ def verify_receipt_main(argv: Sequence[str] | None = None) -> int:
             keys[key_id] = key_path.read_bytes()
         if not keys:
             raise ValueError("at least one independently trusted --trusted-verifier-public-key is required")
+        protected_receipt_inputs = {args.receipt.resolve()}
+        protected_receipt_inputs.update(
+            Path(spec.split("=", 1)[1]).resolve()
+            for spec in args.trusted_verifier_public_key if "=" in spec
+        )
+        if args.out is not None and args.out.resolve() in protected_receipt_inputs:
+            raise ValueError("--out must not overwrite the receipt or a trusted public key")
         receipt = _read_json(args.receipt)
         result = verify_verification_receipt(
             receipt,
@@ -431,6 +438,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("--receipt-out requires both --verifier-key-id and --verifier-private-key")
         elif any(receipt_options):
             raise ValueError("--verifier-key-id and --verifier-private-key require --receipt-out")
+
+        bundle_root = args.bundle.resolve(strict=True)
+        protected_inputs = {
+            (bundle_root / "manifest.json").resolve(),
+            *((bundle_root / filename).resolve() for filename in BUNDLE_FILES.values()),
+        }
+        protected_inputs.update(
+            Path(spec.split("=", 1)[1]).resolve()
+            for spec in args.trusted_public_key if "=" in spec
+        )
+        if args.verifier_private_key is not None:
+            protected_inputs.add(args.verifier_private_key.resolve())
+        output_paths = [path.resolve() for path in (args.out, args.receipt_out) if path is not None]
+        if len(output_paths) != len(set(output_paths)):
+            raise ValueError("--out and --receipt-out must be different paths")
+        if any(path in protected_inputs for path in output_paths):
+            raise ValueError("output paths must not overwrite evidence inputs or signing/trusted keys")
 
         report = verify_bundle(
             args.bundle, expected_run_id=args.expected_run_id, trusted_public_keys=keys,
