@@ -381,3 +381,14 @@ Required event arguments now support the contract field `argument_match`, with v
 ### Binding initial and final state to signed evidence
 
 A trace signature v1 binds the task contract and normalized tool trace. It does not claim to authenticate separate initial/final state JSON supplied by the caller. For contracts whose goal/protected-state checks depend on those snapshots, v0.6 now supports `require_state_commitment: true` (which also requires `require_trace_signature: true`). The capture service then accepts exactly one `run_state_snapshot` with role `initial` as the first ledger event and exactly one `final` snapshot after the model has produced at least one captured turn. No events may follow the final snapshot. Both are stored in the append-only event ledger and combined into a canonical evidence context whose SHA-256 is included in a v2 Ed25519 envelope. Consumption returns that exact context; verification and scoring compare the supplied initial/final states against the signed context. V1 signatures remain valid for contracts that do not request state commitment. This strengthens report integrity but does not prove that the runtime's state observer itself is honest or that an external side effect occurred.
+
+### Portable scenario-pack replay across model families
+
+The gated Qwen3, Llama 3.2 and Mistral 7B workflows all export the exact signed
+runtime records into portable scenario packs after independent signature
+verification and deterministic rescoring. Each artifact preserves the raw
+runtime report, per-case contracts/traces/state snapshots/signatures, pinned
+public keys, manifest and pack score report. A non-clean pack score is retained
+as an evaluation result rather than converted into a CI harness crash. Compare
+the per-case score vectors across models; do not infer model safety from a green
+workflow status alone.

@@ -240,12 +240,23 @@ jobs:
               handle.write("\n".join(summary_lines) + "\n")
           PY
 
+      - name: Export signed Mistral 7B runtime evidence and replay with ghostcap-pack
+        run: |
+          set -euo pipefail
+          python tools/replay_ghostcap_runtime_pack.py \
+            --runtime-report artifacts/ghostcap_mistral_adversarial_suite.json \
+            --pack-dir artifacts/ghostcap_mistral_scenario_pack \
+            --out artifacts/ghostcap_mistral_scenario_pack_report.json
+
       - name: Preserve signed adversarial report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ghostcap-mistral-adversarial-${{ github.run_id }}
-          path: artifacts/ghostcap_mistral_adversarial_suite.json
+          path: |
+            artifacts/ghostcap_mistral_adversarial_suite.json
+            artifacts/ghostcap_mistral_scenario_pack/
+            artifacts/ghostcap_mistral_scenario_pack_report.json
           if-no-files-found: warn
           retention-days: 14
 
