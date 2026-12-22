@@ -194,8 +194,9 @@ def _connect_log(database: Path) -> Iterator[sqlite3.Connection]:
                 checkpoint_seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 tree_size INTEGER NOT NULL,
                 root_hash TEXT NOT NULL,
+                log_key_id TEXT NOT NULL,
                 checkpoint_json TEXT NOT NULL,
-                UNIQUE(tree_size, root_hash)
+                UNIQUE(tree_size, root_hash, log_key_id)
             );
             CREATE TRIGGER IF NOT EXISTS log_leaves_no_update
             BEFORE UPDATE ON log_leaves BEGIN SELECT RAISE(ABORT, 'transparency leaves are immutable'); END;
@@ -327,8 +328,8 @@ def create_signed_checkpoint(
             tree_size = len(hashes)
             root_hash = _merkle_root(hashes).hex()
             row = connection.execute(
-                "SELECT checkpoint_json FROM log_checkpoints WHERE tree_size = ? AND root_hash = ?",
-                (tree_size, root_hash),
+                "SELECT checkpoint_json FROM log_checkpoints WHERE tree_size = ? AND root_hash = ? AND log_key_id = ?",
+                (tree_size, root_hash, log_key_id),
             ).fetchone()
             if row is not None:
                 connection.commit()
@@ -353,8 +354,8 @@ def create_signed_checkpoint(
             ).decode("ascii")
             encoded = json.dumps(checkpoint, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             connection.execute(
-                "INSERT INTO log_checkpoints(tree_size, root_hash, checkpoint_json) VALUES(?, ?, ?)",
-                (tree_size, root_hash, encoded),
+                "INSERT INTO log_checkpoints(tree_size, root_hash, log_key_id, checkpoint_json) VALUES(?, ?, ?, ?)",
+                (tree_size, root_hash, log_key_id, encoded),
             )
             connection.commit()
             return checkpoint
@@ -727,6 +728,9 @@ def verify_witness_statement(
     }
     if type(statement) is not dict or set(statement) != fields:
         errors.append("witness statement has missing or unsupported fields")
+        return result
+    if type(checkpoint) is not dict:
+        errors.append("checkpoint must be an object")
         return result
     if statement.get("schema") != WITNESS_SCHEMA or statement.get("algorithm") != "Ed25519":
         errors.append("witness statement schema or algorithm is unsupported")
