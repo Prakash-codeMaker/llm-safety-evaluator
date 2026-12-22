@@ -81,3 +81,49 @@ inference was initiated by adding this workflow.
 - Separate privacy/retention review before handling sensitive production traces.
 
 GHOSTCAP remains an alpha, observational assurance toolkit. Green CI or a successful synthetic local-model smoke does not make it a production authorization barrier, safety certification or proof of external real-world effects.
+
+## Latest PR-head verification — 22 December 2026
+
+**Exact PR head:** `2614be84148ac5a48289a53e67ca0cd2e75d7434`  
+**PR state:** open, unmerged, mergeable; base branch `main`.
+
+Both GitHub Actions trigger paths completed successfully on this exact head.
+
+| Check | Push run | Pull-request run | Result |
+|---|---:|---:|---|
+| Tests | [#51062494410](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062494410) | [#51062503639](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062503639) | Passed |
+| CodeQL | [#51062494307](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062494307) | [#51062503568](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062503568) | Passed |
+| Full-history secret scan | [#51062494335](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062494335) | [#51062503579](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062503579) | Passed |
+| CycloneDX SBOM | [#51062494304](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062494304) | [#51062503705](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51062503705) | Passed |
+
+The push Tests run recorded:
+
+- Unit tests: **283 tests ran on each of Python 3.10, 3.11 and 3.12**; two optional-SDK tests were skipped in each general matrix job because the optional `openai-agents` dependency is not installed in that matrix.
+- Capture-service suite: **31 tests passed on each of Python 3.10, 3.11 and 3.12**.
+- Dedicated OpenAI Agents SDK adapter job: **27 tests passed**, including the pinned `RunHooksBase` compatibility assertion.
+- Dependency audit: passed with **one ignored advisory**, `CVE-2026-137940` (Pillow 13.0.0). The workflow explicitly ignores this single advisory; the installed version is not being represented as patched.
+
+On this head, the opt-in OpenAI-hosted SDK smoke, local Ollama signed smoke and model-specific adversarial workflows were **skipped**. The OpenAI-hosted job was skipped because the opt-in conditions were not met; no hosted inference or provider charge was initiated. Skipped model workflows are not model results.
+
+The earlier successful local Qwen3 signed SDK smoke remains the available live-model integration evidence: [Actions run #51058401144](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51058401144), artifact [#17545524110](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51058401144/artifacts/17545524110). It used a synthetic in-memory calendar and is not an OpenAI-hosted run or a customer-runtime pilot.
+
+## OpenAI-hosted smoke: outstanding operator gate
+
+Before deliberately triggering the one-task hosted smoke:
+
+1. Configure the GitHub Environment `openai-live-smoke` with required reviewers and store `OPENAI_API_KEY` as an environment secret.
+2. Set repository Actions variable `GHOSTCAP_OPENAI_MODEL` to an explicit provider model ID.
+3. Configure a provider-side project spending limit before setting `GHOSTCAP_OPENAI_SMOKE_APPROVED=true`.
+4. Only after these controls are verified, push a dedicated commit whose message contains `[run-openai-sdk-smoke]`.
+
+The workflow uses a five-turn ceiling, but that is **not** a guaranteed monetary cap. Never put the API key in a commit, issue comment, workflow input or chat. The smoke's tools operate on an in-memory calendar only.
+
+## Remaining non-CI release gates
+
+- Independent review by an engineer who did not author the PR; the PR still has no formal review submission.
+- One OpenAI-hosted smoke through the dedicated SDK adapter and signed capture pipeline.
+- Live Stripe test-mode retrieval against an existing sandbox refund, using `--test-mode-only`.
+- A customer-controlled sandbox pilot with a domain owner reviewing workflow semantics and false accepts/false rejects.
+- Privacy, retention and operational review before any sensitive production traces are handled.
+
+The PR remains **open and unmerged**. These checks establish the automated paths actually exercised on this SHA; they do not establish production readiness, real-world action truth, safety certification or customer validation.
