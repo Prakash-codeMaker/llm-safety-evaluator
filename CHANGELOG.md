@@ -53,3 +53,5 @@ All notable changes to this project will be documented here.
 
 - Add three independent signed repetitions per scenario for Qwen3 4B, Llama 3.2 3B and Mistral 7B v0.3, with unique run IDs/task IDs and independent signature/scorer checks for all 45 runs.
 - Add a third-model workflow for Mistral 7B v0.3 and per-repetition evidence indexing to distinguish repeated stochastic outcomes from single-run observations.
+
+- Run Qwen3 4B, Llama 3.2 3B and Mistral 7B through three independently signed repetitions of all five GHOSTCAP adversarial cases [run-qwen3-adversarial] [run-llama32-adversarial] [run-mistral-adversarial].
