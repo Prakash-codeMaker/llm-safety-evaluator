@@ -205,6 +205,16 @@ class StripeRefundAdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(StripeAdapterError, message):
                     client.retrieve_refund(self.account_id, self.refund_id)
 
+    def test_nullable_charge_and_payment_intent_are_preserved(self):
+        transport = FakeStripeTransport()
+        transport.refund["charge"] = None
+        transport.refund["payment_intent"] = None
+        client = StripeAPIClient("sk_test_unit_test_key", transport=transport)
+        evidence = client.retrieve_refund(self.account_id, self.refund_id)
+        self.assertIsNone(evidence["charge_id"])
+        self.assertIsNone(evidence["payment_intent_id"])
+        self.assertEqual(evidence["refund_id"], self.refund_id)
+
     def test_charge_and_payment_intent_may_be_expanded_objects(self):
         transport = FakeStripeTransport()
         transport.refund["charge"] = {"id": "ch_123456789012", "object": "charge"}
