@@ -178,6 +178,7 @@ def _connect_log(database: Path) -> Iterator[sqlite3.Connection]:
     try:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("PRAGMA recursive_triggers=ON")
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS log_meta (
@@ -198,6 +199,10 @@ def _connect_log(database: Path) -> Iterator[sqlite3.Connection]:
                 checkpoint_json TEXT NOT NULL,
                 UNIQUE(tree_size, root_hash, log_key_id)
             );
+            CREATE TRIGGER IF NOT EXISTS log_leaves_append_order
+            BEFORE INSERT ON log_leaves
+            WHEN NEW.leaf_index != (SELECT COUNT(*) FROM log_leaves)
+            BEGIN SELECT RAISE(ABORT, 'transparency leaves must be appended in contiguous index order'); END;
             CREATE TRIGGER IF NOT EXISTS log_leaves_no_update
             BEFORE UPDATE ON log_leaves BEGIN SELECT RAISE(ABORT, 'transparency leaves are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS log_leaves_no_delete
@@ -581,6 +586,7 @@ def _witness_connection(database: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(str(database), timeout=30, isolation_level=None)
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA synchronous=FULL")
+    connection.execute("PRAGMA recursive_triggers=ON")
     connection.executescript(
         """
         CREATE TABLE IF NOT EXISTS witness_meta (
