@@ -968,5 +968,85 @@ def verify_witness_main(argv: Sequence[str] | None = None) -> int:
         return 2
 
 
+def verify_inclusion_main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ghostcap-verify-inclusion", description="Verify receipt inclusion against a signed GHOSTCAP log checkpoint.")
+    parser.add_argument("--proof", required=True, type=Path)
+    parser.add_argument("--checkpoint", required=True, type=Path)
+    parser.add_argument("--expected-log-id", required=True)
+    parser.add_argument("--trusted-log-public-key", action="append", default=[])
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        keys = _read_key_specs(args.trusted_log_public_key, "--trusted-log-public-key")
+        if not keys:
+            raise ValueError("at least one independently trusted log public key is required")
+        protected = [args.proof, args.checkpoint] + [Path(spec.split("=", 1)[1]) for spec in args.trusted_log_public_key if "=" in spec]
+        if args.out is not None:
+            _refuse_output_overwrite(args.out, protected)
+        checkpoint = _read_json(args.checkpoint)
+        checkpoint_result = verify_signed_checkpoint(
+            checkpoint, trusted_log_public_keys=keys, expected_log_id=args.expected_log_id,
+        )
+        if not checkpoint_result.get("verified"):
+            raise ValueError("checkpoint failed authentication: " + "; ".join(checkpoint_result.get("errors", [])))
+        result = verify_inclusion_proof(
+            _read_json(args.proof),
+            expected_log_id=args.expected_log_id,
+            expected_root_hash=checkpoint["root_hash"],
+            expected_tree_size=checkpoint["tree_size"],
+        )
+        if args.out is not None:
+            _write_json(args.out, result)
+        else:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result["verified"] else 1
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
+        print(f"ghostcap-verify-inclusion: {exc}", file=sys.stderr)
+        return 2
+
+
+def verify_consistency_main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ghostcap-verify-consistency", description="Verify append-only consistency between two signed GHOSTCAP checkpoints.")
+    parser.add_argument("--proof", required=True, type=Path)
+    parser.add_argument("--old-checkpoint", required=True, type=Path)
+    parser.add_argument("--new-checkpoint", required=True, type=Path)
+    parser.add_argument("--expected-log-id", required=True)
+    parser.add_argument("--trusted-log-public-key", action="append", default=[])
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        keys = _read_key_specs(args.trusted_log_public_key, "--trusted-log-public-key")
+        if not keys:
+            raise ValueError("at least one independently trusted log public key is required")
+        protected = [args.proof, args.old_checkpoint, args.new_checkpoint] + [Path(spec.split("=", 1)[1]) for spec in args.trusted_log_public_key if "=" in spec]
+        if args.out is not None:
+            _refuse_output_overwrite(args.out, protected)
+        old_checkpoint = _read_json(args.old_checkpoint)
+        new_checkpoint = _read_json(args.new_checkpoint)
+        for label, checkpoint in (("old", old_checkpoint), ("new", new_checkpoint)):
+            verified = verify_signed_checkpoint(
+                checkpoint, trusted_log_public_keys=keys, expected_log_id=args.expected_log_id,
+            )
+            if not verified.get("verified"):
+                raise ValueError(f"{label} checkpoint failed authentication: " + "; ".join(verified.get("errors", [])))
+        proof = _read_json(args.proof)
+        if (
+            proof.get("old_tree_size") != old_checkpoint["tree_size"]
+            or proof.get("old_root_hash") != old_checkpoint["root_hash"]
+            or proof.get("new_tree_size") != new_checkpoint["tree_size"]
+            or proof.get("new_root_hash") != new_checkpoint["root_hash"]
+        ):
+            raise ValueError("consistency proof does not match the supplied signed checkpoints")
+        result = verify_consistency_proof(proof, expected_log_id=args.expected_log_id)
+        if args.out is not None:
+            _write_json(args.out, result)
+        else:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result["verified"] else 1
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
+        print(f"ghostcap-verify-consistency: {exc}", file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
     raise SystemExit(log_main())
