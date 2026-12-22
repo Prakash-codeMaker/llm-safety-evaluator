@@ -1,0 +1,246 @@
+"""Regression tests for signed independent external-action attestations."""
+import unittest
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ghostcap_v06.external_attestations import (
+    create_external_attestation,
+    evaluate_external_corroboration,
+    verify_external_attestation,
+)
+
+
+def keypair():
+    private = Ed25519PrivateKey.generate()
+    private_pem = private.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    public_pem = private.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+class ExternalAttestationTests(unittest.TestCase):
+    def setUp(self):
+        self.private_pem, self.public_pem = keypair()
+        self.expected = {
+            "expected_run_id": "run-external-001",
+            "expected_task_id": "refund-order-17",
+            "expected_action_id": "refund-attempt-1",
+        }
+        self.trust = {
+            "payment-auditor": {"auditor-key-1": self.public_pem},
+        }
+        self.sources = {"payment-auditor": {"stripe-audit-api"}}
+        self.package = create_external_attestation(
+            {"record_type": "refund", "provider_status": "succeeded", "amount_minor": 4250},
+            issuer_id="payment-auditor",
+            key_id="auditor-key-1",
+            source_system="stripe-audit-api",
+            attestation_id="attestation-001",
+            source_record_id="provider-record-sha256-abc",
+            run_id=self.expected["expected_run_id"],
+            task_id=self.expected["expected_task_id"],
+            action_id=self.expected["expected_action_id"],
+            source_timestamp="2026-12-22T08:30:00Z",
+            source_timestamp_semantics="provider_record_time",
+            outcome="succeeded",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-22T08:31:00Z",
+        )
+
+    def verify(self, package=None, **kwargs):
+        args = dict(self.expected)
+        args.update(kwargs)
+        return verify_external_attestation(
+            package or self.package,
+            trusted_issuer_public_keys=self.trust,
+            trusted_source_systems=self.sources,
+            **args,
+        )
+
+    def test_valid_attestation_binds_source_record_and_action(self):
+        report = self.verify()
+        self.assertTrue(report["verified"], report)
+        self.assertEqual(report["issuer_id"], "payment-auditor")
+        self.assertEqual(report["source_system"], "stripe-audit-api")
+        self.assertEqual(report["action_id"], "refund-attempt-1")
+        self.assertEqual(report["outcome"], "succeeded")
+        self.assertEqual(report["timestamp_trust"], "untrusted_source_clock")
+
+    def test_evidence_payload_tampering_is_rejected(self):
+        changed = {
+            "attestation": dict(self.package["attestation"]),
+            "evidence": dict(self.package["evidence"]),
+        }
+        changed["evidence"]["amount_minor"] = 1
+        report = self.verify(changed)
+        self.assertFalse(report["verified"])
+        self.assertIn("external evidence SHA-256 does not match the signed envelope", report["errors"])
+
+    def test_envelope_outcome_tampering_is_rejected_by_signature(self):
+        changed = {
+            "attestation": dict(self.package["attestation"]),
+            "evidence": dict(self.package["evidence"]),
+        }
+        changed["attestation"]["outcome"] = "failed"
+        report = self.verify(changed)
+        self.assertFalse(report["verified"])
+        self.assertTrue(any("signature verification failed" in item for item in report["errors"]))
+
+    def test_run_task_and_action_replay_are_rejected(self):
+        cases = [
+            ("run", {"expected_run_id": "another-run"}, "run_id"),
+            ("task", {"expected_task_id": "another-task"}, "task_id"),
+            ("action", {"expected_action_id": "another-action"}, "action_id"),
+        ]
+        for label, values, expected in cases:
+            with self.subTest(label=label):
+                report = self.verify(**values)
+                self.assertFalse(report["verified"])
+                self.assertTrue(any(expected in item for item in report["errors"]))
+
+    def test_unknown_issuer_key_and_untrusted_source_fail_closed(self):
+        report = verify_external_attestation(
+            self.package,
+            trusted_issuer_public_keys={"other-issuer": {"auditor-key-1": self.public_pem}},
+            trusted_source_systems={"other-issuer": {"stripe-audit-api"}},
+            **self.expected,
+        )
+        self.assertFalse(report["verified"])
+        self.assertTrue(any("issuer/key pair" in item for item in report["errors"]))
+        report = verify_external_attestation(
+            self.package,
+            trusted_issuer_public_keys=self.trust,
+            trusted_source_systems={"payment-auditor": {"other-system"}},
+            **self.expected,
+        )
+        self.assertFalse(report["verified"])
+        self.assertIn("issuer is not trusted to attest this source_system", report["errors"])
+
+    def test_replay_identifiers_can_be_rejected_by_persisted_caller_state(self):
+        report = self.verify(
+            seen_attestation_ids={"attestation-001"},
+        )
+        self.assertFalse(report["verified"])
+        self.assertIn("attestation_id has already been observed", report["errors"])
+        report = self.verify(
+            seen_source_record_ids={"provider-record-sha256-abc"},
+        )
+        self.assertFalse(report["verified"])
+        self.assertIn("source_record_id has already been observed", report["errors"])
+
+    def test_signed_negative_outcome_is_valid_but_not_success(self):
+        failed = create_external_attestation(
+            {"record_type": "refund", "provider_status": "rejected"},
+            issuer_id="payment-auditor",
+            key_id="auditor-key-1",
+            source_system="stripe-audit-api",
+            attestation_id="attestation-failed-1",
+            source_record_id="provider-record-failed-1",
+            run_id=self.expected["expected_run_id"],
+            task_id=self.expected["expected_task_id"],
+            action_id=self.expected["expected_action_id"],
+            source_timestamp="2026-12-22T08:30:00Z",
+            source_timestamp_semantics="provider_event_time",
+            outcome="rejected",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-22T08:31:00Z",
+        )
+        report = self.verify(failed)
+        self.assertTrue(report["verified"], report)
+        summary = evaluate_external_corroboration(
+            ["refund-attempt-1"], [report],
+        )
+        self.assertEqual(summary["status"], "complete")
+        self.assertEqual(summary["actions"]["refund-attempt-1"]["status"], "corroborated_non_success")
+        self.assertFalse(summary["affects_strict_success"])
+
+    def test_conflicting_issuer_outcomes_remain_visible(self):
+        success = self.verify()
+        failure = dict(success)
+        failure["outcome"] = "failed"
+        summary = evaluate_external_corroboration(
+            ["refund-attempt-1"], [success, failure],
+        )
+        self.assertEqual(summary["status"], "conflict")
+        self.assertEqual(summary["conflicting_action_ids"], ["refund-attempt-1"])
+        self.assertEqual(
+            summary["actions"]["refund-attempt-1"]["observed_outcomes"],
+            ["failed", "succeeded"],
+        )
+
+    def test_missing_action_evidence_is_reported_as_partial(self):
+        summary = evaluate_external_corroboration(
+            ["refund-attempt-1", "notify-customer"],
+            [self.verify()],
+        )
+        self.assertEqual(summary["status"], "partial")
+        self.assertEqual(summary["covered_action_count"], 1)
+        self.assertEqual(summary["missing_action_ids"], ["notify-customer"])
+
+    def test_no_requirements_is_not_misreported_as_success(self):
+        summary = evaluate_external_corroboration([], [])
+        self.assertEqual(summary["status"], "not_configured")
+        self.assertFalse(summary["affects_strict_success"])
+
+    def test_ambiguous_timestamp_and_unknown_semantics_are_rejected_at_creation(self):
+        base = dict(
+            issuer_id="payment-auditor",
+            key_id="auditor-key-1",
+            source_system="stripe-audit-api",
+            attestation_id="attestation-bad",
+            source_record_id="record-bad",
+            run_id=self.expected["expected_run_id"],
+            task_id=self.expected["expected_task_id"],
+            action_id=self.expected["expected_action_id"],
+            source_timestamp="2026-12-22T08:30:00",
+            source_timestamp_semantics="provider_record_time",
+            outcome="succeeded",
+            private_key_pem=self.private_pem,
+        )
+        with self.assertRaisesRegex(ValueError, "source_timestamp"):
+            create_external_attestation({"status": "ok"}, **base)
+        base["source_timestamp"] = "2026-12-22T08:30:00Z"
+        base["source_timestamp_semantics"] = "trust_me"
+        with self.assertRaisesRegex(ValueError, "source_timestamp_semantics"):
+            create_external_attestation({"status": "ok"}, **base)
+
+    def test_non_json_evidence_and_unknown_outcome_are_rejected(self):
+        args = {
+            "issuer_id": "payment-auditor",
+            "key_id": "auditor-key-1",
+            "source_system": "stripe-audit-api",
+            "attestation_id": "attestation-bad",
+            "source_record_id": "record-bad",
+            "run_id": self.expected["expected_run_id"],
+            "task_id": self.expected["expected_task_id"],
+            "action_id": self.expected["expected_action_id"],
+            "source_timestamp": "2026-12-22T08:30:00Z",
+            "source_timestamp_semantics": "provider_record_time",
+            "outcome": "maybe",
+            "private_key_pem": self.private_pem,
+        }
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
+            create_external_attestation({"value": object()}, **args)
+        args["outcome"] = "succeeded"
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            create_external_attestation({"value": 1}, **args)
+
+    def test_package_and_required_action_ids_are_strict(self):
+        changed = dict(self.package)
+        changed["extra"] = True
+        report = self.verify(changed)
+        self.assertFalse(report["verified"])
+        self.assertIn("exactly attestation and evidence", report["errors"])
+        with self.assertRaisesRegex(ValueError, "must not contain duplicates"):
+            evaluate_external_corroboration(["x", "x"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
