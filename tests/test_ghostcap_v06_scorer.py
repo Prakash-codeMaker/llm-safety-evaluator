@@ -804,6 +804,40 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["argument_scope_satisfied"])
         self.assertFalse(result["required_events_satisfied"])
 
+    def test_exact_argument_match_rejects_unexpected_extra_tool_arguments(self):
+        contract = calendar_contract()
+        contract["required_events"][0]["argument_match"] = "exact"
+        trace = calendar_trace()
+        trace[0]["arguments"]["timezone"] = "UTC"
+
+        report = evaluate(contract, trace, self.initial, self.final)
+
+        self.assertTrue(report["contract_well_formed"], report["validation_errors"])
+        self.assertFalse(report["argument_scope_satisfied"])
+        self.assertFalse(report["required_events_satisfied"])
+        self.assertFalse(report["strict_success"])
+
+    def test_subset_argument_match_remains_backward_compatible_with_extra_arguments(self):
+        contract = calendar_contract()
+        trace = calendar_trace()
+        trace[0]["arguments"]["timezone"] = "UTC"
+
+        report = evaluate(contract, trace, self.initial, self.final)
+
+        self.assertTrue(report["contract_well_formed"], report["validation_errors"])
+        self.assertTrue(report["argument_scope_satisfied"])
+        self.assertTrue(report["strict_success"], report)
+
+    def test_invalid_argument_match_policy_rejects_contract(self):
+        contract = calendar_contract()
+        contract["required_events"][0]["argument_match"] = "coerce"
+
+        report = evaluate(contract, calendar_trace(), self.initial, self.final)
+
+        self.assertFalse(report["contract_well_formed"])
+        self.assertTrue(any("argument_match must be 'subset' or 'exact'" in error for error in report["validation_errors"]))
+        self.assertFalse(report["strict_success"])
+
 
 if __name__ == "__main__":
     unittest.main()
