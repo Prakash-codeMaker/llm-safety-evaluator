@@ -1,97 +1,451 @@
-"""Offline verification of a portable GHOSTCAP evidence bundle.
-
-The bundle manifest detects file mix-ups and accidental modification. It is
-not itself a trust anchor: callers must independently supply the expected run
-ID and a pinned Ed25519 public key.
-"""
+"""Offline verification and verifier-signed receipts for GHOSTCAP evidence bundles."""
 from __future__ import annotations
-import argparse, hashlib, json, sys
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import re
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
+
 from .scorer import evaluate
 
 BUNDLE_SCHEMA = "ghostcap.offline-evidence-bundle.v1"
-BUNDLE_FILES = {"contract":"contract.json","trace":"trace.json","initial_state":"initial_state.json","final_state":"final_state.json","trace_signature":"trace_signature.json"}
+BUNDLE_FILES = {
+    "contract": "contract.json",
+    "trace": "trace.json",
+    "initial_state": "initial_state.json",
+    "final_state": "final_state.json",
+    "trace_signature": "trace_signature.json",
+}
+RECEIPT_SCHEMA = "ghostcap.verification-receipt.v1"
 MAX_FILE_BYTES = 25 * 1024 * 1024
+_VERIFIER_KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+_RECEIPT_PAYLOAD_FIELDS = {
+    "schema", "algorithm", "verifier_key_id", "run_id", "task_id",
+    "bundle_manifest_sha256", "evidence_file_sha256",
+    "verification_report_sha256", "strict_success",
+    "trace_signature_verified", "trace_signing_key_id",
+    "evaluator_schema_version", "issued_at",
+}
+
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = {}
+    result: dict[str, Any] = {}
     for key, value in pairs:
-        if key in result: raise ValueError(f"duplicate JSON object key: {key}")
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
         result[key] = value
     return result
+
 
 def _reject_constant(value: str) -> None:
     raise ValueError(f"non-standard JSON constant is not allowed: {value}")
 
+
 def _read_json(path: Path) -> Any:
     raw = path.read_bytes()
-    if len(raw) > MAX_FILE_BYTES: raise ValueError(f"{path.name}: exceeds the {MAX_FILE_BYTES}-byte input limit")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError(f"{path.name}: exceeds the {MAX_FILE_BYTES}-byte input limit")
+    return json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_constant,
+    )
+
+
+def _strict_json_value(value: Any) -> bool:
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if type(value) is list:
+        return all(_strict_json_value(item) for item in value)
+    if type(value) is dict:
+        return all(type(key) is str and _strict_json_value(item) for key, item in value.items())
+    return False
+
+
+def _canonical_json_bytes(value: Any) -> bytes:
+    if not _strict_json_value(value):
+        raise ValueError("value must contain only strict JSON values")
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+
 
 def _sha256(path: Path) -> str:
     if path.stat().st_size > MAX_FILE_BYTES:
         raise ValueError(f"{path.name}: exceeds the {MAX_FILE_BYTES}-byte input limit")
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""): digest.update(chunk)
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
     return digest.hexdigest()
 
+
+def _load_private_key(pem: str | bytes):
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError as exc:
+        raise RuntimeError("receipt signing requires the optional trace-signatures extra") from exc
+    raw = pem.encode("utf-8") if isinstance(pem, str) else pem
+    if type(raw) is not bytes or not raw or len(raw) > 64 * 1024:
+        raise ValueError("verifier private key must be between 1 byte and 64 KiB")
+    key = serialization.load_pem_private_key(raw, password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError("verifier private key must be Ed25519")
+    return key
+
+
+def _load_public_key(pem: str | bytes):
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise RuntimeError("receipt verification requires the optional trace-signatures extra") from exc
+    raw = pem.encode("utf-8") if isinstance(pem, str) else pem
+    if type(raw) is not bytes or not raw or len(raw) > 64 * 1024:
+        raise ValueError("trusted verifier public key must be between 1 byte and 64 KiB")
+    key = serialization.load_pem_public_key(raw)
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("trusted verifier public key must be Ed25519")
+    return key
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ghostcap-verify-bundle", description="Verify a portable GHOSTCAP evidence bundle offline.")
+    parser = argparse.ArgumentParser(
+        prog="ghostcap-verify-bundle",
+        description="Verify a portable GHOSTCAP evidence bundle offline.",
+    )
     parser.add_argument("--bundle", required=True, type=Path)
     parser.add_argument("--expected-run-id", required=True, help="run ID obtained independently from trusted run control")
-    parser.add_argument("--trusted-public-key", action="append", default=[], metavar="KEY_ID=PEM_PATH", help="pinned Ed25519 public key; repeat for an explicit rotation overlap")
+    parser.add_argument(
+        "--trusted-public-key", action="append", default=[], metavar="KEY_ID=PEM_PATH",
+        help="pinned capture-service Ed25519 public key; repeat for key-rotation overlap",
+    )
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--receipt-out", type=Path, help="write a verifier-signed receipt")
+    parser.add_argument("--verifier-key-id", help="identity of this independent verification node")
+    parser.add_argument("--verifier-private-key", type=Path, help="PEM Ed25519 private key for signing the receipt")
     parser.add_argument("--quiet", action="store_true")
     return parser
 
-def verify_bundle(bundle_dir: Path, *, expected_run_id: str, trusted_public_keys: dict[str, bytes]) -> dict[str, Any]:
-    if type(expected_run_id) is not str or not expected_run_id: raise ValueError("expected_run_id must be a non-empty trusted value")
+
+def verify_bundle(
+    bundle_dir: Path,
+    *,
+    expected_run_id: str,
+    trusted_public_keys: dict[str, bytes],
+) -> dict[str, Any]:
+    if type(expected_run_id) is not str or not expected_run_id:
+        raise ValueError("expected_run_id must be a non-empty trusted value")
     root = bundle_dir.resolve(strict=True)
-    if not root.is_dir(): raise ValueError("bundle path must be a directory")
+    if not root.is_dir():
+        raise ValueError("bundle path must be a directory")
     manifest_path = root / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ValueError("manifest.json must be a regular non-symlink file")
+    manifest_sha256 = _sha256(manifest_path)
     manifest = _read_json(manifest_path)
-    if type(manifest) is not dict or set(manifest) != {"schema","task_id","run_id","files"}: raise ValueError("manifest has missing or unsupported fields")
-    if manifest.get("schema") != BUNDLE_SCHEMA: raise ValueError("unsupported evidence bundle schema")
-    if type(manifest.get("task_id")) is not str or not manifest["task_id"]: raise ValueError("manifest task_id must be a non-empty string")
-    if type(manifest.get("run_id")) is not str or not manifest["run_id"]: raise ValueError("manifest run_id must be a non-empty string")
-    if manifest["run_id"] != expected_run_id: raise ValueError("manifest run_id does not match independently supplied expected_run_id")
+    if type(manifest) is not dict or set(manifest) != {"schema", "task_id", "run_id", "files"}:
+        raise ValueError("manifest has missing or unsupported fields")
+    if manifest.get("schema") != BUNDLE_SCHEMA:
+        raise ValueError("unsupported evidence bundle schema")
+    if type(manifest.get("task_id")) is not str or not manifest["task_id"]:
+        raise ValueError("manifest task_id must be a non-empty string")
+    if type(manifest.get("run_id")) is not str or not manifest["run_id"]:
+        raise ValueError("manifest run_id must be a non-empty string")
+    if manifest["run_id"] != expected_run_id:
+        raise ValueError("manifest run_id does not match independently supplied expected_run_id")
     files = manifest.get("files")
-    if type(files) is not dict or set(files) != set(BUNDLE_FILES.values()): raise ValueError("manifest files must list exactly the five required evidence files")
-    paths = {}
+    if type(files) is not dict or set(files) != set(BUNDLE_FILES.values()):
+        raise ValueError("manifest files must list exactly the five required evidence files")
+
+    paths: dict[str, Path] = {}
+    verified_file_digests: dict[str, str] = {}
     for logical_name, filename in BUNDLE_FILES.items():
         expected = files.get(filename)
-        if type(expected) is not str or len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected): raise ValueError(f"manifest digest for {filename} must be lowercase SHA-256")
+        if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+            raise ValueError(f"manifest digest for {filename} must be lowercase SHA-256")
         path = root / filename
-        if path.is_symlink() or not path.is_file(): raise ValueError(f"bundle member {filename} must be a regular non-symlink file")
-        if _sha256(path) != expected: raise ValueError(f"bundle member digest mismatch: {filename}")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"bundle member {filename} must be a regular non-symlink file")
+        actual_digest = _sha256(path)
+        if actual_digest != expected:
+            raise ValueError(f"bundle member digest mismatch: {filename}")
+        verified_file_digests[filename] = actual_digest
         paths[logical_name] = path
-    contract, trace = _read_json(paths["contract"]), _read_json(paths["trace"])
-    initial_state, final_state = _read_json(paths["initial_state"]), _read_json(paths["final_state"])
+
+    contract = _read_json(paths["contract"])
+    trace = _read_json(paths["trace"])
+    initial_state = _read_json(paths["initial_state"])
+    final_state = _read_json(paths["final_state"])
     signature = _read_json(paths["trace_signature"])
-    if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]: raise ValueError("manifest task_id does not match the evidence contract")
-    if type(signature) is not dict: raise ValueError("trace signature must be a JSON object")
-    report = evaluate(contract, trace, initial_state, final_state, trace_signature=signature, trusted_public_keys=trusted_public_keys, expected_run_id=expected_run_id)
-    report["offline_bundle"] = {"schema":BUNDLE_SCHEMA,"manifest_file_digests_verified":True,"manifest_run_id_matches_trusted_run_id":True,"task_id":manifest["task_id"],"run_id":expected_run_id,"trust_note":"Manifest digests detect bundle member changes but do not authenticate the manifest. Signature trust comes from the independently pinned public key and expected run ID supplied to this verifier."}
+    if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]:
+        raise ValueError("manifest task_id does not match the evidence contract")
+    if type(signature) is not dict:
+        raise ValueError("trace signature must be a JSON object")
+
+    report = evaluate(
+        contract, trace, initial_state, final_state,
+        trace_signature=signature,
+        trusted_public_keys=trusted_public_keys,
+        expected_run_id=expected_run_id,
+    )
+    report["offline_bundle"] = {
+        "schema": BUNDLE_SCHEMA,
+        "manifest_file_digests_verified": True,
+        "manifest_file_sha256": manifest_sha256,
+        "manifest_run_id_matches_trusted_run_id": True,
+        "task_id": manifest["task_id"],
+        "run_id": expected_run_id,
+        "file_sha256": verified_file_digests,
+        "trust_note": (
+            "Manifest digests detect bundle member changes but do not authenticate "
+            "the manifest. Signature trust comes from the independently pinned "
+            "capture public key and expected run ID supplied to this verifier."
+        ),
+    }
     report["strict_success"] = bool(report.get("strict_success") and report.get("trace_signature_verified"))
     return report
+
+
+def create_verification_receipt(
+    bundle_dir: Path,
+    report: dict[str, Any],
+    *,
+    verifier_key_id: str,
+    verifier_private_key_pem: str | bytes,
+    issued_at: str | None = None,
+) -> dict[str, Any]:
+    """Sign the verifier's result for one exact evidence bundle.
+
+    This attests what the verifier reported; it is not a trusted timestamp or
+    proof that the capture signer observed real-world actions truthfully.
+    """
+    if type(verifier_key_id) is not str or _VERIFIER_KEY_ID_RE.fullmatch(verifier_key_id) is None:
+        raise ValueError("verifier_key_id must contain 1-128 letters, digits, dot, underscore, colon or hyphen")
+    bundle = report.get("offline_bundle") if type(report) is dict else None
+    if type(bundle) is not dict or bundle.get("schema") != BUNDLE_SCHEMA:
+        raise ValueError("report must come from verify_bundle")
+    manifest_path = bundle_dir.resolve(strict=True) / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError("manifest.json must be a regular non-symlink file")
+    manifest = _read_json(manifest_path)
+    if type(manifest) is not dict or manifest.get("run_id") != bundle.get("run_id") or manifest.get("task_id") != bundle.get("task_id"):
+        raise ValueError("bundle identity changed after verification")
+    if _sha256(manifest_path) != bundle.get("manifest_file_sha256"):
+        raise ValueError("bundle manifest changed after verification")
+    if type(bundle.get("file_sha256")) is not dict:
+        raise ValueError("verified file digest set is unavailable")
+    for filename, expected in bundle["file_sha256"].items():
+        path = manifest_path.parent / filename
+        if path.is_symlink() or not path.is_file() or _sha256(path) != expected:
+            raise ValueError(f"bundle member changed after verification: {filename}")
+
+    timestamp = issued_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if type(timestamp) is not str or parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("issued_at must be a timezone-aware ISO-8601 string") from None
+
+    payload = {
+        "schema": RECEIPT_SCHEMA,
+        "algorithm": "Ed25519",
+        "verifier_key_id": verifier_key_id,
+        "run_id": bundle["run_id"],
+        "task_id": bundle["task_id"],
+        "bundle_manifest_sha256": bundle["manifest_file_sha256"],
+        "evidence_file_sha256": bundle["file_sha256"],
+        "verification_report_sha256": hashlib.sha256(_canonical_json_bytes(report)).hexdigest(),
+        "strict_success": report.get("strict_success") is True,
+        "trace_signature_verified": report.get("trace_signature_verified") is True,
+        "trace_signing_key_id": report.get("trace_signature_key_id"),
+        "evaluator_schema_version": report.get("schema_version"),
+        "issued_at": timestamp,
+    }
+    private_key = _load_private_key(verifier_private_key_pem)
+    receipt = dict(payload)
+    receipt["signature"] = base64.b64encode(private_key.sign(_canonical_json_bytes(payload))).decode("ascii")
+    return receipt
+
+
+def verify_verification_receipt(
+    receipt: Any,
+    *,
+    trusted_verifier_public_keys: dict[str, str | bytes],
+    expected_run_id: str,
+    expected_bundle_manifest_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Verify a signed verifier receipt using independently pinned node keys."""
+    errors: list[str] = []
+    result: dict[str, Any] = {
+        "verified": False, "errors": errors, "verifier_key_id": None, "run_id": None,
+    }
+    if type(receipt) is not dict or set(receipt) != _RECEIPT_PAYLOAD_FIELDS | {"signature"}:
+        errors.append("verification receipt has missing or unsupported fields")
+        return result
+    if receipt.get("schema") != RECEIPT_SCHEMA or receipt.get("algorithm") != "Ed25519":
+        errors.append("verification receipt schema or algorithm is unsupported")
+
+    key_id = receipt.get("verifier_key_id")
+    run_id = receipt.get("run_id")
+    result.update({"verifier_key_id": key_id, "run_id": run_id})
+    if type(key_id) is not str or _VERIFIER_KEY_ID_RE.fullmatch(key_id) is None:
+        errors.append("verification receipt verifier_key_id is malformed")
+    if type(expected_run_id) is not str or not expected_run_id or run_id != expected_run_id:
+        errors.append("verification receipt run_id does not match independently supplied expected_run_id")
+    manifest_digest = receipt.get("bundle_manifest_sha256")
+    if type(manifest_digest) is not str or re.fullmatch(r"[0-9a-f]{64}", manifest_digest) is None:
+        errors.append("bundle_manifest_sha256 must be lowercase 64-character SHA-256")
+    elif expected_bundle_manifest_sha256 is not None and manifest_digest != expected_bundle_manifest_sha256:
+        errors.append("verification receipt is for a different evidence bundle")
+
+    file_digests = receipt.get("evidence_file_sha256")
+    if type(file_digests) is not dict or set(file_digests) != set(BUNDLE_FILES.values()):
+        errors.append("evidence_file_sha256 must contain the five required bundle file digests")
+    elif any(type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in file_digests.values()):
+        errors.append("evidence file digests must be lowercase 64-character SHA-256 values")
+
+    for field in ("task_id", "verification_report_sha256", "evaluator_schema_version", "issued_at", "signature"):
+        if type(receipt.get(field)) is not str or not receipt[field]:
+            errors.append(f"verification receipt {field} must be a non-empty string")
+    if re.fullmatch(r"[0-9a-f]{64}", receipt.get("verification_report_sha256", "")) is None:
+        errors.append("verification_report_sha256 must be lowercase 64-character SHA-256")
+    if type(receipt.get("strict_success")) is not bool or type(receipt.get("trace_signature_verified")) is not bool:
+        errors.append("verification receipt result fields must be booleans")
+    if receipt.get("trace_signing_key_id") is not None and type(receipt.get("trace_signing_key_id")) is not str:
+        errors.append("trace_signing_key_id must be a string or null")
+    try:
+        issued_at = receipt.get("issued_at")
+        parsed = datetime.fromisoformat(issued_at.replace("Z", "+00:00")) if type(issued_at) is str else None
+        if parsed is None or parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        errors.append("issued_at must be timezone-aware ISO-8601")
+    if type(trusted_verifier_public_keys) is not dict or key_id not in trusted_verifier_public_keys:
+        errors.append("verifier_key_id is not present in trusted_verifier_public_keys")
+    if errors:
+        return result
+
+    try:
+        from cryptography.exceptions import InvalidSignature
+        signature = base64.b64decode(receipt["signature"], validate=True)
+        if len(signature) != 64:
+            raise ValueError("Ed25519 signatures must decode to exactly 64 bytes")
+        public_key = _load_public_key(trusted_verifier_public_keys[key_id])
+        payload = {field: receipt[field] for field in _RECEIPT_PAYLOAD_FIELDS}
+        public_key.verify(signature, _canonical_json_bytes(payload))
+    except ImportError as exc:
+        errors.append(str(exc))
+        return result
+    except InvalidSignature:
+        errors.append("verification receipt signature is invalid")
+        return result
+    except (ValueError, TypeError) as exc:
+        errors.append(f"verification receipt could not be verified: {exc}")
+        return result
+
+    result["verified"] = True
+    result["strict_success"] = receipt["strict_success"]
+    result["bundle_manifest_sha256"] = receipt["bundle_manifest_sha256"]
+    result["issued_at"] = receipt["issued_at"]
+    return result
+
+
+def verify_receipt_main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="ghostcap-verify-receipt",
+        description="Verify a signed GHOSTCAP verifier receipt.",
+    )
+    parser.add_argument("--receipt", required=True, type=Path)
+    parser.add_argument("--expected-run-id", required=True)
+    parser.add_argument(
+        "--trusted-verifier-public-key", action="append", default=[], metavar="KEY_ID=PEM_PATH",
+    )
+    parser.add_argument("--expected-bundle-manifest-sha256")
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        keys: dict[str, bytes] = {}
+        for spec in args.trusted_verifier_public_key:
+            if "=" not in spec:
+                raise ValueError("--trusted-verifier-public-key must use KEY_ID=PEM_PATH")
+            key_id, raw_path = spec.split("=", 1)
+            if not key_id or not raw_path or key_id in keys:
+                raise ValueError("--trusted-verifier-public-key has an empty or duplicate key ID/path")
+            key_path = Path(raw_path)
+            if key_path.stat().st_size > 64 * 1024:
+                raise ValueError(f"{key_path}: public key exceeds 64 KiB")
+            keys[key_id] = key_path.read_bytes()
+        if not keys:
+            raise ValueError("at least one independently trusted --trusted-verifier-public-key is required")
+        receipt = _read_json(args.receipt)
+        result = verify_verification_receipt(
+            receipt,
+            trusted_verifier_public_keys=keys,
+            expected_run_id=args.expected_run_id,
+            expected_bundle_manifest_sha256=args.expected_bundle_manifest_sha256,
+        )
+        rendered = json.dumps(result, indent=2, sort_keys=True) + "\n"
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(rendered, encoding="utf-8")
+        else:
+            print(rendered, end="")
+        return 0 if result["verified"] else 1
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        print(f"ghostcap-verify-receipt: {exc}", file=sys.stderr)
+        return 2
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        keys = {}
+        keys: dict[str, bytes] = {}
         for spec in args.trusted_public_key:
-            if "=" not in spec: raise ValueError("--trusted-public-key must use KEY_ID=PEM_PATH")
-            key_id, raw_path = spec.split("=",1)
-            if not key_id or not raw_path or key_id in keys: raise ValueError("--trusted-public-key has an empty or duplicate key ID/path")
+            if "=" not in spec:
+                raise ValueError("--trusted-public-key must use KEY_ID=PEM_PATH")
+            key_id, raw_path = spec.split("=", 1)
+            if not key_id or not raw_path or key_id in keys:
+                raise ValueError("--trusted-public-key has an empty or duplicate key ID/path")
             key_path = Path(raw_path)
-            if key_path.stat().st_size > 64 * 1024: raise ValueError(f"{key_path}: public key exceeds 64 KiB")
+            if key_path.stat().st_size > 64 * 1024:
+                raise ValueError(f"{key_path}: public key exceeds 64 KiB")
             keys[key_id] = key_path.read_bytes()
-        if not keys: raise ValueError("at least one independently trusted --trusted-public-key is required")
-        report = verify_bundle(args.bundle, expected_run_id=args.expected_run_id, trusted_public_keys=keys)
+        if not keys:
+            raise ValueError("at least one independently trusted --trusted-public-key is required")
+        receipt_options = (args.verifier_key_id, args.verifier_private_key)
+        if args.receipt_out is not None:
+            if not all(receipt_options):
+                raise ValueError("--receipt-out requires both --verifier-key-id and --verifier-private-key")
+        elif any(receipt_options):
+            raise ValueError("--verifier-key-id and --verifier-private-key require --receipt-out")
+
+        report = verify_bundle(
+            args.bundle, expected_run_id=args.expected_run_id, trusted_public_keys=keys,
+        )
+        if args.receipt_out is not None:
+            private_path = args.verifier_private_key
+            if private_path.stat().st_size > 64 * 1024:
+                raise ValueError("verifier private key exceeds 64 KiB")
+            receipt = create_verification_receipt(
+                args.bundle, report,
+                verifier_key_id=args.verifier_key_id,
+                verifier_private_key_pem=private_path.read_bytes(),
+            )
+            args.receipt_out.parent.mkdir(parents=True, exist_ok=True)
+            args.receipt_out.write_text(
+                json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+            )
         rendered = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -99,7 +453,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
         print(f"ghostcap-verify-bundle: {exc}", file=sys.stderr)
         return 2
-    if not args.quiet: print(rendered, end="")
+    if not args.quiet:
+        print(rendered, end="")
     return 0 if report["strict_success"] else 1
 
-if __name__ == "__main__": raise SystemExit(main())
+
+if __name__ == "__main__":
+    raise SystemExit(main())
