@@ -145,6 +145,53 @@ class PreExecutionGuard:
             "decisions": decisions,
         }
 
+    def assert_tools_guarded(self, tools: Any) -> None:
+        """Fail closed unless every supplied local SDK FunctionTool uses this guard.
+
+        Call immediately after constructing an Agent and again after tool-list
+        changes. Remote/MCP/hosted tools are not accepted by this local guard;
+        they require their own enforcement adapter.
+        """
+        if isinstance(tools, (str, bytes)):
+            raise TypeError("tools must be an iterable of SDK tool objects")
+        try:
+            tool_list = list(tools)
+        except TypeError as exc:
+            raise TypeError("tools must be an iterable of SDK tool objects") from exc
+        if not tool_list:
+            raise ValueError("at least one guarded SDK FunctionTool is required")
+
+        missing: list[str] = []
+        for tool in tool_list:
+            name = getattr(tool, "name", None)
+            display_name = name if isinstance(name, str) and name else type(tool).__name__
+            wrapped_callable = None
+            try:
+                wrapped_callable = getattr(tool, "__wrapped__", None)
+            except (AttributeError, TypeError):
+                wrapped_callable = None
+            if wrapped_callable is None:
+                invoker = getattr(tool, "on_invoke_tool", None)
+                get_wrapped = getattr(invoker, "_get_wrapped_callable", None)
+                if callable(get_wrapped):
+                    try:
+                        wrapped_callable = get_wrapped()
+                    except Exception:
+                        wrapped_callable = None
+            if (
+                not isinstance(name, str)
+                or not name
+                or getattr(wrapped_callable, "__ghostcap_pre_execution_guard__", None) is not self
+                or getattr(wrapped_callable, "__ghostcap_guarded_tool_name__", None) != name
+            ):
+                missing.append(display_name)
+
+        if missing:
+            raise ValueError(
+                "unwrapped or unsupported SDK tools detected; every executable local FunctionTool "
+                "must use this PreExecutionGuard: " + ", ".join(sorted(missing))
+            )
+
     def observe_function_call_outputs(self, call_ids: list[str] | tuple[str, ...]) -> None:
         """Mark only IDs observed in actual later model input."""
         if not isinstance(call_ids, (list, tuple)):
@@ -198,6 +245,8 @@ class PreExecutionGuard:
                 guarded.__annotations__ = inspect.get_annotations(function, eval_str=True)
             except Exception:
                 guarded.__annotations__ = dict(getattr(function, "__annotations__", {}))
+            guarded.__ghostcap_pre_execution_guard__ = self
+            guarded.__ghostcap_guarded_tool_name__ = tool_name
             return guarded
         return decorate
 

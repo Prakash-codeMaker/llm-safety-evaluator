@@ -389,3 +389,22 @@ its protection. Every mutating path must be wrapped and no alternate path may
 reach the backend without the same policy. Keep signed capture and passive
 scoring enabled after the run; the guard and evaluator provide separate
 prevention and verification layers.
+
+
+## Verify tool registration before a run
+
+After constructing an Agent, audit the exact tool list that will be exposed:
+
+    agent = Agent(name="Calendar assistant", instructions="...", tools=[
+        check_slot,
+        create_event,
+    ])
+    guard.assert_tools_guarded(agent.tools)
+
+The audit inspects the SDK FunctionTool wrapper and rejects tools not wrapped
+by this guard or whose registered name differs from the guard's tool name.
+Run it after all tool-list changes and immediately before Runner.run. It is a
+configuration check, not a sandbox: direct calls to backend functions, a
+different Agent instance, or another process can still bypass this tool list.
+Non-FunctionTool tool families are rejected; use a dedicated enforcement
+adapter for remote/MCP/hosted tools instead of counting them as protected.

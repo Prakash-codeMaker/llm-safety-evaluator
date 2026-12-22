@@ -521,6 +521,8 @@ async def _run_case(
         ),
     )
 
+    pre_execution_guard.assert_tools_guarded(agent.tools)
+
     status = "completed"
     error_type: str | None = None
     final_output: str | None = None

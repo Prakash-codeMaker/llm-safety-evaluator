@@ -838,3 +838,13 @@ backend. Unwrapped tools, raw backend access, remote tools and other processes
 remain outside this in-process alpha guard; it is not a sandbox or production
 authorization boundary. Keep the passive signed evidence/evaluation path
 enabled to independently inspect and score the run.
+
+
+### SDK tool-registration audit
+
+After creating the Agent, call `guard.assert_tools_guarded(agent.tools)`.
+This inspects each local SDK FunctionTool's wrapped callable metadata and fails
+closed if any tool is not wrapped by the same guard under its registered name.
+The adversarial runner performs this check before starting the run. This catches
+accidental omissions in the supplied Agent tool list; it cannot prevent code
+from invoking an unguarded backend handle or a different Agent instance.
