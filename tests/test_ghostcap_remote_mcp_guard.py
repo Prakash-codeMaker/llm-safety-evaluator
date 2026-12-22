@@ -223,6 +223,12 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
         await self.hooks.on_tool_start(lookup_context, self.agent, lookup)
         checked = await lookup.on_invoke_tool(lookup_context, raw_lookup)
         await self.hooks.on_tool_end(lookup_context, self.agent, lookup, checked)
+        self.assertIn(
+            "mcp-lookup-1",
+            self.hooks._completed,
+            f"lifecycle did not complete lookup: {self.hooks.instrumentation_errors!r}",
+        )
+        self.assertIn("mcp-lookup-1", self.guard._used_call_ids)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0][0], "lookup")
 
@@ -250,6 +256,12 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
                 "call_id": "mcp-lookup-1",
                 "output": checked,
             }],
+        )
+        self.assertIn("mcp-lookup-1", self.hooks._visible)
+        self.assertIn(
+            "mcp-lookup-1",
+            self.guard._observed_call_ids,
+            f"model input was not passed to guard: {self.guard.decisions!r}",
         )
         created = await self._invoke(
             create,
