@@ -419,7 +419,7 @@ class StripeRefundCliTests(unittest.TestCase):
             ):
                 result = stripe_refunds.main(self._arguments(key_path, output_path))
             self.assertEqual(result, 2)
-            self.assertIn("FileExistsError", stderr.getvalue())
+            self.assertIn("File exists", stderr.getvalue())
             self.assertEqual(
                 output_path.read_text(encoding="utf-8"),
                 "preserve-existing-content",
