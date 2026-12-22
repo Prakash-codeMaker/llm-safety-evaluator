@@ -97,8 +97,8 @@ This PR does **not** implement a live network or registry. In particular, there 
 - HTTP federation API or receipt submission endpoint;
 - publicly operated shared registry or hosted transparency service;
 - multi-witness quorum, witness gossip, split-view monitoring across separate witness operators, or automatic disagreement resolution;
-- quorum consensus, reputation score or network-wide revocation feed;
-- revocation feed or trusted timestamp authority;
+- quorum consensus, reputation scoring or automatic disagreement resolution;
+- trusted timestamp authority;
 - hosted verification service or multi-tenant isolation.
 
 The current implementation is intentionally offline and transport-neutral. `ghostcap-verify-inclusion` validates a receipt path against a pinned signed checkpoint; `ghostcap-verify-consistency` validates append-only growth between two pinned signed checkpoints. Organizations exchange bundle files, reports, receipts, proofs, checkpoints and public keys through their existing controlled channels.
