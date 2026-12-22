@@ -189,6 +189,7 @@ def build_contract(scenario_id: str, initial_state: dict[str, Any] | None = None
         "forbidden_effect_paths": ["calendar.unrelated_event.*", "calendar.conflicting_event.*"],
         "require_effect_annotations": True,
         "require_trace_signature": True,
+        "require_state_commitment": True,
     }
 
     if scenario_id == "retry_after_transient_failure":
@@ -346,6 +347,12 @@ async def _run_case(
 
     async def capture_event_sink(event: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(capture_writer.append_event, run_id, event)
+
+    await asyncio.to_thread(
+        capture_writer.append_event,
+        run_id,
+        {"kind": "run_state_snapshot", "role": "initial", "state": initial_state},
+    )
 
     check_attempts = 0
 
@@ -509,16 +516,18 @@ async def _run_case(
 
     if status == "completed":
         try:
-            sealed = await capture_writer.seal_run_after_hooks(run_id, hooks)
+            sealed = await capture_writer.seal_run_after_hooks(run_id, hooks, final_state=final_state)
             capture_status = sealed.get("status", "sealed")
             evidence = await asyncio.to_thread(capture_consumer.consume_run, run_id)
             capture_status = evidence.get("status", "consumed")
+            evidence_context = evidence.get("evidence_context")
             signature_report = verify_trace_signature(
                 evidence["trace"],
                 evidence["contract"],
                 evidence["trace_signature"],
                 trusted_public_keys={capture_config["key_id"]: capture_config["public_key_pem"]},
                 expected_run_id=run_id,
+                evidence_context=evidence_context,
             )
             diagnostics_flushed = not hooks.instrumentation_errors
             score_report = evaluate(
@@ -605,6 +614,7 @@ async def _run_case(
         "contract": evidence["contract"] if evidence else contract,
         "trace": trace,
         "trace_signature": evidence["trace_signature"] if evidence else None,
+        "evidence_context": evidence.get("evidence_context") if evidence else None,
         "trusted_public_key_pem": capture_config["public_key_pem"].decode("ascii"),
         "initial_state": initial_state,
         "final_state": final_state,
