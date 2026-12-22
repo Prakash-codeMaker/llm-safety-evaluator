@@ -243,12 +243,12 @@ def _log_id(connection: sqlite3.Connection) -> str:
 
 def _read_leaf_hashes(connection: sqlite3.Connection, tree_size: int | None = None) -> list[bytes]:
     if tree_size is None:
-        rows = connection.execute("SELECT leaf_index, leaf_hash FROM log_leaves ORDER BY leaf_index").fetchall()
+        rows = connection.execute("SELECT leaf_index, receipt_json, leaf_hash FROM log_leaves ORDER BY leaf_index").fetchall()
     else:
         if type(tree_size) is not int or tree_size < 0:
             raise ValueError("tree_size must be a non-negative integer")
         rows = connection.execute(
-            "SELECT leaf_index, leaf_hash FROM log_leaves WHERE leaf_index < ? ORDER BY leaf_index",
+            "SELECT leaf_index, receipt_json, leaf_hash FROM log_leaves WHERE leaf_index < ? ORDER BY leaf_index",
             (tree_size,),
         ).fetchall()
         if len(rows) != tree_size:
@@ -257,7 +257,17 @@ def _read_leaf_hashes(connection: sqlite3.Connection, tree_size: int | None = No
     for expected_index, row in enumerate(rows):
         if row[0] != expected_index:
             raise ValueError("transparency log leaf indexes are not contiguous")
-        hashes.append(_hex_hash(row[1], "stored leaf hash"))
+        receipt = json.loads(row[1])
+        if type(receipt) is not dict:
+            raise ValueError(f"transparency log receipt at leaf {expected_index} is not an object")
+        canonical_receipt = _canonical_json_bytes(receipt)
+        if canonical_receipt.decode("utf-8") != row[1]:
+            raise ValueError(f"transparency log receipt at leaf {expected_index} is not canonical strict JSON")
+        actual_leaf_hash = _leaf_hash(canonical_receipt)
+        stored_leaf_hash = _hex_hash(row[2], "stored leaf hash")
+        if actual_leaf_hash != stored_leaf_hash:
+            raise ValueError(f"transparency log receipt/leaf hash mismatch at leaf {expected_index}")
+        hashes.append(stored_leaf_hash)
     return hashes
 
 
