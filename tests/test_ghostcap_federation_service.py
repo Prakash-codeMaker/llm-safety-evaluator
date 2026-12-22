@@ -303,7 +303,7 @@ class FederationApiTests(unittest.TestCase):
 
     def test_read_only_organization_cannot_submit(self):
         read_only_orgs = {
-            "org-a": {**self.organizations["org-a"], "can_submit": False},
+            "org-a": {**self.organizations["org-a"], "verifier_key_ids": [], "can_submit": False},
             "org-b": self.organizations["org-b"],
         }
         app = create_federation_app(
