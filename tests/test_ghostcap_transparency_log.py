@@ -160,6 +160,17 @@ class TransparencyLogTests(unittest.TestCase):
         bad["consistency_path"] = ["00" * 32]
         self.assertFalse(verify_consistency_proof(bad)["verified"])
 
+    def test_checkpoint_refuses_database_receipt_leaf_mismatch(self):
+        self.append(1)
+        with sqlite3.connect(self.log_db) as connection:
+            connection.execute("DROP TRIGGER log_leaves_no_update")
+            connection.execute(
+                "UPDATE log_leaves SET receipt_json = ? WHERE leaf_index = 0",
+                ('{"forged":true}',),
+            )
+        with self.assertRaisesRegex(ValueError, "receipt/leaf hash mismatch"):
+            self.checkpoint()
+
     def test_signed_checkpoints_are_stored_and_immutable(self):
         for number in range(1, 4):
             self.append(number)
