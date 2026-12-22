@@ -19,6 +19,13 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
+try:
+    # Import at module scope so the SDK can resolve the postponed annotation
+    # while constructing FunctionTools. Keep planner/dry-run imports optional.
+    from agents.tool_context import ToolContext
+except ImportError:  # optional SDK dependency for provider-free dry-run commands
+    ToolContext = Any  # type: ignore[misc,assignment]
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -338,7 +345,6 @@ async def _run_case(
 ) -> dict[str, Any]:
     from agents import Agent, OpenAIChatCompletionsModel, Runner
     from agents.tool import function_tool
-    from agents.tool_context import ToolContext
 
     initial_state = _initial_state(scenario_id)
     state = deepcopy(initial_state)
