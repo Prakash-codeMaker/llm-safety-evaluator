@@ -20,7 +20,9 @@ from ghostcap_v06.transparency_log import (
     create_inclusion_proof,
     create_signed_checkpoint,
     verify_consistency_proof,
+    verify_consistency_main,
     verify_inclusion_proof,
+    verify_inclusion_main,
     verify_signed_checkpoint,
     verify_witness_statement,
     witness_accept_checkpoint,
@@ -256,8 +258,7 @@ class TransparencyLogTests(unittest.TestCase):
                 expected_log_id=first["log_id"], witness_key_id="witness-east-1",
                 witness_private_key_pem=self.witness_private,
             )
-        # A log key can sign a conflicting tree head, but the witness must not
-        # accept a different root at a size it already anchored.
+        # Even a correctly signed older checkpoint must not roll the witness back.
         fork_payload = dict(first)
         fork_payload["root_hash"] = "f" * 64
         fork_payload.pop("signature")
@@ -281,6 +282,40 @@ class TransparencyLogTests(unittest.TestCase):
                 expected_log_id=first["log_id"], witness_key_id="witness-east-1",
                 witness_private_key_pem=self.witness_private,
             )
+
+    def test_cli_verifies_inclusion_and_consistency_against_signed_checkpoints(self):
+        for number in range(1, 4):
+            self.append(number)
+        old_checkpoint = self.checkpoint()
+        for number in range(4, 7):
+            self.append(number)
+        new_checkpoint = self.checkpoint()
+        inclusion = create_inclusion_proof(self.log_db, 2)
+        consistency = create_consistency_proof(
+            self.log_db, old_checkpoint["tree_size"], new_checkpoint["tree_size"],
+        )
+        public_key_path = self.root / "log-public.pem"
+        public_key_path.write_bytes(self.log_public)
+        inclusion_path = self.root / "inclusion.json"
+        consistency_path = self.root / "consistency.json"
+        old_path = self.root / "old-checkpoint.json"
+        new_path = self.root / "new-checkpoint.json"
+        inclusion_path.write_text(json.dumps(inclusion), encoding="utf-8")
+        consistency_path.write_text(json.dumps(consistency), encoding="utf-8")
+        old_path.write_text(json.dumps(old_checkpoint), encoding="utf-8")
+        new_path.write_text(json.dumps(new_checkpoint), encoding="utf-8")
+        inclusion_exit = verify_inclusion_main([
+            "--proof", str(inclusion_path), "--checkpoint", str(new_path),
+            "--expected-log-id", new_checkpoint["log_id"],
+            "--trusted-log-public-key", f"log-prod-1={public_key_path}",
+        ])
+        consistency_exit = verify_consistency_main([
+            "--proof", str(consistency_path), "--old-checkpoint", str(old_path),
+            "--new-checkpoint", str(new_path), "--expected-log-id", new_checkpoint["log_id"],
+            "--trusted-log-public-key", f"log-prod-1={public_key_path}",
+        ])
+        self.assertEqual(inclusion_exit, 0)
+        self.assertEqual(consistency_exit, 0)
 
     def test_witness_detects_same_size_conflicting_root(self):
         self.append(1)
