@@ -307,6 +307,8 @@ class TransparencyLogTests(unittest.TestCase):
         )
         public_key_path = self.root / "log-public.pem"
         public_key_path.write_bytes(self.log_public)
+        verifier_key_path = self.root / "verifier-public.pem"
+        verifier_key_path.write_bytes(self.verifier_public)
         inclusion_path = self.root / "inclusion.json"
         consistency_path = self.root / "consistency.json"
         old_path = self.root / "old-checkpoint.json"
@@ -318,7 +320,9 @@ class TransparencyLogTests(unittest.TestCase):
         inclusion_exit = verify_inclusion_main([
             "--proof", str(inclusion_path), "--checkpoint", str(new_path),
             "--expected-log-id", new_checkpoint["log_id"],
+            "--expected-run-id", "run-0003",
             "--trusted-log-public-key", f"log-prod-1={public_key_path}",
+            "--trusted-verifier-public-key", f"review-node-1={verifier_key_path}",
         ])
         consistency_exit = verify_consistency_main([
             "--proof", str(consistency_path), "--old-checkpoint", str(old_path),
