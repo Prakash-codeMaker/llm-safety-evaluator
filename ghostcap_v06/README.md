@@ -68,6 +68,7 @@ openssl genpkey -algorithm ED25519 -out federation-log-key.pem
 chmod 600 federation-log-key.pem
 openssl pkey -in federation-log-key.pem -pubout -out federation-log-public.pem
 openssl rand -hex 32  # use a fresh output as each organization's bearer token
+mkdir -p ./var ./keys
 ```
 
 Create a private JSON config file. Assign each verifier key ID to exactly one organization; do not reuse a token or verifier key ID across organizations:
@@ -92,6 +93,12 @@ Create a private JSON config file. Assign each verifier key ID to exactly one or
       "token": "REPLACE_WITH_A_DIFFERENT_64_HEX_CHARACTER_SECRET",
       "verifier_key_ids": ["review-node-b"],
       "can_submit": true,
+      "read_all": false
+    },
+    "independent-auditor": {
+      "token": "REPLACE_WITH_A_THIRD_DIFFERENT_64_HEX_CHARACTER_SECRET",
+      "verifier_key_ids": [],
+      "can_submit": false,
       "read_all": true
     }
   },
