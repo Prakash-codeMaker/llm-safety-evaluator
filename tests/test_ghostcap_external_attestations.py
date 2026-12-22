@@ -245,7 +245,7 @@ class ExternalAttestationTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "strict JSON"):
             create_external_attestation({"value": object()}, **args)
-        args["outcome"] = "succeeded"
+        args["outcome"] = "unsupported_outcome"
         with self.assertRaisesRegex(ValueError, "outcome"):
             create_external_attestation({"value": 1}, **args)
 
@@ -263,7 +263,7 @@ class ExternalAttestationTests(unittest.TestCase):
         changed["extra"] = True
         report = self.verify(changed)
         self.assertFalse(report["verified"])
-        self.assertIn("exactly attestation and evidence", report["errors"])
+        self.assertTrue(any("exactly attestation and evidence" in error for error in report["errors"]))
         with self.assertRaisesRegex(ValueError, "must not contain duplicates"):
             evaluate_external_corroboration(["x", "x"], [])
 
