@@ -190,12 +190,14 @@ def verify_trace_signature(
         "issued_at": signature.get("issued_at"),
     })
 
-    if signature["schema"] != SIGNATURE_SCHEMA:
+    if schema not in {SIGNATURE_SCHEMA, EVIDENCE_SIGNATURE_SCHEMA}:
         errors.append("unsupported trace signature schema")
     if signature["algorithm"] != "Ed25519":
         errors.append("trace signature algorithm must be Ed25519")
     if schema == EVIDENCE_SIGNATURE_SCHEMA:
         result["evidence_context_sha256"] = signature.get("evidence_context_sha256")
+        if re.fullmatch(r"[0-9a-f]{64}", signature["evidence_context_sha256"]) is None:
+            errors.append("evidence_context_sha256 must be lowercase 64-character hexadecimal")
         if evidence_context is None:
             errors.append("v2 signature verification requires the signed evidence_context")
         elif type(evidence_context) is not dict or not _is_strict_json_value(evidence_context):
