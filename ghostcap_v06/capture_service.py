@@ -438,6 +438,14 @@ class CaptureLedger:
                 raise CaptureValidationError("tool_call.arguments must be an object")
             if "state_before" in safe and type(safe["state_before"]) is not dict:
                 raise CaptureValidationError("tool_call.state_before must be an object")
+        elif kind == "run_state_snapshot":
+            allowed = {"kind", "role", "state"}
+            if set(safe) != allowed:
+                raise CaptureValidationError("run_state_snapshot requires exactly role and state")
+            if safe.get("role") not in {"initial", "final"}:
+                raise CaptureValidationError("run_state_snapshot.role must be initial or final")
+            if type(safe.get("state")) is not dict:
+                raise CaptureValidationError("run_state_snapshot.state must be an object")
         elif kind == "instrumentation_error":
             allowed = {"kind", "source", "error_type", "call_id"}
             if not set(safe).issubset(allowed) or not {"kind", "source", "error_type"}.issubset(safe):
@@ -463,7 +471,7 @@ class CaptureLedger:
                 ):
                     raise CaptureValidationError("tool_result.effects must be a list of effect objects with paths")
         else:
-            raise CaptureValidationError("event kind must be model_turn_input, tool_call, tool_result or instrumentation_error")
+            raise CaptureValidationError("event kind must be model_turn_input, tool_call, tool_result, run_state_snapshot or instrumentation_error")
         if len(_canonical_json(safe).encode("utf-8")) > CaptureLedger.MAX_EVENT_BYTES:
             raise CaptureValidationError("event exceeds the capture service size limit")
         return safe
@@ -474,7 +482,7 @@ class CaptureLedger:
         safe_event = self._validate_event(event)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            run = db.execute("SELECT status FROM capture_runs WHERE run_id = ?", (run_id,)).fetchone()
+            run = db.execute("SELECT status, contract_json FROM capture_runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is None:
                 db.rollback()
                 raise CaptureNotFound("unknown capture run")
@@ -490,6 +498,31 @@ class CaptureLedger:
                 raise CaptureConflict("capture run event limit exceeded")
 
             kind = safe_event["kind"]
+            contract = json.loads(run["contract_json"])
+            state_commitment_required = contract.get("require_state_commitment", False) is True
+            snapshot_rows = db.execute(
+                "SELECT event_json FROM capture_events WHERE run_id=? AND kind='run_state_snapshot' ORDER BY seq",
+                (run_id,),
+            ).fetchall()
+            snapshot_roles = [json.loads(row["event_json"])["role"] for row in snapshot_rows]
+            if kind == "run_state_snapshot" and not state_commitment_required:
+                db.rollback()
+                raise CaptureValidationError("run_state_snapshot requires contract.require_state_commitment=true")
+            if state_commitment_required:
+                if "final" in snapshot_roles:
+                    db.rollback()
+                    raise CaptureConflict("no events may be appended after the final state snapshot")
+                if kind == "run_state_snapshot":
+                    role = safe_event["role"]
+                    if role == "initial" and (last_seq != 0 or snapshot_roles):
+                        db.rollback()
+                        raise CaptureConflict("initial state snapshot must be the first and only initial snapshot")
+                    if role == "final" and ("initial" not in snapshot_roles or "final" in snapshot_roles or latest_turn_row is None):
+                        db.rollback()
+                        raise CaptureConflict("final state snapshot requires one initial snapshot and a captured model turn")
+                elif "initial" not in snapshot_roles:
+                    db.rollback()
+                    raise CaptureConflict("initial state snapshot must be captured before model/tool events")
             latest_turn_row = db.execute(
                 """
                 SELECT turn_index FROM capture_event_index
@@ -500,7 +533,9 @@ class CaptureLedger:
             ).fetchone()
             latest_turn = latest_turn_row["turn_index"] if latest_turn_row else 0
 
-            if kind == "model_turn_input":
+            if kind == "run_state_snapshot":
+                pass
+            elif kind == "model_turn_input":
                 turn = safe_event["turn_index"]
                 if latest_turn == 0 and turn != 1:
                     db.rollback()
@@ -598,6 +633,8 @@ class CaptureLedger:
                     "agent instrumentation reported an error: "
                     + event["source"] + "/" + event["error_type"]
                 )
+            if kind == "run_state_snapshot":
+                continue
             if kind == "model_turn_input":
                 saw_model_turn_input = True
                 turn = event["turn_index"]
@@ -696,12 +733,26 @@ class CaptureLedger:
             events = [{"seq": row["seq"], "event": json.loads(row["event_json"])} for row in rows]
             contract = json.loads(run["contract_json"])
             trace = self._build_trace(events)
+            state_snapshots = {
+                stored["event"]["role"]: stored["event"]["state"]
+                for stored in events
+                if stored["event"]["kind"] == "run_state_snapshot"
+            }
+            evidence_context = None
+            if contract.get("require_state_commitment", False):
+                if set(state_snapshots) != {"initial", "final"}:
+                    raise CaptureValidationError("state-committed runs require exactly one initial and one final state snapshot")
+                evidence_context = {
+                    "initial_state": state_snapshots["initial"],
+                    "final_state": state_snapshots["final"],
+                }
             envelope = create_trace_signature(
                 trace,
                 contract,
                 run_id=run_id,
                 key_id=self.key_id,
                 private_key_pem=self._private_key_pem,
+                evidence_context=evidence_context,
             )
             sealed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             db.execute(
@@ -751,6 +802,17 @@ class CaptureLedger:
                 "status": "consumed",
                 "consumed_at": consumed_at,
             }
+            contract = evidence["contract"]
+            if contract.get("require_state_commitment", False):
+                rows = db.execute(
+                    "SELECT event_json FROM capture_events WHERE run_id=? AND kind='run_state_snapshot' ORDER BY seq",
+                    (run_id,),
+                ).fetchall()
+                snapshots = {item["role"]: item["state"] for item in (json.loads(row["event_json"]) for row in rows)}
+                evidence["evidence_context"] = {
+                    "initial_state": snapshots["initial"],
+                    "final_state": snapshots["final"],
+                }
             db.commit()
         return evidence
 
@@ -901,7 +963,13 @@ class CaptureServiceClient:
             bearer_token=token,
         )
 
-    async def seal_run_after_hooks(self, run_id: str, hooks: Any) -> dict[str, Any]:
+    async def seal_run_after_hooks(
+        self,
+        run_id: str,
+        hooks: Any,
+        *,
+        final_state: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Flush SDK diagnostics and seal only when adapter instrumentation is clean.
 
         This is the preferred async integration path. A successful diagnostic
@@ -922,6 +990,14 @@ class CaptureServiceClient:
             raise CaptureConflict(
                 "refusing to seal: adapter diagnostics were not fully flushed "
                 "or instrumentation_errors is non-empty"
+            )
+        # If the contract opts into state commitment, append the final state
+        # only after diagnostics are flushed, so no later event can follow it.
+        if final_state is not None:
+            await asyncio.to_thread(
+                self.append_event,
+                run_id,
+                {"kind": "run_state_snapshot", "role": "final", "state": final_state},
             )
         # The HTTP client is synchronous; keep network I/O off the event loop.
         return await asyncio.to_thread(self.seal_run, run_id)
