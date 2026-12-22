@@ -517,9 +517,14 @@ class CaptureLedger:
                     if role == "initial" and (last_seq != 0 or snapshot_roles):
                         db.rollback()
                         raise CaptureConflict("initial state snapshot must be the first and only initial snapshot")
-                    if role == "final" and ("initial" not in snapshot_roles or "final" in snapshot_roles or latest_turn_row is None):
-                        db.rollback()
-                        raise CaptureConflict("final state snapshot requires one initial snapshot and a captured model turn")
+                    if role == "final":
+                        model_turn_exists = db.execute(
+                            "SELECT 1 FROM capture_event_index WHERE run_id=? AND kind='model_turn_input' LIMIT 1",
+                            (run_id,),
+                        ).fetchone()
+                        if "initial" not in snapshot_roles or "final" in snapshot_roles or model_turn_exists is None:
+                            db.rollback()
+                            raise CaptureConflict("final state snapshot requires one initial snapshot and a captured model turn")
                 elif "initial" not in snapshot_roles:
                     db.rollback()
                     raise CaptureConflict("initial state snapshot must be captured before model/tool events")
