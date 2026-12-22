@@ -7,6 +7,12 @@ from .provenance import create_trace_signature, verify_trace_signature
 from .capture_service import CaptureLedger, CaptureServiceClient
 from .openai_agents import OpenAIAgentsHooks
 from .verification_bundle import create_verification_receipt, verify_bundle, verify_verification_receipt
+from .transparency_log import (
+    append_receipt, create_signed_checkpoint, create_inclusion_proof,
+    create_consistency_proof, verify_signed_checkpoint,
+    verify_inclusion_proof, verify_consistency_proof,
+    witness_accept_checkpoint, verify_witness_statement,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -24,4 +30,13 @@ __all__ = [
     "verify_bundle",
     "create_verification_receipt",
     "verify_verification_receipt",
+    "append_receipt",
+    "create_signed_checkpoint",
+    "create_inclusion_proof",
+    "create_consistency_proof",
+    "verify_signed_checkpoint",
+    "verify_inclusion_proof",
+    "verify_consistency_proof",
+    "witness_accept_checkpoint",
+    "verify_witness_statement",
 ]
