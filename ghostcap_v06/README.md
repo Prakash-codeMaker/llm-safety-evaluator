@@ -185,7 +185,9 @@ IDs. The database is created with mode 0600 on POSIX, rejects symlink/non-regula
 paths and non-private files, and uses append-only update/delete guards. Keep
 the database and its backups in verifier-controlled storage: this is a local
 replay store, not a replicated service or protection against an administrator
-who can replace or restore the database file.
+who can replace or restore the database file. The verifier refuses an `--out`
+path that aliases the attestation package, any trusted public-key file, or the
+replay database.
 
 Python callers that manage replay state themselves can continue passing
 persisted `seen_attestation_ids` and `seen_source_record_ids` to
