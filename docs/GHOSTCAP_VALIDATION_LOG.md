@@ -127,3 +127,34 @@ The workflow uses a five-turn ceiling, but that is **not** a guaranteed monetary
 - Privacy, retention and operational review before any sensitive production traces are handled.
 
 The PR remains **open and unmerged**. These checks establish the automated paths actually exercised on this SHA; they do not establish production readiness, real-world action truth, safety certification or customer validation.
+
+## Agents SDK 0.29.0 forward-compatibility check — passed
+
+**Exact tested commit:** `89294e28dd61ae75208589205515bdaf782cfcd6`  
+**PR:** [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38)
+
+The OpenAI Agents SDK published version `0.29.0` on 21 December 2026, after the reproducible integration pin `0.28.0`. Rather than silently changing the pinned extra, the Tests workflow now keeps the `0.28.0` adapter job and adds a distinct forward-compatibility job for `0.29.0`.
+
+The new `openai-agents-forward-compat (0.29.0)` job passed on the exact commit. It:
+- installed GHOSTCAP without the `0.28.0` optional extra and installed `openai-agents==0.29.0`;
+- verified `OpenAIAgentsHooks` remains a subclass of the SDK's `RunHooksBase`;
+- ran the complete OpenAI Agents SDK adapter suite: **27 tests passed**;
+- ran the live-smoke planner in dry-run mode without provider inference.
+
+The pinned `openai-agents-adapter` job for `0.28.0` also passed, including its hook-subclass check, 27 adapter tests and dry-run planner. No provider request was made by either adapter job.
+
+Both `push` and `pull_request` Actions runs passed on this exact commit:
+- Push Tests: [#51065901266](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065901266)
+- Pull-request Tests: [#51065910753](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065910753)
+- Push CodeQL: [#51065901787](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065901787)
+- Pull-request CodeQL: [#51065910502](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065910502)
+- Push secret scan: [#51065908846](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065908846)
+- Pull-request secret scan: [#51065910491](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065910491)
+- Push SBOM: [#51065901248](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065901248)
+- Pull-request SBOM: [#51065910925](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51065910925)
+
+The general Python matrix ran **283 tests on each of Python 3.10, 3.11 and 3.12**, with two optional-SDK tests skipped in each general matrix because the optional SDK was not installed there. The dedicated adapter jobs cover the SDK integration. The capture-service matrix passed **31 tests on each Python version**. Dependency audit passed with the single documented ignored Pillow advisory `CVE-2026-137940`. CodeQL, Gitleaks and SBOM passed.
+
+The optional local Ollama and model-family workflows, plus the OpenAI-hosted live smoke, were skipped. These are not model-inference results. No paid OpenAI inference or live Stripe request was made.
+
+**Dependency decision:** keep `0.28.0` as the explicitly pinned default for reproducibility for now; `0.29.0` is verified as forward-compatible by this CI lane. A future default-pin change should be a deliberate dependency update with a full release/test review, not an inference from the compatibility job alone.
