@@ -49,7 +49,6 @@ class FakeStripeTransport:
             "payment_intent": "pi_123456789012",
             "status": "succeeded",
             "created": 1797928200,
-            "livemode": False,
             "reason": "requested_by_customer",
             "metadata": {"customer_email": "must-not-be-copied"},
             "receipt_number": "must-not-be-copied",
@@ -175,12 +174,21 @@ class StripeRefundAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(StripeAdapterError, "refund response identity"):
             client.retrieve_refund(self.account_id, self.refund_id)
 
-    def test_test_live_mode_mismatch_is_rejected(self):
+    def test_test_live_mode_is_derived_from_authenticated_api_key_scope(self):
+        test_evidence = self.client.retrieve_refund(self.account_id, self.refund_id)
+        self.assertEqual(test_evidence["api_key_mode"], "test")
+        live_transport = FakeStripeTransport()
+        live_client = StripeAPIClient("sk_live_unit_test_key", transport=live_transport)
+        live_evidence = live_client.retrieve_refund(self.account_id, self.refund_id)
+        self.assertEqual(live_evidence["api_key_mode"], "live")
+        self.assertNotIn("livemode", live_evidence)
+
+    def test_null_provider_status_is_preserved_as_unknown(self):
         transport = FakeStripeTransport()
-        transport.refund["livemode"] = True
+        transport.refund["status"] = None
         client = StripeAPIClient("sk_test_unit_test_key", transport=transport)
-        with self.assertRaisesRegex(StripeAdapterError, "live/test mode"):
-            client.retrieve_refund(self.account_id, self.refund_id)
+        evidence = client.retrieve_refund(self.account_id, self.refund_id)
+        self.assertEqual(evidence["status"], "unknown")
 
     def test_refund_fields_are_type_checked_without_bool_integer_coercion(self):
         for field, value, message in [
@@ -188,7 +196,6 @@ class StripeRefundAdapterTests(unittest.TestCase):
             ("amount", 0, "positive integer"),
             ("created", True, "Unix timestamp"),
             ("currency", "INR", "lowercase three-letter"),
-            ("livemode", 0, "must be a boolean"),
             ("status", "", "status"),
         ]:
             with self.subTest(field=field, value=value):
