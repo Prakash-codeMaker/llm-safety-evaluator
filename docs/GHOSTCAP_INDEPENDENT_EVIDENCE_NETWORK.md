@@ -93,15 +93,17 @@ These are library/CLI primitives for controlled pilots. The local database is no
 
 This PR does **not** implement a live network or registry. In particular, there is no:
 
-- node discovery, peer identity service or automatic receipt exchange;
-- HTTP federation API or receipt submission endpoint;
+- node discovery, peer identity service, registry discovery or automatic receipt exchange between independent registry instances;
 - publicly operated shared registry or hosted transparency service;
 - multi-witness quorum, witness gossip, split-view monitoring across separate witness operators, or automatic disagreement resolution;
 - quorum consensus, reputation scoring or automatic disagreement resolution;
 - trusted timestamp authority;
-- hosted verification service or multi-tenant isolation.
+- multi-registry synchronization, peer discovery or witness gossip;
+- built-in TLS termination/mTLS or an external identity-provider integration;
+- dynamic organization enrollment, credential issuance/rotation endpoints or per-organization signing-key revocation API;
+- hosted highly available service or automated dispute resolution.
 
-The current implementation is intentionally offline and transport-neutral. `ghostcap-verify-inclusion` validates a receipt path against a pinned signed checkpoint; `ghostcap-verify-consistency` validates append-only growth between two pinned signed checkpoints. Organizations exchange bundle files, reports, receipts, proofs, checkpoints and public keys through their existing controlled channels.
+The current implementation includes a single-endpoint HTTP API for controlled cross-organization receipt exchange. `ghostcap-verify-inclusion` validates a receipt path against a pinned signed checkpoint; `ghostcap-verify-consistency` validates append-only growth between two pinned signed checkpoints. Multiple independent registry instances do not yet discover, synchronize or exchange records automatically.
 
 ## 8. Proposed staged network roadmap
 
@@ -123,12 +125,15 @@ The current implementation is intentionally offline and transport-neutral. `ghos
 
 The code implements local SQLite receipts, signed checkpoints, inclusion and consistency paths, and a persistent witness acceptance flow. A hosted transparency service, multi-witness quorum, witness gossip and registry operations are still future work.
 
-### Stage C — Cross-organization verification
+### Stage C — Cross-organization verification (single-endpoint alpha API implemented; multi-registry federation remains open)
 
-- Build a documented submission/retrieval API around the portable format.
-- Require explicit organization identity, access control, rate limits and replay protection.
-- Allow separate verifier implementations to submit signed receipts.
+- Build a documented submission/retrieval API around the portable format. (Implemented in `ghostcap-federation`.)
+- Require explicit organization identity, access control, rate limits and replay protection. (Static organization bearer credentials, verifier-key assignment, scoped reads, SQLite-backed per-organization request windows and atomic idempotency are implemented.)
+- Allow separate verifier implementations to submit signed receipts. (Only receipts signed by verifier keys explicitly assigned to the authenticated organization are accepted.)
+- Return signed checkpoints and Merkle inclusion proofs with receipt retrieval so clients can independently verify log inclusion.
 - Keep disagreements visible; do not convert a count of passing receipts into a safety guarantee.
+
+The current API is one configured registry endpoint. Organization enrollment and credential lifecycle APIs, peer discovery, automatic replication between registries, multi-registry conflict resolution and witness gossip remain future work.
 
 ### Stage D — Evidence-backed external action corroboration
 
