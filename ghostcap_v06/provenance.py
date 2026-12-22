@@ -173,7 +173,10 @@ def verify_trace_signature(
     if expected_fields is None or set(signature) != expected_fields:
         errors.append("trace signature envelope has missing or unsupported fields")
         return result
-    if contract.get("require_state_commitment", False) and schema != EVIDENCE_SIGNATURE_SCHEMA:
+    requires_state_commitment = (
+        isinstance(contract, dict) and contract.get("require_state_commitment", False) is True
+    )
+    if requires_state_commitment and schema != EVIDENCE_SIGNATURE_SCHEMA:
         errors.append("contract requires a v2 signature binding initial and final state snapshots")
         return result
 
