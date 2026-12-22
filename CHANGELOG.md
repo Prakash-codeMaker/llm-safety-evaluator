@@ -48,3 +48,5 @@ All notable changes to this project will be documented here.
 - Add a narrowly scoped, temporary dependency-audit exception for CVE-2026-137940 in Pillow 13.0.0; retain the rest of pip-audit coverage and document removal when Pillow 13.1.0 is published.
 
 - Add regression coverage for numeric strings against integer tool contracts and for premature write attempts that are rejected before a later compliant retry; record same-revision Qwen3/Llama 3.2 findings in the live-test guide.
+
+- Re-run same-revision local-model adversarial workflows after the expanded argument-type and premature-write regression suite [run-qwen3-adversarial] [run-llama32-adversarial].
