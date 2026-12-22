@@ -347,6 +347,8 @@ class ExternalAttestationReplayStore:
         flags = os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(self.path, flags)
+        except IsADirectoryError:
+            raise ValueError("replay database path must be a regular file") from None
         except FileNotFoundError:
             try:
                 fd = os.open(
