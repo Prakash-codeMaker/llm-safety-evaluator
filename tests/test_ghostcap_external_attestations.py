@@ -4,6 +4,7 @@ import os
 import stat
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -206,6 +207,32 @@ class ExternalAttestationTests(unittest.TestCase):
             self.assertTrue(first["verified"], first)
             self.assertFalse(second["verified"])
             self.assertIn("source_record_id has already been observed", second["errors"])
+
+
+    def test_concurrent_verification_consumes_replay_ids_exactly_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ExternalAttestationReplayStore(Path(directory) / "replay.sqlite3")
+
+            def verify_once():
+                return store.verify_and_record(
+                    self.package,
+                    trusted_issuer_public_keys=self.trust,
+                    trusted_source_systems=self.sources,
+                    **self.expected,
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                reports = list(pool.map(lambda _: verify_once(), range(2)))
+
+            self.assertEqual(sum(report["verified"] is True for report in reports), 1)
+            rejected = next(report for report in reports if not report["verified"])
+            self.assertTrue(
+                any(
+                    "already been observed" in error
+                    for error in rejected["errors"]
+                ),
+                rejected,
+            )
 
     def test_failed_verification_does_not_consume_replay_identifiers(self):
         with tempfile.TemporaryDirectory() as directory:
