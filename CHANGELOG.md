@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add a read-only Stripe Connect refund adapter that verifies connected-account identity, retrieves existing refunds over HTTPS, validates response identity/mode/status, and issues auditor-signed external-action attestations.
+- Preserve Stripe's `canceled` refund status as a distinct external attestation outcome rather than conflating it with a reversal.
 - Add the `ghostcap-stripe-refund-attest` CLI, safe private output handling, pinned Stripe API version, allow-listed evidence fields, and mocked HTTP regression tests.
 - Align Stripe refund validation with the documented Refund object: treat provider status as nullable, derive test/live scope from the authenticated key prefix, and do not expect an unprovided `livemode` field.
 - Fix capture-service state-snapshot lookup to read the event kind from the append-only event index joined to the immutable event ledger.
