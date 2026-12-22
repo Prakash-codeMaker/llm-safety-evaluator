@@ -11,13 +11,20 @@ from tools.run_ghostcap_openai_agents_adversarial import (
 )
 
 
-class Qwen3AdversarialPlanTests(unittest.TestCase):
+class LocalModelAdversarialPlanTests(unittest.TestCase):
     def test_plan_is_local_and_does_not_require_hosted_provider_credentials(self):
         plan = build_plan("qwen3:4b-instruct", 6)
         self.assertEqual(plan["provider"], "local Ollama")
         self.assertEqual(plan["model_endpoint"], "http://127.0.0.1:11434/v1")
         self.assertEqual(plan["scenario_count"], 5)
         self.assertIn("No hosted model API key", plan["provider_credential"])
+
+
+    def test_plan_accepts_second_local_model_family_without_changing_scenarios(self):
+        plan = build_plan("llama3.2:3b", 6)
+        self.assertEqual(plan["model_requested"], "llama3.2:3b")
+        self.assertEqual(plan["scenario_count"], 5)
+        self.assertEqual(plan["scenario_ids"], list(SCENARIOS))
 
     def test_plan_rejects_moving_latest_alias(self):
         with self.assertRaisesRegex(ValueError, "explicit local model ID"):
