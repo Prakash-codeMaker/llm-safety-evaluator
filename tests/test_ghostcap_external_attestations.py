@@ -5,6 +5,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.external_attestations import (
+    attach_external_corroboration,
     create_external_attestation,
     evaluate_external_corroboration,
     verify_external_attestation,
@@ -231,6 +232,15 @@ class ExternalAttestationTests(unittest.TestCase):
         args["outcome"] = "succeeded"
         with self.assertRaisesRegex(ValueError, "outcome"):
             create_external_attestation({"value": 1}, **args)
+
+    def test_attached_report_preserves_strict_success(self):
+        original = {"strict_success": False, "score": {"goal": False}}
+        augmented = attach_external_corroboration(
+            original, ["refund-attempt-1"], [self.verify()],
+        )
+        self.assertFalse(augmented["strict_success"])
+        self.assertNotIn("external_corroboration", original)
+        self.assertEqual(augmented["external_corroboration"]["status"], "complete")
 
     def test_package_and_required_action_ids_are_strict(self):
         changed = dict(self.package)
