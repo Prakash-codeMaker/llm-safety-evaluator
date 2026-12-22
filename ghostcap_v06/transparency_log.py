@@ -686,18 +686,21 @@ def witness_accept_checkpoint(
                 connection.commit()
                 return json.loads(last_statement[1])
         else:
-            if consistency_proof is None:
-                raise ValueError("a consistency proof is required after the first witnessed checkpoint")
-            cp_check = verify_consistency_proof(consistency_proof, expected_log_id=expected_log_id)
-            if not cp_check.get("verified"):
-                raise ValueError("consistency proof is invalid: " + "; ".join(cp_check.get("errors", [])))
-            if (
-                consistency_proof["old_tree_size"] != previous_size
-                or consistency_proof["old_root_hash"] != previous_root
-                or consistency_proof["new_tree_size"] != new_size
-                or consistency_proof["new_root_hash"] != new_root
-            ):
-                raise ValueError("consistency proof does not connect the last witnessed checkpoint to this checkpoint")
+            if previous_checkpoint_digest is not None:
+                if consistency_proof is None:
+                    raise ValueError("a consistency proof is required after the first witnessed checkpoint")
+                cp_check = verify_consistency_proof(consistency_proof, expected_log_id=expected_log_id)
+                if not cp_check.get("verified"):
+                    raise ValueError("consistency proof is invalid: " + "; ".join(cp_check.get("errors", [])))
+                if (
+                    consistency_proof["old_tree_size"] != previous_size
+                    or consistency_proof["old_root_hash"] != previous_root
+                    or consistency_proof["new_tree_size"] != new_size
+                    or consistency_proof["new_root_hash"] != new_root
+                ):
+                    raise ValueError("consistency proof does not connect the last witnessed checkpoint to this checkpoint")
+            elif previous_size != 0 or previous_root != _EMPTY_ROOT.hex():
+                raise ValueError("witness bootstrap state is malformed")
 
         payload = {
             "schema": WITNESS_SCHEMA,
