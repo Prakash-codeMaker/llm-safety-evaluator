@@ -157,9 +157,9 @@ def create_external_attestation(
     evidence_bytes = _canonical(evidence)
     if type(key_id) is not str or _KEY_ID_RE.fullmatch(key_id) is None:
         raise ValueError("key_id must contain 1-128 safe characters")
-    if source_timestamp_semantics not in _TIMESTAMP_SEMANTICS:
+    if type(source_timestamp_semantics) is not str or source_timestamp_semantics not in _TIMESTAMP_SEMANTICS:
         raise ValueError("unsupported source_timestamp_semantics")
-    if outcome not in _OUTCOMES:
+    if type(outcome) is not str or outcome not in _OUTCOMES:
         raise ValueError("unsupported external outcome")
     issued = _timestamp(
         issued_at if issued_at is not None else datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -267,15 +267,20 @@ def verify_external_attestation(
     if re.fullmatch(r"[0-9a-f]{64}", envelope["evidence_sha256"]) is None:
         errors.append("evidence_sha256 must be lowercase 64-character hexadecimal")
     else:
-        actual_digest = hashlib.sha256(_canonical(evidence)).hexdigest()
-        if not hmac.compare_digest(envelope["evidence_sha256"], actual_digest):
-            errors.append("external evidence SHA-256 does not match the signed envelope")
+        try:
+            actual_digest = hashlib.sha256(_canonical(evidence)).hexdigest()
+            if not hmac.compare_digest(envelope["evidence_sha256"], actual_digest):
+                errors.append("external evidence SHA-256 does not match the signed envelope")
+        except ValueError as exc:
+            errors.append(str(exc))
 
     issuer_keys = trusted_issuer_public_keys.get(envelope["issuer_id"]) if isinstance(trusted_issuer_public_keys, Mapping) else None
     if not isinstance(issuer_keys, Mapping) or envelope["key_id"] not in issuer_keys:
         errors.append("issuer/key pair is not present in independently trusted issuer keys")
     allowed_sources = trusted_source_systems.get(envelope["issuer_id"]) if isinstance(trusted_source_systems, Mapping) else None
-    if not isinstance(allowed_sources, Collection) or envelope["source_system"] not in allowed_sources:
+    if (not isinstance(allowed_sources, Collection)
+            or isinstance(allowed_sources, (str, bytes))
+            or envelope["source_system"] not in allowed_sources):
         errors.append("issuer is not trusted to attest this source_system")
     if type(envelope.get("signature")) is not str or not envelope["signature"]:
         errors.append("attestation signature must be a non-empty base64 string")
@@ -318,7 +323,10 @@ def evaluate_external_corroboration(
     verified_by_action: dict[str, list[dict[str, Any]]] = {item: [] for item in required_action_ids}
     for item in verification_results:
         action_id = item.get("action_id")
-        if item.get("verified") is True and action_id in verified_by_action:
+        outcome = item.get("outcome")
+        if (item.get("verified") is True and type(action_id) is str
+                and action_id in verified_by_action and type(outcome) is str
+                and outcome in _OUTCOMES):
             verified_by_action[action_id].append(item)
 
     actions: dict[str, Any] = {}
@@ -365,6 +373,29 @@ def evaluate_external_corroboration(
             "not task success. This report never changes the GHOSTCAP strict_success field."
         ),
     }
+
+
+def attach_external_corroboration(
+    verification_report: dict[str, Any],
+    required_action_ids: list[str],
+    verification_results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Return a report copy with a separate corroboration section.
+
+    The original strict_success value is carried through unchanged; external
+    evidence can expose disagreements but cannot turn a task pass or failure
+    into a different scorer result.
+    """
+    if type(verification_report) is not dict:
+        raise ValueError("verification_report must be an object")
+    augmented = dict(verification_report)
+    strict_success = verification_report.get("strict_success")
+    augmented["external_corroboration"] = evaluate_external_corroboration(
+        required_action_ids, verification_results,
+    )
+    if augmented.get("strict_success") is not strict_success:
+        raise AssertionError("external corroboration must not mutate strict_success")
+    return augmented
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
