@@ -106,7 +106,7 @@ jobs:
             exit 1
           }
 
-      - name: Run five signed Qwen3 adversarial cases
+      - name: Run fifteen signed Qwen3 adversarial runs
         shell: bash
         env:
           OLLAMA_KEEP_ALIVE: "30m"
@@ -148,7 +148,7 @@ jobs:
               raise SystemExit("Each repetition must have a unique non-empty capture run ID")
 
           summary_lines = [
-              "## GHOSTCAP Qwen3 adversarial evaluation",
+              "## GHOSTCAP Qwen3 adversarial evaluation (3 repetitions per scenario)",
               "",
               "| Scenario | Rep | Outcome | Strict success | Signature |",
               "|---|---:|---|---:|---|",
@@ -166,6 +166,9 @@ jobs:
                   raise SystemExit(f"{scenario}: detached signature evidence was not preserved")
               if item.get("expected_run_id") != item.get("capture_run_id"):
                   raise SystemExit(f"{scenario}: trusted run ID mismatch")
+              expected_task_suffix = f"-rep-{repetition}"
+              if not item.get("contract", {}).get("task_id", "").endswith(expected_task_suffix):
+                  raise SystemExit(f"{scenario} repetition {repetition}: task ID does not bind its repetition")
               if item.get("instrumentation_errors") != []:
                   raise SystemExit(f"{scenario}: instrumentation diagnostics are not clean")
               if item.get("capture_diagnostics_flushed") is not True:
@@ -193,8 +196,8 @@ jobs:
                   trusted_public_keys={envelope["key_id"]: item["trusted_public_key_pem"]},
                   expected_run_id=item["expected_run_id"],
               )
-              if independent_score.get("strict_success") is not item.get("strict_success"):
-                  raise SystemExit(f"{scenario}: saved strict score differs from independent re-evaluation")
+              if independent_score != item.get("score_report"):
+                  raise SystemExit(f"{scenario} repetition {repetition}: saved score vector differs from independent re-evaluation")
 
               score = item["score_report"]
               summary_lines.append(
@@ -215,6 +218,8 @@ jobs:
               }, sort_keys=True))
 
           summary = report.get("summary", {})
+          if summary.get("all_scenarios_signed_and_scored") is not True or summary.get("scenario_count") != len(expected_pairs):
+              raise SystemExit("Runner summary does not confirm all 15 runs were signed and scored")
           summary_lines.extend([
               "",
               f"Scored runs: {len(records)}",
