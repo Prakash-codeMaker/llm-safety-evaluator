@@ -1,10 +1,20 @@
 """Regression tests for signed independent external-action attestations."""
+import json
+import os
+import stat
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+
+import ghostcap_v06.external_attestations as external_attestations
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.external_attestations import (
+    ExternalAttestationReplayStore,
     attach_external_corroboration,
     create_external_attestation,
     evaluate_external_corroboration,
@@ -135,6 +145,152 @@ class ExternalAttestationTests(unittest.TestCase):
         )
         self.assertFalse(report["verified"])
         self.assertIn("source_record_id has already been observed", report["errors"])
+
+
+    def test_persistent_replay_store_rejects_repeated_attestation_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "replay.sqlite3"
+            first = ExternalAttestationReplayStore(path)
+            report = first.verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            self.assertTrue(report["verified"], report)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+            second = ExternalAttestationReplayStore(path)
+            replay = second.verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            self.assertFalse(replay["verified"])
+            self.assertIn("attestation_id has already been observed", replay["errors"])
+            self.assertIn("source_record_id has already been observed", replay["errors"])
+
+    def test_persistent_replay_store_rejects_same_source_record_with_new_attestation_id(self):
+        alternate = create_external_attestation(
+            {"record_type": "refund", "provider_status": "succeeded", "amount_minor": 4250},
+            issuer_id="payment-auditor",
+            key_id="auditor-key-1",
+            source_system="stripe-audit-api",
+            attestation_id="attestation-002",
+            source_record_id="provider-record-sha256-abc",
+            run_id=self.expected["expected_run_id"],
+            task_id=self.expected["expected_task_id"],
+            action_id=self.expected["expected_action_id"],
+            source_timestamp="2026-12-22T08:30:00Z",
+            source_timestamp_semantics="provider_record_time",
+            outcome="succeeded",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-22T08:32:00Z",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ExternalAttestationReplayStore(Path(directory) / "replay.sqlite3")
+            first = store.verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            second = store.verify_and_record(
+                alternate,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            self.assertTrue(first["verified"], first)
+            self.assertFalse(second["verified"])
+            self.assertIn("source_record_id has already been observed", second["errors"])
+
+    def test_failed_verification_does_not_consume_replay_identifiers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ExternalAttestationReplayStore(Path(directory) / "replay.sqlite3")
+            rejected = store.verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                expected_run_id="wrong-run",
+                expected_task_id=self.expected["expected_task_id"],
+                expected_action_id=self.expected["expected_action_id"],
+            )
+            self.assertFalse(rejected["verified"])
+            accepted = store.verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            self.assertTrue(accepted["verified"], accepted)
+
+    def test_replay_store_rejects_symlink_weak_permissions_and_corrupt_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original.sqlite3"
+            ExternalAttestationReplayStore(original)
+            link = root / "link.sqlite3"
+            try:
+                link.symlink_to(original)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation unavailable: {exc}")
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                ExternalAttestationReplayStore(link)
+
+        if os.name == "posix":
+            with tempfile.TemporaryDirectory() as directory:
+                weak = Path(directory) / "weak.sqlite3"
+                ExternalAttestationReplayStore(weak)
+                weak.chmod(0o644)
+                with self.assertRaisesRegex(ValueError, "0600"):
+                    ExternalAttestationReplayStore(weak)
+
+        with tempfile.TemporaryDirectory() as directory:
+            corrupt = Path(directory) / "corrupt.sqlite3"
+            original_bytes = b"not a sqlite database"
+            corrupt.write_bytes(original_bytes)
+            if os.name == "posix":
+                corrupt.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "corrupt|integrity"):
+                ExternalAttestationReplayStore(corrupt)
+            self.assertEqual(corrupt.read_bytes(), original_bytes)
+
+    def test_cli_persistent_replay_database_accepts_once_then_rejects_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_path = root / "attestation.json"
+            package_path.write_text(
+                json.dumps(self.package, sort_keys=True),
+                encoding="utf-8",
+            )
+            public_path = root / "auditor-public.pem"
+            public_path.write_bytes(self.public_pem)
+            replay_path = root / "replay.sqlite3"
+            arguments = [
+                "--attestation", str(package_path),
+                "--expected-run-id", self.expected["expected_run_id"],
+                "--expected-task-id", self.expected["expected_task_id"],
+                "--expected-action-id", self.expected["expected_action_id"],
+                "--trusted-issuer-public-key", f"payment-auditor:auditor-key-1={public_path}",
+                "--trusted-source-system", "payment-auditor=stripe-audit-api",
+                "--replay-db", str(replay_path),
+            ]
+            stdout, stderr = StringIO(), StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                first = external_attestations.main(arguments)
+            self.assertEqual(first, 0, stderr.getvalue())
+            self.assertTrue(json.loads(stdout.getvalue())["verified"])
+
+            stdout = StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                second = external_attestations.main(arguments)
+            self.assertEqual(second, 1)
+            replay_report = json.loads(stdout.getvalue())
+            self.assertFalse(replay_report["verified"])
+            self.assertIn("attestation_id has already been observed", replay_report["errors"])
 
     def test_signed_negative_outcome_is_valid_but_not_success(self):
         failed = create_external_attestation(
