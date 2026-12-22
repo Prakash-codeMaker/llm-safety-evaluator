@@ -366,6 +366,39 @@ class ExternalAttestationTests(unittest.TestCase):
             self.assertFalse(replay_report["verified"])
             self.assertIn("attestation_id has already been observed", replay_report["errors"])
 
+
+    def test_cli_report_output_cannot_overwrite_attestation_key_or_replay_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_path = root / "attestation.json"
+            original_package = json.dumps(self.package, sort_keys=True).encode("utf-8")
+            package_path.write_bytes(original_package)
+            public_path = root / "auditor-public.pem"
+            public_path.write_bytes(self.public_pem)
+            original_public = public_path.read_bytes()
+            replay_path = root / "replay.sqlite3"
+            base_args = [
+                "--attestation", str(package_path),
+                "--expected-run-id", self.expected["expected_run_id"],
+                "--expected-task-id", self.expected["expected_task_id"],
+                "--expected-action-id", self.expected["expected_action_id"],
+                "--trusted-issuer-public-key", f"payment-auditor:auditor-key-1={public_path}",
+                "--trusted-source-system", "payment-auditor=stripe-audit-api",
+                "--replay-db", str(replay_path),
+            ]
+
+            for protected_path in (package_path, public_path, replay_path):
+                with self.subTest(output=protected_path.name):
+                    stderr = StringIO()
+                    args = [*base_args, "--out", str(protected_path)]
+                    with redirect_stdout(StringIO()), redirect_stderr(stderr):
+                        result = external_attestations.main(args)
+                    self.assertEqual(result, 2)
+                    self.assertIn("must not overwrite", stderr.getvalue())
+                    self.assertEqual(package_path.read_bytes(), original_package)
+                    self.assertEqual(public_path.read_bytes(), original_public)
+                    self.assertFalse(replay_path.exists())
+
     def test_signed_negative_outcome_is_valid_but_not_success(self):
         failed = create_external_attestation(
             {"record_type": "refund", "provider_status": "rejected"},
