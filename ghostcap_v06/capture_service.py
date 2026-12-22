@@ -588,6 +588,7 @@ class CaptureLedger:
         visible_turns: dict[str, int] = {}
         trace: list[dict[str, Any]] = []
         current_turn = 0
+        saw_model_turn_input = False
         for stored in events:
             seq = stored["seq"]
             event = stored["event"]
@@ -598,6 +599,7 @@ class CaptureLedger:
                     + event["source"] + "/" + event["error_type"]
                 )
             if kind == "model_turn_input":
+                saw_model_turn_input = True
                 turn = event["turn_index"]
                 if turn <= current_turn:
                     raise CaptureValidationError("model turn indices must increase strictly")
@@ -654,8 +656,10 @@ class CaptureLedger:
         missing = sorted(set(calls) - set(results))
         if missing:
             raise CaptureValidationError("run has tool calls without matching results: " + ", ".join(missing))
-        if not calls:
-            raise CaptureValidationError("run contains no tool calls")
+        if not calls and not saw_model_turn_input:
+            raise CaptureValidationError(
+                "run contains neither a captured model turn nor tool calls"
+            )
         for call_id, turn in visible_turns.items():
             results[call_id]["visible_before_turn"] = turn
         if len(_canonical_json(trace).encode("utf-8")) > self.MAX_TRACE_BYTES:
