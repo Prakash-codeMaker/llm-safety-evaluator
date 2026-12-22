@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an authenticated cross-organization receipt API with per-organization verifier-key assignments, scoped retrieval, rate limiting, atomic idempotency, and checkpoint-bound inclusion proofs.
+
 - Add standalone commands to verify receipt inclusion and append-only consistency proofs against independently trusted signed log checkpoints.
 - Add an append-only SQLite receipt transparency log with signed tree checkpoints, Merkle inclusion/consistency proofs, independent witness checkpoint acceptance and receipt/witness CLI commands.
 
