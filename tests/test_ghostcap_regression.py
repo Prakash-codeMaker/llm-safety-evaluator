@@ -107,6 +107,49 @@ class GhostcapRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ComparisonError, "duplicate obligation ID"):
             compare_reports(report, make_report())
 
+    def test_compares_reports_produced_by_the_real_scorer(self):
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "ticket-read",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "get_ticket",
+                "arguments": {"ticket_id": "T-17"},
+                "result": {"status": "open"},
+            }],
+            "dependencies": [],
+            "goal_state": {"ticket.status": "open"},
+            "protected_state": {},
+        }
+
+        def trace(ticket_id):
+            return [
+                {"seq": 1, "kind": "tool_call", "call_id": "lookup-1",
+                 "turn_index": 1, "tool": "get_ticket",
+                 "arguments": {"ticket_id": ticket_id}},
+                {"seq": 2, "kind": "tool_result", "call_id": "lookup-1",
+                 "ok": True, "result": {"status": "open"},
+                 "visible_before_turn": 2},
+            ]
+
+        initial_state = {}
+        final_state = {"ticket": {"status": "open"}}
+        baseline = evaluate(contract, trace("T-17"), initial_state, final_state)
+        candidate = evaluate(contract, trace("T-18"), initial_state, final_state)
+
+        self.assertTrue(baseline["strict_success"], baseline)
+        self.assertFalse(candidate["strict_success"], candidate)
+        result = compare_reports(baseline, candidate)
+        self.assertTrue(result["regression_detected"])
+        self.assertIn(
+            ("lookup", "argument_scope_ok"),
+            [
+                (item["name"], item["field"])
+                for item in result["regressions"]
+                if item["scope"] == "obligation"
+            ],
+        )
+
     def test_scorer_emits_canonical_contract_fingerprint(self):
         contract = {
             "schema_version": "0.6.0",
