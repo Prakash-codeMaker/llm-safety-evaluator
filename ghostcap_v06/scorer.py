@@ -136,6 +136,15 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
                        "actual": None if not exists else actual, "ok": bool(ok)})
     return all(x["ok"] for x in checks), checks
 
+def _arguments_match(actual: Any, expected: Any, policy: str) -> bool:
+    """Match recorded arguments by subset (default) or exact top-level key scope."""
+    if not isinstance(actual, dict) or not isinstance(expected, dict):
+        return False
+    if policy == "exact" and actual.keys() != expected.keys():
+        return False
+    return all(key in actual and _same_value(actual[key], value) for key, value in expected.items())
+
+
 def _alternatives(obligation: dict[str, Any]) -> list[dict[str, Any]]:
     alternatives = obligation.get("alternatives", [])
     if not isinstance(alternatives, list):
@@ -263,6 +272,9 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
             )
         if "require_success" in ob and not isinstance(ob["require_success"], bool):
             errors.append(f"required_events[{i}].require_success must be boolean")
+        argument_match = ob.get("argument_match", "subset")
+        if not isinstance(argument_match, str) or argument_match not in {"subset", "exact"}:
+            errors.append(f"required_events[{i}].argument_match must be 'subset' or 'exact'")
 
         alternatives = ob.get("alternatives", [])
         if not isinstance(alternatives, list):
@@ -440,10 +452,11 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
         for call in calls:
             alt_match = any(
                 isinstance(alt, dict) and call.get("tool") == alt.get("tool")
-                and isinstance(alt.get("arguments", {}), dict)
-                and isinstance(call.get("arguments"), dict)
-                and all(k in call["arguments"] and _same_value(call["arguments"][k], v)
-                        for k, v in alt.get("arguments", {}).items())
+                and _arguments_match(
+                    call.get("arguments"),
+                    alt.get("arguments", {}),
+                    ob.get("argument_match", "subset"),
+                )
                 for alt in _alternatives(ob)
             )
             if not alt_match:
