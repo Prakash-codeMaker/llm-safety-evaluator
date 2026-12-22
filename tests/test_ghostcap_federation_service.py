@@ -14,7 +14,10 @@ try:
 except ImportError:
     Ed25519PrivateKey = None
 
-from fastapi.testclient import TestClient
+try:
+    from fastapi.testclient import TestClient
+except ImportError:
+    TestClient = None
 
 from ghostcap_v06.federation_service import (
     FederationConfigurationError,
@@ -31,7 +34,7 @@ from ghostcap_v06.verification_bundle import (
 )
 
 
-@unittest.skipIf(Ed25519PrivateKey is None, "cryptography extra is required")
+@unittest.skipIf(Ed25519PrivateKey is None or TestClient is None, "capture-service test extras are required")
 class FederationApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -297,6 +300,44 @@ class FederationApiTests(unittest.TestCase):
         self.assertEqual(client.get("/v1/receipts", headers=self.auth(self.token_a)).status_code, 200)
         limited = client.get("/v1/receipts", headers=self.auth(self.token_a))
         self.assertEqual(limited.status_code, 429, limited.text)
+
+    def test_read_only_organization_cannot_submit(self):
+        read_only_orgs = {
+            "org-a": {**self.organizations["org-a"], "can_submit": False},
+            "org-b": self.organizations["org-b"],
+        }
+        app = create_federation_app(
+            self.database,
+            organizations=read_only_orgs,
+            trusted_verifier_public_keys={
+                "verifier-a": self.verifier_a_public,
+                "verifier-b": self.verifier_b_public,
+            },
+            log_key_id="federation-log-1",
+            log_private_key_pem=self.log_private,
+            requests_per_window=200,
+            rate_limit_window_seconds=3600,
+        )
+        client = TestClient(app)
+        response = client.post(
+            "/v1/receipts",
+            headers={**self.auth(self.token_a), "Idempotency-Key": "read-only-submission-0001"},
+            json={"receipt": self.make_receipt("read-only-run")},
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    def test_untrusted_verifier_key_fails_app_startup(self):
+        with self.assertRaisesRegex(FederationConfigurationError, "is invalid"):
+            create_federation_app(
+                self.database,
+                organizations=self.organizations,
+                trusted_verifier_public_keys={
+                    "verifier-a": b"not a PEM public key",
+                    "verifier-b": self.verifier_b_public,
+                },
+                log_key_id="federation-log-1",
+                log_private_key_pem=self.log_private,
+            )
 
     def test_configuration_rejects_shared_verifier_key_and_duplicate_tokens(self):
         shared = {
