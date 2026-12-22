@@ -415,6 +415,9 @@ class ExternalAttestationReplayStore:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
+            # Serialize first-time schema creation and version checks across
+            # concurrent verifier processes using the same local database.
+            connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 objects = connection.execute(
@@ -423,7 +426,6 @@ class ExternalAttestationReplayStore:
                 ).fetchall()
                 if objects:
                     raise ValueError("replay database has an unknown schema; refusing automatic migration")
-                connection.execute("BEGIN IMMEDIATE")
                 connection.execute(
                     f"""
                     CREATE TABLE {self._TABLE} (
@@ -458,7 +460,6 @@ class ExternalAttestationReplayStore:
                     """
                 )
                 connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
-                connection.commit()
             elif version == self.SCHEMA_VERSION:
                 table_info = connection.execute(
                     f"PRAGMA table_info({self._TABLE})"
@@ -506,6 +507,7 @@ class ExternalAttestationReplayStore:
                     raise ValueError("replay database append-only guards are missing")
             else:
                 raise ValueError("replay database schema version is unsupported")
+            connection.commit()
         except BaseException:
             if connection.in_transaction:
                 connection.rollback()
