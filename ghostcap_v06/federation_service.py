@@ -32,6 +32,7 @@ from .transparency_log import (
 from .verification_bundle import (
     _canonical_json_bytes,
     _load_private_key,
+    _load_public_key,
     _read_json,
     verify_verification_receipt,
 )
@@ -77,10 +78,15 @@ def _normalize_organizations(
             pem = pem.encode("utf-8")
         if type(pem) is not bytes or not pem or len(pem) > 64 * 1024:
             raise FederationConfigurationError(f"trusted verifier public key {key_id!r} must be PEM bytes up to 64 KiB")
+        try:
+            _load_public_key(pem)
+        except (ValueError, RuntimeError) as exc:
+            raise FederationConfigurationError(f"trusted verifier public key {key_id!r} is invalid") from exc
         trusted_keys[key_id] = pem
 
     normalized: dict[str, dict[str, Any]] = {}
     seen_tokens: list[str] = []
+    assigned_key_ids: set[str] = set()
     for organization_id, config in organizations.items():
         if type(organization_id) is not str or _ORG_ID.fullmatch(organization_id) is None:
             raise FederationConfigurationError("organization IDs must be 2-64 lowercase letters, digits, dot, underscore or hyphen")
@@ -102,6 +108,9 @@ def _normalize_organizations(
             raise FederationConfigurationError(
                 f"organization {organization_id!r} references untrusted verifier key IDs: {', '.join(sorted(unknown))}"
             )
+        if assigned_key_ids.intersection(key_ids):
+            raise FederationConfigurationError("each verifier key ID must be assigned to only one organization")
+        assigned_key_ids.update(key_ids)
         can_submit = config.get("can_submit", True)
         read_all = config.get("read_all", False)
         if type(can_submit) is not bool or type(read_all) is not bool:
@@ -139,8 +148,8 @@ def create_federation_app(
         raise RuntimeError("GHOSTCAP federation API requires the optional 'capture-service' extra") from exc
 
     database_path = Path(database)
-    if type(log_key_id) is not str or not log_key_id or len(log_key_id) > 128:
-        raise FederationConfigurationError("log_key_id must be a non-empty string of at most 128 characters")
+    if type(log_key_id) is not str or re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", log_key_id) is None:
+        raise FederationConfigurationError("log_key_id must contain 1-128 letters, digits, dot, underscore, colon or hyphen")
     _load_private_key(log_private_key_pem)
     if type(requests_per_window) is not int or requests_per_window < 1:
         raise FederationConfigurationError("requests_per_window must be a positive integer")
@@ -165,6 +174,8 @@ def create_federation_app(
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="unauthorized")
         presented = authorization[7:]
+        if len(presented) < 32 or len(presented) > 4096:
+            raise HTTPException(status_code=401, detail="unauthorized")
         principal = None
         for organization_id, config in orgs.items():
             if hmac.compare_digest(presented, config["token"]):
@@ -303,7 +314,7 @@ def create_federation_app(
         with _connect_log(database_path) as connection:
             if config["read_all"]:
                 rows = connection.execute(
-                    "SELECT f.organization_id, f.receipt_sha256, f.leaf_index, f.submitted_at, l.receipt_json "
+                    "SELECT f.organization_id, f.receipt_sha256, f.leaf_index, f.submitted_at, l.receipt_json, l.leaf_hash "
                     "FROM log_federation_submissions AS f JOIN log_leaves AS l ON l.leaf_index=f.leaf_index "
                     "WHERE f.leaf_index > ? ORDER BY f.leaf_index LIMIT ?",
                     (cursor, limit + 1),
@@ -324,7 +335,7 @@ def create_federation_app(
                 encoded = _canonical_json_bytes(receipt)
             except (TypeError, ValueError, json.JSONDecodeError):
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation") from None
-            if hashlib.sha256(encoded).hexdigest() != row[1]:
+            if hashlib.sha256(encoded).hexdigest() != row[1] or hashlib.sha256(b"\\x00" + encoded).hexdigest() != row[5]:
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation")
             records.append({
                 "organization_id": row[0],
