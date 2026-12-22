@@ -55,6 +55,39 @@ ghostcap-verify-bundle \
 Supply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.
 
 `ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
+### Independent verifier receipts
+
+An organization that independently verifies a bundle can issue a compact Ed25519-signed receipt. This is a second signature from the verification node, separate from the capture-service signature. Generate a verifier key pair and keep its private key in the verifier's own security boundary; never reuse the capture-service key.
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -out verifier-node-key.pem
+chmod 600 verifier-node-key.pem
+openssl pkey -in verifier-node-key.pem -pubout -out verifier-node-public.pem
+
+ghostcap-verify-bundle \
+  --bundle ./evidence-run-123 \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --trusted-public-key "capture-prod-2=./capture-prod-2.pub.pem" \
+  --out ./verification-report.json \
+  --receipt-out ./verification-receipt.json \
+  --verifier-key-id "review-node-1" \
+  --verifier-private-key ./verifier-node-key.pem
+```
+
+Share the receipt, report and evidence manifest through the required channels. A recipient authenticates the verifier's statement with the verifier node's separately distributed public key:
+
+```bash
+ghostcap-verify-receipt \
+  --receipt ./verification-receipt.json \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --trusted-verifier-public-key "review-node-1=./verifier-node-public.pem" \
+  --expected-bundle-manifest-sha256 "<SHA-256-of-manifest.json>"
+```
+
+The receipt binds the run/task IDs, exact manifest and five evidence-file digests, verification-report digest, pass/fail outcome, capture signer key ID, evaluator schema and verifier key ID. Receipt authenticity means the identified verifier key signed that assertion. It does not prove the verifier's host was uncompromised, the local clock was correct, or the captured events correspond to real-world actions. The receipt's `issued_at` is the verifier's local clock, not a trusted timestamp. A recipient can also download the original bundle and run `ghostcap-verify-bundle` independently.
+
+This is a portable receipt protocol foundation, not yet a live network: this release does not provide node discovery, automatic receipt exchange, a transparency log, gossip, consensus, quorum policy or reputation scoring. See the [Independent Evidence Network design](../docs/GHOSTCAP_INDEPENDENT_EVIDENCE_NETWORK.md) for the trust model and staged roadmap.
 Use `create_trace_signature()` only in an isolated capture/signing service. During evaluation, require `require_trace_signature: true` and pass the detached envelope, pinned public key map and independently retrieved `expected_run_id` to `evaluate()` or `OpenAIAgentsHooks.evaluate()`. The signature binds the canonical trace and contract to the run ID. The evaluator does not establish capture completeness, execution truth or signer honesty; see the [provenance specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#4-signed-trace-provenance-optional-gate).
 
 It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
