@@ -199,6 +199,26 @@ def _connect_log(database: Path) -> Iterator[sqlite3.Connection]:
                 checkpoint_json TEXT NOT NULL,
                 UNIQUE(tree_size, root_hash, log_key_id)
             );
+            CREATE TABLE IF NOT EXISTS log_federation_submissions (
+                organization_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                receipt_sha256 TEXT NOT NULL UNIQUE,
+                leaf_index INTEGER NOT NULL UNIQUE,
+                submitted_at TEXT NOT NULL,
+                PRIMARY KEY(organization_id, idempotency_key),
+                FOREIGN KEY(leaf_index) REFERENCES log_leaves(leaf_index)
+            );
+            CREATE INDEX IF NOT EXISTS log_federation_org_leaf
+                ON log_federation_submissions(organization_id, leaf_index);
+            CREATE TRIGGER IF NOT EXISTS federation_submissions_no_update
+            BEFORE UPDATE ON log_federation_submissions BEGIN SELECT RAISE(ABORT, 'federation submissions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS federation_submissions_no_delete
+            BEFORE DELETE ON log_federation_submissions BEGIN SELECT RAISE(ABORT, 'federation submissions are append-only'); END;
+            CREATE TABLE IF NOT EXISTS federation_rate_windows (
+                organization_id TEXT PRIMARY KEY,
+                window_number INTEGER NOT NULL,
+                request_count INTEGER NOT NULL
+            );
             CREATE TRIGGER IF NOT EXISTS log_leaves_append_order
             BEFORE INSERT ON log_leaves
             WHEN NEW.leaf_index != (SELECT COUNT(*) FROM log_leaves)
@@ -282,8 +302,17 @@ def append_receipt(
     *,
     trusted_verifier_public_keys: dict[str, str | bytes],
     expected_run_id: str,
+    organization_id: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Append only a receipt whose verifier signature and run identity validate."""
+    """Append an authenticated receipt, optionally with atomic federation idempotency."""
+    if (organization_id is None) != (idempotency_key is None):
+        raise ValueError("organization_id and idempotency_key must be supplied together")
+    if organization_id is not None:
+        if type(organization_id) is not str or re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", organization_id) is None:
+            raise ValueError("organization_id is malformed")
+        if type(idempotency_key) is not str or re.fullmatch(r"[A-Za-z0-9._:-]{16,128}", idempotency_key) is None:
+            raise ValueError("idempotency_key must contain 16-128 safe characters")
     verified = verify_verification_receipt(
         receipt,
         trusted_verifier_public_keys=trusted_verifier_public_keys,
@@ -295,10 +324,31 @@ def append_receipt(
         raise ValueError("receipt must contain an explicit boolean evaluation outcome")
     encoded = _canonical_json_bytes(receipt)
     leaf_digest = _leaf_hash(encoded).hex()
+    receipt_digest = hashlib.sha256(encoded).hexdigest()
     timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _connect_log(database) as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
+            if organization_id is not None:
+                previous = connection.execute(
+                    "SELECT receipt_sha256, leaf_index, submitted_at FROM log_federation_submissions "
+                    "WHERE organization_id = ? AND idempotency_key = ?",
+                    (organization_id, idempotency_key),
+                ).fetchone()
+                if previous is not None:
+                    if previous[0] != receipt_digest:
+                        raise ValueError("idempotency key was already used for a different receipt")
+                    connection.commit()
+                    return {
+                        "log_id": _log_id(connection),
+                        "organization_id": organization_id,
+                        "idempotency_key": idempotency_key,
+                        "receipt_sha256": receipt_digest,
+                        "leaf_index": previous[1],
+                        "tree_size": previous[1] + 1,
+                        "submitted_at": previous[2],
+                        "idempotent_replay": True,
+                    }
             existing = connection.execute(
                 "SELECT leaf_index FROM log_leaves WHERE leaf_hash = ?", (leaf_digest,)
             ).fetchone()
@@ -309,16 +359,31 @@ def append_receipt(
                 "INSERT INTO log_leaves(leaf_index, receipt_json, leaf_hash, appended_at) VALUES(?, ?, ?, ?)",
                 (count, encoded.decode("utf-8"), leaf_digest, timestamp),
             )
+            if organization_id is not None:
+                connection.execute(
+                    "INSERT INTO log_federation_submissions(organization_id, idempotency_key, receipt_sha256, leaf_index, submitted_at) "
+                    "VALUES(?, ?, ?, ?, ?)",
+                    (organization_id, idempotency_key, receipt_digest, count, timestamp),
+                )
             connection.commit()
         except Exception:
             connection.rollback()
             raise
-        return {
+        result = {
             "log_id": _log_id(connection),
             "leaf_index": count,
             "leaf_hash": leaf_digest,
             "tree_size": count + 1,
+            "receipt_sha256": receipt_digest,
+            "idempotent_replay": False,
+            "submitted_at": timestamp,
         }
+        if organization_id is not None:
+            result.update({
+                "organization_id": organization_id,
+                "idempotency_key": idempotency_key,
+            })
+        return result
 
 
 def create_signed_checkpoint(
@@ -441,9 +506,9 @@ def verify_signed_checkpoint(
     return result
 
 
-def create_inclusion_proof(database: Path, leaf_index: int) -> dict[str, Any]:
+def create_inclusion_proof(database: Path, leaf_index: int, tree_size: int | None = None) -> dict[str, Any]:
     with _connect_log(database) as connection:
-        hashes = _read_leaf_hashes(connection)
+        hashes = _read_leaf_hashes(connection, tree_size)
         if type(leaf_index) is not int or leaf_index < 0 or leaf_index >= len(hashes):
             raise ValueError("leaf_index is outside the current log")
         row = connection.execute(
