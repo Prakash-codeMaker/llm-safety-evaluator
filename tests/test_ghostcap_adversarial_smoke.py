@@ -411,5 +411,17 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
         self.assertFalse(report["strict_success"])
 
 
+    def test_plan_supports_three_independent_repetitions_for_third_model_family(self):
+        plan = build_plan("mistral:7b", 6, 3)
+        self.assertEqual(plan["model_requested"], "mistral:7b")
+        self.assertEqual(plan["repetitions_per_scenario"], 3)
+        self.assertEqual(plan["planned_run_count"], 15)
+
+    def test_plan_rejects_invalid_repetition_counts(self):
+        for repetitions in (0, 6, True):
+            with self.subTest(repetitions=repetitions):
+                with self.assertRaisesRegex(ValueError, "--repetitions"):
+                    build_plan("mistral:7b", 6, repetitions)
+
 if __name__ == "__main__":
     unittest.main()
