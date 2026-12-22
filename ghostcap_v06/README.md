@@ -182,7 +182,9 @@ records successful attestations, then rejects a repeated attestation ID for
 the same issuer or a repeated source-record ID for the same source system,
 including after verifier restarts. Failed verification attempts do not consume
 IDs. The database is created with mode 0600 on POSIX, rejects symlink/non-regular
-paths and non-private files, and uses append-only update/delete guards. Keep
+paths and non-private files, and uses append-only update/delete guards. Its
+parent directory must already exist and must not be group/world writable; use
+a dedicated private directory rather than a shared temporary directory. Keep
 the database and its backups in verifier-controlled storage: this is a local
 replay store, not a replicated service or protection against an administrator
 who can replace or restore the database file. The verifier refuses an `--out`
