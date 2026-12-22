@@ -1030,6 +1030,8 @@ def verify_consistency_main(argv: Sequence[str] | None = None) -> int:
             if not verified.get("verified"):
                 raise ValueError(f"{label} checkpoint failed authentication: " + "; ".join(verified.get("errors", [])))
         proof = _read_json(args.proof)
+        if type(proof) is not dict:
+            raise ValueError("consistency proof must be a JSON object")
         if (
             proof.get("old_tree_size") != old_checkpoint["tree_size"]
             or proof.get("old_root_hash") != old_checkpoint["root_hash"]
