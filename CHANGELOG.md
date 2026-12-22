@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `--test-mode-only` to the Stripe refund CLI so initial live-provider validation can refuse live-mode API keys before sending any request.
 - Prevent the attestation verifier from writing reports over the signed package, trusted public keys or its replay database.
 - Add an optional local append-only SQLite replay store to `ghostcap-verify-attestation`; verification and replay-ID consumption occur in one transaction, with issuer/source scoping and private database-file safeguards.
 - Add persistent replay regressions for process restarts, duplicate source records, failed-verification non-consumption, symlink/permission/corruption rejection, and CLI use.
