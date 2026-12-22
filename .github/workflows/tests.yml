@@ -49,6 +49,8 @@ jobs:
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --provider ollama --model qwen3:4b-instruct
       - name: Smoke-test Qwen3 adversarial suite planner without provider calls
         run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6
+      - name: Compile GHOSTCAP live and adversarial model runners
+        run: python -m compileall -q tools
       - name: Publish synthetic runtime smoke summary
         if: always()
         run: |
