@@ -328,7 +328,7 @@ class ExternalAttestationReplayStore:
         try:
             self._prepare_database_path()
             self._initialize()
-        except sqlite3.DatabaseError as exc:
+        except sqlite3.Error as exc:
             raise ValueError(
                 "replay database is corrupt or incompatible; refusing automatic repair"
             ) from exc
@@ -453,25 +453,49 @@ class ExternalAttestationReplayStore:
                 connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
                 connection.commit()
             elif version == self.SCHEMA_VERSION:
-                columns = [
-                    row[1] for row in connection.execute(
-                        f"PRAGMA table_info({self._TABLE})"
-                    ).fetchall()
-                ]
-                if columns != [
+                table_info = connection.execute(
+                    f"PRAGMA table_info({self._TABLE})"
+                ).fetchall()
+                columns = [row[1] for row in table_info]
+                expected_columns = [
                     "issuer_id", "source_system", "attestation_id",
                     "source_record_id", "evidence_sha256", "observed_at",
-                ]:
+                ]
+                if columns != expected_columns or any(row[3] != 1 for row in table_info):
                     raise ValueError("replay database schema is incompatible")
+
+                unique_indexes: set[tuple[str, ...]] = set()
+                for index_row in connection.execute(
+                    f"PRAGMA index_list({self._TABLE})"
+                ).fetchall():
+                    if index_row[2] == 1:
+                        index_name = index_row[1].replace('"', '""')
+                        index_columns = tuple(
+                            row[2] for row in connection.execute(
+                                f'PRAGMA index_info("{index_name}")'
+                            ).fetchall()
+                        )
+                        unique_indexes.add(index_columns)
+                if not {
+                    ("issuer_id", "attestation_id"),
+                    ("source_system", "source_record_id"),
+                }.issubset(unique_indexes):
+                    raise ValueError("replay database uniqueness constraints are missing")
+
                 triggers = {
-                    row[0] for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type='trigger'"
+                    row[0]: (row[1] or "").upper()
+                    for row in connection.execute(
+                        "SELECT name, sql FROM sqlite_master WHERE type='trigger'"
                     ).fetchall()
                 }
-                if not {
-                    "external_attestation_replay_no_update",
-                    "external_attestation_replay_no_delete",
-                }.issubset(triggers):
+                update_guard = triggers.get("external_attestation_replay_no_update", "")
+                delete_guard = triggers.get("external_attestation_replay_no_delete", "")
+                if (
+                    "BEFORE UPDATE ON EXTERNAL_ATTESTATION_REPLAY" not in update_guard
+                    or "RAISE(ABORT" not in update_guard
+                    or "BEFORE DELETE ON EXTERNAL_ATTESTATION_REPLAY" not in delete_guard
+                    or "RAISE(ABORT" not in delete_guard
+                ):
                     raise ValueError("replay database append-only guards are missing")
             else:
                 raise ValueError("replay database schema version is unsupported")
@@ -547,7 +571,7 @@ class ExternalAttestationReplayStore:
                 )
             connection.commit()
             return report
-        except sqlite3.DatabaseError as exc:
+        except sqlite3.Error as exc:
             if connection.in_transaction:
                 connection.rollback()
             raise ValueError("replay database operation failed; verification was not recorded") from exc
