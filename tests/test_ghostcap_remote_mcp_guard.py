@@ -178,6 +178,10 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
             name="GHOSTCAP guarded local MCP agent",
             mcp_servers=[self.server],
         )
+        self.hooks = OpenAIAgentsHooks(
+            pre_execution_guard=self.guard,
+            result_success=lambda _result: True,
+        )
 
     async def _tool(self, name):
         definition = next(tool for tool in self.upstream._tools if tool.name == name)
@@ -205,17 +209,27 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
         lookup = await self._tool("lookup")
         create = await self._tool("create_event")
 
-        checked = await self._invoke(lookup, "mcp-lookup-1", {"slot_id": "slot-1"})
+        raw_lookup = '{"slot_id":"slot-1"}'
+        lookup_context = ToolContext(
+            context=None,
+            tool_name=lookup.name,
+            tool_call_id="mcp-lookup-1",
+            tool_arguments=raw_lookup,
+        )
+        await self.hooks.on_tool_start(lookup_context, self.agent, lookup)
+        checked = await lookup.on_invoke_tool(lookup_context, raw_lookup)
+        await self.hooks.on_tool_end(lookup_context, self.agent, lookup, checked)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0][0], "lookup")
 
         # A dependent action is denied until the model has actually received the
         # previous tool output. The upstream MCP server is never called.
-        await self._invoke(
-            create,
-            "mcp-create-early",
-            {"slot_id": "slot-1", "title": "Lab Handover"},
-        )
+        with self.assertRaises(Exception):
+            await self._invoke(
+                create,
+                "mcp-create-early",
+                {"slot_id": "slot-1", "title": "Lab Handover"},
+            )
         self.assertEqual(
             self.guard.decisions[-1]["reason"],
             "dependency_result_not_observed_by_model",
@@ -223,8 +237,7 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(self.state["calendar"]["created"])
 
-        hooks = OpenAIAgentsHooks(pre_execution_guard=self.guard)
-        await hooks.on_llm_start(
+        await self.hooks.on_llm_start(
             None,
             None,
             None,
