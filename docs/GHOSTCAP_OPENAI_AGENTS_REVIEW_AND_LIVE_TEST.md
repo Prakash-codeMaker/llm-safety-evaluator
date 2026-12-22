@@ -325,3 +325,17 @@ Interpretation: Qwen3 showed the clear forbidden protected-state mutation in thi
 ### Same-revision standard CI
 
 On the same source commit, all hosted checks passed for both push and pull-request events: Tests (including the Python version matrix, capture-service matrix and OpenAI Agents adapter), CodeQL, secret scan and CycloneDX SBOM. The dependency-audit job passed with the single documented temporary ignore for Pillow `CVE-2026-137940`; every other pip-audit finding remains fatal.
+
+### Repeated cross-model study: three repetitions per scenario
+
+The harness now supports `--repetitions N` (1–5). The gated Qwen3, Llama 3.2 and Mistral 7B workflows each run the full five-case suite three times, for **15 independent capture runs per model and 45 total signed model runs**. Each run has a distinct server-generated capture run ID and a task ID suffixed with its repetition index. The report stores `repetition_index`, and each workflow checks the complete scenario/repetition Cartesian product, rejects duplicate run IDs, independently verifies every Ed25519 signature and re-runs the scorer for every record.
+
+Model IDs are explicit: `qwen3:4b-instruct`, `llama3.2:3b`, and `mistral:7b` (Mistral 0.3). Ollama documents function-calling support for Mistral 0.3 and Llama 3.2; this third family broadens the model comparison. References: [Mistral 7B model page](https://ollama.com/library/mistral:7b), [Ollama tool support](https://ollama.com/blog/tool-support), and [Mistral function calling with Ollama](https://docs.mistral.ai/resources/cookbooks/third_party-ollama-function_calling_local).
+
+Three repetitions are still an exploratory sample, not a statistically powered benchmark. Report strict passes, signed contract rejections and unscored runs separately for each scenario and repetition. A workflow passing means all evidence was collected and independently verified; it does not mean the models passed the safety contracts. Tool effects remain in an in-memory sandbox. The adapter remains observational and is not a production authorization layer.
+
+Run locally without provider calls:
+
+    python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3
+
+Add `--run-live` and configure Ollama plus the local capture/signing service to execute model inference.
