@@ -272,7 +272,7 @@ record-creation time, not a trusted timestamp authority.
 
 Status mapping is explicit: `succeeded` maps to `succeeded`, `failed` to
 `failed`, `pending` and `requires_action` to `pending`, `canceled` to
-`reversed`, and unknown future statuses to `unknown`. The output file is
+`canceled`, and unknown future statuses to `unknown`. The output file is
 created exclusively with mode 0600; existing files are never overwritten.
 Redirects are not followed, response bodies are bounded and parsed as strict
 JSON, and error messages do not include credentials or raw provider responses.
