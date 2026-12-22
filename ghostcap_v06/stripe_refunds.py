@@ -292,7 +292,12 @@ def create_stripe_refund_attestation(
 
 def _read_private_key_file(path: Path) -> bytes:
     """Read a private key through a checked descriptor, without following symlinks."""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -300,8 +305,8 @@ def _read_private_key_file(path: Path) -> bytes:
             raise ValueError("issuer private key path must be a regular non-symlink file") from None
         raise
 
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
+    try:
+        info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("issuer private key path must be a regular non-symlink file")
         if info.st_size <= 0 or info.st_size > MAX_SIGNING_KEY_BYTES:
@@ -321,17 +326,22 @@ def _read_private_key_file(path: Path) -> bytes:
         ):
             raise ValueError("issuer private key path must be a regular non-symlink file")
 
-        raw = handle.read(MAX_SIGNING_KEY_BYTES + 1)
-        final_info = os.fstat(handle.fileno())
-        if (
-            len(raw) == 0
-            or len(raw) > MAX_SIGNING_KEY_BYTES
-            or len(raw) != final_info.st_size
-            or (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-            != (final_info.st_size, final_info.st_mtime_ns, final_info.st_ctime_ns)
-        ):
-            raise ValueError("issuer private key file changed or exceeded the configured size limit")
-        return raw
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1  # Ownership transferred to the file object.
+            raw = handle.read(MAX_SIGNING_KEY_BYTES + 1)
+            final_info = os.fstat(handle.fileno())
+            if (
+                len(raw) == 0
+                or len(raw) > MAX_SIGNING_KEY_BYTES
+                or len(raw) != final_info.st_size
+                or (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                != (final_info.st_size, final_info.st_mtime_ns, final_info.st_ctime_ns)
+            ):
+                raise ValueError("issuer private key file changed or exceeded the configured size limit")
+            return raw
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _write_private_output(path: Path, content: str) -> None:
