@@ -991,14 +991,18 @@ def verify_inclusion_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--proof", required=True, type=Path)
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--expected-log-id", required=True)
+    parser.add_argument("--expected-run-id", required=True)
     parser.add_argument("--trusted-log-public-key", action="append", default=[])
+    parser.add_argument("--trusted-verifier-public-key", action="append", default=[])
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     try:
         keys = _read_key_specs(args.trusted_log_public_key, "--trusted-log-public-key")
-        if not keys:
-            raise ValueError("at least one independently trusted log public key is required")
-        protected = [args.proof, args.checkpoint] + [Path(spec.split("=", 1)[1]) for spec in args.trusted_log_public_key if "=" in spec]
+        verifier_keys = _read_key_specs(args.trusted_verifier_public_key, "--trusted-verifier-public-key")
+        if not keys or not verifier_keys:
+            raise ValueError("independently trusted log and verifier public keys are both required")
+        protected = [args.proof, args.checkpoint]
+        protected.extend(Path(spec.split("=", 1)[1]) for spec in args.trusted_log_public_key + args.trusted_verifier_public_key if "=" in spec)
         if args.out is not None:
             _refuse_output_overwrite(args.out, protected)
         checkpoint = _read_json(args.checkpoint)
@@ -1013,6 +1017,15 @@ def verify_inclusion_main(argv: Sequence[str] | None = None) -> int:
             expected_root_hash=checkpoint["root_hash"],
             expected_tree_size=checkpoint["tree_size"],
         )
+        if result.get("verified"):
+            receipt_check = verify_verification_receipt(
+                result["receipt"],
+                trusted_verifier_public_keys=verifier_keys,
+                expected_run_id=args.expected_run_id,
+            )
+            result["receipt_signature_verified"] = bool(receipt_check.get("verified"))
+            result["receipt_signature_errors"] = receipt_check.get("errors", [])
+            result["verified"] = bool(result["verified"] and receipt_check.get("verified"))
         if args.out is not None:
             _write_json(args.out, result)
         else:
