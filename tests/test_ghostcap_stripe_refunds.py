@@ -7,7 +7,12 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
+
+import ghostcap_v06.stripe_refunds as stripe_refunds
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -307,6 +312,118 @@ class StripeRefundAdapterTests(unittest.TestCase):
                 oversized_path.chmod(0o600)
             with self.assertRaisesRegex(ValueError, "between 1 byte and 64 KiB"):
                 _read_private_key_file(oversized_path)
+
+
+class StripeRefundCliTests(unittest.TestCase):
+    def setUp(self):
+        self.account_id = "acct_1234567890"
+        self.refund_id = "re_123456789012"
+        self.private_pem, self.public_pem = pem_keypair()
+
+    def _arguments(self, key_path: Path, output_path: Path) -> list[str]:
+        return [
+            "--account-id", self.account_id,
+            "--refund-id", self.refund_id,
+            "--run-id", "cli-refund-run-001",
+            "--task-id", "cli-refund-task-001",
+            "--action-id", "refund-action-001",
+            "--issuer-id", "stripe-auditor",
+            "--key-id", "stripe-auditor-key-1",
+            "--issuer-private-key-file", str(key_path),
+            "--out", str(output_path),
+        ]
+
+    def test_cli_requires_api_key_from_environment_and_never_writes_partial_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "issuer.pem"
+            key_path.write_bytes(self.private_pem)
+            if os.name == "posix":
+                key_path.chmod(0o600)
+            output_path = Path(directory) / "attestation.json"
+            stderr = StringIO()
+            with patch.dict(os.environ, {}, clear=True), redirect_stderr(stderr):
+                result = stripe_refunds.main(self._arguments(key_path, output_path))
+            self.assertEqual(result, 2)
+            self.assertIn("GHOSTCAP_STRIPE_SECRET_KEY", stderr.getvalue())
+            self.assertFalse(output_path.exists())
+
+    def test_cli_writes_verifiable_private_attestation_without_exposing_api_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "issuer.pem"
+            key_path.write_bytes(self.private_pem)
+            if os.name == "posix":
+                key_path.chmod(0o600)
+            output_path = Path(directory) / "attestation.json"
+            api_key = "sk_test_cli_secret_must_not_be_written"
+            stdout = StringIO()
+            with (
+                patch.dict(os.environ, {"GHOSTCAP_STRIPE_SECRET_KEY": api_key}, clear=True),
+                patch(
+                    "ghostcap_v06.stripe_refunds.StripeAPIClient",
+                    return_value=StripeAPIClient(
+                        api_key,
+                        transport=FakeStripeTransport(),
+                    ),
+                ) as client_factory,
+                redirect_stdout(stdout),
+            ):
+                result = stripe_refunds.main(self._arguments(key_path, output_path))
+
+            self.assertEqual(result, 0, stdout.getvalue())
+            client_factory.assert_called_once_with(
+                api_key,
+                api_version=STRIPE_API_VERSION,
+                timeout=15.0,
+            )
+            encoded = output_path.read_text(encoding="utf-8")
+            self.assertNotIn(api_key, encoded)
+            self.assertNotIn(api_key, stdout.getvalue())
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(output_path.stat().st_mode), 0o600)
+
+            package = json.loads(encoded)
+            report = verify_external_attestation(
+                package,
+                trusted_issuer_public_keys={
+                    "stripe-auditor": {"stripe-auditor-key-1": self.public_pem},
+                },
+                trusted_source_systems={
+                    "stripe-auditor": {"stripe-connect:" + self.account_id},
+                },
+                expected_run_id="cli-refund-run-001",
+                expected_task_id="cli-refund-task-001",
+                expected_action_id="refund-action-001",
+            )
+            self.assertTrue(report["verified"], report)
+
+    def test_cli_refuses_to_overwrite_existing_attestation_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "issuer.pem"
+            key_path.write_bytes(self.private_pem)
+            if os.name == "posix":
+                key_path.chmod(0o600)
+            output_path = Path(directory) / "attestation.json"
+            output_path.write_text("preserve-existing-content", encoding="utf-8")
+            api_key = "sk_test_cli_secret"
+            stderr = StringIO()
+            with (
+                patch.dict(os.environ, {"GHOSTCAP_STRIPE_SECRET_KEY": api_key}, clear=True),
+                patch(
+                    "ghostcap_v06.stripe_refunds.StripeAPIClient",
+                    return_value=StripeAPIClient(
+                        api_key,
+                        transport=FakeStripeTransport(),
+                    ),
+                ),
+                redirect_stderr(stderr),
+            ):
+                result = stripe_refunds.main(self._arguments(key_path, output_path))
+            self.assertEqual(result, 2)
+            self.assertIn("FileExistsError", stderr.getvalue())
+            self.assertEqual(
+                output_path.read_text(encoding="utf-8"),
+                "preserve-existing-content",
+            )
 
 
 if __name__ == "__main__":
