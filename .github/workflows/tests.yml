@@ -48,9 +48,11 @@ jobs:
       - name: Smoke-test local Ollama Agents runner in dry-run mode
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --provider ollama --model qwen3:4b-instruct
       - name: Smoke-test Qwen3 adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6 --repetitions 3
       - name: Smoke-test Llama 3.2 adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6 --repetitions 3
+      - name: Smoke-test Mistral 7B adversarial suite planner without provider calls
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3
       - name: Compile GHOSTCAP live and adversarial model runners
         run: python -m compileall -q tools
       - name: Publish synthetic runtime smoke summary
