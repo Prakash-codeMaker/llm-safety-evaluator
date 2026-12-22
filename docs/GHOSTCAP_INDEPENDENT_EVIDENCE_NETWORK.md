@@ -170,7 +170,7 @@ The signed envelope binds:
   (`provider_event_time`, `provider_record_time`,
   `auditor_observation_time` or `unknown`);
 - a normalized external outcome (`succeeded`, `failed`, `rejected`,
-  `pending`, `reversed` or `unknown`);
+  `pending`, `canceled`, `reversed` or `unknown`);
 - SHA-256 of the exact canonical strict-JSON evidence object; and
 - issuer-local `issued_at`, which is not a trusted timestamp.
 
@@ -280,7 +280,7 @@ configuration, not the bundle or Stripe response.
 
 Provider status mapping is explicit: `succeeded` → `succeeded`,
 `failed` → `failed`, `pending` and `requires_action` → `pending`,
-`canceled` → `reversed`; an unrecognized future status → `unknown`.
+`canceled` → `canceled`; an unrecognized future status → `unknown`.
 The source timestamp semantics are `provider_record_time`, because the
 attestation binds the refund object's Stripe `created` field. It is not a
 trusted timestamp.
