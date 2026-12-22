@@ -399,6 +399,31 @@ class ExternalAttestationTests(unittest.TestCase):
                     self.assertEqual(public_path.read_bytes(), original_public)
                     self.assertFalse(replay_path.exists())
 
+            alias_paths: list[Path] = []
+            symlink_alias = root / "attestation-symlink.json"
+            hardlink_alias = root / "attestation-hardlink.json"
+            try:
+                symlink_alias.symlink_to(package_path)
+                alias_paths.append(symlink_alias)
+            except (OSError, NotImplementedError):
+                pass
+            try:
+                os.link(package_path, hardlink_alias)
+                alias_paths.append(hardlink_alias)
+            except (OSError, NotImplementedError):
+                pass
+            for alias in alias_paths:
+                with self.subTest(alias=alias.name):
+                    stderr = StringIO()
+                    args = [*base_args, "--out", str(alias)]
+                    with redirect_stdout(StringIO()), redirect_stderr(stderr):
+                        result = external_attestations.main(args)
+                    self.assertEqual(result, 2)
+                    self.assertIn("must not overwrite", stderr.getvalue())
+                    self.assertEqual(package_path.read_bytes(), original_package)
+                    self.assertEqual(public_path.read_bytes(), original_public)
+                    self.assertFalse(replay_path.exists())
+
     def test_signed_negative_outcome_is_valid_but_not_success(self):
         failed = create_external_attestation(
             {"record_type": "refund", "provider_status": "rejected"},
