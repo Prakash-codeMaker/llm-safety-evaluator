@@ -95,9 +95,13 @@ def _normalize_organizations(
         if any(hmac.compare_digest(token, previous) for previous in seen_tokens):
             raise FederationConfigurationError("organization bearer tokens must be unique")
         seen_tokens.append(token)
+        can_submit = config.get("can_submit", True)
+        read_all = config.get("read_all", False)
+        if type(can_submit) is not bool or type(read_all) is not bool:
+            raise FederationConfigurationError("can_submit and read_all must be booleans")
         key_ids = config.get("verifier_key_ids", [])
-        if type(key_ids) is not list or not key_ids or any(type(item) is not str for item in key_ids):
-            raise FederationConfigurationError(f"organization {organization_id!r} must have a non-empty verifier_key_ids list")
+        if type(key_ids) is not list or (can_submit and not key_ids) or any(type(item) is not str for item in key_ids):
+            raise FederationConfigurationError(f"organization {organization_id!r} must have verifier_key_ids when submissions are enabled")
         if len(set(key_ids)) != len(key_ids):
             raise FederationConfigurationError(f"organization {organization_id!r} has duplicate verifier key IDs")
         unknown = set(key_ids) - set(trusted_keys)
@@ -108,8 +112,6 @@ def _normalize_organizations(
         if assigned_key_ids.intersection(key_ids):
             raise FederationConfigurationError("each verifier key ID must be assigned to only one organization")
         assigned_key_ids.update(key_ids)
-        can_submit = config.get("can_submit", True)
-        read_all = config.get("read_all", False)
         if type(can_submit) is not bool or type(read_all) is not bool:
             raise FederationConfigurationError("can_submit and read_all must be booleans")
         normalized[organization_id] = {
