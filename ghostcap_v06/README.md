@@ -94,13 +94,14 @@ ghostcap-verify-inclusion \
   --trusted-log-public-key "ghostcap-log-1=./log-public.pem"
 ```
 
-To let a witness verify growth, preserve the previous signed checkpoint and request a consistency proof to the new tree size:
+After appending more receipts, create a new checkpoint. Keep the earlier checkpoint as the witness's previous head, then request a consistency proof from its tree size to the new one:
 
 ```bash
+ghostcap-log checkpoint --database ./transparency.sqlite3 --log-key-id "ghostcap-log-1" --log-private-key ./log-key.pem --out ./checkpoint-new.json
 ghostcap-log consistency-proof --database ./transparency.sqlite3 --old-tree-size 1 --out ./consistency-proof.json
 ghostcap-witness-checkpoint \
   --database ./witness-state.sqlite3 \
-  --checkpoint ./checkpoint.json \
+  --checkpoint ./checkpoint-new.json \
   --consistency-proof ./consistency-proof.json \
   --expected-log-id "log-id-from-checkpoint-creation" \
   --trusted-log-public-key "ghostcap-log-1=./log-public.pem" \
@@ -111,7 +112,7 @@ ghostcap-witness-checkpoint \
 ghostcap-verify-consistency \
   --proof ./consistency-proof.json \
   --old-checkpoint ./previous-checkpoint.json \
-  --new-checkpoint ./checkpoint.json \
+  --new-checkpoint ./checkpoint-new.json \
   --expected-log-id "log-id-from-checkpoint-creation" \
   --trusted-log-public-key "ghostcap-log-1=./log-public.pem"
 ```
