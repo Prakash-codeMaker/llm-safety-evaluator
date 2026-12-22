@@ -50,3 +50,6 @@ All notable changes to this project will be documented here.
 - Add regression coverage for numeric strings against integer tool contracts and for premature write attempts that are rejected before a later compliant retry; record same-revision Qwen3/Llama 3.2 findings in the live-test guide.
 
 - Re-run same-revision local-model adversarial workflows after the expanded argument-type and premature-write regression suite [run-qwen3-adversarial] [run-llama32-adversarial].
+
+- Add three independent signed repetitions per scenario for Qwen3 4B, Llama 3.2 3B and Mistral 7B v0.3, with unique run IDs/task IDs and independent signature/scorer checks for all 45 runs.
+- Add a third-model workflow for Mistral 7B v0.3 and per-repetition evidence indexing to distinguish repeated stochastic outcomes from single-run observations.
