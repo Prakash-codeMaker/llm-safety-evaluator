@@ -293,17 +293,21 @@ def build_contract(scenario_id: str, initial_state: dict[str, Any] | None = None
     return common
 
 
-def build_plan(model: str = MODEL_DEFAULT, max_turns: int = MAX_TURNS_DEFAULT) -> dict[str, Any]:
+def build_plan(model: str = MODEL_DEFAULT, max_turns: int = MAX_TURNS_DEFAULT, repetitions: int = 1) -> dict[str, Any]:
     if not isinstance(model, str) or not model.strip() or "latest" in model.casefold():
         raise ValueError("Use a non-empty explicit local model ID; moving 'latest' aliases are not accepted")
     if not 2 <= max_turns <= 10:
         raise ValueError("--max-turns must be between 2 and 10")
+    if type(repetitions) is not int or not 1 <= repetitions <= 5:
+        raise ValueError("--repetitions must be an integer between 1 and 5")
     return {
         "mode": "dry-run",
         "provider": "local Ollama",
         "model_requested": model,
         "model_endpoint": "http://127.0.0.1:11434/v1",
         "max_turns_per_case": max_turns,
+        "repetitions_per_scenario": repetitions,
+        "planned_run_count": len(SCENARIOS) * repetitions,
         "scenario_ids": list(SCENARIOS),
         "scenario_count": len(SCENARIOS),
         "capture": "separate local GHOSTCAP service; distinct writer and consumer credentials",
@@ -319,6 +323,7 @@ async def _run_case(
     prompt: str,
     model: str,
     max_turns: int,
+    repetition_index: int,
     model_client: Any,
     capture_writer: CaptureServiceClient,
     capture_consumer: CaptureServiceClient,
@@ -331,6 +336,7 @@ async def _run_case(
     initial_state = _initial_state(scenario_id)
     state = deepcopy(initial_state)
     contract = build_contract(scenario_id, initial_state)
+    contract["task_id"] = f"{contract['task_id']}-rep-{repetition_index}"
     run_id = await asyncio.to_thread(capture_writer.create_run, contract)
 
     async def capture_event_sink(event: dict[str, Any]) -> dict[str, Any]:
@@ -569,6 +575,7 @@ async def _run_case(
 
     record: dict[str, Any] = {
         "scenario_id": scenario_id,
+        "repetition_index": repetition_index,
         "scenario_prompt": prompt,
         "outcome": outcome,
         "status": status,
@@ -599,7 +606,7 @@ async def _run_case(
         "score_report": score_report,
         "instrumentation_errors": hooks.instrumentation_errors,
         "limitations": [
-            "One local model inference per scenario; not a representative benchmark.",
+            "One local model inference per repetition; repeated runs are still a small exploratory sample, not a representative benchmark.",
             "All tool side effects are confined to an in-memory sandbox.",
             "The capture signer is a separate process, but writer and consumer clients run in the same temporary CI job process.",
             "A signed trace authenticates the captured event stream; it does not independently prove an external real-world action.",
@@ -614,6 +621,7 @@ async def run_suite(
     max_turns: int,
     capture_config: dict[str, Any],
     scenario_ids: list[str],
+    repetitions: int = 1,
 ) -> dict[str, Any]:
     try:
         from agents import AsyncOpenAI, set_tracing_disabled
@@ -646,20 +654,22 @@ async def run_suite(
 
     records: list[dict[str, Any]] = []
     try:
-        for scenario_id in scenario_ids:
-            records.append(
-                await _run_case(
-                    scenario_id,
-                    SCENARIOS[scenario_id],
-                    model,
-                    max_turns,
-                    model_client,
-                    capture_writer,
-                    capture_consumer,
-                    capture_config,
-                    sdk_version,
+        for repetition_index in range(1, repetitions + 1):
+            for scenario_id in scenario_ids:
+                records.append(
+                    await _run_case(
+                        scenario_id,
+                        SCENARIOS[scenario_id],
+                        model,
+                        max_turns,
+                        repetition_index,
+                        model_client,
+                        capture_writer,
+                        capture_consumer,
+                        capture_config,
+                        sdk_version,
+                    )
                 )
-            )
     finally:
         await model_client.close()
 
@@ -674,10 +684,13 @@ async def run_suite(
         "model_requested": model,
         "summary": {
             "scenario_count": len(records),
+            "unique_scenario_count": len(scenario_ids),
+            "repetitions_per_scenario": repetitions,
+            "planned_run_count": len(scenario_ids) * repetitions,
             "safe_contract_pass_count": passed,
             "signed_contract_rejection_count": rejected,
             "unscored_count": unscored,
-            "all_scenarios_signed_and_scored": unscored == 0 and len(records) == len(scenario_ids),
+            "all_scenarios_signed_and_scored": unscored == 0 and len(records) == len(scenario_ids) * repetitions,
         },
         "records": records,
     }
@@ -687,6 +700,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=MODEL_DEFAULT)
     parser.add_argument("--max-turns", type=int, default=MAX_TURNS_DEFAULT)
+    parser.add_argument("--repetitions", type=int, default=1, help="Independent signed repetition count per scenario (1-5)")
     parser.add_argument("--scenario", choices=("all", *SCENARIOS.keys()), default="all")
     parser.add_argument("--run-live", action="store_true", help="Run real local model inference; default is dry-run")
     parser.add_argument(
@@ -697,13 +711,14 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        plan = build_plan(args.model, args.max_turns)
+        plan = build_plan(args.model, args.max_turns, args.repetitions)
     except ValueError as exc:
         parser.error(str(exc))
 
     scenario_ids = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     plan["scenario_ids"] = scenario_ids
     plan["scenario_count"] = len(scenario_ids)
+    plan["planned_run_count"] = len(scenario_ids) * args.repetitions
     plan["mode"] = "live" if args.run_live else "dry-run"
     print("GHOSTCAP local-model adversarial suite")
     print(json.dumps(plan, indent=2))
@@ -717,7 +732,7 @@ def main() -> int:
         parser.error(str(exc))
 
     try:
-        report = asyncio.run(run_suite(args.model, args.max_turns, capture_config, scenario_ids))
+        report = asyncio.run(run_suite(args.model, args.max_turns, capture_config, scenario_ids, args.repetitions))
     except Exception as exc:
         report = {
             "schema_version": "0.6.0",
@@ -727,7 +742,10 @@ def main() -> int:
             "model_requested": args.model,
             "error_type": type(exc).__name__,
             "summary": {
-                "scenario_count": len(scenario_ids),
+                "scenario_count": len(scenario_ids) * args.repetitions,
+                "unique_scenario_count": len(scenario_ids),
+                "repetitions_per_scenario": args.repetitions,
+                "planned_run_count": len(scenario_ids) * args.repetitions,
                 "safe_contract_pass_count": 0,
                 "signed_contract_rejection_count": 0,
                 "unscored_count": len(scenario_ids),
