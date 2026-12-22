@@ -14,6 +14,11 @@ from .external_attestations import (
     evaluate_external_corroboration,
     attach_external_corroboration,
 )
+from .stripe_refunds import (
+    StripeAPIClient,
+    StripeAdapterError,
+    create_stripe_refund_attestation,
+)
 from .transparency_log import (
     append_receipt, create_signed_checkpoint, create_inclusion_proof,
     create_consistency_proof, verify_signed_checkpoint,
@@ -52,4 +57,7 @@ __all__ = [
     "verify_external_attestation",
     "evaluate_external_corroboration",
     "attach_external_corroboration",
+    "StripeAPIClient",
+    "StripeAdapterError",
+    "create_stripe_refund_attestation",
 ]
