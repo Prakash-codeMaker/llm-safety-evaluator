@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add standalone commands to verify receipt inclusion and append-only consistency proofs against independently trusted signed log checkpoints.
 - Add an append-only SQLite receipt transparency log with signed tree checkpoints, Merkle inclusion/consistency proofs, independent witness checkpoint acceptance and receipt/witness CLI commands.
 
 - Add verifier-signed Ed25519 receipts that bind independent evaluation outcomes to exact evidence bundles, plus a standalone receipt verification command and tamper/replay regressions.
