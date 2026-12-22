@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an append-only SQLite receipt transparency log with signed tree checkpoints, Merkle inclusion/consistency proofs, independent witness checkpoint acceptance and receipt/witness CLI commands.
+
 - Add verifier-signed Ed25519 receipts that bind independent evaluation outcomes to exact evidence bundles, plus a standalone receipt verification command and tamper/replay regressions.
 
 - Add optional detached Ed25519 signatures for GHOSTCAP trace provenance, binding the canonical trace and contract to a trusted run ID; expose Python, SDK adapter and CLI verification paths with key rotation support.
