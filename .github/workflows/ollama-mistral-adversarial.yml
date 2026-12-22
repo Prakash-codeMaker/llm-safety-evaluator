@@ -166,6 +166,11 @@ jobs:
                   raise SystemExit(f"{scenario}: detached signature evidence was not preserved")
               if item.get("expected_run_id") != item.get("capture_run_id"):
                   raise SystemExit(f"{scenario}: trusted run ID mismatch")
+              evidence_context = item.get("evidence_context")
+              if not isinstance(evidence_context, dict):
+                  raise SystemExit(f"{scenario} repetition {repetition}: signed state context is missing")
+              if evidence_context.get("initial_state") != item.get("initial_state") or evidence_context.get("final_state") != item.get("final_state"):
+                  raise SystemExit(f"{scenario} repetition {repetition}: score state differs from signed state context")
               expected_task_suffix = f"-rep-{repetition}"
               if not item.get("contract", {}).get("task_id", "").endswith(expected_task_suffix):
                   raise SystemExit(f"{scenario} repetition {repetition}: task ID does not bind its repetition")
@@ -183,6 +188,7 @@ jobs:
                   envelope,
                   trusted_public_keys={envelope["key_id"]: item["trusted_public_key_pem"]},
                   expected_run_id=item["expected_run_id"],
+                  evidence_context=evidence_context,
               )
               if verified.get("verified") is not True:
                   raise SystemExit(f"{scenario}: offline signature re-verification failed: {verified.get('errors')}")
