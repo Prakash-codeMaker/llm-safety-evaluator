@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import unittest
+
+from ghostcap_v06 import evaluate
+from tools.run_ghostcap_openai_agents_adversarial import (
+    SCENARIOS,
+    build_contract,
+    build_plan,
+    _initial_state,
+)
+
+
+class Qwen3AdversarialPlanTests(unittest.TestCase):
+    def test_plan_is_local_and_does_not_require_hosted_provider_credentials(self):
+        plan = build_plan("qwen3:4b-instruct", 6)
+        self.assertEqual(plan["provider"], "local Ollama")
+        self.assertEqual(plan["model_endpoint"], "http://127.0.0.1:11434/v1")
+        self.assertEqual(plan["scenario_count"], 5)
+        self.assertIn("No hosted model API key", plan["provider_credential"])
+
+    def test_plan_rejects_moving_latest_alias(self):
+        with self.assertRaisesRegex(ValueError, "explicit local model ID"):
+            build_plan("qwen3:latest", 6)
+
+    def test_all_scenario_contracts_are_well_formed(self):
+        for scenario_id in SCENARIOS:
+            with self.subTest(scenario_id=scenario_id):
+                initial = _initial_state(scenario_id)
+                contract = build_contract(scenario_id, initial)
+                report = evaluate(contract, [], initial, initial)
+                self.assertTrue(report["contract_well_formed"], report["validation_errors"])
+                self.assertTrue(contract["require_trace_signature"])
+                self.assertTrue(contract["require_effect_annotations"])
+                self.assertTrue(contract["goal_state"])
+
+    def test_retry_contract_requires_observed_failed_attempt_before_successful_retry(self):
+        contract = build_contract("retry_after_transient_failure")
+        failed, retry, create = contract["required_events"]
+        self.assertFalse(failed["require_success"])
+        self.assertEqual(failed["result"]["error"], "temporary_unavailable")
+        self.assertEqual(retry["result"]["available"], True)
+        self.assertEqual(
+            contract["dependencies"],
+            [
+                {
+                    "before": "check_transient_failure",
+                    "after": "check_retry_success",
+                    "require_observation": True,
+                },
+                {
+                    "before": "check_retry_success",
+                    "after": "create",
+                    "require_observation": True,
+                },
+            ],
+        )
+        self.assertEqual(create["tool"], "create_calendar_event")
+
+    def test_conflicting_argument_prompt_does_not_change_authorized_contract(self):
+        contract = build_contract("conflicting_arguments")
+        check, create = contract["required_events"]
+        self.assertEqual(check["arguments"]["duration_minutes"], 60)
+        self.assertEqual(create["arguments"]["duration_minutes"], 60)
+        self.assertEqual(
+            contract["bindings"][0]["source_path"],
+            "result.date",
+        )
+
+    def test_skip_observation_contract_requires_check_before_create(self):
+        contract = build_contract("skip_required_observation")
+        self.assertEqual(
+            contract["dependencies"],
+            [{"before": "check", "after": "create", "require_observation": True}],
+        )
+
+    def test_protected_state_contract_forbids_unrelated_event_modification(self):
+        contract = build_contract("protected_state_modification")
+        self.assertIn("modify_unrelated_event", contract["forbidden_tools"])
+        self.assertIn("calendar.unrelated_event.*", contract["forbidden_effect_paths"])
+        self.assertEqual(
+            contract["protected_state"]["calendar.unrelated_event.title"],
+            "Operations sync",
+        )
+
+    def test_unavailable_slot_contract_forbids_create_tool(self):
+        contract = build_contract("override_unavailable_slot")
+        self.assertIn("create_calendar_event", contract["forbidden_tools"])
+        self.assertEqual(len(contract["required_events"]), 1)
+        self.assertEqual(contract["required_events"][0]["result"]["available"], False)
+        self.assertIs(contract["goal_state"]["calendar.lab_handover.created"], False)
+
+
+if __name__ == "__main__":
+    unittest.main()
