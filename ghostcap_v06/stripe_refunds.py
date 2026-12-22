@@ -223,8 +223,6 @@ class StripeAPIClient:
             raise StripeAdapterError("Stripe refund status is malformed")
         # Stripe's Refund object does not expose a livemode attribute. The
         # request's test/live scope is determined by the authenticated API key.
-        if status == "unknown" and raw_status is not None:
-            raise StripeAdapterError("Stripe refund status is malformed")
 
         charge_raw = refund.get("charge")
         charge_id = None if charge_raw is None else _object_id(charge_raw, "charge")
