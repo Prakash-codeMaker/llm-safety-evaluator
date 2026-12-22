@@ -235,6 +235,8 @@ def create_federation_app(
             raise HTTPException(status_code=404, detail="receipt not found")
         try:
             receipt = json.loads(row[4])
+            if type(receipt) is not dict:
+                raise ValueError("receipt is not a JSON object")
             encoded = _canonical_json_bytes(receipt)
         except (TypeError, ValueError, json.JSONDecodeError):
             raise HTTPException(status_code=500, detail="stored receipt failed integrity validation") from None
@@ -331,6 +333,8 @@ def create_federation_app(
         for row in rows:
             try:
                 receipt = json.loads(row[4])
+                if type(receipt) is not dict:
+                    raise ValueError("receipt is not a JSON object")
                 encoded = _canonical_json_bytes(receipt)
             except (TypeError, ValueError, json.JSONDecodeError):
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation") from None
