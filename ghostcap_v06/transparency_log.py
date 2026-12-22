@@ -243,17 +243,22 @@ def _log_id(connection: sqlite3.Connection) -> str:
 
 def _read_leaf_hashes(connection: sqlite3.Connection, tree_size: int | None = None) -> list[bytes]:
     if tree_size is None:
-        rows = connection.execute("SELECT leaf_hash FROM log_leaves ORDER BY leaf_index").fetchall()
+        rows = connection.execute("SELECT leaf_index, leaf_hash FROM log_leaves ORDER BY leaf_index").fetchall()
     else:
-        if tree_size < 0:
-            raise ValueError("tree_size must not be negative")
+        if type(tree_size) is not int or tree_size < 0:
+            raise ValueError("tree_size must be a non-negative integer")
         rows = connection.execute(
-            "SELECT leaf_hash FROM log_leaves WHERE leaf_index < ? ORDER BY leaf_index",
+            "SELECT leaf_index, leaf_hash FROM log_leaves WHERE leaf_index < ? ORDER BY leaf_index",
             (tree_size,),
         ).fetchall()
         if len(rows) != tree_size:
             raise ValueError("requested tree size exceeds the current log size")
-    return [_hex_hash(row[0], "stored leaf hash") for row in rows]
+    hashes = []
+    for expected_index, row in enumerate(rows):
+        if row[0] != expected_index:
+            raise ValueError("transparency log leaf indexes are not contiguous")
+        hashes.append(_hex_hash(row[1], "stored leaf hash"))
+    return hashes
 
 
 def append_receipt(
@@ -427,8 +432,11 @@ def create_inclusion_proof(database: Path, leaf_index: int) -> dict[str, Any]:
         if type(leaf_index) is not int or leaf_index < 0 or leaf_index >= len(hashes):
             raise ValueError("leaf_index is outside the current log")
         row = connection.execute(
-            "SELECT receipt_json FROM log_leaves WHERE leaf_index = ?", (leaf_index,)
+            "SELECT receipt_json, leaf_hash FROM log_leaves WHERE leaf_index = ?", (leaf_index,)
         ).fetchone()
+        receipt = json.loads(row[0])
+        if _leaf_hash(_canonical_json_bytes(receipt)).hex() != row[1]:
+            raise ValueError("stored receipt bytes do not match the committed leaf hash")
         return {
             "schema": INCLUSION_SCHEMA,
             "log_id": _log_id(connection),
@@ -437,7 +445,7 @@ def create_inclusion_proof(database: Path, leaf_index: int) -> dict[str, Any]:
             "leaf_hash": hashes[leaf_index].hex(),
             "root_hash": _merkle_root(hashes).hex(),
             "audit_path": [item.hex() for item in _inclusion_path(hashes, leaf_index)],
-            "receipt": json.loads(row[0]),
+            "receipt": receipt,
         }
 
 
