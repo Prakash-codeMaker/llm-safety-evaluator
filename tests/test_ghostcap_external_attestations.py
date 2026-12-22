@@ -164,8 +164,24 @@ class ExternalAttestationTests(unittest.TestCase):
 
     def test_conflicting_issuer_outcomes_remain_visible(self):
         success = self.verify()
-        failure = dict(success)
-        failure["outcome"] = "failed"
+        failed_package = create_external_attestation(
+            {"record_type": "refund", "provider_status": "failed"},
+            issuer_id="payment-auditor",
+            key_id="auditor-key-1",
+            source_system="stripe-audit-api",
+            attestation_id="attestation-conflict-1",
+            source_record_id="provider-record-conflict-1",
+            run_id=self.expected["expected_run_id"],
+            task_id=self.expected["expected_task_id"],
+            action_id=self.expected["expected_action_id"],
+            source_timestamp="2026-12-22T08:32:00Z",
+            source_timestamp_semantics="provider_record_time",
+            outcome="failed",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-22T08:33:00Z",
+        )
+        failure = self.verify(failed_package)
+        self.assertTrue(failure["verified"], failure)
         summary = evaluate_external_corroboration(
             ["refund-attempt-1"], [success, failure],
         )
