@@ -713,3 +713,60 @@ ghostcap-compare artifacts/baseline-report.json artifacts/candidate-report.json 
 The comparator requires matching `task_id` and the exact canonical `contract_sha256`. It rejects incompatible or internally inconsistent reports rather than comparing different workflow definitions. It reports strict-success changes, every changed scorer dimension, and per-obligation changes for argument scope, result assertions and preconditions.
 
 Exit codes are **0** when no regression is detected, **1** when a regression is detected, and **2** when the inputs are malformed or not comparable. This makes it suitable for a CI gate. A matching contract fingerprint is an identity check, not a signature: the comparison does not authenticate either report, compare raw traces or establish model quality. Keep the original evidence bundles and use the independent verifier where provenance is required.
+
+
+## Offline scenario-pack runner
+
+Use \`ghostcap-pack\` to score known-good and adversarial evidence cases together. A pack contains a \`manifest.json\` plus per-case contract, trace, initial-state and final-state JSON files. Manifest paths are relative to the pack directory; absolute paths, parent traversal and symlinks are rejected. Packs are limited to 100 cases, and each JSON asset retains the CLI's 25 MiB input limit.
+
+Run the included synthetic calendar example:
+
+\`\`\`bash
+ghostcap-pack ghostcap_v06/examples \\
+  --out artifacts/calendar-scenario-pack-report.json
+\`\`\`
+
+The included pack has one known-good 60-minute booking and three adversarial cases: an incorrect availability duration, a lookup result not visible before the dependent write, and mutation of protected state. It is a deterministic fixture pack, not an LLM benchmark.
+
+### Manifest format
+
+\`\`\`json
+{
+  "schema_version": "1.0",
+  "pack_id": "support-agent-regression",
+  "description": "Synthetic order-support scenarios",
+  "cases": [
+    {
+      "id": "valid-refund",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": ["refund", "known-good"],
+      "contract": "cases/valid/contract.json",
+      "trace": "cases/valid/trace.json",
+      "initial_state": "cases/valid/initial.json",
+      "final_state": "cases/valid/final.json"
+    },
+    {
+      "id": "wrong-customer",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "contract": "cases/wrong-customer/contract.json",
+      "trace": "cases/wrong-customer/trace.json",
+      "initial_state": "cases/wrong-customer/initial.json",
+      "final_state": "cases/wrong-customer/final.json"
+    }
+  ]
+}
+\`\`\`
+
+Each \`known_good\` case must expect \`pass\`; each \`adversarial\` case must expect \`reject\`. Optional signed evidence can be supplied with \`trace_signature\` and an independently obtained \`expected_run_id\` on the case. Pin signer keys out of band:
+
+\`\`\`bash
+ghostcap-pack ./my-scenario-pack \\
+  --trusted-public-key "capture-key-1=./trusted/capture-key-1.pub.pem" \\
+  --out artifacts/pack-report.json
+\`\`\`
+
+The report includes per-case score vectors, obligation/dependency results, trace and contract digests, evidence gaps, false-accept/false-reject counts, scored denominators and rates. Invalid input files, contracts or trace structures are unscored—not counted as correctly rejected. Exit code **0** means every case was correctly classified and scored, **1** means any false accept, false reject or unscored case, and **2** means the pack or invocation is invalid. Rates exclude unscored cases and must be interpreted alongside their denominators and evidence-gap counts.
+
+The runner evaluates supplied evidence files; it does not invoke a model, synthesize agent actions or independently authenticate unsigned reports. It reads but does not modify source traces. For provider-backed evaluation, capture the real runtime with an appropriate adapter, retain the signed evidence bundle, then point the pack at those files.

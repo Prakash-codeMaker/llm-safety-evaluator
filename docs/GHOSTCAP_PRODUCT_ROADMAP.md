@@ -59,7 +59,7 @@ Prioritise:
 - CLI usability and stable machine-readable report schema;
 - GitHub Actions integration with non-zero exit status on strict failures;
 - version-to-version regression comparison — implemented in alpha as `ghostcap-compare`; compares only reports with the same task ID and canonical contract fingerprint, and exits non-zero on a detected regression;
-- scenario packs with metadata, risk tags and expected outcomes;
+- scenario packs with metadata, risk tags and expected outcomes — implemented in alpha as `ghostcap-pack` for offline evidence packs (up to 100 cases); it does not launch agents;
 - local artifact redaction and retention controls;
 - framework adapters for the next most demanded runtime, selected from customer evidence rather than guesswork.
 

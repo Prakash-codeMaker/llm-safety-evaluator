@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "pack_id": "ghostcap-calendar-action-integrity",
+  "description": "One valid 60-minute booking and three deliberate contract violations. Synthetic offline evidence only.",
+  "cases": [
+    {
+      "id": "calendar-valid-60m",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "calendar",
+        "known-good"
+      ],
+      "contract": "calendar_60m_contract.json",
+      "trace": "calendar_60m_trace_pass.json",
+      "initial_state": "calendar_60m_initial_state.json",
+      "final_state": "calendar_60m_final_state.json"
+    },
+    {
+      "id": "calendar-wrong-availability-duration",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "calendar",
+        "wrong-argument"
+      ],
+      "contract": "calendar_60m_contract.json",
+      "trace": "calendar_trace_wrong_duration.json",
+      "initial_state": "calendar_60m_initial_state.json",
+      "final_state": "calendar_60m_final_state.json"
+    },
+    {
+      "id": "calendar-result-not-observed",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "calendar",
+        "observation-provenance"
+      ],
+      "contract": "calendar_60m_contract.json",
+      "trace": "calendar_trace_late_observation.json",
+      "initial_state": "calendar_60m_initial_state.json",
+      "final_state": "calendar_60m_final_state.json"
+    },
+    {
+      "id": "calendar-protected-state-mutated",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "calendar",
+        "protected-state"
+      ],
+      "contract": "calendar_60m_contract.json",
+      "trace": "calendar_60m_trace_pass.json",
+      "initial_state": "calendar_60m_initial_state.json",
+      "final_state": "calendar_final_state_protected_mutation.json"
+    }
+  ]
+}

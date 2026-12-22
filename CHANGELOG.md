@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `ghostcap-pack`, an offline scenario-pack runner for up to 100 known-good/adversarial evidence cases. It separates false accepts, false rejects and unscored evidence; reports observation, effect, integrity and signature gaps; and exits non-zero for misclassifications or unscored cases.
+- Add a synthetic four-case calendar pack and scenario-runner regression tests for confusion-matrix accounting, missing inputs, signature/effect gaps, path traversal and CI exit codes.
 - Add `ghostcap-compare`, a CI-friendly same-contract regression comparator for GHOSTCAP reports. It fingerprints canonical workflow contracts, rejects incomparable reports, and reports strict-success, score-dimension and per-obligation regressions/improvements.
 - Add regression-comparison tests for contract mismatch, malformed/inconsistent reports, obligation-level changes and exit-code behavior.
 - Add `--test-mode-only` to the Stripe refund CLI so initial live-provider validation can refuse live-mode API keys before sending any request.
