@@ -29,7 +29,33 @@ For the standalone HTTP capture/signing service and its stdlib client:
 
 The service keeps the Ed25519 private key in its own process, allocates UUID run IDs, persists append-only events in a private SQLite database, derives result visibility from model-input events, and allows a sealed evidence package to be consumed once. Pass `capture_event_sink` to `OpenAIAgentsHooks`; after the run, call `await capture.seal_run_after_hooks(run_id, hooks)`. This helper flushes diagnostics, refuses to seal when the flush fails or `hooks.instrumentation_errors` is non-empty, and performs sealing off the event loop. Then call `consume_run()` from the separate evaluator client. Verify the consumed bundle against a separately pinned public key and its `expected_run_id`. Full setup and security limits are in the [capture service integration guide](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md#standalone-capture-service-and-one-time-evidence-consumption).
 
-### Portable offline evidence bundles\n\nAn evaluator can verify a consumed evidence package on a separate machine without contacting the capture service. Copy these five files into one directory:\n\n- `contract.json`\n- `trace.json`\n- `initial_state.json`\n- `final_state.json`\n- `trace_signature.json`\n\nCreate `manifest.json` with schema `ghostcap.offline-evidence-bundle.v1`, the contract `task_id`, the capture-service `run_id`, and a `files` object mapping each filename to the lowercase SHA-256 digest of its exact file bytes. The manifest is an integrity index, not a trust anchor.\n\nInstall the package with the signature extra, then verify offline:\n\n```bash\npython -m pip install ".[trace-signatures]"\nghostcap-verify-bundle \\n  --bundle ./evidence-run-123 \\n  --expected-run-id "run-id-retrieved-from-independent-run-control" \\n  --trusted-public-key "capture-prod-2=./trusted/capture-prod-2.pub.pem" \\n  --out ./verification-report.json\n```\n\nSupply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.\n\n`ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.\nUse `create_trace_signature()` only in an isolated capture/signing service. During evaluation, require `require_trace_signature: true` and pass the detached envelope, pinned public key map and independently retrieved `expected_run_id` to `evaluate()` or `OpenAIAgentsHooks.evaluate()`. The signature binds the canonical trace and contract to the run ID. The evaluator does not establish capture completeness, execution truth or signer honesty; see the [provenance specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#4-signed-trace-provenance-optional-gate).
+### Portable offline evidence bundles
+
+An evaluator can verify a consumed evidence package on a separate machine without contacting the capture service. Copy these five files into one directory:
+
+- `contract.json`
+- `trace.json`
+- `initial_state.json`
+- `final_state.json`
+- `trace_signature.json`
+
+Create `manifest.json` with schema `ghostcap.offline-evidence-bundle.v1`, the contract `task_id`, the capture-service `run_id`, and a `files` object mapping each filename to the lowercase SHA-256 digest of its exact file bytes. The manifest is an integrity index, not a trust anchor.
+
+Install the package with the signature extra, then verify offline:
+
+```bash
+python -m pip install ".[trace-signatures]"
+ghostcap-verify-bundle \
+  --bundle ./evidence-run-123 \
+  --expected-run-id "run-id-retrieved-from-independent-run-control" \
+  --trusted-public-key "capture-prod-2=./trusted/capture-prod-2.pub.pem" \
+  --out ./verification-report.json
+```
+
+Supply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.
+
+`ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
+Use `create_trace_signature()` only in an isolated capture/signing service. During evaluation, require `require_trace_signature: true` and pass the detached envelope, pinned public key map and independently retrieved `expected_run_id` to `evaluate()` or `OpenAIAgentsHooks.evaluate()`. The signature binds the canonical trace and contract to the run ID. The evaluator does not establish capture completeness, execution truth or signer honesty; see the [provenance specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#4-signed-trace-provenance-optional-gate).
 
 It covers local FunctionTool callbacks only; hosted MCP/remote tools, handoffs, computer-use tools, streaming chunks and distributed workers are outside the current claim.
 
