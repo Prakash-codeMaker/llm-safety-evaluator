@@ -408,3 +408,67 @@ configuration check, not a sandbox: direct calls to backend functions, a
 different Agent instance, or another process can still bypass this tool list.
 Non-FunctionTool tool families are rejected; use a dedicated enforcement
 adapter for remote/MCP/hosted tools instead of counting them as protected.
+
+
+## Local MCP server enforcement
+
+The Agents SDK exposes a per-invocation MCP meta resolver and passes its result
+to the server's `call_tool` method. GHOSTCAP uses this supported path to carry
+the actual `ToolContext.tool_call_id` through an internal metadata field.
+`GuardedMCPServer` strips that internal field before forwarding to the
+upstream server and runs the same contract checks immediately around the
+upstream `call_tool`. The guard lock spans the full upstream operation,
+including its result, so calls routed through the same wrapper are serialized.
+
+    guarded_server = guard.wrap_mcp_server(
+        mcp_server,
+        tool_name_prefix="calendar_mcp",
+    )
+    agent = Agent(name="Calendar agent", mcp_servers=[guarded_server])
+    guard.assert_agent_guarded(agent)
+
+Use namespaced contract tool names such as `calendar_mcp/lookup`. Any
+original application `tool_meta_resolver` is composed with the GHOSTCAP
+metadata. The private marker is removed before the original MCP server sees
+the metadata. Missing IDs, duplicate JSON keys, context/argument mismatches,
+missing markers and direct calls through the guarded proxy without a valid
+SDK call context fail closed.
+
+This protects calls made through the proxy only. Code that retains and invokes
+the original server object, another client, or another process can bypass it.
+Keep the original server private and enforce critical policies at the MCP
+server/backend too.
+
+## Hosted MCP approval gate
+
+Hosted MCP is different: OpenAI executes the remote MCP interaction outside
+the Python process. GHOSTCAP wraps the SDK `HostedMCPTool.on_approval_request`
+callback and forces `tool_config["require_approval"] = "always"`. It evaluates
+the actual server label, tool name, approval ID and arguments before returning
+an approval decision. Existing application approval callbacks are preserved
+and may still reject the request.
+
+    hosted = guard.wrap_hosted_mcp_tool(hosted)
+    agent = Agent(name="Research agent", tools=[hosted])
+    guard.assert_agent_guarded(agent)
+
+An approval request ID is not the eventual MCP call ID. When
+`OpenAIAgentsHooks(pre_execution_guard=guard)` is passed to `Runner.run`,
+the hook inspects the exact subsequent model input for a completed
+`mcp_call` item, correlates its `approval_request_id` with the pending
+authorization, and records the output under the actual `mcp_call.id`. Only
+then is the output marked observed by the model and eligible to satisfy a
+dependency requiring observation. If the host must report it manually, call
+`complete_external_tool_call(approval_request_id, result,
+tool_call_id=..., success=..., observed_by_agent=True)` only when it can
+attest that the same result was included in model input. Without this
+correlation, the hosted authorization remains pending and cannot satisfy
+contract dependencies.
+
+This still does not let the Python process intercept the hosted server's
+internal execution after approval or prove that a remote state change really
+happened. For critical writes, enforce the policy and record auditable results
+inside the remote MCP server/backend as well.
+
+`guard.assert_agent_guarded(agent)` audits the Agent's local FunctionTools,
+local MCP servers and hosted MCP tools. Unsupported tool families fail closed.

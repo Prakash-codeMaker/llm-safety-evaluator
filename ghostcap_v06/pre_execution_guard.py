@@ -1,4 +1,4 @@
-"""Contract-based pre-execution guard for local Python function tools."""
+"""Contract-bound pre-execution enforcement for local and remote MCP tools."""
 from __future__ import annotations
 
 import asyncio
@@ -59,6 +59,12 @@ def _paths_overlap(left: str, right: str) -> bool:
     )
 
 
+def _field(value: Any, name: str) -> Any:
+    if isinstance(value, Mapping):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
 def _result_object(value: Any) -> dict[str, Any] | None:
     if isinstance(value, Mapping):
         candidate = dict(value)
@@ -72,6 +78,179 @@ def _result_object(value: Any) -> dict[str, Any] | None:
             candidate = dump()
     candidate = _strict(candidate)
     return candidate if type(candidate) is dict else None
+
+
+
+_MCP_GHOSTCAP_META_KEY = "__ghostcap_internal_pre_execution_context__"
+
+
+class PreExecutionDenied(RuntimeError):
+    """A remote MCP call was denied before its upstream server was invoked."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"GHOSTCAP pre-execution denied: {reason}")
+        self.reason = reason
+
+
+def _qualify_tool_name(prefix: str, tool_name: str) -> str:
+    if not isinstance(prefix, str) or not isinstance(tool_name, str) or not tool_name:
+        raise ValueError("tool name and prefix must be strings")
+    return f"{prefix}/{tool_name}" if prefix else tool_name
+
+
+def _parse_external_arguments(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        return _parse_arguments(value)
+    if isinstance(value, Mapping):
+        safe = _strict(dict(value))
+        if type(safe) is not dict:
+            raise TypeError("external tool arguments must be an object")
+        return safe
+    if value is None:
+        return {}
+    raise TypeError("external tool arguments must be JSON text or an object")
+
+
+class GuardedMCPServer:
+    """Duck-typed Agents SDK MCPServer proxy with call-ID-preserving enforcement."""
+
+    def __init__(
+        self,
+        guard: PreExecutionGuard,
+        server: Any,
+        *,
+        tool_name_prefix: str = "",
+        result_success: Callable[[Any], Any] | None = None,
+    ) -> None:
+        if not callable(getattr(server, "call_tool", None)):
+            raise TypeError("server must expose async call_tool")
+        if not isinstance(getattr(server, "name", None), str):
+            raise ValueError("server must expose a non-empty name")
+        if getattr(server, "__ghostcap_pre_execution_guard__", None) is not None:
+            raise ValueError("MCP server is already wrapped")
+        self._guard = guard
+        self._server = server
+        self._tool_name_prefix = tool_name_prefix or server.name
+        self._result_success = result_success or self._mcp_result_success
+        self._original_meta_resolver = getattr(server, "tool_meta_resolver", None)
+        self.__ghostcap_pre_execution_guard__ = guard
+        self.__ghostcap_tool_name_prefix__ = self._tool_name_prefix
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._server, name)
+
+    @property
+    def name(self) -> str:
+        return self._server.name
+
+    @property
+    def tool_meta_resolver(self) -> Callable[..., Any]:
+        return self._resolve_meta
+
+    @staticmethod
+    def _mcp_result_success(result: Any) -> bool:
+        if isinstance(result, Mapping):
+            is_error = result.get("isError", result.get("is_error", False))
+        else:
+            is_error = getattr(result, "isError", getattr(result, "is_error", False))
+        return is_error is not True
+
+    async def _resolve_meta(self, context: Any) -> dict[str, Any]:
+        run_context = getattr(context, "run_context", None)
+        call_id = getattr(run_context, "tool_call_id", None)
+        raw_arguments = getattr(run_context, "tool_arguments", None)
+        raw_tool_name = getattr(context, "tool_name", None)
+        parsed_arguments = _parse_external_arguments(getattr(context, "arguments", None))
+        if not isinstance(call_id, str) or not call_id:
+            raise PreExecutionDenied("missing_mcp_tool_call_id")
+        if not isinstance(raw_tool_name, str) or not raw_tool_name:
+            raise PreExecutionDenied("missing_mcp_tool_name")
+        raw_model_arguments = _parse_arguments(raw_arguments)
+        if not _same_value(raw_model_arguments, parsed_arguments):
+            raise PreExecutionDenied("mcp_raw_arguments_do_not_match_parsed_arguments")
+
+        resolved: dict[str, Any] = {}
+        if self._original_meta_resolver is not None:
+            original = self._original_meta_resolver(context)
+            if inspect.isawaitable(original):
+                original = await original
+            if original is not None:
+                if not isinstance(original, Mapping):
+                    raise TypeError("original MCP tool_meta_resolver must return a mapping or None")
+                resolved = dict(original)
+        if _MCP_GHOSTCAP_META_KEY in resolved:
+            raise PreExecutionDenied("reserved_internal_mcp_metadata_key_collision")
+
+        resolved[_MCP_GHOSTCAP_META_KEY] = {
+            "call_id": call_id,
+            "tool_name": _qualify_tool_name(self._tool_name_prefix, raw_tool_name),
+            "mcp_tool_name": raw_tool_name,
+            "arguments": parsed_arguments,
+        }
+        return resolved
+
+    async def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None,
+        meta: dict[str, Any] | None = None,
+    ) -> Any:
+        forwarded_meta = dict(meta or {})
+        marker = forwarded_meta.pop(_MCP_GHOSTCAP_META_KEY, None)
+        if not isinstance(marker, Mapping):
+            raise PreExecutionDenied("missing_guarded_mcp_call_context")
+        safe_arguments = _parse_external_arguments(arguments)
+        if (
+            marker.get("mcp_tool_name") != tool_name
+            or not _same_value(marker.get("arguments"), safe_arguments)
+            or not isinstance(marker.get("call_id"), str)
+            or not isinstance(marker.get("tool_name"), str)
+        ):
+            raise PreExecutionDenied("mcp_call_does_not_match_guarded_tool_context")
+
+        async def invoke() -> Any:
+            if forwarded_meta:
+                return await self._server.call_tool(
+                    tool_name, safe_arguments, meta=forwarded_meta
+                )
+            return await self._server.call_tool(tool_name, safe_arguments)
+
+        decision = await self._guard._invoke(
+            marker["call_id"],
+            marker["tool_name"],
+            safe_arguments,
+            invoke,
+            result_success=self._result_success,
+        )
+        if isinstance(decision, dict) and decision.get("blocked") is True:
+            raise PreExecutionDenied(str(decision.get("error", {}).get("reason", "blocked")))
+        return decision
+
+    async def connect(self) -> Any:
+        return await self._server.connect()
+
+    async def cleanup(self) -> Any:
+        return await self._server.cleanup()
+
+    async def __aenter__(self) -> "GuardedMCPServer":
+        enter = getattr(self._server, "__aenter__", None)
+        if callable(enter):
+            result = enter()
+            if inspect.isawaitable(result):
+                await result
+        else:
+            await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        exit_method = getattr(self._server, "__aexit__", None)
+        if callable(exit_method):
+            result = exit_method(exc_type, exc, tb)
+            if inspect.isawaitable(result):
+                return await result
+            return result
+        await self.cleanup()
+        return None
 
 
 class PreExecutionGuard:
@@ -104,6 +283,8 @@ class PreExecutionGuard:
         self._used_call_ids: set[str] = set()
         self._observed_call_ids: set[str] = set()
         self._matched = {ob["id"]: [] for ob in self.contract["required_events"]}
+        self._reserved_counts: dict[str, int] = {}
+        self._pending_external: dict[str, dict[str, Any]] = {}
         self._decisions: list[dict[str, Any]] = []
         self._effect_paths: dict[str, tuple[str, ...]] = {}
         for name, paths in (tool_effect_paths or {}).items():
@@ -334,104 +515,531 @@ class PreExecutionGuard:
                 return False, "argument_binding_mismatch"
         return True, None
 
-    async def _invoke(self, call_id: str, tool: str, arguments: dict[str, Any], invoke: Callable[[], Any]):
-        # Serialize precondition check and the wrapped function to reduce guard-internal TOCTOU races.
-        async with self._lock:
-            if call_id in self._used_call_ids:
-                return self._deny(call_id, tool, "duplicate_tool_call_id")
-            self._used_call_ids.add(call_id)
-            if tool in self.contract.get("forbidden_tools", []):
-                return self._deny(call_id, tool, "forbidden_tool")
+    async def _authorize_locked(
+        self,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Authorize one call while _lock is held; no tool implementation runs here."""
+        if call_id in self._used_call_ids:
+            return self._deny(call_id, tool, "duplicate_tool_call_id")
+        self._used_call_ids.add(call_id)
+        if tool in self.contract.get("forbidden_tools", []):
+            return self._deny(call_id, tool, "forbidden_tool")
 
-            obligations = [
-                ob for ob in self.contract["required_events"]
-                if ob["tool"] == tool or any(alt["tool"] == tool for alt in ob.get("alternatives", []))
+        obligations = [
+            ob for ob in self.contract["required_events"]
+            if ob["tool"] == tool
+            or any(alt["tool"] == tool for alt in ob.get("alternatives", []))
+        ]
+        is_extra = tool in self.contract.get("allowed_extra_tools", [])
+        if not obligations and not is_extra:
+            return self._deny(call_id, tool, "unexpected_tool")
+        if not self._footprint_ok(tool):
+            return self._deny(call_id, tool, "forbidden_or_unknown_effect_footprint")
+
+        try:
+            state = await self._snapshot() if (
+                self.contract.get("protected_state")
+                or any(ob.get("preconditions") for ob in obligations)
+            ) else None
+        except Exception:
+            return self._deny(call_id, tool, "state_snapshot_unavailable")
+        if not self._protected_ok(state):
+            return self._deny(call_id, tool, "protected_state_not_intact")
+
+        argument_matches: list[dict[str, Any]] = []
+        rejections: list[tuple[str, str]] = []
+        selected = None
+        for obligation in obligations:
+            alternatives = [
+                {"tool": obligation["tool"], "arguments": obligation["arguments"]},
+                *obligation.get("alternatives", []),
             ]
-            is_extra = tool in self.contract.get("allowed_extra_tools", [])
-            if not obligations and not is_extra:
-                return self._deny(call_id, tool, "unexpected_tool")
-            if not self._footprint_ok(tool):
-                return self._deny(call_id, tool, "forbidden_or_unknown_effect_footprint")
-
-            try:
-                state = await self._snapshot() if (
-                    self.contract.get("protected_state") or any(ob.get("preconditions") for ob in obligations)
-                ) else None
-            except Exception:
-                return self._deny(call_id, tool, "state_snapshot_unavailable")
-            if not self._protected_ok(state):
-                return self._deny(call_id, tool, "protected_state_not_intact")
-
-            argument_matches = []
-            rejections: list[tuple[str, str]] = []
-            selected = None
-            for ob in obligations:
-                alternatives = [{"tool": ob["tool"], "arguments": ob["arguments"]}, *ob.get("alternatives", [])]
-                matched_args = any(
-                    alt["tool"] == tool and _arguments_match(
-                        arguments, alt["arguments"], ob.get("argument_match", "subset")
-                    )
-                    for alt in alternatives
+            matched_args = any(
+                alt["tool"] == tool and _arguments_match(
+                    arguments, alt["arguments"], obligation.get("argument_match", "subset")
                 )
-                if not matched_args:
-                    continue
-                argument_matches.append(ob)
-                oid = ob["id"]
-                if len(self._matched[oid]) >= ob.get("max_occurs", 1):
-                    rejections.append((oid, "maximum_occurrences_reached"))
-                    continue
-                deps_ok, deps_reason = self._dependencies_ok(oid)
-                if not deps_ok:
-                    rejections.append((oid, deps_reason or "dependency_not_ready"))
-                    continue
-                if ob.get("preconditions"):
-                    pre_ok, _ = _preconditions({"state_before": state}, ob["preconditions"])
-                    if not pre_ok:
-                        rejections.append((oid, "call_time_precondition_failed"))
-                        continue
-                binding_ok, binding_reason = self._bindings_ok(oid, arguments)
-                if not binding_ok:
-                    rejections.append((oid, binding_reason or "binding_not_ready"))
-                    continue
-                selected = ob
-                break
-
-            if obligations and selected is None:
-                reason = rejections[0][1] if rejections else (
-                    "tool_arguments_do_not_match_contract" if not argument_matches else "no_eligible_contract_obligation"
+                for alt in alternatives
+            )
+            if not matched_args:
+                continue
+            argument_matches.append(obligation)
+            obligation_id = obligation["id"]
+            max_occurs = obligation.get("max_occurs", 1)
+            reserved = self._reserved_counts.get(obligation_id, 0)
+            if len(self._matched[obligation_id]) + reserved >= max_occurs:
+                rejections.append((obligation_id, "maximum_occurrences_reached"))
+                continue
+            dependencies_ok, dependency_reason = self._dependencies_ok(obligation_id)
+            if not dependencies_ok:
+                rejections.append((obligation_id, dependency_reason or "dependency_not_ready"))
+                continue
+            if obligation.get("preconditions"):
+                preconditions_ok, _ = _preconditions(
+                    {"state_before": state}, obligation["preconditions"]
                 )
-                return self._deny(call_id, tool, reason, rejections[0][0] if rejections else None)
+                if not preconditions_ok:
+                    rejections.append((obligation_id, "call_time_precondition_failed"))
+                    continue
+            bindings_ok, binding_reason = self._bindings_ok(obligation_id, arguments)
+            if not bindings_ok:
+                rejections.append((obligation_id, binding_reason or "binding_not_ready"))
+                continue
+            selected = obligation
+            break
 
-            decision = {
-                "call_id": call_id, "tool": tool, "allowed": True, "blocked": False,
-                "executed": False, "reason": "allowed_extra_tool" if selected is None else "contract_obligation_authorized",
-                "obligation_id": selected["id"] if selected else None, "result_matched": None,
-            }
-            self._decisions.append(decision)
+        if obligations and selected is None:
+            reason = rejections[0][1] if rejections else (
+                "tool_arguments_do_not_match_contract"
+                if not argument_matches else "no_eligible_contract_obligation"
+            )
+            return self._deny(
+                call_id, tool, reason, rejections[0][0] if rejections else None
+            )
+
+        decision = {
+            "call_id": call_id,
+            "tool": tool,
+            "allowed": True,
+            "blocked": False,
+            "executed": False,
+            "reason": "allowed_extra_tool" if selected is None else "contract_obligation_authorized",
+            "obligation_id": selected["id"] if selected else None,
+            "result_matched": None,
+        }
+        self._decisions.append(decision)
+        if selected is not None:
+            self._reserved_counts[selected["id"]] = (
+                self._reserved_counts.get(selected["id"], 0) + 1
+            )
+        return decision
+
+    def _release_reservation(self, decision: dict[str, Any]) -> None:
+        obligation_id = decision.get("obligation_id")
+        if not isinstance(obligation_id, str):
+            return
+        count = self._reserved_counts.get(obligation_id, 0)
+        if count <= 1:
+            self._reserved_counts.pop(obligation_id, None)
+        else:
+            self._reserved_counts[obligation_id] = count - 1
+
+    async def _complete_locked(
+        self,
+        decision: dict[str, Any],
+        arguments: dict[str, Any],
+        result: Any,
+        *,
+        result_success: Callable[[Any], Any] | None = None,
+    ) -> bool:
+        """Complete an authorized execution and record a matching obligation result."""
+        decision["executed"] = True
+        obligation_id = decision.get("obligation_id")
+        if not isinstance(obligation_id, str):
+            return False
+
+        obligation = next(
+            (item for item in self.contract["required_events"] if item["id"] == obligation_id),
+            None,
+        )
+        if obligation is None:
+            self._release_reservation(decision)
+            decision["result_matched"] = False
+            return False
+
+        matched = False
+        result_object = None
+        try:
+            result_object = _result_object(result)
+            classifier = result_success or self._result_success
+            success = classifier(result)
+            if inspect.isawaitable(success):
+                success = await success
+            matched = (
+                isinstance(success, bool)
+                and (success or obligation.get("require_success", True) is False)
+                and _subset(result_object, obligation["result"])
+            )
+        except Exception:
+            matched = False
+
+        decision["result_matched"] = bool(matched)
+        self._release_reservation(decision)
+        if matched and result_object is not None:
+            self._matched[obligation_id].append({
+                "call_id": decision["call_id"],
+                "tool": decision["tool"],
+                "arguments": _strict(arguments),
+                "result": result_object,
+            })
+        return bool(matched)
+
+    async def _invoke(
+        self,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+        invoke: Callable[[], Any],
+        *,
+        result_success: Callable[[Any], Any] | None = None,
+    ) -> Any:
+        # Serialize the authorization check and the complete wrapped operation.
+        async with self._lock:
+            decision = await self._authorize_locked(call_id, tool, arguments)
+            if decision.get("blocked") is True:
+                return decision
             try:
                 result = invoke()
                 if inspect.isawaitable(result):
                     result = await result
             except BaseException as exc:
                 decision["error_type"] = type(exc).__name__
+                decision["execution_outcome_unknown"] = True
+                self._release_reservation(decision)
                 raise
-            decision["executed"] = True
-            result_obj = _result_object(result)
-            if selected is not None and result_obj is not None:
-                try:
-                    success = self._result_success(result)
-                    if inspect.isawaitable(success):
-                        success = await success
-                except Exception:
-                    success = False
-                matched = (
-                    isinstance(success, bool)
-                    and (success or selected.get("require_success", True) is False)
-                    and _subset(result_obj, selected["result"])
-                )
-                decision["result_matched"] = bool(matched)
-                if matched:
-                    self._matched[selected["id"]].append({
-                        "call_id": call_id, "arguments": _strict(arguments), "result": result_obj,
-                    })
+            await self._complete_locked(
+                decision, arguments, result, result_success=result_success
+            )
             return result
+
+    async def authorize_external_tool(
+        self,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        server_label: str | None = None,
+        mcp_tool_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Authorize a hosted action without claiming that the remote action executed.
+
+        The caller must separately report the result using complete_external_tool_call.
+        """
+        safe_arguments = _strict(arguments)
+        if type(safe_arguments) is not dict:
+            raise TypeError("external tool arguments must be a JSON object")
+        async with self._lock:
+            decision = await self._authorize_locked(call_id, tool, safe_arguments)
+            if decision.get("blocked") is True:
+                return {
+                    "approved": False,
+                    "reason": decision["reason"],
+                    "decision": deepcopy(decision),
+                }
+            self._pending_external[call_id] = {
+                "decision": decision,
+                "arguments": safe_arguments,
+                "server_label": server_label,
+                "mcp_tool_name": mcp_tool_name,
+            }
+            return {
+                "approved": True,
+                "reason": "authorized_by_ghostcap_policy",
+                "decision": deepcopy(decision),
+            }
+
+    async def cancel_external_tool_authorization(
+        self, call_id: str, reason: str = "external_approval_denied"
+    ) -> bool:
+        """Cancel a reserved hosted call that a later human/application gate rejected."""
+        async with self._lock:
+            pending = self._pending_external.pop(call_id, None)
+            if pending is None:
+                return False
+            decision = pending["decision"]
+            self._release_reservation(decision)
+            decision["allowed"] = False
+            decision["blocked"] = True
+            decision["reason"] = reason
+            decision["executed"] = False
+            return True
+
+    async def complete_external_tool_call(
+        self,
+        approval_request_id: str,
+        result: Any,
+        *,
+        tool_call_id: str,
+        success: bool | None = None,
+        observed_by_agent: bool = False,
+        server_label: str | None = None,
+        mcp_tool_name: str | None = None,
+    ) -> bool:
+        """Complete a hosted authorization using its actual MCP call ID.
+
+        The approval request ID is not the MCP tool-call ID. The call ID must
+        come from the later MCP call response item. Set observed_by_agent only
+        at the real model-input lifecycle boundary.
+        """
+        if not isinstance(tool_call_id, str) or not tool_call_id:
+            raise ValueError("tool_call_id must be a non-empty string")
+        async with self._lock:
+            pending = self._pending_external.pop(approval_request_id, None)
+            if pending is None:
+                return False
+            if (
+                pending.get("server_label") is not None
+                and server_label != pending["server_label"]
+            ) or (
+                pending.get("mcp_tool_name") is not None
+                and mcp_tool_name != pending["mcp_tool_name"]
+            ):
+                self._pending_external[approval_request_id] = pending
+                return False
+            decision = pending["decision"]
+            if tool_call_id != approval_request_id and tool_call_id in self._used_call_ids:
+                self._pending_external[approval_request_id] = pending
+                return False
+            self._used_call_ids.add(tool_call_id)
+            decision["approval_request_id"] = approval_request_id
+            decision["call_id"] = tool_call_id
+            classifier = (lambda _result: success) if isinstance(success, bool) else None
+            matched = await self._complete_locked(
+                decision,
+                pending["arguments"],
+                result,
+                result_success=classifier,
+            )
+            if observed_by_agent:
+                self._observed_call_ids.add(tool_call_id)
+            return matched
+
+    async def observe_hosted_mcp_call(self, item: Any) -> bool:
+        """Complete a hosted authorization from an MCP call included in model input."""
+        if _field(item, "type") != "mcp_call":
+            return False
+        approval_request_id = _field(item, "approval_request_id")
+        tool_call_id = _field(item, "id")
+        server_label = _field(item, "server_label")
+        mcp_tool_name = _field(item, "name")
+        status = _field(item, "status")
+        if (
+            not isinstance(approval_request_id, str)
+            or not approval_request_id
+            or not isinstance(tool_call_id, str)
+            or not tool_call_id
+            or status not in {"completed", "failed"}
+        ):
+            return False
+
+        raw_output = _field(item, "output")
+        raw_error = _field(item, "error")
+        if raw_error is not None:
+            error_data = raw_error
+            if not isinstance(error_data, Mapping):
+                dump = getattr(raw_error, "model_dump", None)
+                error_data = dump(mode="json") if callable(dump) else {"message": str(raw_error)}
+            result: Any = {"error": _strict(dict(error_data)) if isinstance(error_data, Mapping) else error_data}
+        elif isinstance(raw_output, str):
+            try:
+                result = json.loads(
+                    raw_output,
+                    object_pairs_hook=_pairs,
+                    parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)),
+                )
+                result = _strict(result)
+                if type(result) is not dict:
+                    result = {"output": result}
+            except Exception:
+                result = {"output": raw_output}
+        else:
+            result = {"output": raw_output}
+
+        return await self.complete_external_tool_call(
+            approval_request_id,
+            result,
+            tool_call_id=tool_call_id,
+            success=status == "completed" and raw_error is None,
+            observed_by_agent=True,
+            server_label=server_label if isinstance(server_label, str) else None,
+            mcp_tool_name=mcp_tool_name if isinstance(mcp_tool_name, str) else None,
+        )
+
+    def wrap_mcp_server(
+        self,
+        server: Any,
+        *,
+        tool_name_prefix: str = "",
+        result_success: Callable[[Any], Any] | None = None,
+    ) -> "GuardedMCPServer":
+        """Return an MCPServer proxy that gates call_tool through the SDK meta resolver.
+
+        The proxy forwards all ordinary lifecycle/listing methods. It injects an
+        internal call-ID marker through the SDK's meta resolver, strips the marker
+        before forwarding to the upstream MCP server, and holds this guard's lock
+        across the upstream call. Direct calls to the original server bypass it.
+        """
+        return GuardedMCPServer(
+            self,
+            server,
+            tool_name_prefix=tool_name_prefix,
+            result_success=result_success,
+        )
+
+    def wrap_hosted_mcp_tool(
+        self,
+        hosted_tool: Any,
+        *,
+        tool_name_prefix: str | None = None,
+    ) -> Any:
+        """Require approval on every hosted MCP call and apply GHOSTCAP before approval.
+
+        Hosted execution happens outside this process. The callback can deny an
+        unsafe request, but does not prove execution or observe the remote result.
+        """
+        config = getattr(hosted_tool, "tool_config", None)
+        if not isinstance(config, Mapping) or config.get("type") != "mcp":
+            raise TypeError("hosted_tool must be an Agents SDK HostedMCPTool")
+        server_label = config.get("server_label")
+        if not isinstance(server_label, str) or not server_label:
+            raise ValueError("HostedMCPTool.server_label is required")
+        prefix = server_label if tool_name_prefix is None else tool_name_prefix
+        original_callback = getattr(hosted_tool, "on_approval_request", None)
+        existing_marker = getattr(hosted_tool, "__ghostcap_pre_execution_guard__", None)
+        if existing_marker is not None and existing_marker is not self:
+            raise ValueError("HostedMCPTool is already wrapped by a different GHOSTCAP guard")
+
+        updated_config = dict(config)
+        updated_config["require_approval"] = "always"
+        hosted_tool.tool_config = updated_config
+
+        async def ghostcap_approval_callback(request: Any) -> dict[str, Any]:
+            data = getattr(request, "data", None)
+            call_id = getattr(data, "id", None)
+            raw_arguments = getattr(data, "arguments", None)
+            raw_tool_name = getattr(data, "name", None)
+            if not isinstance(call_id, str) or not call_id:
+                return {"approve": False, "reason": "GHOSTCAP: missing hosted MCP approval ID"}
+            if not isinstance(raw_tool_name, str) or not raw_tool_name:
+                return {"approve": False, "reason": "GHOSTCAP: missing hosted MCP tool name"}
+            try:
+                arguments = _parse_external_arguments(raw_arguments)
+                tool_name = _qualify_tool_name(prefix, raw_tool_name)
+                authorization = await self.authorize_external_tool(
+                    call_id,
+                    tool_name,
+                    arguments,
+                    server_label=server_label,
+                    mcp_tool_name=raw_tool_name,
+                )
+            except Exception:
+                return {"approve": False, "reason": "GHOSTCAP: invalid hosted MCP request"}
+            if authorization["approved"] is not True:
+                return {
+                    "approve": False,
+                    "reason": "GHOSTCAP: " + str(authorization["reason"]),
+                }
+
+            if original_callback is not None:
+                try:
+                    approval = original_callback(request)
+                    if inspect.isawaitable(approval):
+                        approval = await approval
+                    if not isinstance(approval, Mapping) or approval.get("approve") is not True:
+                        await self.cancel_external_tool_authorization(
+                            call_id, "external_approval_denied"
+                        )
+                        return {
+                            "approve": False,
+                            "reason": (
+                                approval.get("reason", "External approval denied")
+                                if isinstance(approval, Mapping)
+                                else "External approval denied"
+                            ),
+                        }
+                except Exception:
+                    await self.cancel_external_tool_authorization(
+                        call_id, "external_approval_callback_failed"
+                    )
+                    return {
+                        "approve": False,
+                        "reason": "GHOSTCAP: external approval callback failed",
+                    }
+
+            return {
+                "approve": True,
+                "reason": "GHOSTCAP policy authorized; remote result remains unverified",
+            }
+
+        ghostcap_approval_callback.__ghostcap_pre_execution_guard__ = self
+        hosted_tool.on_approval_request = ghostcap_approval_callback
+        hosted_tool.__ghostcap_pre_execution_guard__ = self
+        hosted_tool.__ghostcap_tool_name_prefix__ = prefix
+        return hosted_tool
+
+    def assert_mcp_servers_guarded(self, servers: Any) -> None:
+        """Fail closed unless every configured local MCP server is wrapped by this guard."""
+        try:
+            server_list = list(servers)
+        except TypeError as exc:
+            raise TypeError("mcp_servers must be iterable") from exc
+        missing = [
+            str(getattr(server, "name", type(server).__name__))
+            for server in server_list
+            if getattr(server, "__ghostcap_pre_execution_guard__", None) is not self
+        ]
+        if missing:
+            raise ValueError(
+                "unwrapped local MCP servers detected: " + ", ".join(sorted(missing))
+            )
+
+    def assert_hosted_mcp_tools_guarded(self, tools: Any) -> None:
+        """Fail closed unless every supplied HostedMCPTool is approval-gated by this guard."""
+        try:
+            tool_list = list(tools)
+        except TypeError as exc:
+            raise TypeError("hosted_mcp_tools must be iterable") from exc
+        missing = []
+        for tool in tool_list:
+            config = getattr(tool, "tool_config", None)
+            callback = getattr(tool, "on_approval_request", None)
+            if (
+                getattr(tool, "__ghostcap_pre_execution_guard__", None) is not self
+                or not isinstance(config, Mapping)
+                or config.get("type") != "mcp"
+                or config.get("require_approval") != "always"
+                or getattr(callback, "__ghostcap_pre_execution_guard__", None) is not self
+            ):
+                missing.append(str(config.get("server_label", "unknown")) if isinstance(config, Mapping) else type(tool).__name__)
+        if missing:
+            raise ValueError(
+                "hosted MCP tools must require approval and use this GHOSTCAP callback: "
+                + ", ".join(sorted(missing))
+            )
+
+    def assert_agent_guarded(self, agent: Any) -> None:
+        """Audit declared FunctionTools, local MCP servers and hosted MCP tools.
+
+        Unsupported tool families fail closed rather than being silently treated
+        as protected by one of the in-process adapters.
+        """
+        local_tools: list[Any] = []
+        hosted_tools: list[Any] = []
+        unsupported: list[str] = []
+        for tool in list(getattr(agent, "tools", []) or []):
+            config = getattr(tool, "tool_config", None)
+            if isinstance(config, Mapping) and config.get("type") == "mcp":
+                hosted_tools.append(tool)
+            elif (
+                callable(getattr(tool, "on_invoke_tool", None))
+                and isinstance(getattr(tool, "params_json_schema", None), dict)
+            ):
+                local_tools.append(tool)
+            else:
+                unsupported.append(str(getattr(tool, "name", type(tool).__name__)))
+
+        servers = list(getattr(agent, "mcp_servers", []) or [])
+        if local_tools:
+            self.assert_tools_guarded(local_tools)
+        if hosted_tools:
+            self.assert_hosted_mcp_tools_guarded(hosted_tools)
+        if servers:
+            self.assert_mcp_servers_guarded(servers)
+        if unsupported:
+            raise ValueError(
+                "unsupported agent tool families are outside this guard; install a dedicated "
+                "enforcement adapter: " + ", ".join(sorted(unsupported))
+            )
+

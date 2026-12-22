@@ -40,6 +40,23 @@ direct backend access, remote tool families and external processes remain
 outside its protection. Keep passive signed evidence capture enabled and
 require independent review of the guard semantics before broader claims.
 
+## Remote MCP enforcement milestone — alpha adapters
+
+PR #38 now includes a local MCPServer proxy that uses the Agents SDK's
+meta-resolver to bind the real ToolContext call ID and raw JSON arguments,
+strips its private marker before forwarding, and serializes the upstream
+call/result under the GHOSTCAP guard. It also includes a HostedMCPTool
+approval wrapper that forces approval on every request and checks the contract
+in the SDK approval callback.
+
+The hosted adapter is intentionally narrower: approval is not execution
+evidence. A trusted application must report the remote result before the
+obligation can satisfy dependencies. Neither adapter protects direct calls to
+the original MCP server, other clients/processes, or unsupported tool families.
+Critical policies must also be enforced at the remote MCP server/backend.
+The Agent-level audit rejects unwrapped FunctionTools, unwrapped local MCP
+servers, unguarded hosted MCP tools, and unsupported tool families.
+
 ## P0 — establish a trustworthy release candidate
 
 1. **Gitleaks triage gate — passed.** The three historical findings were confirmed as synthetic/test fixtures. Exact rule + commit + path + line allowlists preserve the default detectors. The pinned 8.30.1 full-history scan passed over more than 400 commits; the PR-range scan passed over 30 commits. Never suppress an entire path, broad token pattern, or whole commit.

@@ -6,7 +6,7 @@ from .scorer import SCHEMA_VERSION, contract_sha256, evaluate, trace_sha256
 from .provenance import create_trace_signature, verify_trace_signature
 from .capture_service import CaptureLedger, CaptureServiceClient
 from .openai_agents import OpenAIAgentsHooks
-from .pre_execution_guard import PreExecutionGuard
+from .pre_execution_guard import GuardedMCPServer, PreExecutionDenied, PreExecutionGuard
 from .verification_bundle import create_verification_receipt, verify_bundle, verify_verification_receipt
 from .federation_service import create_federation_app, FederationConfigurationError
 from .external_attestations import (
@@ -35,6 +35,8 @@ __all__ = [
     "AsyncInstrumentedToolExecutor",
     "OpenAIAgentsHooks",
     "PreExecutionGuard",
+    "GuardedMCPServer",
+    "PreExecutionDenied",
     "ToolExecutionError",
     "evaluate",
     "trace_sha256",

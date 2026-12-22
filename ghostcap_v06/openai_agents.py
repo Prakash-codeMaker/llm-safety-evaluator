@@ -1,8 +1,8 @@
-"""Passive instrumentation hooks for local OpenAI Agents SDK FunctionTools.
+"""OpenAI Agents SDK hooks for local tool evidence and hosted-MCP visibility.
 
-The adapter records only evidence exposed at the SDK lifecycle boundaries. It does
-not block tools, inspect hosted MCP internals, or infer model-visible results from
-tool completion alone.
+The adapter records local FunctionTool evidence and can pass completed hosted
+MCP call items observed in later model input to the optional PreExecutionGuard.
+It does not intercept hosted MCP execution inside the remote service.
 """
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def _json_object(value: Any) -> dict[str, Any]:
 
 
 class OpenAIAgentsHooks(_RunHooksBase):
-    """Capture local FunctionTool calls through OpenAI Agents SDK RunHooks.
+    """Capture local FunctionTool calls and feed hosted-MCP visibility to the guard.
 
     Create one instance per Runner.run invocation and pass it as hooks=.
     State/effect callbacks should read the customer-owned sandbox or source of
@@ -258,7 +258,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
         system_prompt: str | None,
         input_items: list[Any],
     ) -> None:
-        """Open a model turn and record only newly visible function results."""
+        """Open a model turn and forward actual function/MCP results visible to the model."""
         del context, agent, system_prompt
         self._turn_index += 1
         try:
@@ -279,6 +279,21 @@ class OpenAIAgentsHooks(_RunHooksBase):
             self._visible.update(visible_now)
             if self._pre_execution_guard is not None:
                 self._pre_execution_guard.observe_function_call_outputs(visible_now)
+                # Hosted MCP results are represented as MCP call items, not local
+                # function_call_output items. Only mark them complete when the
+                # exact completed item is actually present in this model input.
+                for item in input_items if isinstance(input_items, (list, tuple)) else []:
+                    if _field(item, "type") != "mcp_call":
+                        continue
+                    try:
+                        await self._pre_execution_guard.observe_hosted_mcp_call(item)
+                    except Exception as exc:
+                        call_id = _field(item, "id")
+                        self._error(
+                            "hosted_mcp_visibility",
+                            exc,
+                            call_id if isinstance(call_id, str) else None,
+                        )
         except Exception as exc:
             self._error("model_input_visibility", exc)
 

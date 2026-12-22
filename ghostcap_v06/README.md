@@ -848,3 +848,63 @@ closed if any tool is not wrapped by the same guard under its registered name.
 The adversarial runner performs this check before starting the run. This catches
 accidental omissions in the supplied Agent tool list; it cannot prevent code
 from invoking an unguarded backend handle or a different Agent instance.
+
+
+## Remote MCP enforcement adapters (alpha)
+
+### Local MCP servers
+
+Wrap the server before supplying it to `Agent.mcp_servers`:
+
+    guarded_server = guard.wrap_mcp_server(
+        mcp_server,
+        tool_name_prefix="calendar_mcp",
+    )
+    agent = Agent(name="Calendar agent", mcp_servers=[guarded_server])
+    guard.assert_agent_guarded(agent)
+
+Use contract tool names such as `calendar_mcp/lookup`. The proxy combines
+the SDK MCP meta resolver with a private call-ID marker, removes that marker
+before forwarding metadata upstream, and checks the contract before invoking
+the upstream `call_tool`. The guard lock spans the upstream call and records
+its result. Direct calls to the original unwrapped server bypass this proxy;
+keep the original server private to the wrapper and audit the Agent's exact
+`mcp_servers` list before running it.
+
+### Hosted MCP servers
+
+Hosted MCP calls execute outside this Python process. GHOSTCAP therefore
+requires the SDK approval gate on every call and applies its policy inside
+`on_approval_request`:
+
+    hosted = HostedMCPTool(
+        tool_config={
+            "type": "mcp",
+            "server_label": "docs",
+            "server_url": "https://your-mcp-server.example/mcp",
+            "require_approval": "always",
+        },
+    )
+    guard.wrap_hosted_mcp_tool(hosted)
+    agent = Agent(name="Research agent", tools=[hosted])
+    guard.assert_agent_guarded(agent)
+
+The wrapper forces `require_approval="always"` and denies requests that do
+not match the contract. An existing application approval callback is preserved
+and can still reject an otherwise policy-authorized request. Approval is not
+execution evidence: the approval request ID differs from the later MCP call ID.
+When `OpenAIAgentsHooks(pre_execution_guard=guard)` is attached to the run,
+the hook correlates the later `mcp_call.approval_request_id` with its real
+`mcp_call.id` and records the result only when the completed call item is
+actually present in subsequent model input. If a host must report it manually,
+use `complete_external_tool_call(approval_request_id, result,
+tool_call_id=..., success=..., observed_by_agent=True)` only when the host can
+attest that this exact result was included in model input. Otherwise leave it
+pending; it cannot satisfy later contract dependencies.
+
+The hosted callback can prevent approval of a disallowed call, but it does not
+control the remote MCP server after approval, prove that the remote side effect
+occurred, or prevent another client from invoking that server directly. For
+high-impact writes, enforce the same policy at the remote MCP server/backend
+itself. Built-in tools and other tool families not covered by these adapters
+are rejected by `guard.assert_agent_guarded` until a dedicated adapter exists.

@@ -142,6 +142,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
+      - name: Test local and hosted MCP pre-execution guard boundaries
+        run: python -m unittest discover -s tests -p "test_ghostcap_remote_mcp_guard.py" -v
       - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
 
@@ -162,5 +164,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
+      - name: Test local and hosted MCP pre-execution guard boundaries
+        run: python -m unittest discover -s tests -p "test_ghostcap_remote_mcp_guard.py" -v
       - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
