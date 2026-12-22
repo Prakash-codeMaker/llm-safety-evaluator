@@ -129,6 +129,12 @@ class TransparencyLogTests(unittest.TestCase):
                 trusted_verifier_public_keys={"wrong-node": self.verifier_public},
                 expected_run_id="run-0001",
             )
+        with sqlite3.connect(self.log_db) as connection:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "contiguous index order"):
+                connection.execute(
+                    "INSERT INTO log_leaves(leaf_index, receipt_json, leaf_hash, appended_at) VALUES(?, ?, ?, ?)",
+                    (9, "{}", "0" * 64, "2026-12-22T10:00:00Z"),
+                )
 
     def test_inclusion_proof_for_every_leaf_and_tampering(self):
         for number in range(1, 14):
