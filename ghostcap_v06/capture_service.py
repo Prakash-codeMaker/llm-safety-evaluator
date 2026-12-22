@@ -523,7 +523,16 @@ class CaptureLedger:
             contract = json.loads(run["contract_json"])
             state_commitment_required = contract.get("require_state_commitment", False) is True
             snapshot_rows = db.execute(
-                "SELECT event_json FROM capture_events WHERE run_id=? AND kind='run_state_snapshot' ORDER BY seq",
+                """
+                SELECT events.event_json
+                  FROM capture_events AS events
+                  JOIN capture_event_index AS event_index
+                    ON event_index.run_id = events.run_id
+                   AND event_index.seq = events.seq
+                 WHERE events.run_id = ?
+                   AND event_index.kind = 'run_state_snapshot'
+                 ORDER BY events.seq
+                """,
                 (run_id,),
             ).fetchall()
             snapshot_roles = [json.loads(row["event_json"])["role"] for row in snapshot_rows]
