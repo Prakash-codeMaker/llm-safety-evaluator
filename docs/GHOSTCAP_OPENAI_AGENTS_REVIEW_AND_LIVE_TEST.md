@@ -20,6 +20,7 @@ The review must be performed by an engineer who did not author this PR. The purp
 
 - Can any incomplete or forged trace pass because a callback failed or did not fire?
 - Can a tool result that only appears in an SDK callback—but not in the next model input—be marked visible?
+- Can a matching call ID with a substituted, truncated, redacted, or guardrail-rewritten `function_call_output.output` be mistaken for the exact captured result? Confirm that structured outputs compare with strict JSON types and duplicate-key rejection, while unknown transformations remain unobserved.
 - Can duplicate JSON keys, NaN or Infinity change the interpreted tool arguments?
 - Can a formatted exception or failure envelope satisfy a success assertion?
 - Can concurrent calls be paired to the wrong result, and do overlapping calls with whole-state snapshots/effect observers explicitly fail closed when per-call attribution is unavailable?
