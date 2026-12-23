@@ -12,6 +12,7 @@ from ghostcap_v06.action_receipt_assurance import (
     attach_action_receipt_assurance,
     verify_action_receipt_assurance,
 )
+from ghostcap_v06.scorer import trace_sha256
 
 
 class ActionReceiptAssuranceTests(unittest.TestCase):
@@ -115,10 +116,22 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             },
         ]
 
-    def verify(self, request, receipt, *, trace=None, strict_success=True, receipts=None):
+    def verify(
+        self, request, receipt, *, trace=None, strict_success=True, receipts=None,
+        verification_report=None,
+    ):
+        captured_trace = self.trace(request) if trace is None else trace
+        if verification_report is None:
+            verification_report = {
+                "strict_success": strict_success,
+                "task_id": "refund-order-17",
+                "contract_sha256": self.policy.contract_sha256,
+                "trace_sha256": trace_sha256(captured_trace),
+                "score": {"contract": 1.0},
+            }
         return verify_action_receipt_assurance(
-            verification_report={"strict_success": strict_success, "score": {"contract": 1.0}},
-            captured_trace=self.trace(request) if trace is None else trace,
+            verification_report=verification_report,
+            captured_trace=captured_trace,
             required_actions=self.required(request),
             receipt_packages=[receipt] if receipts is None else receipts,
             expected_run_id="run-assurance-001",
@@ -224,10 +237,17 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
     def test_attach_helper_preserves_task_strict_success(self):
         request = self.request()
         receipt = self.execute(request)
-        original = {"strict_success": True, "score": {"contract": 1.0}}
+        captured_trace = self.trace(request)
+        original = {
+            "strict_success": True,
+            "task_id": "refund-order-17",
+            "contract_sha256": self.policy.contract_sha256,
+            "trace_sha256": trace_sha256(captured_trace),
+            "score": {"contract": 1.0},
+        }
         augmented = attach_action_receipt_assurance(
             original,
-            captured_trace=self.trace(request),
+            captured_trace=captured_trace,
             required_actions=self.required(request),
             receipt_packages=[receipt],
             expected_run_id="run-assurance-001",
@@ -255,6 +275,71 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected run/task"):
             self.verify(request, None, receipts=[])
 
+
+    def test_passing_score_cannot_be_reused_with_a_different_trace(self):
+        request = self.request()
+        receipt = self.execute(request)
+        actual_trace = self.trace(request)
+        unrelated_trace = self.trace(request, ok=False)
+        report_from_other_trace = {
+            "strict_success": True,
+            "task_id": "refund-order-17",
+            "contract_sha256": self.policy.contract_sha256,
+            "trace_sha256": trace_sha256(unrelated_trace),
+        }
+
+        with self.assertRaisesRegex(ValueError, "trace_sha256"):
+            self.verify(
+                request,
+                receipt,
+                trace=actual_trace,
+                verification_report=report_from_other_trace,
+            )
+
+    def test_passing_score_cannot_be_reused_for_a_different_task(self):
+        request = self.request()
+        receipt = self.execute(request)
+        report_for_other_task = {
+            "strict_success": True,
+            "task_id": "another-task",
+            "contract_sha256": self.policy.contract_sha256,
+            "trace_sha256": trace_sha256(self.trace(request)),
+        }
+
+        with self.assertRaisesRegex(ValueError, "task_id"):
+            self.verify(
+                request,
+                receipt,
+                verification_report=report_for_other_task,
+            )
+
+    def test_passing_score_cannot_be_reused_for_a_different_contract(self):
+        request = self.request()
+        receipt = self.execute(request)
+        report_for_other_contract = {
+            "strict_success": True,
+            "task_id": "refund-order-17",
+            "contract_sha256": "e" * 64,
+            "trace_sha256": trace_sha256(self.trace(request)),
+        }
+
+        with self.assertRaisesRegex(ValueError, "contract_sha256"):
+            self.verify(
+                request,
+                receipt,
+                verification_report=report_for_other_contract,
+            )
+
+    def test_unbound_legacy_report_is_not_accepted(self):
+        request = self.request()
+        receipt = self.execute(request)
+
+        with self.assertRaisesRegex(ValueError, "task_id"):
+            self.verify(
+                request,
+                receipt,
+                verification_report={"strict_success": True},
+            )
 
     def test_policy_must_match_independently_verified_contract_digest(self):
         request = self.request()
