@@ -139,7 +139,7 @@ def _package_parts(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
     required_evidence = {
         "provider", "account_id", "refund_id", "amount_minor", "currency",
         "charge_id", "payment_intent_id", "status", "created_unix",
-        "created_at", "api_key_mode", "tool_call_id", "contract_sha256",
+        "created_at", "api_key_mode", "tool_call_id", "contract_sha256", "reason",
     }
     if set(evidence) != required_evidence:
         raise ValueError("Stripe provider evidence has missing or unsupported fields")
@@ -161,6 +161,8 @@ def _package_parts(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         raise ValueError("Stripe evidence must identify its Charge or PaymentIntent")
     if type(evidence.get("status")) is not str or not evidence["status"]:
         raise ValueError("Stripe status must be a non-empty string")
+    if evidence.get("reason") is not None and type(evidence["reason"]) is not str:
+        raise ValueError("Stripe reason must be a string or null")
     if type(evidence.get("created_unix")) is not int or evidence["created_unix"] <= 0:
         raise ValueError("Stripe created_unix must be a positive integer")
     if type(evidence.get("created_at")) is not str or not evidence["created_at"]:
@@ -385,8 +387,10 @@ def append_provider_attestation_to_bundle(bundle_dir: Path, package_path: Path) 
     This does not verify the issuer signature. The offline verifier must receive
     pinned issuer keys and source-system trust before accepting the package.
     """
+    if bundle_dir.is_symlink():
+        raise ValueError("bundle path must not be a symlink")
     root = bundle_dir.resolve(strict=True)
-    if not root.is_dir() or root.is_symlink():
+    if not root.is_dir():
         raise ValueError("bundle path must be a real directory")
     manifest_path = root / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
@@ -416,8 +420,10 @@ def append_provider_attestation_to_bundle(bundle_dir: Path, package_path: Path) 
     trace = _read_json(root / "trace.json")
     if type(contract) is not dict or contract.get("task_id") != manifest.get("task_id"):
         raise ValueError("manifest task_id does not match contract.json")
+    if package_path.is_symlink():
+        raise ValueError("provider package must not be a symlink")
     package_file = package_path.resolve(strict=True)
-    if package_file.is_symlink() or not package_file.is_file():
+    if not package_file.is_file():
         raise ValueError("provider package must be a regular non-symlink file")
     if package_file == root / PROVIDER_ATTESTATION_FILE:
         raise ValueError("provider package input must be outside the bundle destination file")
