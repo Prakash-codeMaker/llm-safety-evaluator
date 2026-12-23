@@ -178,7 +178,7 @@ def _validate_report_binding(
     try:
         contract_digest = contract_sha256(contract)
         trace_digest = trace_sha256(captured_trace)
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("contract and captured trace must be canonical strict JSON") from exc
     if report.get("contract_sha256") != contract_digest:
         raise ValueError("scorer report contract_sha256 does not match the supplied contract")
@@ -281,7 +281,7 @@ def verify_signed_scorer_report(
         errors.append("expected_contract_sha256 must be an independently supplied lowercase SHA-256")
     try:
         expected_trace_digest = trace_sha256(captured_trace)
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, RecursionError):
         errors.append("captured_trace must be canonical strict JSON")
 
     if type(report) is not dict or not _strict_json(report):
