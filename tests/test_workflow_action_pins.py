@@ -11,6 +11,13 @@ class WorkflowActionPinTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(violations, [])
 
+    def test_quoted_full_commit_sha_is_accepted(self):
+        count, violations = check_workflow_text(
+            '      uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"'
+        )
+        self.assertEqual(count, 1)
+        self.assertEqual(violations, [])
+
     def test_mutable_tag_is_rejected(self):
         count, violations = check_workflow_text("      uses: actions/checkout@v7")
         self.assertEqual(count, 1)
@@ -38,6 +45,13 @@ class WorkflowActionPinTests(unittest.TestCase):
         count, violations = check_workflow_text(dynamic)
         self.assertEqual(count, 1)
         self.assertEqual(len(violations), 1)
+
+    def test_block_scalar_action_reference_is_rejected(self):
+        content = "      uses: >-\n        actions/checkout@v7\n"
+        count, violations = check_workflow_text(content)
+        self.assertEqual(count, 1)
+        self.assertEqual(len(violations), 1)
+        self.assertIn("block-scalar uses values are not allowed", violations[0])
 
     def test_comments_and_block_scalar_content_are_ignored(self):
         content = (
