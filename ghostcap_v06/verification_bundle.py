@@ -465,6 +465,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError(
                     "--required-actions, --action-receipts and --backend-policy must be supplied together"
                 )
+            for action_path in action_inputs:
+                if action_path.is_symlink() or not action_path.is_file():
+                    raise ValueError("action assurance input files must be regular non-symlink files")
             if not args.trusted_action_public_key or not args.trusted_action_source:
                 raise ValueError(
                     "action assurance requires at least one --trusted-action-public-key and --trusted-action-source"
