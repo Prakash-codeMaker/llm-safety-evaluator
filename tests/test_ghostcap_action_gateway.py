@@ -21,6 +21,7 @@ from ghostcap_v06.action_gateway import (
 from ghostcap_v06.external_attestations import (
     ExternalAttestationReplayStore,
     attach_external_corroboration,
+    create_external_attestation,
 )
 
 
@@ -278,6 +279,41 @@ class SandboxRefundBackendTests(unittest.TestCase):
             authenticated="attacker-99",
         )
         self.assertFalse(tampered_report["verified"])
+
+    def test_signed_denial_with_non_string_reason_code_fails_closed(self):
+        request = self.request(
+            amount_minor=6000,
+            idempotency_key="refund-idempotency-denied-invalid-reason",
+        )
+        with self.assertRaises(ActionAuthorizationDenied) as caught:
+            self.execute(request)
+        original = caught.exception.denial_receipt
+        evidence = dict(original["evidence"])
+        evidence["reason_code"] = {"unexpected": "mapping"}
+        envelope = original["attestation"]
+        malformed_signed = create_external_attestation(
+            evidence,
+            issuer_id=envelope["issuer_id"],
+            key_id=envelope["key_id"],
+            source_system=envelope["source_system"],
+            attestation_id=envelope["attestation_id"],
+            source_record_id=envelope["source_record_id"],
+            run_id=envelope["run_id"],
+            task_id=envelope["task_id"],
+            action_id=envelope["action_id"],
+            source_timestamp=envelope["source_timestamp"],
+            source_timestamp_semantics=envelope["source_timestamp_semantics"],
+            outcome="rejected",
+            private_key_pem=self.private_pem,
+            issued_at=envelope["issued_at"],
+        )
+
+        report = self.verify_denial(malformed_signed, request)
+        self.assertFalse(report["verified"])
+        self.assertTrue(
+            any("reason code is unsupported" in error for error in report["errors"]),
+            report,
+        )
 
     def test_repeated_denial_returns_same_immutable_signed_record(self):
         request = self.request(
