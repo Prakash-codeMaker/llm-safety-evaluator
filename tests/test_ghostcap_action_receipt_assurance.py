@@ -256,5 +256,22 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             self.verify(request, None, receipts=[])
 
 
+    def test_policy_must_match_independently_verified_contract_digest(self):
+        request = self.request()
+        with self.assertRaisesRegex(ValueError, "policy contract digest"):
+            verify_action_receipt_assurance(
+                verification_report={"strict_success": True},
+                captured_trace=self.trace(request),
+                required_actions=self.required(request),
+                receipt_packages=[],
+                expected_run_id="run-assurance-001",
+                expected_task_id="refund-order-17",
+                expected_contract_sha256="e" * 64,
+                expected_policy=self.policy,
+                trusted_issuer_public_keys=self.trusted_keys,
+                trusted_source_systems=self.trusted_sources,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
