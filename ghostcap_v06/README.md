@@ -325,7 +325,7 @@ pinned issuer key/source, the expected request and the expected backend policy.
 The result can be included in the existing external-corroboration report and
 the existing persisted replay store can consume it once. The added tests cover
 direct backend calls without the agent-side guard, principal spoofing, policy
-denials, stale versions, retries, concurrency, tampering and replay.
+denials, stale versions, retries, concurrency, tampering, replay and rollback when receipt signing/persistence fails.
 
 This is a local alpha reference backend, not a network service or a live
 payment integration. The authenticated-principal argument must be injected by
