@@ -317,6 +317,59 @@ class SandboxRefundBackend:
             "version": row[4],
         }
 
+    def get_action_receipt(
+        self,
+        transaction_id: str,
+        *,
+        authenticated_principal_id: str,
+    ) -> dict[str, Any] | None:
+        """Return a stored receipt only to its authenticated principal.
+
+        Before release, the method verifies the stored signature against the
+        public key derived from this backend's private key and the run/task/
+        action identity retained independently in the ledger.
+        """
+        transaction = _safe_identifier(transaction_id, "transaction_id")
+        principal = _safe_identifier(authenticated_principal_id, "authenticated_principal_id")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT run_id, task_id, action_id, receipt_json "
+                "FROM sandbox_action_receipts WHERE transaction_id=?",
+                (transaction,),
+            ).fetchone()
+        if row is None:
+            return None
+
+        package = json.loads(row[3])
+        evidence = package.get("evidence") if type(package) is dict else None
+        if type(evidence) is not dict or evidence.get("principal_id") != principal:
+            # Do not disclose whether another principal owns this receipt.
+            raise ActionAuthorizationDenied("action receipt is unavailable")
+        if evidence.get("resource_id") not in self.policy.allowed_resource_ids:
+            raise RuntimeError("stored action receipt references a resource outside backend policy")
+
+        try:
+            from cryptography.hazmat.primitives import serialization
+            from .external_attestations import _load_private_key, verify_external_attestation
+
+            public_pem = _load_private_key(self._private_key_pem).public_key().public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            verification = verify_external_attestation(
+                package,
+                trusted_issuer_public_keys={self.issuer_id: {self.key_id: public_pem}},
+                trusted_source_systems={self.issuer_id: {self.source_system}},
+                expected_run_id=row[0],
+                expected_task_id=row[1],
+                expected_action_id=row[2],
+            )
+        except Exception as exc:
+            raise RuntimeError("stored action receipt integrity verification failed") from exc
+        if verification.get("verified") is not True or evidence.get("transaction_id") != transaction:
+            raise RuntimeError("stored action receipt integrity verification failed")
+        return package
+
     def execute_refund(
         self,
         raw_request: Any,
