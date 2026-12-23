@@ -24,13 +24,19 @@ def _canonical_json(value: Any) -> bytes:
     ).encode("utf-8")
 
 
-def _receipt_identity(package: Any) -> tuple[Any, Any, Any] | None:
+def _receipt_identity(package: Any) -> tuple[Any, Any, Any, Any] | None:
     if type(package) is not dict:
         return None
     envelope = package.get("attestation")
-    if type(envelope) is not dict:
+    evidence = package.get("evidence")
+    if type(envelope) is not dict or type(evidence) is not dict:
         return None
-    return (envelope.get("run_id"), envelope.get("task_id"), envelope.get("action_id"))
+    return (
+        envelope.get("run_id"),
+        envelope.get("task_id"),
+        envelope.get("action_id"),
+        evidence.get("tool_call_id"),
+    )
 
 
 def verify_action_receipt_assurance(
@@ -133,7 +139,12 @@ def verify_action_receipt_assurance(
             trace_results.setdefault(call_id, []).append(event)
 
     expected_identities = {
-        (expected_run_id, expected_task_id, item["request"]["action_id"])
+        (
+            expected_run_id,
+            expected_task_id,
+            item["request"]["action_id"],
+            item["request"]["tool_call_id"],
+        )
         for item in requirements
     }
     receipts_by_identity: dict[tuple[Any, Any, Any], list[Any]] = {}
@@ -155,7 +166,7 @@ def verify_action_receipt_assurance(
         request = item["request"]
         action_id = request["action_id"]
         call_id = request["tool_call_id"]
-        identity = (expected_run_id, expected_task_id, action_id)
+        identity = (expected_run_id, expected_task_id, action_id, call_id)
         candidates = receipts_by_identity.get(identity, [])
         errors = []
 
