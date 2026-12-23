@@ -1,4 +1,5 @@
 """Tests for backend-owned action authorization and transaction-bound receipts."""
+import base64
 import sqlite3
 import tempfile
 import unittest
@@ -274,6 +275,67 @@ class SandboxRefundBackendTests(unittest.TestCase):
                 connection.execute("SELECT COUNT(*) FROM sandbox_action_receipts").fetchone()[0],
                 0,
             )
+
+    def test_receipt_signature_encoding_is_bounded_and_canonical(self):
+        receipt = self.execute(self.request())["receipt"]
+        signature = receipt["attestation"]["signature"]
+
+        oversized = {
+            "attestation": dict(receipt["attestation"]),
+            "evidence": dict(receipt["evidence"]),
+        }
+        oversized["attestation"]["signature"] = "A" * 1_000_000
+        oversized_report = self.verify(oversized)
+        self.assertFalse(oversized_report["verified"])
+        self.assertTrue(any("88-character" in error for error in oversized_report["errors"]))
+
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        self.assertTrue(signature.endswith("=="))
+        last_data_index = alphabet.index(signature[-3])
+        noncanonical_index = last_data_index ^ 1
+        noncanonical_signature = signature[:-3] + alphabet[noncanonical_index] + "=="
+        self.assertEqual(
+            base64.b64decode(noncanonical_signature, validate=True),
+            base64.b64decode(signature, validate=True),
+        )
+        noncanonical = {
+            "attestation": dict(receipt["attestation"]),
+            "evidence": dict(receipt["evidence"]),
+        }
+        noncanonical["attestation"]["signature"] = noncanonical_signature
+        noncanonical_report = self.verify(noncanonical)
+        self.assertFalse(noncanonical_report["verified"])
+        self.assertTrue(any("canonical Base64" in error for error in noncanonical_report["errors"]))
+
+    def test_external_evidence_rejects_cycles_and_excessive_nesting(self):
+        receipt = self.execute(self.request())["receipt"]
+        cyclic_evidence = dict(receipt["evidence"])
+        cycle = []
+        cycle.append(cycle)
+        cyclic_evidence["cycle"] = cycle
+        cyclic_package = {
+            "attestation": dict(receipt["attestation"]),
+            "evidence": cyclic_evidence,
+        }
+        cyclic_report = self.verify(cyclic_package)
+        self.assertFalse(cyclic_report["verified"])
+        self.assertIn("external evidence must be a strict JSON object", cyclic_report["errors"])
+
+        nested = []
+        cursor = nested
+        for _ in range(130):
+            child = []
+            cursor.append(child)
+            cursor = child
+        deep_evidence = dict(receipt["evidence"])
+        deep_evidence["nested"] = nested
+        deep_package = {
+            "attestation": dict(receipt["attestation"]),
+            "evidence": deep_evidence,
+        }
+        deep_report = self.verify(deep_package)
+        self.assertFalse(deep_report["verified"])
+        self.assertIn("external evidence must be a strict JSON object", deep_report["errors"])
 
     def test_receipt_signature_and_evidence_are_checked(self):
         receipt = self.execute(self.request())["receipt"]
