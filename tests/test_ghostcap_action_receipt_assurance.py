@@ -127,6 +127,8 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
                 "task_id": "refund-order-17",
                 "contract_sha256": self.policy.contract_sha256,
                 "trace_sha256": trace_sha256(captured_trace),
+                "trace_signature_verified": True,
+                "trace_signature_run_id": "run-assurance-001",
                 "score": {"contract": 1.0},
             }
         return verify_action_receipt_assurance(
@@ -243,6 +245,8 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             "task_id": "refund-order-17",
             "contract_sha256": self.policy.contract_sha256,
             "trace_sha256": trace_sha256(captured_trace),
+            "trace_signature_verified": True,
+            "trace_signature_run_id": "run-assurance-001",
             "score": {"contract": 1.0},
         }
         augmented = attach_action_receipt_assurance(
@@ -286,6 +290,8 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             "task_id": "refund-order-17",
             "contract_sha256": self.policy.contract_sha256,
             "trace_sha256": trace_sha256(unrelated_trace),
+            "trace_signature_verified": True,
+            "trace_signature_run_id": "run-assurance-001",
         }
 
         with self.assertRaisesRegex(ValueError, "trace_sha256"):
@@ -304,6 +310,8 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             "task_id": "another-task",
             "contract_sha256": self.policy.contract_sha256,
             "trace_sha256": trace_sha256(self.trace(request)),
+            "trace_signature_verified": True,
+            "trace_signature_run_id": "run-assurance-001",
         }
 
         with self.assertRaisesRegex(ValueError, "task_id"):
@@ -328,6 +336,44 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
                 request,
                 receipt,
                 verification_report=report_for_other_contract,
+            )
+
+    def test_score_signature_must_bind_the_expected_run_id(self):
+        request = self.request()
+        receipt = self.execute(request)
+        report_from_another_run = {
+            "strict_success": True,
+            "task_id": "refund-order-17",
+            "contract_sha256": self.policy.contract_sha256,
+            "trace_sha256": trace_sha256(self.trace(request)),
+            "trace_signature_verified": True,
+            "trace_signature_run_id": "run-from-another-evaluation",
+        }
+
+        with self.assertRaisesRegex(ValueError, "trace_signature_run_id"):
+            self.verify(
+                request,
+                receipt,
+                verification_report=report_from_another_run,
+            )
+
+    def test_action_assurance_rejects_unsigned_score_reports(self):
+        request = self.request()
+        receipt = self.execute(request)
+        unsigned_report = {
+            "strict_success": True,
+            "task_id": "refund-order-17",
+            "contract_sha256": self.policy.contract_sha256,
+            "trace_sha256": trace_sha256(self.trace(request)),
+            "trace_signature_verified": False,
+            "trace_signature_run_id": "run-assurance-001",
+        }
+
+        with self.assertRaisesRegex(ValueError, "verified capture trace signature"):
+            self.verify(
+                request,
+                receipt,
+                verification_report=unsigned_report,
             )
 
     def test_unbound_legacy_report_is_not_accepted(self):
