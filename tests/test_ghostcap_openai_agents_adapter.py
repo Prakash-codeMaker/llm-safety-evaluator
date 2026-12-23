@@ -51,7 +51,11 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             None,
             None,
             None,
-            [{"type": "function_call_output", "call_id": "call-check-1", "output": "available"}],
+            [{
+                "type": "function_call_output",
+                "call_id": "call-check-1",
+                "output": str(result),
+            }],
         )
 
         trace = hooks.to_trace()
@@ -83,6 +87,219 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         result = hooks.to_trace()[1]
         self.assertIsNone(result["visible_before_turn"])
 
+    async def test_schema_bound_json_output_is_visible_when_complete(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-schema-json",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        result = {"status": "ok", "owner": "account-7"}
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, result)
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-schema-json",
+                "output": json.dumps(result, separators=(",", ":")),
+            }],
+        )
+
+        self.assertEqual(hooks.to_trace()[1]["visible_before_turn"], 2)
+
+    async def test_matching_call_id_with_substituted_output_is_not_visible(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-substituted",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-substituted",
+                "output": '{"status":"denied"}',
+            }],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_matching_call_id_with_truncated_summary_is_not_visible(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-truncated",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok", "owner": "account-7"})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-truncated",
+                "output": "ok",
+            }],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_boolean_is_not_matched_by_integer_output(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("approved") is True
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-bool-int",
+            tool_name="check_authorization",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"approved": True})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-bool-int",
+                "output": '{"approved":1}',
+            }],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+
+    async def test_duplicate_output_call_ids_are_not_visible(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-duplicate-output",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [
+                {
+                    "type": "function_call_output",
+                    "call_id": "call-duplicate-output",
+                    "output": '{"status":"ok"}',
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "call-duplicate-output",
+                    "output": '{"status":"denied"}',
+                },
+            ],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+
+    async def test_reserved_wrapper_key_is_not_unwrapped_from_real_object(self):
+        hooks = OpenAIAgentsHooks(result_success=lambda value: isinstance(value, dict))
+        context = SimpleNamespace(
+            tool_call_id="call-wrapper-key",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        result = {"_ghostcap_value": "ordinary-tool-field"}
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, result)
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-wrapper-key",
+                "output": "ordinary-tool-field",
+            }],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+
+    async def test_null_tool_output_is_visible_in_sdk_string_form(self):
+        hooks = OpenAIAgentsHooks(result_success=lambda value: value is None)
+        context = SimpleNamespace(
+            tool_call_id="call-null-output",
+            tool_name="read_optional_value",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, None)
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-null-output",
+                "output": "None",
+            }],
+        )
+
+        self.assertEqual(hooks.to_trace()[1]["visible_before_turn"], 2)
+
+    async def test_exact_string_tool_output_is_visible(self):
+        hooks = OpenAIAgentsHooks(result_success=lambda value: value == "ready")
+        context = SimpleNamespace(
+            tool_call_id="call-string-output",
+            tool_name="read_status",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, "ready")
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-string-output",
+                "output": "ready",
+            }],
+        )
+
+        self.assertEqual(hooks.to_trace()[1]["visible_before_turn"], 2)
+        self.assertEqual(hooks.instrumentation_errors, [])
+
     async def test_repeated_context_item_does_not_mark_visibility_twice(self):
         hooks = OpenAIAgentsHooks(
             result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
@@ -92,7 +309,11 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             tool_name="lookup",
             tool_arguments='{"id":"A-1"}',
         )
-        output_item = {"type": "function_call_output", "call_id": "call-1", "output": "ok"}
+        output_item = {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": json.dumps({"status": "ok"}, separators=(",", ":")),
+        }
 
         await hooks.on_llm_start(None, None, None, [])
         await hooks.on_tool_start(context, None, None)

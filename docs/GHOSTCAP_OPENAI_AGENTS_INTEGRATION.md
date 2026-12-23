@@ -18,7 +18,9 @@ Official references:
 - ToolContext metadata: https://openai.github.io/openai-agents-python/ref/tool_context/
 - Context overview: https://openai.github.io/openai-agents-python/context/
 
-The adapter does not treat tool completion as proof that the model saw the result. It checks the subsequent model input for the matching function_call_output item.
+The adapter does not treat tool completion or a matching call ID alone as proof that the model saw the recorded result. For a `function_call_output` item, it also compares the actual `output` payload with the original tool result captured by the hook: The matcher accepts the pinned SDK's default `str(result)` conversion for ordinary function tools, strict JSON-equivalent output for schema-bound/programmatic JSON paths, exact string outputs, and documented primitive string forms. JSON parsing rejects duplicate keys and non-standard constants; comparisons preserve strict JSON types. If the payload is missing, truncated, replaced, transformed, or cannot be matched unambiguously, the call ID is not marked visible. A dependency with `require_observation: true` therefore fails closed rather than treating the original captured result as observed.
+
+This is intentionally conservative. Framework output guardrails or custom serializers that alter a tool result need an explicit integration-specific representation; the generic adapter will not infer equivalence from a call ID or summary text. The capture service receives the IDs admitted by this adapter and independently validates their lifecycle/order, but it does not receive the full raw model-input payload for a second content comparison.
 
 Use `hooks.evaluate(contract, initial_state, final_state)` rather than passing `hooks.to_trace()` directly to the scorer. The adapter evaluation method includes `instrumentation_errors` and `instrumentation_complete` in the report and forces `strict_success=false` whenever any hook, snapshot, result classifier, serializer, visibility recorder or effect observer reports an instrumentation error. This prevents an otherwise well-formed partial trace from being treated as a passing evaluation.
 

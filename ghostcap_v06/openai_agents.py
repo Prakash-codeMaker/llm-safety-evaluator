@@ -195,6 +195,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
         self._turn_index = 0
         self._pending: dict[str, dict[str, Any]] = {}
         self._completed: set[str] = set()
+        # Keep the JSON-safe expected model output so visibility can be checked
+        # against payload content, not only the call ID or trace wrapper.
+        self._captured_results: dict[str, Any] = {}
+        self._captured_sdk_text_outputs: dict[str, str] = {}
         self._visible: set[str] = set()
         self.instrumentation_errors: list[dict[str, str]] = []
 
@@ -317,17 +321,93 @@ class OpenAIAgentsHooks(_RunHooksBase):
             return None
 
     @staticmethod
-    def _visible_function_call_ids(input_items: Any) -> list[str]:
-        """Extract IDs from actual Responses function_call_output input items."""
+    def _model_output_value(value: Any) -> Any:
+        """Return the strict JSON value the SDK is expected to expose to the model."""
+        if isinstance(value, Mapping):
+            candidate: Any = dict(value)
+        else:
+            model_dump = getattr(value, "model_dump", None)
+            if callable(model_dump):
+                try:
+                    candidate = model_dump(mode="json")
+                except TypeError:
+                    candidate = model_dump()
+            else:
+                candidate = value
+        return _strict_json_copy(candidate)
+
+    @staticmethod
+    def _function_output_matches_captured_result(output: Any, expected: Any) -> bool:
+        """Return true only when the model input contains the recorded result value.
+
+        Responses function_call_output items commonly carry a string. Depending
+        on the tool's output schema and SDK conversion path, that string may be
+        str(result), a JSON representation, or a primitive string form. Compare
+        only exact supported representations without Python's bool/int equality
+        coercion. Unknown or transformed structured outputs remain unobserved.
+        """
+        if type(output) is str:
+            # Without an output schema, OpenAI Agents 0.28.0 converts an
+            # ordinary function-tool value with str(output). This is the
+            # actual model-input representation for plain dict/list results.
+            # Structured/schema-bound paths may instead expose JSON text.
+            if type(expected) is str and output == expected:
+                return True
+            try:
+                actual = json.loads(
+                    output,
+                    object_pairs_hook=_unique_json_object,
+                    parse_constant=_reject_json_constant,
+                )
+            except (UnicodeError, json.JSONDecodeError, ValueError):
+                # The SDK stringifies primitive non-string values when no object
+                # schema is declared (e.g. True -> "True", None -> "None").
+                return type(expected) in (bool, int, float, type(None)) and output == str(expected)
+        else:
+            try:
+                actual = _strict_json_copy(output)
+            except (TypeError, ValueError, OverflowError):
+                return False
+
+        try:
+            expected_json = json.dumps(
+                expected, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+            actual_json = json.dumps(
+                actual, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return actual_json == expected_json
+
+    def _visible_function_call_ids(self, input_items: Any) -> list[str]:
+        """Extract IDs only when the model-input payload matches recorded output."""
         if not isinstance(input_items, (list, tuple)):
             return []
-        found: list[str] = []
+        outputs_by_call_id: dict[str, list[Any]] = {}
         for item in input_items:
             if _field(item, "type") != "function_call_output":
                 continue
             call_id = _field(item, "call_id") or _field(item, "tool_call_id")
-            if isinstance(call_id, str) and call_id and call_id not in found:
-                found.append(call_id)
+            if isinstance(call_id, str) and call_id:
+                outputs_by_call_id.setdefault(call_id, []).append(_field(item, "output"))
+
+        found: list[str] = []
+        for call_id, outputs in outputs_by_call_id.items():
+            # Repeated IDs make the visible value ambiguous even if one copy
+            # happens to match the captured result.
+            if len(outputs) != 1 or call_id not in self._completed:
+                continue
+            if call_id in self._captured_results:
+                captured = self._captured_results[call_id]
+                output = outputs[0]
+                if (
+                    (type(output) is str and output == self._captured_sdk_text_outputs.get(call_id))
+                    or self._function_output_matches_captured_result(output, captured)
+                ):
+                    found.append(call_id)
         return found
 
     async def on_llm_start(
@@ -551,6 +631,15 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 result=result_object,
                 **({"effects": effects} if effects is not None else {}),
             )
+            try:
+                self._captured_results[call_id] = self._model_output_value(result)
+                # The pinned SDK's default FunctionTool output converter uses
+                # str(result) when no explicit output schema/structured content
+                # converter applies. Keep that exact representation as a
+                # separate accepted form; never infer it from the trace wrapper.
+                self._captured_sdk_text_outputs[call_id] = str(result)
+            except Exception as exc:
+                self._error("model_output_serializer", exc, call_id)
             capture_result_event = {
                 "kind": "tool_result",
                 "call_id": call_id,
