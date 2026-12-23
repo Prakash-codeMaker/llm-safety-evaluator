@@ -13,6 +13,7 @@ import re
 import sys
 import uuid
 from collections.abc import Collection, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,8 @@ MAX_SIGNING_KEY_BYTES = 64 * 1024
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _ACCOUNT_RE = re.compile(r"acct_[A-Za-z0-9]{8,64}")
 _REFUND_RE = re.compile(r"re_[A-Za-z0-9]{8,80}")
+_CHARGE_RE = re.compile(r"ch_[A-Za-z0-9]{8,80}")
+_PAYMENT_INTENT_RE = re.compile(r"pi_[A-Za-z0-9]{8,80}")
 
 
 def _canonical(value: Any) -> bytes:
@@ -107,7 +110,7 @@ def _result_refund_ids(value: Any) -> set[str]:
             found.add(candidate)
     if value.get("object") == "refund" and type(value.get("id")) is str:
         found.add(value["id"])
-    for key in ("refund", "data", "result", "value", "output"):
+    for key in ("refund", "data", "result", "value", "output", "_ghostcap_value"):
         if key in value:
             found.update(_result_refund_ids(value[key]))
     return found
@@ -153,24 +156,41 @@ def _package_parts(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         raise ValueError("Stripe amount_minor must be a positive integer")
     if type(evidence.get("currency")) is not str or re.fullmatch(r"[a-z]{3}", evidence["currency"]) is None:
         raise ValueError("Stripe currency must be a lowercase three-letter code")
-    if evidence.get("charge_id") is not None and type(evidence["charge_id"]) is not str:
-        raise ValueError("Stripe charge_id must be a string or null")
-    if evidence.get("payment_intent_id") is not None and type(evidence["payment_intent_id"]) is not str:
-        raise ValueError("Stripe payment_intent_id must be a string or null")
+    if evidence.get("charge_id") is not None and (
+        type(evidence["charge_id"]) is not str or _CHARGE_RE.fullmatch(evidence["charge_id"]) is None
+    ):
+        raise ValueError("Stripe charge_id must be a valid ch_ identifier or null")
+    if evidence.get("payment_intent_id") is not None and (
+        type(evidence["payment_intent_id"]) is not str
+        or _PAYMENT_INTENT_RE.fullmatch(evidence["payment_intent_id"]) is None
+    ):
+        raise ValueError("Stripe payment_intent_id must be a valid pi_ identifier or null")
     if not evidence.get("charge_id") and not evidence.get("payment_intent_id"):
         raise ValueError("Stripe evidence must identify its Charge or PaymentIntent")
     if type(evidence.get("status")) is not str or not evidence["status"]:
         raise ValueError("Stripe status must be a non-empty string")
-    if evidence.get("reason") is not None and type(evidence["reason"]) is not str:
-        raise ValueError("Stripe reason must be a string or null")
+    if evidence.get("reason") is not None and (
+        type(evidence["reason"]) is not str or len(evidence["reason"]) > 128
+    ):
+        raise ValueError("Stripe reason must be a string of at most 128 characters or null")
     if type(evidence.get("created_unix")) is not int or evidence["created_unix"] <= 0:
         raise ValueError("Stripe created_unix must be a positive integer")
     if type(evidence.get("created_at")) is not str or not evidence["created_at"]:
         raise ValueError("Stripe created_at must be a non-empty string")
+    expected_created_at = (
+        datetime.fromtimestamp(evidence["created_unix"], tz=timezone.utc)
+        .isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
+    if evidence["created_at"] != expected_created_at:
+        raise ValueError("Stripe created_at does not match created_unix")
     if evidence.get("api_key_mode") not in {"test", "live"}:
         raise ValueError("Stripe api_key_mode must be test or live")
-    if type(evidence.get("tool_call_id")) is not str or not evidence["tool_call_id"]:
-        raise ValueError("Stripe tool_call_id must be a non-empty string")
+    if (
+        type(evidence.get("tool_call_id")) is not str
+        or not evidence["tool_call_id"]
+        or len(evidence["tool_call_id"]) > 256
+    ):
+        raise ValueError("Stripe tool_call_id must be a non-empty identifier of at most 256 characters")
     if type(evidence.get("contract_sha256")) is not str or _SHA256_RE.fullmatch(evidence["contract_sha256"]) is None:
         raise ValueError("Stripe contract_sha256 must be lowercase SHA-256")
     if (
@@ -178,6 +198,8 @@ def _package_parts(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         or envelope["source_record_id"] != evidence["refund_id"]
         or envelope["attestation_id"] != "stripe-refund-" + evidence["refund_id"]
         or envelope["outcome"] != _status_outcome(evidence["status"])
+        or envelope["source_timestamp"] != evidence["created_at"]
+        or envelope["source_timestamp_semantics"] != "provider_record_time"
     ):
         raise ValueError("Stripe attestation envelope does not match its provider evidence")
     return package, envelope, evidence
@@ -232,6 +254,12 @@ def _correlate_package(
     )
     if event is None:
         return {}, errors + ["provider attestation references an action with no required event"]
+    event_args = event.get("arguments")
+    if type(event_args) is not dict:
+        return {}, errors + ["provider attestation event arguments must be an object"]
+    for field in ("resource_id", "amount_minor", "currency", "expected_resource_version"):
+        if event_args.get(field) != action.get(field):
+            errors.append(f"contract action {field} does not match its exact required event arguments")
 
     call_id = evidence["tool_call_id"]
     calls = [
