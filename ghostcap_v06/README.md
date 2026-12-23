@@ -327,13 +327,24 @@ the existing persisted replay store can consume it once. The added tests cover
 direct backend calls without the agent-side guard, principal spoofing, policy
 denials, stale versions, retries, concurrency, tampering, replay and rollback when receipt signing/persistence fails.
 
-This is a local alpha reference backend, not a network service or a live
-payment integration. The authenticated-principal argument must be injected by
-real backend authentication middleware; it must never be copied from the
-agent's payload. The database and signing key must not be accessible to the
-agent. The production service boundary, tenant identity, managed key custody,
-live resource-system integration and automatic capture-service correlation
-remain open. See the [verified action receipt design and limitations](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md).
+An authenticated FastAPI service now exposes the sandbox backend
+through `ghostcap-action-service`. It maps bearer credentials to principals
+from a server-owned 0600 token file; the caller cannot choose the principal or
+idempotency key in the JSON body. Resource reads are owner-scoped, refund
+requests are authorized by the backend, and receipts can be retrieved only by
+their authenticated principal after the stored signature is checked. The HTTP
+boundary reuses GHOSTCAP's duplicate-header, strict-JSON, body-size and nesting
+protections. Tests cover authentication, identity spoofing, owner scoping,
+idempotency, stale state, receipt retrieval and malformed/oversized requests.
+
+This is still a local alpha reference service, not a real payment integration
+or production identity platform. The SQLite database and signing key must
+remain outside the agent trust domain. Remote binding requires a TLS/mTLS
+reverse proxy and network restrictions. Tenant isolation, managed key custody,
+live resource-system integration, capture-service evidence correlation and
+independent deployment review remain open. See the [authenticated action
+service guide](../docs/GHOSTCAP_ACTION_SERVICE.md) and the [verified action
+receipt design and limitations](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md).
 
 ### Receipt transparency log and independent witnesses
 
