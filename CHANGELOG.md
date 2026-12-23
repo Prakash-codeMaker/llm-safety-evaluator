@@ -2,11 +2,16 @@
 
 ## Unreleased
 
+- Extend OpenAI Agents SDK hooks with a distinct denial sink that extracts backend-signed rejection packages from tool error outputs and forwards them to a run-scoped capture endpoint; missing/failing sinks become instrumentation diagnostics.
+- Add an append-only capture-service denial ledger with contract/call/result correlation, writer-scoped HTTP ingestion, exact-replay idempotency, size bounds, and one-time consume support.
+- Allow evidence sealing when each declared backend action has either its successful receipt or a validated signed denial for the failed attempt, while keeping denial assurance distinct from successful execution assurance.
+- Export observed denial packages as optional manifest-hashed `action_denials.json` and independently verify them offline using pinned backend policy, issuer keys, source trust and contract-derived exact requests.
+- Add end-to-end SDK, HTTP writer-scope, failed-result correlation, bundle export, offline assurance and CLI regressions for signed denial evidence.
 - Add a separate append-only ledger of Ed25519-signed backend denial receipts for authenticated, schema-valid rejected write attempts; include sanitized denial packages in 403/409 responses and verify them independently without satisfying successful write obligations.
 - Add backend and HTTP regressions for policy denial, stale resource versions, authenticated-principal mismatch, deterministic denial replay, immutability, signature/context verification and no-mutation behavior.
 - Add run-scoped backend action receipt ingestion to the capture service, backed by a separate append-only SQLite ledger with exact-replay idempotency and one-receipt-per-declared-action uniqueness.
 - Extend the OpenAI Agents SDK hooks with a dedicated action-receipt sink that extracts signed receipt packages from explicit tool results and forwards them separately from model-visible result events; sink failures become instrumentation diagnostics.
-- Refuse to seal a contract-declared protected-write run unless every required action has exactly one receipt matching the run/task/action, contract/policy fields, exact captured tool call and successful result.
+- Refuse to seal a contract-declared protected-write run unless each required action has one successful receipt or a separately captured signed denial correlated to the exact failed tool call; denials never satisfy successful-write assurance.
 - Include captured backend receipts in the one-time consume response and add `CaptureServiceClient.consume_to_bundle()` to export a portable bundle with optional manifest-hashed `action_receipts.json`.
 - Teach `ghostcap-verify-bundle` to read the embedded receipt member and cryptographically verify it against pinned backend keys/source trust, removing the need for a separate receipt export file on the contract-declared runtime path.
 - Add SDK-to-ledger, HTTP writer-scope, duplicate-delivery, fail-closed sealing, receipt-aware bundle-export and embedded-receipt offline verification regressions.

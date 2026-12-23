@@ -324,35 +324,47 @@ The project should prefer one deeply validated execution path over many shallow 
 - [ ] Define one customer workflow and domain-owner acceptance criteria.
 - [ ] Keep production and certification claims gated on independent evidence.
 
-## 9. Backend action-receipt milestone and remaining gap
+## 9. Backend success and denial evidence milestone
 
-The alpha branch now contains one bounded **sandbox reference path** for an
-authoritative write boundary:
+The alpha now contains one bounded **sandbox reference path** for an
+authoritative write boundary and both outcomes of a backend attempt:
 
-- a resource-owning refund backend checks backend-pinned policy, authenticated
-  principal, ownership, contract/policy version, amount/currency and resource
-  version before mutation;
-- resource mutation and signed receipt persistence occur in one SQLite
-  transaction, with idempotency and rollback on signing/persistence failure;
-- the verifier correlates the backend receipt with the exact successful
-  captured tool call and result;
-- new contracts can declare protected writes in
-  `required_backend_actions`, linked to exact single-occurrence task events;
-- `ghostcap-verify-bundle` derives expected receipt requests from the verified
-  contract/trace and fails closed when declared receipts or trust configuration
-  are absent.
+- A resource-owning refund backend checks backend-pinned policy,
+  authenticated principal, ownership, contract/policy version,
+  amount/currency and resource version before mutation.
+- Successful resource mutation and its signed receipt are persisted in one
+  SQLite transaction, with idempotency and rollback on signing/persistence
+  failure.
+- A rejected, authenticated, schema-valid attempt rolls back the resource
+  transaction first, then writes a separate signed `rejected` denial record
+  to an append-only ledger. The denial evidence is not a success receipt.
+- The SDK adapter forwards successful receipts and denial packages through
+  separate run-scoped capture sinks. The capture service stores them in
+  separate append-only tables and correlates each package to the exact
+  contract-declared tool call and corresponding successful or failed result.
+- A contract-declared action may be sealed with either its successful receipt
+  or a captured signed denial for the failed attempt. The offline verifier
+  still reports successful action assurance as missing when only a denial
+  exists; denial verification is separate and never changes task
+  `strict_success`.
+- One-time consume can export manifest-hashed `action_receipts.json` and,
+  when denials were observed, `action_denials.json`. The offline verifier
+  checks denial signatures against the pinned backend keys, source trust,
+  policy, contract-derived request and failed captured call.
 
-This closes the earlier *schema and sandbox-reference* milestone, not the
-production integration. Receipt packages are still supplied to the offline
-verifier as files; runtime/capture-service automatic receipt collection is
-not implemented. The resource store is a local SQLite demo, not a payment
-provider, customer database or authoritative production system of record.
-The backend is only as trustworthy as its host, authentication middleware,
-policy provisioning and signing-key custody.
+The capture service validates package structure and trace linkage at
+ingestion; cryptographic verification remains an independent verifier
+responsibility. This closes the alpha **runtime-to-bundle evidence collection**
+milestone, not production integration. The resource store remains a local
+SQLite demo, not a payment provider, customer database or authoritative
+production system of record. The backend is only as trustworthy as its host,
+authentication middleware, policy provisioning and signing-key custody.
 
-Next engineering work should focus on one customer-controlled system of
-record, automatic runtime receipt collection, independent deployment/key
-review, and adversarial tests for bypass and partial failure. Do not generalize
+**Next P1 step:** replace the local SQLite reference store with one real,
+customer-controlled sandbox system of record and verify its external
+side-effect/transaction semantics. Follow with verified organizational
+identity, managed KMS/HSM key custody, deployment review, outage and recovery
+tests, and integration into a trusted evaluator worker. Do not generalize
 from this refund reference path to every tool, backend or side effect.
 
 ## Final engineering direction

@@ -17,6 +17,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -129,8 +130,10 @@ class CaptureLedger:
     MAX_TRACE_BYTES = 25 * 1024 * 1024
     MAX_EVENTS_PER_RUN = 20000
     MAX_ACTION_RECEIPT_BYTES = 2 * 1024 * 1024
-    # Keep the optional bundle member below verification_bundle.MAX_FILE_BYTES.
     MAX_ACTION_RECEIPTS_BYTES_PER_RUN = 24 * 1024 * 1024
+    MAX_ACTION_DENIAL_BYTES = 2 * 1024 * 1024
+    # Denial evidence is a separate optional bundle member, never a success receipt.
+    MAX_ACTION_DENIALS_BYTES_PER_RUN = 24 * 1024 * 1024
 
     def __init__(
         self,
@@ -267,6 +270,29 @@ class CaptureLedger:
                 END;
                 CREATE UNIQUE INDEX IF NOT EXISTS capture_action_receipts_unique_action
                     ON capture_action_receipts(run_id, action_id);
+                CREATE TABLE IF NOT EXISTS capture_action_denials (
+                    run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
+                    denial_index INTEGER NOT NULL,
+                    issuer_id TEXT NOT NULL,
+                    action_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    source_record_id TEXT NOT NULL,
+                    denial_json TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, denial_index),
+                    UNIQUE (run_id, action_id, tool_call_id),
+                    UNIQUE (run_id, source_record_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS capture_action_denials_no_update
+                BEFORE UPDATE ON capture_action_denials
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture action denials are append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_action_denials_no_delete
+                BEFORE DELETE ON capture_action_denials
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture action denials are append-only');
+                END;
                 CREATE TABLE IF NOT EXISTS capture_event_index (
                     run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
                     seq INTEGER NOT NULL,
@@ -724,7 +750,90 @@ class CaptureLedger:
         return safe, envelope, evidence
 
     @staticmethod
-    def _validate_required_action_receipts(
+    def _validate_action_denial_package(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        safe = _strict_json(package)
+        encoded_size = len(_canonical_json(safe).encode("utf-8"))
+        if encoded_size > CaptureLedger.MAX_ACTION_DENIAL_BYTES:
+            raise CaptureValidationError("backend action denial exceeds the per-denial size limit")
+        if type(safe) is not dict or set(safe) != {"attestation", "evidence"}:
+            raise CaptureValidationError("action denial must contain exactly attestation and evidence")
+        envelope = safe["attestation"]
+        evidence = safe["evidence"]
+        if type(envelope) is not dict or type(evidence) is not dict:
+            raise CaptureValidationError("action denial attestation and evidence must be objects")
+        if (
+            envelope.get("schema") != "ghostcap.external-action-attestation.v1"
+            or envelope.get("algorithm") != "Ed25519"
+            or envelope.get("outcome") != "rejected"
+            or any(
+                type(envelope.get(field)) is not str or not envelope[field]
+                for field in (
+                    "issuer_id", "key_id", "run_id", "task_id",
+                    "action_id", "source_record_id",
+                )
+            )
+            or type(envelope.get("signature")) is not str
+            or not envelope["signature"]
+        ):
+            raise CaptureValidationError("action denial attestation envelope is malformed")
+        reason_codes = {
+            "authenticated_principal_mismatch",
+            "backend_policy_mismatch",
+            "principal_not_authorized",
+            "resource_outside_policy",
+            "action_not_authorized",
+            "amount_or_currency_policy",
+            "resource_unavailable",
+            "resource_owner_mismatch",
+            "resource_currency_mismatch",
+            "stale_resource_version",
+            "insufficient_refundable_amount",
+            "idempotency_key_conflict",
+            "tool_call_identity_reused",
+        }
+        if (
+            evidence.get("schema") != "ghostcap.backend-action-denial-receipt.v1"
+            or evidence.get("action_type") != "refund"
+            or type(evidence.get("tool_call_id")) is not str
+            or not evidence["tool_call_id"]
+            or type(evidence.get("reason_code")) is not str
+            or evidence["reason_code"] not in reason_codes
+            or type(evidence.get("authenticated_principal_id")) is not str
+            or not evidence["authenticated_principal_id"]
+            or type(evidence.get("claimed_principal_id")) is not str
+            or not evidence["claimed_principal_id"]
+            or type(evidence.get("resource_id")) is not str
+            or not evidence["resource_id"]
+            or type(evidence.get("requested_amount_minor")) is not int
+            or evidence["requested_amount_minor"] <= 0
+            or type(evidence.get("currency")) is not str
+            or type(evidence.get("policy_id")) is not str
+            or type(evidence.get("policy_version")) is not str
+            or type(evidence.get("contract_sha256")) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", evidence["contract_sha256"]) is None
+            or type(evidence.get("backend_policy_sha256")) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", evidence["backend_policy_sha256"]) is None
+            or type(evidence.get("expected_resource_version")) is not int
+            or evidence["expected_resource_version"] < 0
+            or (
+                evidence.get("observed_resource_version") is not None
+                and (
+                    type(evidence["observed_resource_version"]) is not int
+                    or evidence["observed_resource_version"] < 0
+                )
+            )
+            or type(evidence.get("request_sha256")) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", evidence["request_sha256"]) is None
+            or type(evidence.get("idempotency_key_sha256")) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", evidence["idempotency_key_sha256"]) is None
+            or re.fullmatch(r"denial_[0-9a-f]{32}", envelope.get("source_record_id", "")) is None
+            or envelope.get("attestation_id") != "action-denial-" + envelope.get("source_record_id", "")
+        ):
+            raise CaptureValidationError("backend action denial evidence is malformed")
+        return safe, envelope, evidence
+
+    @staticmethod
+    def _validate_action_denials(
         contract: dict[str, Any],
         trace: list[dict[str, Any]],
         packages: list[dict[str, Any]],
@@ -733,6 +842,118 @@ class CaptureLedger:
         task_id: str,
         contract_sha256: str,
     ) -> None:
+        if type(packages) is not list:
+            raise CaptureValidationError("captured action denials must be a list")
+        required = contract.get("required_backend_actions", [])
+        if type(required) is not list:
+            raise CaptureValidationError("contract.required_backend_actions must be a list")
+        if not packages:
+            return
+        if not required:
+            raise CaptureValidationError(
+                "action denial evidence requires a contract-declared required_backend_actions entry"
+            )
+        total_bytes = sum(
+            len(_canonical_json(package).encode("utf-8")) for package in packages
+        )
+        if total_bytes > CaptureLedger.MAX_ACTION_DENIALS_BYTES_PER_RUN:
+            raise CaptureValidationError("captured backend action denials exceed the aggregate size limit")
+
+        events_by_id = {
+            event.get("id"): event for event in contract.get("required_events", [])
+            if type(event) is dict and type(event.get("id")) is str
+        }
+        requirements = {item["action_id"]: item for item in required}
+        calls = {
+            event.get("call_id"): event for event in trace
+            if type(event) is dict and event.get("kind") == "tool_call"
+        }
+        results = {
+            event.get("call_id"): event for event in trace
+            if type(event) is dict and event.get("kind") == "tool_result"
+        }
+        seen: set[tuple[str, str, str]] = set()
+        for package in packages:
+            _safe, envelope, evidence = CaptureLedger._validate_action_denial_package(package)
+            call_id = evidence["tool_call_id"]
+            identity = (envelope["action_id"], call_id)
+            if identity in seen:
+                raise CaptureValidationError("duplicate captured backend action denial identity")
+            seen.add(identity)
+            action = requirements.get(envelope.get("action_id"))
+            if action is None:
+                raise CaptureValidationError("captured backend action denial is not declared by the task contract")
+            action_event = events_by_id.get(action.get("event_id"))
+            call = calls.get(call_id)
+            result = results.get(call_id)
+            if (
+                envelope.get("run_id") != run_id
+                or envelope.get("task_id") != task_id
+                or envelope.get("outcome") != "rejected"
+                or evidence.get("contract_sha256") != contract_sha256
+                or evidence.get("claimed_principal_id") != action.get("principal_id")
+                or evidence.get("resource_id") != action.get("resource_id")
+                or evidence.get("policy_id") != action.get("policy_id")
+                or evidence.get("policy_version") != action.get("policy_version")
+                or evidence.get("requested_amount_minor") != action.get("amount_minor")
+                or evidence.get("currency") != action.get("currency")
+                or evidence.get("expected_resource_version") != action.get("expected_resource_version")
+            ):
+                raise CaptureValidationError(
+                    "captured backend action denial identity or policy fields do not match the task contract"
+                )
+            if type(action_event) is not dict or type(call) is not dict or type(result) is not dict:
+                raise CaptureValidationError(
+                    "backend action denial has no matching captured tool call and result"
+                )
+            if (
+                call.get("tool") != action_event.get("tool")
+                or _canonical_json(call.get("arguments")) != _canonical_json(action_event.get("arguments"))
+                or result.get("ok") is not False
+            ):
+                raise CaptureValidationError(
+                    "backend action denial does not match one failed exact captured tool call"
+                )
+            visible_output = result.get("result")
+            if type(visible_output) is dict and set(visible_output) == {"attestation", "evidence"}:
+                observed_package = visible_output
+            elif type(visible_output) is dict:
+                observed_package = visible_output.get("denial_receipt")
+                serialized_output = visible_output.get("_ghostcap_value")
+                if observed_package is None and type(serialized_output) is str:
+                    try:
+                        parsed_output = json.loads(
+                            serialized_output,
+                            object_pairs_hook=_strict_json_object_pairs,
+                            parse_constant=_reject_nonstandard_json_constant,
+                        )
+                    except (json.JSONDecodeError, ValueError):
+                        parsed_output = None
+                    if type(parsed_output) is dict and set(parsed_output) == {"attestation", "evidence"}:
+                        observed_package = parsed_output
+                    elif type(parsed_output) is dict:
+                        observed_package = parsed_output.get("denial_receipt")
+            else:
+                observed_package = None
+            if (
+                type(observed_package) is not dict
+                or _canonical_json(observed_package) != _canonical_json(package)
+            ):
+                raise CaptureValidationError(
+                    "captured action denial package was not present in the matching tool result"
+                )
+
+    @staticmethod
+    def _validate_required_action_receipts(
+        contract: dict[str, Any],
+        trace: list[dict[str, Any]],
+        packages: list[dict[str, Any]],
+        *,
+        run_id: str,
+        task_id: str,
+        contract_sha256: str,
+        denied_action_ids: set[str] | None = None,
+    ) -> None:
         required = contract.get("required_backend_actions", [])
         if type(required) is not list:
             raise CaptureValidationError("contract.required_backend_actions must be a list")
@@ -740,9 +961,30 @@ class CaptureLedger:
             if packages:
                 raise CaptureValidationError("action receipts were supplied for a contract with no required_backend_actions")
             return
-        if len(packages) != len(required):
+        denied_action_ids = denied_action_ids or set()
+        required_action_ids = {item.get("action_id") for item in required if type(item) is dict}
+        receipt_action_ids = [
+            package.get("attestation", {}).get("action_id")
+            if type(package) is dict and type(package.get("attestation")) is dict
+            else None
+            for package in packages
+        ]
+        if len(receipt_action_ids) != len(set(receipt_action_ids)):
+            raise CaptureValidationError("duplicate successful backend action receipt action_id")
+        if not set(receipt_action_ids).issubset(required_action_ids):
+            raise CaptureValidationError("successful backend action receipt is not declared by the task contract")
+        if not denied_action_ids.issubset(required_action_ids):
+            raise CaptureValidationError("signed backend action denial is not declared by the task contract")
+        conflicting_outcomes = set(receipt_action_ids) & denied_action_ids
+        if conflicting_outcomes:
             raise CaptureValidationError(
-                "refusing to seal: every contract-declared backend action must have exactly one captured receipt"
+                "a declared backend action cannot have both successful and denied outcomes in one run"
+            )
+        unresolved_actions = required_action_ids - set(receipt_action_ids) - denied_action_ids
+        if unresolved_actions:
+            raise CaptureValidationError(
+                "refusing to seal: each contract-declared backend action needs one successful receipt "
+                "or a captured signed denial for its failed attempt"
             )
         receipt_bytes = sum(
             len(_canonical_json(package).encode("utf-8")) for package in packages
@@ -932,6 +1174,147 @@ class CaptureLedger:
             "tool_call_id": call_id,
         }
 
+    def append_action_denial(self, run_id: str, package: Any) -> dict[str, Any]:
+        """Append backend-signed rejection evidence under the run-scoped writer capability."""
+        _non_empty_string(run_id, "run_id", 64)
+        safe, envelope, evidence = self._validate_action_denial_package(package)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute(
+                "SELECT task_id, contract_json, contract_sha256, status FROM capture_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                db.rollback()
+                raise CaptureNotFound("unknown capture run")
+            if run["status"] != "open":
+                db.rollback()
+                raise CaptureConflict("action denials can only be appended to an open run")
+            contract = json.loads(run["contract_json"])
+            requirements = contract.get("required_backend_actions", [])
+            if type(requirements) is not list or not requirements:
+                db.rollback()
+                raise CaptureValidationError(
+                    "task contract does not declare required_backend_actions"
+                )
+            action = next(
+                (item for item in requirements if item.get("action_id") == envelope.get("action_id")),
+                None,
+            )
+            if action is None:
+                db.rollback()
+                raise CaptureValidationError(
+                    "action denial action_id is not declared by the task contract"
+                )
+            if (
+                envelope.get("run_id") != run_id
+                or envelope.get("task_id") != run["task_id"]
+                or envelope.get("outcome") != "rejected"
+                or evidence.get("contract_sha256") != run["contract_sha256"]
+                or evidence.get("claimed_principal_id") != action.get("principal_id")
+                or evidence.get("resource_id") != action.get("resource_id")
+                or evidence.get("policy_id") != action.get("policy_id")
+                or evidence.get("policy_version") != action.get("policy_version")
+                or evidence.get("requested_amount_minor") != action.get("amount_minor")
+                or evidence.get("currency") != action.get("currency")
+                or evidence.get("expected_resource_version") != action.get("expected_resource_version")
+            ):
+                db.rollback()
+                raise CaptureValidationError(
+                    "backend action denial does not match the run's declared action"
+                )
+            event_definition = next(
+                (
+                    item for item in contract.get("required_events", [])
+                    if item.get("id") == action.get("event_id")
+                ),
+                None,
+            )
+            call_id = evidence["tool_call_id"]
+            call_row = db.execute(
+                """
+                SELECT events.event_json
+                  FROM capture_events AS events
+                  JOIN capture_event_index AS event_index
+                    ON event_index.run_id=events.run_id AND event_index.seq=events.seq
+                 WHERE events.run_id=? AND event_index.kind='tool_call' AND event_index.call_id=?
+                """,
+                (run_id, call_id),
+            ).fetchone()
+            if event_definition is None or call_row is None:
+                db.rollback()
+                raise CaptureConflict(
+                    "backend denial has no earlier matching captured tool call"
+                )
+            call = json.loads(call_row["event_json"])
+            if (
+                call.get("tool") != event_definition.get("tool")
+                or _canonical_json(call.get("arguments")) != _canonical_json(event_definition.get("arguments"))
+            ):
+                db.rollback()
+                raise CaptureValidationError(
+                    "backend denial tool-call identity does not match the exact contract event"
+                )
+
+            canonical = _canonical_json(safe)
+            prior = db.execute(
+                """
+                SELECT issuer_id, denial_json FROM capture_action_denials
+                 WHERE run_id=? AND action_id=? AND tool_call_id=?
+                """,
+                (run_id, envelope["action_id"], call_id),
+            ).fetchone()
+            if prior is not None:
+                if prior["issuer_id"] != envelope["issuer_id"] or prior["denial_json"] != canonical:
+                    db.rollback()
+                    raise CaptureConflict(
+                        "a different denial receipt already claims this backend tool call"
+                    )
+                db.commit()
+                return {
+                    "run_id": run_id,
+                    "accepted": True,
+                    "idempotent_replay": True,
+                    "action_id": envelope["action_id"],
+                    "tool_call_id": call_id,
+                }
+
+            existing_count, existing_bytes = db.execute(
+                """
+                SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(denial_json AS BLOB))), 0)
+                  FROM capture_action_denials WHERE run_id=?
+                """,
+                (run_id,),
+            ).fetchone()
+            incoming_bytes = len(canonical.encode("utf-8"))
+            if existing_bytes + incoming_bytes > self.MAX_ACTION_DENIALS_BYTES_PER_RUN:
+                db.rollback()
+                raise CaptureConflict(
+                    "capture run action denial evidence exceeds the aggregate size limit"
+                )
+            denial_index = existing_count + 1
+            received_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            db.execute(
+                """
+                INSERT INTO capture_action_denials
+                    (run_id, denial_index, issuer_id, action_id, tool_call_id,
+                     source_record_id, denial_json, received_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id, denial_index, envelope["issuer_id"], envelope["action_id"],
+                    call_id, envelope["source_record_id"], canonical, received_at,
+                ),
+            )
+            db.commit()
+        return {
+            "run_id": run_id,
+            "accepted": True,
+            "idempotent_replay": False,
+            "action_id": envelope["action_id"],
+            "tool_call_id": call_id,
+        }
+
     def _build_trace(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         calls: dict[str, dict[str, Any]] = {}
         results: dict[str, dict[str, Any]] = {}
@@ -1054,10 +1437,24 @@ class CaptureLedger:
                 (run_id,),
             ).fetchall()
             action_receipts = [json.loads(row["receipt_json"]) for row in receipt_rows]
+            denial_rows = db.execute(
+                "SELECT denial_json FROM capture_action_denials WHERE run_id=? ORDER BY denial_index",
+                (run_id,),
+            ).fetchall()
+            action_denials = [json.loads(row["denial_json"]) for row in denial_rows]
+            self._validate_action_denials(
+                contract, trace, action_denials,
+                run_id=run_id, task_id=run["task_id"],
+                contract_sha256=run["contract_sha256"],
+            )
+            denied_action_ids = {
+                package["attestation"]["action_id"] for package in action_denials
+            }
             self._validate_required_action_receipts(
                 contract, trace, action_receipts,
                 run_id=run_id, task_id=run["task_id"],
                 contract_sha256=run["contract_sha256"],
+                denied_action_ids=denied_action_ids,
             )
             state_snapshots = {
                 stored["event"]["role"]: stored["event"]["state"]
@@ -1134,6 +1531,11 @@ class CaptureLedger:
                 (run_id,),
             ).fetchall()
             evidence["action_receipts"] = [json.loads(row["receipt_json"]) for row in receipt_rows]
+            denial_rows = db.execute(
+                "SELECT denial_json FROM capture_action_denials WHERE run_id=? ORDER BY denial_index",
+                (run_id,),
+            ).fetchall()
+            evidence["action_denials"] = [json.loads(row["denial_json"]) for row in denial_rows]
             if contract.get("require_state_commitment", False):
                 rows = db.execute(
                     """
@@ -1322,6 +1724,25 @@ class CaptureServiceClient:
 
         return sink
 
+    def append_action_denial(self, run_id: str, package: dict[str, Any]) -> dict[str, Any]:
+        """Forward backend-signed rejection evidence using this run's writer capability."""
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
+        return self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/action-denials",
+            {"denial_receipt": package}, bearer_token=token,
+        )
+
+    def action_denial_sink(self, run_id: str):
+        """Return a callback suitable for OpenAIAgentsHooks.capture_action_denial_sink."""
+        _non_empty_string(run_id, "run_id", 64)
+
+        def sink(package: dict[str, Any]) -> dict[str, Any]:
+            return self.append_action_denial(run_id, package)
+
+        return sink
+
     def seal_run(self, run_id: str) -> dict[str, Any]:
         token = self._run_tokens.get(run_id)
         if token is None:
@@ -1419,6 +1840,9 @@ class CaptureServiceClient:
             action_receipts = evidence.get("action_receipts", [])
             if type(action_receipts) is not list:
                 raise CaptureValidationError("consumed action receipts must be a list")
+            action_denials = evidence.get("action_denials", [])
+            if type(action_denials) is not list:
+                raise CaptureValidationError("consumed action denials must be a list")
 
             members: dict[str, Any] = {
                 "contract.json": contract,
@@ -1429,6 +1853,8 @@ class CaptureServiceClient:
             }
             if contract.get("required_backend_actions") or action_receipts:
                 members["action_receipts.json"] = action_receipts
+            if action_denials:
+                members["action_denials.json"] = action_denials
 
             file_digests: dict[str, str] = {}
             for filename, value in members.items():
@@ -1683,6 +2109,20 @@ def create_app(
             raise HTTPException(status_code=422, detail="body must contain exactly a receipt package")
         try:
             return ledger.append_action_receipt(run_id, body["receipt"])
+        except CaptureServiceError as exc:
+            translate_error(exc)
+
+    @app.post("/v1/runs/{run_id}/action-denials")
+    def append_action_denial(
+        run_id: str,
+        body: dict[str, Any],
+        authorization: str | None = Header(default=None),
+    ):
+        authenticate_run(run_id, authorization)
+        if type(body) is not dict or set(body) != {"denial_receipt"}:
+            raise HTTPException(status_code=422, detail="body must contain exactly a denial receipt package")
+        try:
+            return ledger.append_action_denial(run_id, body["denial_receipt"])
         except CaptureServiceError as exc:
             translate_error(exc)
 

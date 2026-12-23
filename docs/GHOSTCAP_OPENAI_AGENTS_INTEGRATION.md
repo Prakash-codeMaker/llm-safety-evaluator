@@ -238,12 +238,16 @@ async def capture_sink(event):
 async def action_receipt_sink(package):
     await asyncio.to_thread(capture.append_action_receipt, run_id, package)
 
+async def action_denial_sink(package):
+    await asyncio.to_thread(capture.append_action_denial, run_id, package)
+
 hooks = OpenAIAgentsHooks(
     state_snapshot=snapshot,
     effect_observer=observe_effects,
     result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
     capture_event_sink=capture_sink,
     capture_action_receipt_sink=action_receipt_sink,
+    capture_action_denial_sink=action_denial_sink,
 )
 
 # Run the agent with hooks=hooks, then capture final_state.
@@ -251,9 +255,11 @@ hooks = OpenAIAgentsHooks(
 await capture.seal_run_after_hooks(run_id, hooks)
 ```
 
-For a contract with `required_backend_actions`, the capture service accepts only receipts whose run/task/action, contract digest, principal/resource/policy fields and exact required tool-call identity match the captured run. It also requires one successful captured result and exactly one receipt for each declared action before sealing. Receipt ingestion checks the package structure and task/run/call linkage; it does **not** validate the backend signature. The offline verifier performs the cryptographic signature check against the independently pinned backend public key and issuer/source mapping.
+For a contract with `required_backend_actions`, the capture service accepts successful receipts only when their run/task/action, contract digest, principal/resource/policy fields and exact required tool-call identity match the captured run. It separately accepts signed denial packages from authenticated, schema-valid rejected attempts through the run-scoped denial sink. Each denial must match the declared action, exact captured tool call, and one failed tool result that contains the same denial package. The append-only denial ledger is distinct from the successful-receipt ledger.
 
-The evaluator uses a separate client that has only the consumer credential. Prefer `consume_to_bundle()`: it performs the one-time consume and writes a verifier-ready directory containing the five required evidence files plus a manifest-hashed `action_receipts.json` when the task contract declares protected backend actions.
+A run may seal when each declared action has either its required successful receipt or a captured signed denial for the failed attempt. This does **not** turn a denial into a successful action: the offline action-receipt assurance still reports the successful write as missing, and the task scorer's `strict_success` is unchanged. Capture ingestion checks denial structure and trace linkage; it does **not** validate the backend signature. The offline verifier checks the Ed25519 denial signature and context against the independently pinned backend public key and issuer/source mapping.
+
+The evaluator uses a separate client that has only the consumer credential. Prefer `consume_to_bundle()`: it performs the one-time consume and writes a verifier-ready directory containing the five required evidence files, a manifest-hashed `action_receipts.json` for contract-declared protected writes, and an optional manifest-hashed `action_denials.json` when rejected backend attempts were observed.
 
 ```python
 consumer = CaptureServiceClient(
@@ -263,7 +269,7 @@ consumer = CaptureServiceClient(
 bundle_path = consumer.consume_to_bundle(trusted_run_id, "./evidence-run")
 ```
 
-Run the offline verifier against that bundle. It derives the required actions from the signed contract and trace, reads the embedded receipt packages, and checks their signatures and exact trace correlation. No separate receipt export file is needed:
+Run the offline verifier against that bundle. It derives required actions from the signed contract and trace, reads embedded successful receipts and denial packages, and checks their signatures and exact trace correlation. A verified denial is reported in `action_denial_assurance`; it never satisfies `action_receipt_assurance`. No separate receipt or denial export file is needed:
 
 ```bash
 ghostcap-verify-bundle \\

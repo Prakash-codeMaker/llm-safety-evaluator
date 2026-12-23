@@ -853,7 +853,7 @@ class CaptureLedgerTests(unittest.TestCase):
         ]
         for event in events:
             self.ledger.append_event(run_id, event)
-        with self.assertRaisesRegex(CaptureValidationError, "exactly one captured receipt"):
+        with self.assertRaisesRegex(CaptureValidationError, "one successful receipt or a captured signed denial"):
             self.ledger.seal_run(run_id)
 
     def test_sdk_action_receipt_is_captured_and_consumed_with_the_signed_run(self):

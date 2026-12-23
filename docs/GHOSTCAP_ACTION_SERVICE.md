@@ -125,7 +125,9 @@ The 403/409 JSON response preserves its sanitized `detail` field and adds `denia
 
 Verify a denial separately with `verify_backend_action_denial_receipt`, supplying the exact expected request, the authenticated principal obtained independently from the HTTP credential mapping, the pinned backend policy, and independently trusted issuer/source keys. A verified denial is evidence of a backend-signed rejection statement, not evidence of a successful write. It must never satisfy a `required_backend_actions` success obligation or be passed off as a successful action receipt.
 
-Only authenticated, schema-valid attempts reaching the backend are recorded. Invalid JSON/schema requests and unauthenticated requests are rejected before the backend and do not create signed denial records. Denial records are stored in a separate append-only SQLite table with update/delete guards. The HTTP response exposes the signed package to the caller; automatic ingestion of denial packages into the separate capture-service receipt ledger is not part of this slice.
+Only authenticated, schema-valid attempts reaching the backend are recorded. Invalid JSON/schema requests and unauthenticated requests are rejected before the backend and do not create signed denial records. Denial records are stored in a separate append-only SQLite table with update/delete guards. The HTTP response exposes the signed package to the caller; a runtime adapter can forward the `denial_receipt` field through `capture_action_denial_sink` to the run-scoped `POST /v1/runs/{run_id}/action-denials` endpoint.
+
+The capture service keeps denial packages in a distinct append-only ledger. It accepts only denials matching a contract-declared action, the exact captured tool call, and a failed tool result containing the same denial package. `CaptureServiceClient.append_action_denial()` and `action_denial_sink()` provide the writer-scoped client API. One-time consume returns `action_denials`, and `consume_to_bundle()` exports them as manifest-hashed `action_denials.json` when present. The offline verifier independently checks them against pinned backend keys, policy and source trust, and reports `action_denial_assurance` separately. A denial may allow an evidence run to seal when the declared action was explicitly refused, but it never satisfies the successful-write receipt requirement or changes `strict_success`.
 
 ### Retrieve a receipt
 
@@ -158,7 +160,7 @@ python -m unittest discover -s tests -p "test_ghostcap_action_gateway.py" -v
 python -m unittest discover -s tests -p "test_ghostcap_action_gateway_service.py" -v
 ```
 
-The HTTP tests exercise authentication, principal binding, owner-only resource reads, unauthorized direct actions, idempotency, stale versions, signed receipt verification/retrieval, duplicate JSON keys and body limits.
+The HTTP tests exercise authentication, principal binding, owner-only resource reads, unauthorized direct actions, idempotency, stale versions, signed success and denial receipt verification, duplicate JSON keys and body limits. The separate capture-service tests exercise writer-scoped denial ingestion, exact replay, failed-result correlation, sealing and offline bundle verification.
 
 ## Limitations and production requirements
 
