@@ -17,12 +17,14 @@ from ghostcap_v06.action_gateway import (
     ActionAuthorizationDenied,
     BackendRefundPolicy,
     SandboxRefundBackend,
+    verify_backend_action_denial_receipt,
 )
 from ghostcap_v06.action_receipt_assurance import (
     attach_action_receipt_assurance,
     build_required_actions_from_contract,
     verify_action_denial_assurance,
 )
+from ghostcap_v06.external_attestations import create_external_attestation
 from ghostcap_v06.capture_service import (
     CaptureLedger,
     CaptureServiceClient,
@@ -345,6 +347,55 @@ class SignedActionDenialPipelineTests(unittest.TestCase):
         run_id, bundle_path, required, evidence, assurance = asyncio.run(run_and_capture())
         self.assertTrue((bundle_path / "action_denials.json").is_file())
         self.assertEqual(assurance["status"], "verified")
+
+    def test_signed_denial_reason_must_match_pinned_policy(self):
+        run_id = "run-policy-reason-check"
+        call_id = "policy-reason-check-call"
+        _call, required, request, denial = self.create_denial(run_id, call_id)
+
+        evidence = dict(denial["evidence"])
+        # The principal is explicitly allowed by the pinned policy, so this
+        # signed reason cannot be accepted as a principal-policy rejection.
+        evidence["reason_code"] = "principal_not_authorized"
+        envelope = denial["attestation"]
+        forged_reason_package = create_external_attestation(
+            evidence,
+            issuer_id=envelope["issuer_id"],
+            key_id=envelope["key_id"],
+            source_system=envelope["source_system"],
+            attestation_id=envelope["attestation_id"],
+            source_record_id=envelope["source_record_id"],
+            run_id=envelope["run_id"],
+            task_id=envelope["task_id"],
+            action_id=envelope["action_id"],
+            source_timestamp=envelope["source_timestamp"],
+            source_timestamp_semantics=envelope["source_timestamp_semantics"],
+            outcome="rejected",
+            private_key_pem=self.action_private,
+            issued_at=envelope["issued_at"],
+        )
+        report = verify_backend_action_denial_receipt(
+            forged_reason_package,
+            expected_request=request,
+            expected_authenticated_principal_id="account-17",
+            expected_policy=self.policy,
+            trusted_issuer_public_keys={
+                "capture-denial-issuer": {
+                    "capture-denial-key": self.action_public,
+                },
+            },
+            trusted_source_systems={
+                "capture-denial-issuer": {"ghostcap-sandbox-refund-backend"},
+            },
+        )
+        self.assertFalse(report["verified"])
+        self.assertTrue(
+            any(
+                "principal_not_authorized denial contradicts the pinned principal allowlist" in error
+                for error in report["errors"]
+            ),
+            report,
+        )
 
     def test_success_and_denial_outcomes_cannot_both_claim_one_action(self):
         action_id = self.contract["required_backend_actions"][0]["action_id"]
