@@ -25,6 +25,7 @@ BUNDLE_FILES = {
 BUNDLE_OPTIONAL_FILES = {
     "action_receipts": "action_receipts.json",
     "action_denials": "action_denials.json",
+    "provider_attestations": "provider_attestations.json",
 }
 RECEIPT_SCHEMA = "ghostcap.verification-receipt.v1"
 MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -151,6 +152,16 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ISSUER_ID=SOURCE_SYSTEM",
         help="source systems an action issuer is trusted to attest; repeat as needed",
     )
+    parser.add_argument(
+        "--trusted-provider-public-key", action="append", default=[],
+        metavar="ISSUER_ID=KEY_ID=PEM_PATH",
+        help="pinned external provider/auditor Ed25519 key; repeat for key rotation",
+    )
+    parser.add_argument(
+        "--trusted-provider-source", action="append", default=[],
+        metavar="ISSUER_ID=SOURCE_SYSTEM",
+        help="source systems a provider attestation issuer is trusted to attest",
+    )
     parser.add_argument("--quiet", action="store_true")
     return parser
 
@@ -225,6 +236,11 @@ def verify_bundle(
         action_denials = _read_json(paths["action_denials"])
         if type(action_denials) is not list:
             raise ValueError("action_denials.json must contain a JSON list")
+    provider_attestations = None
+    if "provider_attestations" in paths:
+        provider_attestations = _read_json(paths["provider_attestations"])
+        if type(provider_attestations) is not list:
+            raise ValueError("provider_attestations.json must contain a JSON list")
     if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]:
         raise ValueError("manifest task_id does not match the evidence contract")
     if type(signature) is not dict:
@@ -248,6 +264,8 @@ def verify_bundle(
         "action_receipt_count": 0 if action_receipts is None else len(action_receipts),
         "action_denials_file_present": action_denials is not None,
         "action_denial_count": 0 if action_denials is None else len(action_denials),
+        "provider_attestations_file_present": provider_attestations is not None,
+        "provider_attestation_count": 0 if provider_attestations is None else len(provider_attestations),
         "trust_note": (
             "Manifest digests detect bundle member changes but do not authenticate "
             "the manifest. Signature trust comes from the independently pinned "
@@ -354,8 +372,14 @@ def verify_verification_receipt(
         errors.append("verification receipt is for a different evidence bundle")
 
     file_digests = receipt.get("evidence_file_sha256")
-    if type(file_digests) is not dict or set(file_digests) != set(BUNDLE_FILES.values()):
-        errors.append("evidence_file_sha256 must contain the five required bundle file digests")
+    required_digests = set(BUNDLE_FILES.values())
+    allowed_digests = required_digests | set(BUNDLE_OPTIONAL_FILES.values())
+    if (
+        type(file_digests) is not dict
+        or not required_digests.issubset(set(file_digests))
+        or not set(file_digests).issubset(allowed_digests)
+    ):
+        errors.append("evidence_file_sha256 must contain the five required and only supported optional bundle file digests")
     elif any(type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in file_digests.values()):
         errors.append("evidence file digests must be lowercase 64-character SHA-256 values")
 
@@ -491,6 +515,45 @@ def main(argv: Sequence[str] | None = None) -> int:
         trusted_action_keys: dict[str, dict[str, bytes]] = {}
         trusted_action_sources: dict[str, set[str]] = {}
         action_input_paths: set[Path] = set()
+        provider_trust_configured = bool(
+            args.trusted_provider_public_key or args.trusted_provider_source
+        )
+        provider_keys: dict[str, dict[str, bytes]] = {}
+        provider_sources: dict[str, set[str]] = {}
+        provider_input_paths: set[Path] = set()
+        provider_file_present = (args.bundle / "provider_attestations.json").is_file()
+        if provider_file_present and not provider_trust_configured:
+            raise ValueError(
+                "embedded provider attestations require --trusted-provider-public-key and --trusted-provider-source"
+            )
+        if provider_trust_configured and not provider_file_present:
+            raise ValueError("provider trust was supplied but provider_attestations.json is not present in the bundle")
+        for spec in args.trusted_provider_public_key:
+            parts = spec.split("=", 2)
+            if len(parts) != 3 or any(not part for part in parts):
+                raise ValueError("--trusted-provider-public-key must use ISSUER_ID=KEY_ID=PEM_PATH")
+            issuer_id, key_id, raw_path = parts
+            issuer_keys = provider_keys.setdefault(issuer_id, {})
+            if key_id in issuer_keys:
+                raise ValueError("duplicate trusted provider issuer/key pair")
+            key_path = Path(raw_path)
+            if key_path.is_symlink() or not key_path.is_file():
+                raise ValueError("trusted provider public key must be a regular non-symlink file")
+            if key_path.stat().st_size > 64 * 1024:
+                raise ValueError(f"{key_path}: trusted provider public key exceeds 64 KiB")
+            issuer_keys[key_id] = key_path.read_bytes()
+            provider_input_paths.add(key_path.resolve())
+        for spec in args.trusted_provider_source:
+            if "=" not in spec:
+                raise ValueError("--trusted-provider-source must use ISSUER_ID=SOURCE_SYSTEM")
+            issuer_id, source_system = spec.split("=", 1)
+            if not issuer_id or not source_system:
+                raise ValueError("--trusted-provider-source has an empty issuer or source system")
+            provider_sources.setdefault(issuer_id, set()).add(source_system)
+        if provider_file_present and (not provider_keys or not provider_sources):
+            raise ValueError(
+                "provider assurance requires at least one trusted provider public key and source system"
+            )
         if action_assurance_configured:
             if args.backend_policy is None:
                 raise ValueError("--backend-policy is required for action receipt assurance")
@@ -571,6 +634,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.verifier_private_key is not None:
             protected_inputs.add(args.verifier_private_key.resolve())
         protected_inputs.update(action_input_paths)
+        protected_inputs.update(provider_input_paths)
         output_paths = [path.resolve() for path in (args.out, args.receipt_out) if path is not None]
         if len(output_paths) != len(set(output_paths)):
             raise ValueError("--out and --receipt-out must be different paths")
@@ -677,6 +741,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 trusted_issuer_public_keys=trusted_action_keys,
                 trusted_source_systems=trusted_action_sources,
             )
+        if report["offline_bundle"]["provider_attestations_file_present"]:
+            provider_path = bundle_root / "provider_attestations.json"
+            if (
+                provider_path.is_symlink()
+                or not provider_path.is_file()
+                or _sha256(provider_path)
+                != report["offline_bundle"]["file_sha256"]["provider_attestations.json"]
+            ):
+                raise ValueError("bundle provider attestations changed after task verification")
+            provider_packages = _read_json(provider_path)
+            if type(provider_packages) is not list:
+                raise ValueError("provider_attestations.json must contain a JSON list")
+            from .provider_attestations import verify_provider_attestation_assurance
+            report["provider_attestation_assurance"] = verify_provider_attestation_assurance(
+                packages=provider_packages,
+                contract=bundle_contract,
+                captured_trace=captured_trace,
+                expected_run_id=args.expected_run_id,
+                expected_task_id=report["offline_bundle"]["task_id"],
+                trusted_issuer_public_keys=provider_keys,
+                trusted_source_systems=provider_sources,
+            )
+
         if args.receipt_out is not None:
             private_path = args.verifier_private_key
             if private_path.stat().st_size > 64 * 1024:
@@ -704,6 +791,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         successful = successful and report["action_receipt_assurance"].get("execution_assured") is True
     if "action_denial_assurance" in report:
         successful = successful and report["action_denial_assurance"].get("verified") is True
+    if "provider_attestation_assurance" in report:
+        successful = successful and report["provider_attestation_assurance"].get("verified") is True
     return 0 if successful else 1
 
 
