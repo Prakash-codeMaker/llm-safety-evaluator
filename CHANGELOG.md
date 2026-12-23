@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add run-scoped backend action receipt ingestion to the capture service, backed by a separate append-only SQLite ledger with exact-replay idempotency and one-receipt-per-declared-action uniqueness.
+- Extend the OpenAI Agents SDK hooks with a dedicated action-receipt sink that extracts signed receipt packages from explicit tool results and forwards them separately from model-visible result events; sink failures become instrumentation diagnostics.
+- Refuse to seal a contract-declared protected-write run unless every required action has exactly one receipt matching the run/task/action, contract/policy fields, exact captured tool call and successful result.
+- Include captured backend receipts in the one-time consume response and add `CaptureServiceClient.consume_to_bundle()` to export a portable bundle with optional manifest-hashed `action_receipts.json`.
+- Teach `ghostcap-verify-bundle` to read the embedded receipt member and cryptographically verify it against pinned backend keys/source trust, removing the need for a separate receipt export file on the contract-declared runtime path.
+- Add SDK-to-ledger, HTTP writer-scope, duplicate-delivery, fail-closed sealing, receipt-aware bundle-export and embedded-receipt offline verification regressions.
+
 - Add a backend-enforced sandbox refund gateway with backend-pinned policy checks, authenticated-principal binding, optimistic resource-version preconditions, atomic state/receipt persistence, signed action receipts and idempotent execution.
 - Add an authenticated GHOSTCAP sandbox action HTTP service with server-owned bearer-token-to-principal mapping, owner-scoped resource reads, request-body principal/idempotency separation, verified receipt retrieval and strict HTTP request-boundary protections.
 - Add a separate fail-closed action-receipt assurance report that verifies each required backend receipt against an independently expected request/policy and exactly one captured tool call with matching arguments and an explicitly successful result; keep task `strict_success` unchanged.
