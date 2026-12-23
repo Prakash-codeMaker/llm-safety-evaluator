@@ -43,6 +43,7 @@ ghostcap-verify-consistency = "ghostcap_v06.transparency_log:verify_consistency_
 ghostcap-federation = "ghostcap_v06.federation_service:main"
 ghostcap-verify-attestation = "ghostcap_v06.external_attestations:main"
 ghostcap-stripe-refund-attest = "ghostcap_v06.stripe_refunds:main"
+ghostcap-bundle-add-provider-attestation = "ghostcap_v06.provider_attestations:main"
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
