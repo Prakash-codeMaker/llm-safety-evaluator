@@ -30,6 +30,7 @@ EffectObserver = Callable[
     list[dict[str, Any]] | None | Any,
 ]
 CaptureEventSink = Callable[[dict[str, Any]], Any]
+CaptureActionReceiptSink = Callable[[dict[str, Any]], Any]
 
 
 def _field(value: Any, name: str) -> Any:
@@ -100,6 +101,65 @@ def _json_object(value: Any) -> dict[str, Any]:
     return safe if isinstance(safe, dict) else {"_ghostcap_value": safe}
 
 
+def _extract_action_receipt_packages(value: Any) -> list[dict[str, Any]]:
+    """Extract explicit backend-signed receipt packages from a completed tool result.
+
+    Supported tool outputs are a receipt package directly, an action-gateway
+    response with a `receipt` member, or an object with `action_receipts`.
+    JSON strings are parsed strictly; unrelated strings and ordinary results
+    produce no receipts.
+    """
+    candidate = value
+    if isinstance(value, str):
+        try:
+            candidate = json.loads(
+                value,
+                object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, ValueError):
+            return []
+    elif not isinstance(value, Mapping):
+        model_dump = getattr(value, "model_dump", None)
+        if callable(model_dump):
+            try:
+                candidate = model_dump(mode="json")
+            except TypeError:
+                candidate = model_dump()
+
+    if not isinstance(candidate, Mapping):
+        return []
+    mapping = dict(candidate)
+    if set(mapping) == {"attestation", "evidence"}:
+        packages = [mapping]
+    else:
+        direct = mapping.get("receipt")
+        plural = mapping.get("action_receipts", [])
+        packages = []
+        if direct is not None:
+            packages.append(direct)
+        if type(plural) is list:
+            packages.extend(plural)
+        elif plural:
+            raise ValueError("tool result action_receipts must be a list")
+
+    safe_packages = []
+    for index, package in enumerate(packages):
+        safe = _strict_json_copy(package)
+        if type(safe) is not dict or set(safe) != {"attestation", "evidence"}:
+            raise ValueError(f"tool result action receipt {index} is not a signed attestation package")
+        envelope, evidence = safe["attestation"], safe["evidence"]
+        if (
+            type(envelope) is not dict
+            or type(evidence) is not dict
+            or envelope.get("schema") != "ghostcap.external-action-attestation.v1"
+            or evidence.get("schema") != "ghostcap.backend-action-receipt.v1"
+        ):
+            raise ValueError(f"tool result action receipt {index} has an unsupported schema")
+        safe_packages.append(safe)
+    return safe_packages
+
+
 class OpenAIAgentsHooks(_RunHooksBase):
     """Capture local FunctionTool calls and feed hosted-MCP visibility to the guard.
 
@@ -121,6 +181,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
         effect_observer: EffectObserver | None = None,
         result_success: Callable[[Any], Any] | None = None,
         capture_event_sink: CaptureEventSink | None = None,
+        capture_action_receipt_sink: CaptureActionReceiptSink | None = None,
         pre_execution_guard: Any | None = None,
     ) -> None:
         self.recorder = recorder or TraceRecorder()
@@ -128,6 +189,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
         self._effect_observer = effect_observer
         self._result_success = result_success
         self._capture_event_sink = capture_event_sink
+        self._capture_action_receipt_sink = capture_action_receipt_sink
         self._pre_execution_guard = pre_execution_guard
         self._capture_diagnostics_flushed = 0
         self._turn_index = 0
@@ -168,6 +230,23 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 exc,
                 call_id if isinstance(call_id, str) else None,
             )
+
+    async def _emit_capture_action_receipt(self, package: dict[str, Any], call_id: str) -> None:
+        """Forward a backend receipt separately from model-visible tool output."""
+        if self._capture_action_receipt_sink is None:
+            self._error(
+                "action_receipt_sink_missing",
+                RuntimeError("backend action receipt was returned but no capture receipt sink is configured"),
+                call_id,
+            )
+            return
+        try:
+            await self._resolve(self._capture_action_receipt_sink(_strict_json_copy(package)))
+        except asyncio.CancelledError as exc:
+            self._error("capture_action_receipt_sink_cancelled", exc, call_id)
+            raise
+        except Exception as exc:
+            self._error("capture_action_receipt_sink", exc, call_id)
 
     async def flush_capture_diagnostics(self) -> bool:
         """Forward adapter diagnostics before the capture service seals the run.
@@ -428,6 +507,13 @@ class OpenAIAgentsHooks(_RunHooksBase):
             self._error("result_serializer", exc, call_id)
             result_object = {"_ghostcap_unserializable_type": type(result).__name__}
         result_ok = await self._classify_result_success(call_id, result)
+        try:
+            for package in _extract_action_receipt_packages(result):
+                await self._emit_capture_action_receipt(package, call_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._error("action_receipt_extraction", exc, call_id)
         effects: list[dict[str, Any]] | None = None
 
         if self._effect_observer is not None:
