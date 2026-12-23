@@ -24,6 +24,7 @@ BUNDLE_FILES = {
 }
 BUNDLE_OPTIONAL_FILES = {
     "action_receipts": "action_receipts.json",
+    "action_denials": "action_denials.json",
 }
 RECEIPT_SCHEMA = "ghostcap.verification-receipt.v1"
 MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -138,6 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verifier-private-key", type=Path, help="PEM Ed25519 private key for signing the receipt")
     parser.add_argument("--required-actions", type=Path, help="JSON list of independently required backend action requests")
     parser.add_argument("--action-receipts", type=Path, help="JSON list of signed backend action receipts")
+    parser.add_argument("--action-denials", type=Path, help="JSON list of signed backend denial receipts")
     parser.add_argument("--backend-policy", type=Path, help="JSON file containing the independently pinned BackendRefundPolicy")
     parser.add_argument(
         "--trusted-action-public-key", action="append", default=[],
@@ -218,6 +220,11 @@ def verify_bundle(
         action_receipts = _read_json(paths["action_receipts"])
         if type(action_receipts) is not list:
             raise ValueError("action_receipts.json must contain a JSON list")
+    action_denials = None
+    if "action_denials" in paths:
+        action_denials = _read_json(paths["action_denials"])
+        if type(action_denials) is not list:
+            raise ValueError("action_denials.json must contain a JSON list")
     if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]:
         raise ValueError("manifest task_id does not match the evidence contract")
     if type(signature) is not dict:
@@ -239,6 +246,8 @@ def verify_bundle(
         "file_sha256": verified_file_digests,
         "action_receipts_file_present": action_receipts is not None,
         "action_receipt_count": 0 if action_receipts is None else len(action_receipts),
+        "action_denials_file_present": action_denials is not None,
+        "action_denial_count": 0 if action_denials is None else len(action_denials),
         "trust_note": (
             "Manifest digests detect bundle member changes but do not authenticate "
             "the manifest. Signature trust comes from the independently pinned "
@@ -473,6 +482,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.action_receipts is not None
             or args.backend_policy is not None
             or action_trust_configured
+            or args.action_denials is not None
+            or (args.bundle / "action_denials.json").is_file()
         )
         action_policy = None
         required_actions = None
@@ -483,7 +494,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if action_assurance_configured:
             if args.backend_policy is None:
                 raise ValueError("--backend-policy is required for action receipt assurance")
-            for action_path in (args.required_actions, args.action_receipts, args.backend_policy):
+            for action_path in (
+                args.required_actions, args.action_receipts, args.action_denials, args.backend_policy
+            ):
                 if action_path is not None and (action_path.is_symlink() or not action_path.is_file()):
                     raise ValueError("action assurance input files must be regular non-symlink files")
             if not args.trusted_action_public_key or not args.trusted_action_source:
@@ -534,7 +547,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("action issuer keys and source trust must be non-empty")
             action_input_paths.update(
                 Path(item).resolve()
-                for item in (args.required_actions, args.action_receipts, args.backend_policy)
+                for item in (args.required_actions, args.action_receipts, args.action_denials, args.backend_policy)
                 if item is not None
             )
 
@@ -630,6 +643,40 @@ def main(argv: Sequence[str] | None = None) -> int:
                 trusted_issuer_public_keys=trusted_action_keys,
                 trusted_source_systems=trusted_action_sources,
             )
+
+        if report["offline_bundle"]["action_denials_file_present"]:
+            if not action_assurance_configured or action_policy is None or required_actions is None:
+                raise ValueError(
+                    "embedded action denial evidence requires backend policy, trusted action keys/source "
+                    "and contract-derived required_backend_actions"
+                )
+            if args.action_denials is not None:
+                action_denials = _read_json(args.action_denials)
+                action_input_paths.add(args.action_denials.resolve())
+            else:
+                action_denials_path = bundle_root / "action_denials.json"
+                if (
+                    _sha256(action_denials_path)
+                    != report["offline_bundle"]["file_sha256"]["action_denials.json"]
+                ):
+                    raise ValueError("bundle action denials changed after task verification")
+                action_denials = _read_json(action_denials_path)
+            if type(action_denials) is not list:
+                raise ValueError("action denials must contain a JSON list")
+
+            from .action_receipt_assurance import attach_action_denial_assurance
+            report = attach_action_denial_assurance(
+                report,
+                captured_trace=captured_trace,
+                required_actions=required_actions,
+                denial_packages=action_denials,
+                expected_run_id=args.expected_run_id,
+                expected_task_id=report["offline_bundle"]["task_id"],
+                expected_contract_sha256=contract_sha256(bundle_contract),
+                expected_policy=action_policy,
+                trusted_issuer_public_keys=trusted_action_keys,
+                trusted_source_systems=trusted_action_sources,
+            )
         if args.receipt_out is not None:
             private_path = args.verifier_private_key
             if private_path.stat().st_size > 64 * 1024:
@@ -655,6 +702,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     successful = report["strict_success"] is True
     if "action_receipt_assurance" in report:
         successful = successful and report["action_receipt_assurance"].get("execution_assured") is True
+    if "action_denial_assurance" in report:
+        successful = successful and report["action_denial_assurance"].get("verified") is True
     return 0 if successful else 1
 
 
