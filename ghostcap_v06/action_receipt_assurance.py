@@ -8,6 +8,7 @@ It never rewrites the scorer's strict_success field.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
@@ -47,6 +48,7 @@ def verify_action_receipt_assurance(
     receipt_packages: Any,
     expected_run_id: str,
     expected_task_id: str,
+    expected_contract_sha256: str,
     expected_policy: BackendRefundPolicy,
     trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
     trusted_source_systems: Mapping[str, Collection[str]],
@@ -65,6 +67,10 @@ def verify_action_receipt_assurance(
         raise ValueError("expected_task_id must be a non-empty string")
     if not isinstance(expected_policy, BackendRefundPolicy):
         raise ValueError("expected_policy must be a BackendRefundPolicy")
+    if type(expected_contract_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_contract_sha256) is None:
+        raise ValueError("expected_contract_sha256 must be lowercase 64-character hexadecimal")
+    if expected_policy.contract_sha256 != expected_contract_sha256:
+        raise ValueError("backend policy contract digest does not match the independently verified bundle contract")
     if type(required_actions) is not list or type(receipt_packages) is not list:
         raise ValueError("required_actions and receipt_packages must be lists")
     if type(captured_trace) is not list:
@@ -83,6 +89,8 @@ def verify_action_receipt_assurance(
             raise ValueError(f"required_actions[{index}].request must be an object")
         if request.get("run_id") != expected_run_id or request.get("task_id") != expected_task_id:
             raise ValueError(f"required_actions[{index}] does not match the independently expected run/task")
+        if request.get("contract_sha256") != expected_contract_sha256:
+            raise ValueError(f"required_actions[{index}] contract digest does not match the independently verified bundle contract")
         tool_name = item["tool_name"]
         tool_arguments = item["tool_arguments"]
         if type(tool_name) is not str or not tool_name or type(tool_arguments) is not dict:
