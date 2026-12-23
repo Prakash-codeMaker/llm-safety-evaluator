@@ -16,7 +16,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Enforce immutable workflow action references
-        run: python tools/check_workflow_action_pins.py
+        run: python3 tools/check_workflow_action_pins.py
 
   unit-tests:
     runs-on: ubuntu-latest
