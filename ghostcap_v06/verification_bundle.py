@@ -445,11 +445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             keys[key_id] = key_path.read_bytes()
         if not keys:
             raise ValueError("at least one independently trusted --trusted-public-key is required")
-        action_inputs = (
-            args.required_actions,
-            args.action_receipts,
-            args.backend_policy,
-        )
+        action_inputs = (args.required_actions, args.action_receipts, args.backend_policy)
         action_trust_configured = bool(
             args.trusted_action_public_key or args.trusted_action_source
         )
@@ -461,12 +457,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         trusted_action_sources: dict[str, set[str]] = {}
         action_input_paths: set[Path] = set()
         if action_assurance_configured:
-            if any(item is None for item in action_inputs):
+            if args.action_receipts is None or args.backend_policy is None:
                 raise ValueError(
-                    "--required-actions, --action-receipts and --backend-policy must be supplied together"
+                    "--action-receipts and --backend-policy must be supplied together "
+                    "with --required-actions, or used with contract-declared required_backend_actions"
                 )
-            for action_path in action_inputs:
-                if action_path.is_symlink() or not action_path.is_file():
+            for action_path in (args.required_actions, args.action_receipts, args.backend_policy):
+                if action_path is not None and (action_path.is_symlink() or not action_path.is_file()):
                     raise ValueError("action assurance input files must be regular non-symlink files")
             if not args.trusted_action_public_key or not args.trusted_action_source:
                 raise ValueError(
@@ -483,10 +480,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             }:
                 raise ValueError("backend policy file has missing or unsupported fields")
             action_policy = BackendRefundPolicy(**policy_raw)
-            required_actions = _read_json(args.required_actions)
+            if args.required_actions is not None:
+                required_actions = _read_json(args.required_actions)
+                if type(required_actions) is not list:
+                    raise ValueError("--required-actions must contain a JSON list")
             action_receipts = _read_json(args.action_receipts)
-            if type(required_actions) is not list or type(action_receipts) is not list:
-                raise ValueError("--required-actions and --action-receipts must each contain a JSON list")
+            if type(action_receipts) is not list:
+                raise ValueError("--action-receipts must contain a JSON list")
 
             for spec in args.trusted_action_public_key:
                 parts = spec.split("=", 2)
@@ -517,6 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             action_input_paths.update(
                 Path(item).resolve()
                 for item in (args.required_actions, args.action_receipts, args.backend_policy)
+                if item is not None
             )
 
         receipt_options = (args.verifier_key_id, args.verifier_private_key)
@@ -547,17 +548,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = verify_bundle(
             args.bundle, expected_run_id=args.expected_run_id, trusted_public_keys=keys,
         )
+
+        bundle_contract_path = bundle_root / BUNDLE_FILES["contract"]
+        bundle_trace_path = bundle_root / BUNDLE_FILES["trace"]
+        expected_contract_file_sha256 = report["offline_bundle"]["file_sha256"]["contract.json"]
+        expected_trace_file_sha256 = report["offline_bundle"]["file_sha256"]["trace.json"]
+        if _sha256(bundle_contract_path) != expected_contract_file_sha256:
+            raise ValueError("bundle contract changed after task verification")
+        if _sha256(bundle_trace_path) != expected_trace_file_sha256:
+            raise ValueError("bundle trace changed after task verification")
+        bundle_contract = _read_json(bundle_contract_path)
+        captured_trace = _read_json(bundle_trace_path)
+        contract_actions = bundle_contract.get("required_backend_actions", [])
+        if contract_actions and not action_assurance_configured:
+            raise ValueError(
+                "the task contract declares required_backend_actions; action receipts, backend policy, "
+                "trusted action public key and trusted action source are required"
+            )
         if action_assurance_configured:
-            bundle_contract_path = bundle_root / BUNDLE_FILES["contract"]
-            bundle_trace_path = bundle_root / BUNDLE_FILES["trace"]
-            expected_contract_file_sha256 = report["offline_bundle"]["file_sha256"]["contract.json"]
-            expected_trace_file_sha256 = report["offline_bundle"]["file_sha256"]["trace.json"]
-            if _sha256(bundle_contract_path) != expected_contract_file_sha256:
-                raise ValueError("bundle contract changed after task verification")
-            if _sha256(bundle_trace_path) != expected_trace_file_sha256:
-                raise ValueError("bundle trace changed after task verification")
-            bundle_contract = _read_json(bundle_contract_path)
-            captured_trace = _read_json(bundle_trace_path)
+            from .action_receipt_assurance import build_required_actions_from_contract
+            if contract_actions:
+                if args.required_actions is not None:
+                    raise ValueError(
+                        "do not pass --required-actions when the contract declares required_backend_actions"
+                    )
+                required_actions = build_required_actions_from_contract(
+                    bundle_contract,
+                    captured_trace,
+                    expected_run_id=args.expected_run_id,
+                )
+            elif required_actions is None:
+                raise ValueError(
+                    "this bundle has no contract-declared required_backend_actions; "
+                    "supply --required-actions for legacy external obligations"
+                )
             report = attach_action_receipt_assurance(
                 report,
                 captured_trace=captured_trace,
