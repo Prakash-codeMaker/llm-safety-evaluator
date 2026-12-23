@@ -526,7 +526,7 @@ class SignedActionDenialPipelineTests(unittest.TestCase):
         })
         self.ledger.append_action_denial(run_id, denial)
         from ghostcap_v06.capture_service import CaptureValidationError
-        with self.assertRaisesRegex(CaptureValidationError, "matching captured tool call and result"):
+        with self.assertRaisesRegex(CaptureValidationError, "tool calls without matching results"):
             self.ledger.seal_run(run_id)
 
 
