@@ -116,6 +116,8 @@ class StripeRefundAdapterTests(unittest.TestCase):
             run_id="refund-run-001",
             task_id="refund-task-001",
             action_id="refund-attempt-1",
+            tool_call_id="stripe-tool-call-001",
+            contract_sha256="a" * 64,
             issuer_private_key_pem=self.private_pem,
         )
         report = verify_external_attestation(
@@ -130,6 +132,8 @@ class StripeRefundAdapterTests(unittest.TestCase):
         self.assertEqual(report["outcome"], "succeeded")
         self.assertEqual(report["source_record_id"], self.refund_id)
         self.assertEqual(package["evidence"]["account_id"], self.account_id)
+        self.assertEqual(package["evidence"]["tool_call_id"], "stripe-tool-call-001")
+        self.assertEqual(package["evidence"]["contract_sha256"], "a" * 64)
 
     def test_signed_failed_pending_canceled_and_unknown_statuses_are_preserved(self):
         cases = [
@@ -153,6 +157,8 @@ class StripeRefundAdapterTests(unittest.TestCase):
                     run_id="refund-run-002",
                     task_id="refund-task-002",
                     action_id="refund-attempt-2",
+                    tool_call_id="stripe-tool-call-002",
+                    contract_sha256="b" * 64,
                     issuer_private_key_pem=self.private_pem,
                 )
                 report = verify_external_attestation(
@@ -327,6 +333,8 @@ class StripeRefundCliTests(unittest.TestCase):
             "--run-id", "cli-refund-run-001",
             "--task-id", "cli-refund-task-001",
             "--action-id", "refund-action-001",
+            "--tool-call-id", "stripe-cli-call-001",
+            "--contract-sha256", "c" * 64,
             "--issuer-id", "stripe-auditor",
             "--key-id", "stripe-auditor-key-1",
             "--issuer-private-key-file", str(key_path),
