@@ -210,6 +210,16 @@ call captured in the GHOSTCAP trace. The evaluator-side
 - an independently supplied run ID, task ID, backend policy and issuer/source
   trust configuration.
 
+The task verification report is bound to the action-assurance inputs before its
+`strict_success` value is trusted: `task_id` must equal the expected task,
+`contract_sha256` must equal the independently supplied contract digest, and
+`trace_sha256` must equal a freshly computed digest of the exact captured trace.
+A report from another task, contract or trace is rejected. This prevents a valid
+pass from one evaluation from being paired with a different trace and its
+otherwise valid backend receipt. The caller must still obtain the report from
+the trusted scorer path; these digest comparisons are consistency bindings,
+not a cryptographic signature over the report.
+
 For every required action, the helper requires exactly one captured tool call
 with the expected call ID, tool name and canonical JSON arguments; exactly one
 captured result with `ok=true`; and exactly one backend receipt whose
