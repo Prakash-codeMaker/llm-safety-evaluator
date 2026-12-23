@@ -214,11 +214,14 @@ The task verification report is bound to the action-assurance inputs before its
 `strict_success` value is trusted: `task_id` must equal the expected task,
 `contract_sha256` must equal the independently supplied contract digest, and
 `trace_sha256` must equal a freshly computed digest of the exact captured trace.
-A report from another task, contract or trace is rejected. This prevents a valid
-pass from one evaluation from being paired with a different trace and its
-otherwise valid backend receipt. The caller must still obtain the report from
-the trusted scorer path; these digest comparisons are consistency bindings,
-not a cryptographic signature over the report.
+The report must also show a verified capture trace signature whose signed
+`run_id` equals the independently expected run ID. A report from another task,
+contract, trace or run is rejected, including a report for a different run that
+happens to have identical trace content. The caller must still obtain the report
+from the trusted scorer path; the digest comparisons are consistency bindings,
+and the verifier must validate the capture signature against an independently
+pinned capture key. These fields do not cryptographically authenticate the
+report object itself.
 
 For every required action, the helper requires exactly one captured tool call
 with the expected call ID, tool name and canonical JSON arguments; exactly one
