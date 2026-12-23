@@ -317,9 +317,21 @@ class SandboxRefundBackend:
             "version": row[4],
         }
 
-    def execute_refund(self, raw_request: Any) -> dict[str, Any]:
-        """Authorize, mutate and persist the signed receipt in one DB transaction."""
+    def execute_refund(
+        self,
+        raw_request: Any,
+        *,
+        authenticated_principal_id: str,
+    ) -> dict[str, Any]:
+        """Authorize, mutate and persist the signed receipt in one DB transaction.
+
+        authenticated_principal_id must come from trusted backend authentication
+        middleware, never from an agent-controlled request field.
+        """
         request = _validate_action_request(raw_request)
+        authenticated = _safe_identifier(authenticated_principal_id, "authenticated_principal_id")
+        if request["principal_id"] != authenticated:
+            raise ActionAuthorizationDenied("request principal does not match authenticated backend identity")
         request_digest = _request_sha256(request)
         idempotency_digest = _key_sha256(request["idempotency_key"])
 
