@@ -178,9 +178,18 @@ The first backend-enforced action receipt prototype and an authenticated HTTP bo
 - `ghostcap_v06/action_receipt_assurance.py` correlates each independently required backend receipt with exactly one captured tool call, exact tool name/arguments and one explicitly successful tool result. It emits a separate `execution_assured` result and never changes the task scorer's `strict_success`.
 - Focused backend, HTTP and receipt-correlation tests cover direct backend invocation, identity spoofing, owner scoping, policy denials, stale state, retries, concurrency, signing/persistence rollback, receipt retrieval, trace mismatch, duplicate/unclaimed receipts, tampering and replay.
 
-This is still a **sandbox reference service**, not completion of P1. It does not integrate with a live resource-owning system, provide enterprise identity or tenant isolation, use managed KMS/HSM key custody, or automatically invoke receipt assurance from the standard scorer/capture-service consume flow. The authenticated principal comes from the service's server-side bearer-token map; the production version must use a real verified identity provider or service identity. The SQLite file, policy/token configuration and signing key must remain outside the agent trust domain.
+This remains a **sandbox reference service**, not completion of P1. The current path now includes:
 
-**Next P1 step:** derive required receipt obligations directly from an independently pinned task contract, run receipt correlation automatically after capture evidence verification, and exercise the complete HTTP-action → captured SDK trace → independently verified assurance path end to end against a real sandbox system of record. P1 exit criteria remain open until those tests and an independent deployment review are complete.
+- Contract-declared `required_backend_actions` linked to exact, single-occurrence task events.
+- SDK receipt extraction from explicit tool results and forwarding through a separate run-scoped capture receipt sink.
+- An append-only capture-service receipt ledger with per-action uniqueness and idempotent exact replay.
+- Fail-closed sealing unless each declared write has one receipt matching the run/task/action, contract/policy fields, exact captured call and successful result.
+- One-time consume returning the action receipt packages, plus `CaptureServiceClient.consume_to_bundle()` exporting an optional manifest-hashed `action_receipts.json`.
+- Offline bundle verification that reads embedded receipts and cryptographically checks them against pinned backend keys and issuer/source trust; separate manual receipt export is no longer needed for this path.
+
+The capture service validates receipt structure and correlation at ingestion; signature verification remains an independent verifier responsibility. This still does not integrate with a live resource-owning system, provide enterprise identity or tenant isolation, use managed KMS/HSM key custody, or prove an external payment provider's side effect. The authenticated principal comes from the service's server-side bearer-token map; production must use a verified identity provider or service identity. The SQLite file, policy/token configuration and signing key must remain outside the agent trust domain.
+
+**Next P1 step:** exercise this full HTTP-action → SDK hook → capture receipt ledger → one-time bundle → independent verifier path against a real customer-controlled sandbox system of record, then test bypasses, outages, partial failures and recovery. P1 exit criteria remain open until those tests and independent deployment review are complete.
 
 ### P2 — Complete agent graph and runtime coverage
 
@@ -310,8 +319,8 @@ The project should prefer one deeply validated execution path over many shallow 
 - [x] Implement a bounded resource-owning sandbox refund backend with backend-pinned policy, authenticated-principal binding, atomic resource/receipt persistence and idempotent execution.
 - [x] Specify a signed backend action-receipt schema and correlate receipts to exact captured tool calls/results.
 - [x] Add contract-declared `required_backend_actions` and fail-closed offline verification; retain the external action-list format only for legacy contracts.
-- [ ] Integrate receipt collection and verification into the runtime/capture path so operators do not have to export receipt packages manually.
-- [ ] Replace the local SQLite sandbox with one real system-of-record integration in a customer-controlled test environment.
+- [x] Integrate SDK receipt collection, append-only capture-service receipt storage, fail-closed sealing and receipt-aware one-time bundle export.
+- [ ] Replace the local SQLite sandbox with one real system-of-record integration in a customer-controlled test environment and verify real external side-effect semantics.
 - [ ] Define one customer workflow and domain-owner acceptance criteria.
 - [ ] Keep production and certification claims gated on independent evidence.
 
