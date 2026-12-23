@@ -25,6 +25,7 @@ from ghostcap_v06.verification_bundle import (
     verify_bundle,
     verify_verification_receipt,
 )
+from ghostcap_v06.scorer_report import create_signed_scorer_report
 
 
 @unittest.skipIf(Ed25519PrivateKey is None, "cryptography extra is required")
@@ -52,6 +53,18 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             serialization.Encoding.PEM,
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
+        scorer_private = Ed25519PrivateKey.generate()
+        self.scorer_private_pem = scorer_private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        self.scorer_public_pem = scorer_private.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        self.scorer_id = "offline-independent-scorer"
+        self.scorer_key_id = "offline-scorer-key-01"
         self.run_id = "offline-run-2026-12-22-0001"
         self.contract = {
             "schema_version": "0.6.0",
@@ -121,6 +134,24 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             expected_run_id=run_id or self.run_id,
             trusted_public_keys={"offline-test-key": self.public_pem},
         )
+
+    def write_signed_scorer_inputs(self):
+        report = self.verify()
+        signed = create_signed_scorer_report(
+            report,
+            scorer_id=self.scorer_id,
+            key_id=self.scorer_key_id,
+            run_id=self.run_id,
+            contract=self.contract,
+            captured_trace=self.trace,
+            private_key_pem=self.scorer_private_pem,
+            issued_at="2026-12-22T09:15:00Z",
+        )
+        report_path = self.root / "signed-scorer-report.json"
+        report_path.write_text(json.dumps(signed, sort_keys=True), encoding="utf-8")
+        public_path = self.root / "scorer-public.pem"
+        public_path.write_bytes(self.scorer_public_pem)
+        return report_path, public_path
 
     def make_receipt(self, report=None):
         return create_verification_receipt(
@@ -313,10 +344,15 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         capture_public_path = self.root / "capture-public.pem"
         capture_public_path.write_bytes(self.public_pem)
         report_path = self.root / "verification-report.json"
+        signed_scorer_path, scorer_public_path = self.write_signed_scorer_inputs()
         arguments = [
             "--bundle", str(self.root),
             "--expected-run-id", self.run_id,
             "--trusted-public-key", f"offline-test-key={capture_public_path}",
+            "--signed-scorer-report", str(signed_scorer_path),
+            "--expected-scorer-id", self.scorer_id,
+            "--trusted-scorer-public-key",
+            f"{self.scorer_id}={self.scorer_key_id}={scorer_public_path}",
             "--required-actions", str(required_actions_path),
             "--action-receipts", str(receipts_path),
             "--backend-policy", str(policy_path),
@@ -457,11 +493,16 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         action_public_path = self.root / "action-backend-public.pem"
         action_public_path.write_bytes(action_public_pem)
         report_path = self.root / "verification-report.json"
+        signed_scorer_path, scorer_public_path = self.write_signed_scorer_inputs()
 
         arguments = [
             "--bundle", str(self.root),
             "--expected-run-id", self.run_id,
             "--trusted-public-key", f"offline-test-key={capture_public_path}",
+            "--signed-scorer-report", str(signed_scorer_path),
+            "--expected-scorer-id", self.scorer_id,
+            "--trusted-scorer-public-key",
+            f"{self.scorer_id}={self.scorer_key_id}={scorer_public_path}",
             "--backend-policy", str(policy_path),
             "--trusted-action-public-key",
             f"offline-action-issuer=offline-action-key={action_public_path}",
