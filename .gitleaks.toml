@@ -61,3 +61,66 @@ commits = ["f96bb9041f208c3a1cd0dd0cd93518aa193c974d"]
 paths = ['''^tests/test_ghostcap_federation_service\.py$''']
 regexTarget = "line"
 regexes = ['''\("Idempotency-Key", "second-idempotency-key-0002"\),''']
+
+[[rules.allowlists]]
+description = "Synthetic refund idempotency key in backend-service documentation example (commit c67a9039)"
+condition = "AND"
+commits = ["c67a90390450143c3a7fdf2d7a22eafe4fe8b478"]
+paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\\.md$''']
+regexTarget = "line"
+regexes = ['''"idempotency_key": "refund-idempotency-0001",''']
+
+[[rules.allowlists]]
+description = "Synthetic refund idempotency fixtures in backend denial tests (commit 88f1148d)"
+condition = "AND"
+commits = ["88f1148d99e2ff2cdda9bbebfa3b5b346a3a8ae8"]
+paths = ['''^tests/test_ghostcap_action_gateway\\.py$''']
+regexTarget = "line"
+regexes = [
+  '''idempotency_key="refund-idempotency-denied-01",''',
+  '''idempotency_key="refund-idempotency-denied-02",''',
+  '''idempotency_key="refund-idempotency-denied-03",''',
+  '''idempotency_key="refund-idempotency-denied-04",''',
+]
+
+[[rules.allowlists]]
+description = "Synthetic refund idempotency key in backend-service documentation example (commit fb122861)"
+condition = "AND"
+commits = ["fb122861b539e2293a72a1940890e75aafe13c7c"]
+paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\\.md$''']
+regexTarget = "line"
+regexes = ['''"idempotency_key": "refund-idempotency-0001",''']
+
+[[rules.allowlists]]
+description = "Synthetic idempotency keys in backend receipt assurance tests (commit 49aa7af8)"
+condition = "AND"
+commits = ["49aa7af84f98569bef24ed9246d1af73b4876c15"]
+paths = ['''^tests/test_ghostcap_action_receipt_assurance\\.py$''']
+regexTarget = "line"
+regexes = [
+  '''key="assurance-idempotency-0001"''',
+  '''key="assurance-idempotency-0002"''',
+]
+
+[[rules.allowlists]]
+description = "Synthetic idempotency keys in sandbox backend authorization tests (commit dc1a565e)"
+condition = "AND"
+commits = ["dc1a565e6bcbc6c51f6edb494db3e96d27d166c0"]
+paths = ['''^tests/test_ghostcap_action_gateway\\.py$''']
+regexTarget = "line"
+regexes = [
+  '''"idempotency_key": "refund-idempotency-0001",''',
+  '''idempotency_key="attacker-idempotency-0001",''',
+  '''idempotency_key="refund-idempotency-0002",''',
+  '''idempotency_key="refund-idempotency-0003",''',
+  '''idempotency_key="refund-idempotency-0004",''',
+  '''idempotency_key="refund-idempotency-0005",''',
+]
+
+[[rules.allowlists]]
+description = "Documented placeholder idempotency header in sandbox API example (commit ff4bfa53)"
+condition = "AND"
+commits = ["ff4bfa538da0d54c9e258919264b9f6fcb52db62"]
+paths = ['''^docs/GHOSTCAP_ACTION_SERVICE\\.md$''']
+regexTarget = "line"
+regexes = ['''Idempotency-Key: refund-idempotency-key-0001''']
