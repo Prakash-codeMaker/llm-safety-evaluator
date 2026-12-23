@@ -153,7 +153,7 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             },
         ]
 
-    def score_report(self, captured_trace):
+    def score_report(self, captured_trace, *, final_state=None):
         signature = create_trace_signature(
             captured_trace,
             self.contract,
@@ -161,11 +161,13 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             key_id="capture-assurance-key",
             private_key_pem=self.capture_private_pem,
         )
+        if final_state is None:
+            final_state = {"refund": {"completed": True}}
         return evaluate(
             self.contract,
             captured_trace,
             {},
-            {"refund": {"completed": True}},
+            final_state,
             trace_signature=signature,
             trusted_public_keys={"capture-assurance-key": self.capture_public_pem},
             expected_run_id="run-assurance-001",
@@ -307,7 +309,14 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
     def test_receipt_completeness_does_not_turn_a_failed_contract_into_success(self):
         request = self.request()
         receipt = self.execute(request)
-        report = self.verify(request, receipt, trace=self.trace(request, ok=False))
+        captured_trace = self.trace(request)
+        failed_task_report = self.score_report(captured_trace, final_state={})
+        report = self.verify(
+            request,
+            receipt,
+            trace=captured_trace,
+            verification_report=failed_task_report,
+        )
         self.assertEqual(report["status"], "complete")
         self.assertFalse(report["execution_assured"])
         self.assertFalse(report["task_strict_success"])
