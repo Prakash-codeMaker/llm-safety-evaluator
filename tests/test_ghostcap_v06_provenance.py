@@ -175,6 +175,17 @@ class TraceProvenanceTests(unittest.TestCase):
             verified["errors"],
         )
 
+    def test_oversized_expected_run_id_fails_closed(self):
+        verified = verify_trace_signature(
+            self.trace,
+            self.contract,
+            self.signature,
+            trusted_public_keys=self.public_keys,
+            expected_run_id="r" * 257,
+        )
+        self.assertFalse(verified["verified"])
+        self.assertIn("expected_run_id must be at most 256 characters", verified["errors"])
+
     def test_key_rotation_overlap_and_revocation_are_explicit(self):
         next_private, next_public = pem_keypair()
         next_signature = create_trace_signature(
