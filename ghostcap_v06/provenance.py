@@ -223,8 +223,10 @@ def verify_trace_signature(
         errors.append("trace signature key_id is malformed")
     if not _valid_timestamp(signature["issued_at"]):
         errors.append("trace signature issued_at must be timezone-aware ISO-8601")
-    if type(expected_run_id) is not str or not expected_run_id or len(expected_run_id) > 256:
-        errors.append("expected_run_id must be supplied from the trusted run context and be at most 256 characters")
+    if type(expected_run_id) is not str or not expected_run_id:
+        errors.append("expected_run_id must be supplied from the trusted run context")
+    elif len(expected_run_id) > 256:
+        errors.append("expected_run_id must be at most 256 characters")
     elif signature["run_id"] != expected_run_id:
         errors.append("trace signature run_id does not match the trusted expected_run_id")
     if type(contract) is not dict or type(contract.get("task_id")) is not str:
