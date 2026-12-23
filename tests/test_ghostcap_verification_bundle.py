@@ -557,7 +557,7 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         with contextlib.redirect_stderr(stderr):
             exit_code = verify_bundle_main(arguments)
         self.assertEqual(exit_code, 2)
-        self.assertIn("must be supplied together", stderr.getvalue())
+        self.assertIn("--backend-policy is required", stderr.getvalue())
 
 
 if __name__ == "__main__":
