@@ -1157,6 +1157,7 @@ class CaptureLedgerTests(unittest.TestCase):
             output = SimpleNamespace(
                 type="function_call_output",
                 call_id="sdk-call-1",
+                output=str({"success": True}),
             )
             await hooks.on_llm_start(None, None, None, [output])
             self.assertTrue(await hooks.flush_capture_diagnostics())
@@ -1220,6 +1221,7 @@ class CaptureLedgerTests(unittest.TestCase):
                 [SimpleNamespace(
                     type="function_call_output",
                     call_id="sdk-call-failed-attempt",
+                    output=str({"success": False, "error": "temporary_unavailable"}),
                 )],
             )
             retry_context = SimpleNamespace(
@@ -1241,6 +1243,7 @@ class CaptureLedgerTests(unittest.TestCase):
                 [SimpleNamespace(
                     type="function_call_output",
                     call_id="sdk-call-successful-retry",
+                    output=str({"success": True, "record_id": "A-17"}),
                 )],
             )
 
