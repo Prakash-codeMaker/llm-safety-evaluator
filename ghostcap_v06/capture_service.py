@@ -280,7 +280,7 @@ class CaptureLedger:
                     denial_json TEXT NOT NULL,
                     received_at TEXT NOT NULL,
                     PRIMARY KEY (run_id, denial_index),
-                    UNIQUE (run_id, issuer_id, action_id, tool_call_id),
+                    UNIQUE (run_id, action_id, tool_call_id),
                     UNIQUE (run_id, source_record_id)
                 );
                 CREATE TRIGGER IF NOT EXISTS capture_action_denials_no_update
@@ -876,7 +876,7 @@ class CaptureLedger:
         for package in packages:
             _safe, envelope, evidence = CaptureLedger._validate_action_denial_package(package)
             call_id = evidence["tool_call_id"]
-            identity = (envelope["issuer_id"], envelope["action_id"], call_id)
+            identity = (envelope["action_id"], call_id)
             if identity in seen:
                 raise CaptureValidationError("duplicate captured backend action denial identity")
             seen.add(identity)
@@ -1259,13 +1259,13 @@ class CaptureLedger:
             canonical = _canonical_json(safe)
             prior = db.execute(
                 """
-                SELECT denial_json FROM capture_action_denials
-                 WHERE run_id=? AND issuer_id=? AND action_id=? AND tool_call_id=?
+                SELECT issuer_id, denial_json FROM capture_action_denials
+                 WHERE run_id=? AND action_id=? AND tool_call_id=?
                 """,
-                (run_id, envelope["issuer_id"], envelope["action_id"], call_id),
+                (run_id, envelope["action_id"], call_id),
             ).fetchone()
             if prior is not None:
-                if prior["denial_json"] != canonical:
+                if prior["issuer_id"] != envelope["issuer_id"] or prior["denial_json"] != canonical:
                     db.rollback()
                     raise CaptureConflict(
                         "a different denial receipt already claims this backend tool call"
