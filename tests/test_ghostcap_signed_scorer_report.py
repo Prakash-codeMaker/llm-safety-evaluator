@@ -272,5 +272,26 @@ class SignedScorerReportTests(unittest.TestCase):
         self.assertTrue(any("issued_at" in error for error in verified["errors"]))
 
 
+    def test_recursive_capture_trace_input_fails_closed_in_signer_and_verifier(self):
+        nested = []
+        cursor = nested
+        for _ in range(1_200):
+            child = []
+            cursor.append(child)
+            cursor = child
+        deep_trace = [dict(event) for event in self.trace]
+        deep_trace[0] = dict(
+            deep_trace[0],
+            arguments={"order_id": "order-01", "nested": nested},
+        )
+
+        with self.assertRaisesRegex(ValueError, "contract and captured trace"):
+            self.sign(self.report, trace=deep_trace)
+
+        verified = self.verify(self.sign(), trace=deep_trace)
+        self.assertFalse(verified["verified"])
+        self.assertTrue(any("captured_trace" in error for error in verified["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()
