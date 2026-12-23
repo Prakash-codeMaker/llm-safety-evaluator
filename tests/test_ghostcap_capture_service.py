@@ -20,6 +20,7 @@ from ghostcap_v06.scorer import contract_sha256
 from ghostcap_v06.capture_service import (
     CaptureConflict,
     CaptureLedger,
+    CaptureServiceClient,
     CaptureValidationError,
     create_app,
 )
@@ -927,6 +928,24 @@ class CaptureLedgerTests(unittest.TestCase):
             self.ledger.seal_run(run_id)
             evidence = self.ledger.consume_run(run_id)
             self.assertEqual(evidence["action_receipts"], [receipt_package])
+
+            # The consumer helper materializes the receipt list as a manifest-
+            # hashed bundle member, avoiding a separate receipt-file export.
+            bundle_client = CaptureServiceClient(
+                "http://127.0.0.1:8765",
+                consumer_token="bundle-consumer-token-" + ("z" * 40),
+            )
+            bundle_client.consume_run = lambda requested_run_id: evidence
+            bundle_path = bundle_client.consume_to_bundle(
+                run_id,
+                self.root / "consumed-refund-bundle",
+            )
+            manifest = json.loads((bundle_path / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIn("action_receipts.json", manifest["files"])
+            self.assertEqual(
+                json.loads((bundle_path / "action_receipts.json").read_text(encoding="utf-8")),
+                [receipt_package],
+            )
 
             report = evaluate(
                 evidence["contract"], evidence["trace"], {}, {"done": True},
