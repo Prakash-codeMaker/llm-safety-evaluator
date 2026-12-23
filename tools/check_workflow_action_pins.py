@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-USES_LINE = re.compile(r"^\\s*uses:\\s*(?P<ref>[^#\\s]+)")
+USES_LINE = re.compile(r"^\s*uses:\s*(?P<ref>[^#\s]+)")
 ACTION_REF = re.compile(
     r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@(?P<sha>[0-9a-fA-F]{40})$"
 )
@@ -72,7 +72,7 @@ def main() -> int:
         return 2
 
     if violations:
-        print("\\n".join(violations), file=sys.stderr)
+        print("\n".join(violations), file=sys.stderr)
         print(
             f"FAILED: {len(violations)} unpinned reference(s) across "
             f"{file_count} workflow file(s).",
