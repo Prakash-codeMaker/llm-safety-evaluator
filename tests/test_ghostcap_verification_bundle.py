@@ -92,7 +92,7 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def write_bundle(self):
+    def write_bundle(self, *, action_receipts=None):
         values = {
             "contract.json": self.contract,
             "trace.json": self.trace,
@@ -100,6 +100,8 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             "final_state.json": self.final,
             "trace_signature.json": self.signature,
         }
+        if action_receipts is not None:
+            values["action_receipts.json"] = action_receipts
         files = {}
         for filename, value in values.items():
             raw = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -434,8 +436,10 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             request,
             authenticated_principal_id="account-17",
         )
-        receipts_path = self.root / "action-receipts.json"
-        receipts_path.write_text(json.dumps([result["receipt"]]), encoding="utf-8")
+        # The capture-service consumer places this package directly in the
+        # optional, manifest-hashed bundle member; no separate receipt export
+        # is needed by the offline verifier.
+        self.write_bundle(action_receipts=[result["receipt"]])
 
         policy_path = self.root / "backend-policy.json"
         policy_path.write_text(json.dumps({
@@ -458,7 +462,6 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             "--bundle", str(self.root),
             "--expected-run-id", self.run_id,
             "--trusted-public-key", f"offline-test-key={capture_public_path}",
-            "--action-receipts", str(receipts_path),
             "--backend-policy", str(policy_path),
             "--trusted-action-public-key",
             f"offline-action-issuer=offline-action-key={action_public_path}",
