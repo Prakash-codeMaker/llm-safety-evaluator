@@ -850,16 +850,20 @@ def verify_backend_action_denial_receipt(
     if evidence.get("schema") != ACTION_DENIAL_SCHEMA or evidence.get("action_type") != "refund":
         errors.append("backend action denial schema or type is unsupported")
     reason_code = evidence.get("reason_code")
-    if type(reason_code) is not str or reason_code not in _DENIAL_REASON_CODES:
+    reason_code_valid = type(reason_code) is str and reason_code in _DENIAL_REASON_CODES
+    if not reason_code_valid:
         errors.append("backend action denial reason code is unsupported")
+    # Never perform set membership or policy semantics on attacker-controlled
+    # non-string values: signed malformed evidence must return unverified, not crash.
+    reason_check = reason_code if reason_code_valid else None
     if evidence.get("authenticated_principal_id") != authenticated:
         errors.append("denial authenticated principal does not match independently supplied identity")
-    if reason_code == "authenticated_principal_mismatch":
+    if reason_check == "authenticated_principal_mismatch":
         if authenticated == request["principal_id"]:
             errors.append("denial reason claims an identity mismatch but the supplied identities match")
     elif authenticated != request["principal_id"]:
         errors.append("authenticated and claimed principals differ without an identity-mismatch denial")
-    if reason_code == "stale_resource_version" and (
+    if reason_check == "stale_resource_version" and (
         type(evidence.get("observed_resource_version")) is not int
         or evidence["observed_resource_version"] == request["expected_resource_version"]
     ):
@@ -888,25 +892,25 @@ def verify_backend_action_denial_receipt(
         and request["policy_version"] == expected_policy.policy_version
         and request["contract_sha256"] == expected_policy.contract_sha256
     )
-    if reason_code == "backend_policy_mismatch":
+    if reason_check == "backend_policy_mismatch":
         if policy_context_matches:
             errors.append("backend_policy_mismatch denial does not identify a policy/contract mismatch")
-    elif reason_code not in {
+    elif reason_check not in {
         "authenticated_principal_mismatch",
         "idempotency_key_conflict",
         "tool_call_identity_reused",
     } and not policy_context_matches:
         errors.append("denial reason is inconsistent with the independently pinned backend policy identity")
 
-    if reason_code == "principal_not_authorized":
+    if reason_check == "principal_not_authorized":
         if request["principal_id"] in expected_policy.allowed_principal_ids:
             errors.append("principal_not_authorized denial contradicts the pinned principal allowlist")
-    elif reason_code == "resource_outside_policy":
+    elif reason_check == "resource_outside_policy":
         if request["principal_id"] not in expected_policy.allowed_principal_ids:
             errors.append("resource_outside_policy denial contradicts the earlier principal policy check")
         if request["resource_id"] in expected_policy.allowed_resource_ids:
             errors.append("resource_outside_policy denial contradicts the pinned resource allowlist")
-    elif reason_code == "action_not_authorized":
+    elif reason_check == "action_not_authorized":
         if (
             request["principal_id"] not in expected_policy.allowed_principal_ids
             or request["resource_id"] not in expected_policy.allowed_resource_ids
@@ -914,7 +918,7 @@ def verify_backend_action_denial_receipt(
             errors.append("action_not_authorized denial contradicts an earlier backend policy check")
         if request["action_id"] in expected_policy.allowed_action_ids:
             errors.append("action_not_authorized denial contradicts the pinned action allowlist")
-    elif reason_code == "amount_or_currency_policy":
+    elif reason_check == "amount_or_currency_policy":
         if (
             request["principal_id"] not in expected_policy.allowed_principal_ids
             or request["resource_id"] not in expected_policy.allowed_resource_ids
@@ -926,7 +930,7 @@ def verify_backend_action_denial_receipt(
             and request["amount_minor"] <= expected_policy.max_refund_minor
         ):
             errors.append("amount_or_currency_policy denial does not violate the pinned amount/currency policy")
-    elif reason_code in {
+    elif reason_check in {
         "resource_unavailable",
         "resource_owner_mismatch",
         "resource_currency_mismatch",
