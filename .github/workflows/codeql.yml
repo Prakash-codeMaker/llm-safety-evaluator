@@ -2,11 +2,15 @@ name: CodeQL
 
 on:
   push:
-    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/**"]
+    branches: ["main"]
   pull_request:
     branches: ["main", "ghostcap-fail-closed-hardening"]
   schedule:
     - cron: "23 4 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   actions: read
