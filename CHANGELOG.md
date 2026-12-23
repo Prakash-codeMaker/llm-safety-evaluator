@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a separate append-only ledger of Ed25519-signed backend denial receipts for authenticated, schema-valid rejected write attempts; include sanitized denial packages in 403/409 responses and verify them independently without satisfying successful write obligations.
+- Add backend and HTTP regressions for policy denial, stale resource versions, authenticated-principal mismatch, deterministic denial replay, immutability, signature/context verification and no-mutation behavior.
 - Add run-scoped backend action receipt ingestion to the capture service, backed by a separate append-only SQLite ledger with exact-replay idempotency and one-receipt-per-declared-action uniqueness.
 - Extend the OpenAI Agents SDK hooks with a dedicated action-receipt sink that extracts signed receipt packages from explicit tool results and forwards them separately from model-visible result events; sink failures become instrumentation diagnostics.
 - Refuse to seal a contract-declared protected-write run unless every required action has exactly one receipt matching the run/task/action, contract/policy fields, exact captured tool call and successful result.
