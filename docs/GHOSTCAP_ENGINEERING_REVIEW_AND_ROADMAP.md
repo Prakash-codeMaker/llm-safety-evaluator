@@ -166,18 +166,20 @@ This is the most important architectural milestone.
 
 ### P1 prototype checkpoint — 23 December 2026
 
-A first sandbox implementation is now on the PR branch:
+The first backend-enforced action receipt prototype and an authenticated HTTP boundary are now on the PR branch:
 
-- `ghostcap_v06/action_gateway.py` adds a resource-owning refund backend with a backend-pinned policy and a separately supplied authenticated principal.
+- `ghostcap_v06/action_gateway.py` adds a resource-owning sandbox refund backend with a backend-pinned policy and a separately supplied authenticated principal.
 - The backend checks principal identity, resource ownership, action/resource allowlists, policy and contract versions, amount/currency limits and the expected resource version before mutation.
-- The resource update and signed `ghostcap.backend-action-receipt.v1` evidence are committed in one SQLite transaction. The evidence is carried in the existing Ed25519 external-attestation envelope rather than a competing signature format.
+- The resource update and signed `ghostcap.backend-action-receipt.v1` evidence are committed in one SQLite transaction. The evidence reuses the existing Ed25519 external-attestation envelope.
 - Idempotency keys and run/task/action/tool-call identity prevent duplicate mutations. A stale version or unauthorized direct backend request is rejected.
 - `verify_backend_action_receipt` checks a pinned issuer/source, the independently supplied request and policy, the signed evidence digest and the exact version/balance transition. The verified report can feed the existing external-corroboration section without changing `strict_success`.
-- Focused tests cover direct backend invocation without the agent-side guard, identity spoofing, policy denial, stale state, retries, concurrency, receipt tampering, replay and corroboration.
+- `ghostcap_v06/action_gateway_service.py` exposes the backend through an authenticated FastAPI service. Server-owned bearer-token configuration maps credentials to principals; the request body cannot choose its principal or idempotency key. Resource reads are owner-scoped, refund execution is authorized at the backend, and receipt retrieval verifies the stored signature and principal ownership.
+- The service reuses GHOSTCAP's strict HTTP request middleware for duplicate security/framing headers, strict JSON, body-size and nesting limits.
+- Focused backend and HTTP tests cover direct backend invocation, identity spoofing, owner scoping, policy denials, stale state, retries, concurrency, receipt signing/persistence rollback, receipt retrieval, tampering and replay.
 
-This is a **sandbox reference prototype**, not completion of P1. It does not expose an authenticated network service, integrate with a live resource-owning backend, manage tenant identity or KMS/HSM keys, or automatically join backend receipts to capture-service lifecycle evidence. The principal passed to the method must come from trusted backend authentication middleware; a production server must never derive it from an agent-controlled payload. The SQLite file and signing key must remain inaccessible to the agent.
+This is still a **sandbox reference service**, not completion of P1. It does not integrate with a live resource-owning system, provide enterprise identity or tenant isolation, use managed KMS/HSM key custody, or automatically join action receipts to capture-service lifecycle evidence. The authenticated principal comes from the service's server-side bearer-token map; the production version must use a real verified identity provider or service identity. The SQLite file, policy/token configuration and signing key must remain outside the agent trust domain.
 
-**Next P1 step:** put the same policy/receipt protocol behind one real authenticated sandbox service, derive principal identity from service credentials, and connect its receipts to a captured GHOSTCAP run end to end. The exit criteria above remain open until those tests run against that actual service boundary.
+**Next P1 step:** correlate a verified receipt with the exact captured tool call and make the independent verifier report a separate fail-closed action-assurance result when a required receipt is missing, invalid or ambiguous. P1 exit criteria remain open until that pipeline and a real system-of-record integration are tested.
 
 ### P2 — Complete agent graph and runtime coverage
 
