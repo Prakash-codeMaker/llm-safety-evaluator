@@ -61,3 +61,51 @@ commits = ["f96bb9041f208c3a1cd0dd0cd93518aa193c974d"]
 paths = ['''^tests/test_ghostcap_federation_service\.py$''']
 regexTarget = "line"
 regexes = ['''\("Idempotency-Key", "second-idempotency-key-0002"\),''']
+
+[[rules.allowlists]]
+description = "Synthetic refund idempotency fixture in action-receipt guide (commit c67a9039)"
+condition = "AND"
+commits = ["c67a90390450143c3a7fdf2d7a22eafe4fe8b478"]
+paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\\.md$''']
+regexTarget = "line"
+regexes = ['''(?i).*idempotency[-_]?key.*refund-idempotency-0001.*''']
+
+[[rules.allowlists]]
+description = "Synthetic idempotency-key fixtures in action-gateway tests (commit 88f1148d)"
+condition = "AND"
+commits = ["88f1148d99e2ff2cdda9bbebfa3b5b346a3a8ae8"]
+paths = ['''^tests/test_ghostcap_action_gateway\\.py$''']
+regexTarget = "line"
+regexes = ['''(?i).*idempotency[-_]?key.*''']
+
+[[rules.allowlists]]
+description = "Synthetic idempotency-key fixtures in action-gateway tests (commit dc1a565e)"
+condition = "AND"
+commits = ["dc1a565e6bcbc6c51f6edb494db3e96d27d166c0"]
+paths = ['''^tests/test_ghostcap_action_gateway\\.py$''']
+regexTarget = "line"
+regexes = ['''(?i).*idempotency[-_]?key.*''']
+
+[[rules.allowlists]]
+description = "Synthetic assurance idempotency fixtures in action-receipt tests (commit 49aa7af8)"
+condition = "AND"
+commits = ["49aa7af84f98569bef24ed9246d1af73b4876c15"]
+paths = ['''^tests/test_ghostcap_action_receipt_assurance\\.py$''']
+regexTarget = "line"
+regexes = ['''(?i).*key=.*assurance-idempotency-.*''']
+
+[[rules.allowlists]]
+description = "Synthetic Idempotency-Key example header in action-service guide (commit ff4bfa53)"
+condition = "AND"
+commits = ["ff4bfa538da0d54c9e258919264b9f6fcb52db62"]
+paths = ['''^docs/GHOSTCAP_ACTION_SERVICE\\.md$''']
+regexTarget = "line"
+regexes = ['''(?i).*idempotency-key:.*refund-idempotency-key-0001.*''']
+
+[[rules.allowlists]]
+description = "Synthetic refund idempotency fixture in action-receipt guide (commit fb122861)"
+condition = "AND"
+commits = ["fb122861b539e2293a72a1940890e75aafe13c7c"]
+paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\\.md$''']
+regexTarget = "line"
+regexes = ['''(?i).*idempotency[-_]?key.*refund-idempotency-0001.*''']
