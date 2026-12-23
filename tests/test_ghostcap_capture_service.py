@@ -17,6 +17,7 @@ from ghostcap_v06.action_receipt_assurance import (
     verify_action_receipt_assurance,
 )
 from ghostcap_v06.scorer import contract_sha256
+from ghostcap_v06.scorer_report import create_signed_scorer_report
 from ghostcap_v06.capture_service import (
     CaptureConflict,
     CaptureLedger,
@@ -962,6 +963,18 @@ class CaptureLedgerTests(unittest.TestCase):
                 expected_run_id=evidence["expected_run_id"],
             )
             self.assertTrue(report["strict_success"], report)
+            scorer_private_key, scorer_public_key = keypair()
+            scorer_id = "capture-service-test-scorer"
+            scorer_key_id = "capture-service-scorer-key-01"
+            signed_scorer_report = create_signed_scorer_report(
+                report,
+                scorer_id=scorer_id,
+                key_id=scorer_key_id,
+                run_id=evidence["expected_run_id"],
+                contract=evidence["contract"],
+                captured_trace=evidence["trace"],
+                private_key_pem=scorer_private_key,
+            )
             derived = build_required_actions_from_contract(
                 evidence["contract"],
                 evidence["trace"],
@@ -969,6 +982,11 @@ class CaptureLedgerTests(unittest.TestCase):
             )
             assurance = verify_action_receipt_assurance(
                 verification_report=report,
+                signed_scorer_report=signed_scorer_report,
+                trusted_scorer_public_keys={
+                    scorer_id: {scorer_key_id: scorer_public_key},
+                },
+                expected_scorer_id=scorer_id,
                 captured_trace=evidence["trace"],
                 required_actions=derived,
                 receipt_packages=evidence["action_receipts"],
