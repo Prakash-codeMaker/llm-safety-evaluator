@@ -197,7 +197,7 @@ class SandboxRefundBackend:
     ) -> None:
         if not isinstance(policy, BackendRefundPolicy):
             raise ValueError("policy must be a BackendRefundPolicy")
-        if type(database) not in (str, Path) or not str(database):
+        if not isinstance(database, (str, Path)) or not str(database):
             raise ValueError("database must be a filesystem path")
         if str(database) == ":memory:":
             raise ValueError("use a file-backed database so transaction and replay tests are meaningful")
@@ -497,6 +497,14 @@ def verify_backend_action_receipt(
         errors.append("expected request does not match the independently pinned backend policy")
     if expected_policy.contract_sha256 != request["contract_sha256"]:
         errors.append("expected request contract digest does not match the independently pinned policy")
+    if request["principal_id"] not in expected_policy.allowed_principal_ids:
+        errors.append("expected request principal is not allowed by the independently pinned policy")
+    if request["resource_id"] not in expected_policy.allowed_resource_ids:
+        errors.append("expected request resource is not allowed by the independently pinned policy")
+    if request["action_id"] not in expected_policy.allowed_action_ids:
+        errors.append("expected request action is not allowed by the independently pinned policy")
+    if request["currency"] != expected_policy.currency or request["amount_minor"] > expected_policy.max_refund_minor:
+        errors.append("expected request amount or currency is outside the independently pinned policy")
     if envelope.get("outcome") != "succeeded":
         errors.append("backend action receipt does not attest a successful action")
     if evidence.get("schema") != ACTION_RECEIPT_SCHEMA or evidence.get("action_type") != "refund":
