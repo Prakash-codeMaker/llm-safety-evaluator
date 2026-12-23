@@ -128,6 +128,9 @@ class CaptureLedger:
     MAX_EVENT_BYTES = 1024 * 1024
     MAX_TRACE_BYTES = 25 * 1024 * 1024
     MAX_EVENTS_PER_RUN = 20000
+    MAX_ACTION_RECEIPT_BYTES = 2 * 1024 * 1024
+    # Keep the optional bundle member below verification_bundle.MAX_FILE_BYTES.
+    MAX_ACTION_RECEIPTS_BYTES_PER_RUN = 24 * 1024 * 1024
 
     def __init__(
         self,
@@ -689,6 +692,9 @@ class CaptureLedger:
     @staticmethod
     def _validate_action_receipt_package(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         safe = _strict_json(package)
+        encoded_size = len(_canonical_json(safe).encode("utf-8"))
+        if encoded_size > CaptureLedger.MAX_ACTION_RECEIPT_BYTES:
+            raise CaptureValidationError("backend action receipt exceeds the per-receipt size limit")
         if type(safe) is not dict or set(safe) != {"attestation", "evidence"}:
             raise CaptureValidationError("action receipt must contain exactly attestation and evidence")
         envelope = safe["attestation"]
@@ -738,6 +744,11 @@ class CaptureLedger:
             raise CaptureValidationError(
                 "refusing to seal: every contract-declared backend action must have exactly one captured receipt"
             )
+        receipt_bytes = sum(
+            len(_canonical_json(package).encode("utf-8")) for package in packages
+        )
+        if receipt_bytes > CaptureLedger.MAX_ACTION_RECEIPTS_BYTES_PER_RUN:
+            raise CaptureValidationError("captured backend action receipts exceed the aggregate size limit")
 
         events_by_id = {
             event.get("id"): event for event in contract.get("required_events", [])
@@ -890,6 +901,18 @@ class CaptureLedger:
             if existing_count >= len(requirements):
                 db.rollback()
                 raise CaptureConflict("capture run already has every declared backend action receipt")
+            existing_bytes = db.execute(
+                """
+                SELECT COALESCE(SUM(LENGTH(CAST(receipt_json AS BLOB))), 0)
+                  FROM capture_action_receipts
+                 WHERE run_id=?
+                """,
+                (run_id,),
+            ).fetchone()[0]
+            incoming_bytes = len(canonical.encode("utf-8"))
+            if existing_bytes + incoming_bytes > self.MAX_ACTION_RECEIPTS_BYTES_PER_RUN:
+                db.rollback()
+                raise CaptureConflict("capture run backend action receipts exceed the aggregate size limit")
             receipt_index = existing_count + 1
             received_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             db.execute(
