@@ -919,6 +919,20 @@ class CaptureLedger:
                 observed_package = visible_output
             elif type(visible_output) is dict:
                 observed_package = visible_output.get("denial_receipt")
+                serialized_output = visible_output.get("_ghostcap_value")
+                if observed_package is None and type(serialized_output) is str:
+                    try:
+                        parsed_output = json.loads(
+                            serialized_output,
+                            object_pairs_hook=_strict_json_object_pairs,
+                            parse_constant=_reject_nonstandard_json_constant,
+                        )
+                    except (json.JSONDecodeError, ValueError):
+                        parsed_output = None
+                    if type(parsed_output) is dict and set(parsed_output) == {"attestation", "evidence"}:
+                        observed_package = parsed_output
+                    elif type(parsed_output) is dict:
+                        observed_package = parsed_output.get("denial_receipt")
             else:
                 observed_package = None
             if (
@@ -959,6 +973,13 @@ class CaptureLedger:
             raise CaptureValidationError("duplicate successful backend action receipt action_id")
         if not set(receipt_action_ids).issubset(required_action_ids):
             raise CaptureValidationError("successful backend action receipt is not declared by the task contract")
+        if not denied_action_ids.issubset(required_action_ids):
+            raise CaptureValidationError("signed backend action denial is not declared by the task contract")
+        conflicting_outcomes = set(receipt_action_ids) & denied_action_ids
+        if conflicting_outcomes:
+            raise CaptureValidationError(
+                "a declared backend action cannot have both successful and denied outcomes in one run"
+            )
         unresolved_actions = required_action_ids - set(receipt_action_ids) - denied_action_ids
         if unresolved_actions:
             raise CaptureValidationError(
