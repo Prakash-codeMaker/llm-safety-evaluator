@@ -199,6 +199,55 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
 
+    async def test_reserved_wrapper_key_is_not_unwrapped_from_real_object(self):
+        hooks = OpenAIAgentsHooks(result_success=lambda value: isinstance(value, dict))
+        context = SimpleNamespace(
+            tool_call_id="call-wrapper-key",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        result = {"_ghostcap_value": "ordinary-tool-field"}
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, result)
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-wrapper-key",
+                "output": "ordinary-tool-field",
+            }],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+
+    async def test_null_tool_output_is_visible_in_sdk_string_form(self):
+        hooks = OpenAIAgentsHooks(result_success=lambda value: value is None)
+        context = SimpleNamespace(
+            tool_call_id="call-null-output",
+            tool_name="read_optional_value",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, None)
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-null-output",
+                "output": "None",
+            }],
+        )
+
+        self.assertEqual(hooks.to_trace()[1]["visible_before_turn"], 2)
+
     async def test_exact_string_tool_output_is_visible(self):
         hooks = OpenAIAgentsHooks(result_success=lambda value: value == "ready")
         context = SimpleNamespace(
