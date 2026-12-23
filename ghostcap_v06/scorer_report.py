@@ -213,7 +213,8 @@ def verify_signed_scorer_report(
     trusted_scorer_public_keys: Mapping[str, Mapping[str, str | bytes]],
     expected_scorer_id: str,
     expected_run_id: str,
-    contract: dict[str, Any],
+    expected_task_id: str,
+    expected_contract_sha256: str,
     captured_trace: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Verify identity, signature, report digest and independent run evidence.
@@ -235,16 +236,40 @@ def verify_signed_scorer_report(
         "report_sha256": None,
         "issued_at": None,
     }
-    expected_context: tuple[str, str, str] | None = None
+    report = signed_report.get("report") if type(signed_report) is dict else None
+    expected_trace_digest = None
+    if type(expected_scorer_id) is not str or _SCORER_ID_RE.fullmatch(expected_scorer_id) is None:
+        errors.append("expected_scorer_id must be independently supplied and well-formed")
+    if type(expected_run_id) is not str or not expected_run_id or len(expected_run_id) > 256:
+        errors.append("expected_run_id must be independently supplied")
+    if type(expected_task_id) is not str or not expected_task_id:
+        errors.append("expected_task_id must be independently supplied")
+    if type(expected_contract_sha256) is not str or _SHA256_RE.fullmatch(expected_contract_sha256) is None:
+        errors.append("expected_contract_sha256 must be an independently supplied lowercase SHA-256")
     try:
-        expected_context = _validate_report_binding(
-            signed_report.get("report") if type(signed_report) is dict else None,
-            run_id=expected_run_id,
-            contract=contract,
-            captured_trace=captured_trace,
-        )
-    except (TypeError, ValueError, OverflowError) as exc:
-        errors.append(str(exc))
+        expected_trace_digest = trace_sha256(captured_trace)
+    except (TypeError, ValueError, OverflowError):
+        errors.append("captured_trace must be canonical strict JSON")
+
+    if type(report) is not dict or not _strict_json(report):
+        errors.append("signed scorer report body must be a strict-JSON object")
+    else:
+        if report.get("schema_version") != SCHEMA_VERSION:
+            errors.append("signed scorer report schema_version is unsupported")
+        if report.get("task_id") != expected_task_id:
+            errors.append("scorer report task_id does not match independently expected task")
+        if report.get("contract_sha256") != expected_contract_sha256:
+            errors.append("scorer report contract_sha256 does not match independently expected contract")
+        if expected_trace_digest is not None and report.get("trace_sha256") != expected_trace_digest:
+            errors.append("scorer report trace_sha256 does not match independently captured trace")
+        if type(report.get("strict_success")) is not bool:
+            errors.append("scorer report must contain an explicit boolean strict_success")
+        if report.get("trace_signature_verified") is not True:
+            errors.append("scorer report must show a verified capture trace signature")
+        if report.get("trace_signature_run_id") != expected_run_id:
+            errors.append("scorer report capture signature is not bound to expected_run_id")
+        if type(report.get("trace_signature_key_id")) is not str or not report["trace_signature_key_id"]:
+            errors.append("scorer report must identify the verified capture signing key")
 
     if type(signed_report) is not dict or set(signed_report) != _PAYLOAD_FIELDS | {"report", "signature"}:
         errors.append("signed scorer report has missing or unsupported fields")
@@ -275,15 +300,14 @@ def verify_signed_scorer_report(
     if type(expected_run_id) is not str or not expected_run_id or signed_report.get("run_id") != expected_run_id:
         errors.append("signed scorer report run_id does not match independently supplied expected_run_id")
 
-    if expected_context is not None:
-        task_id, contract_digest, trace_digest = expected_context
-        for field, expected in (
-            ("task_id", task_id),
-            ("contract_sha256", contract_digest),
-            ("trace_sha256", trace_digest),
-        ):
-            if signed_report.get(field) != expected:
-                errors.append(f"signed scorer report {field} does not match independent evidence")
+    expected_claims = {
+        "task_id": expected_task_id,
+        "contract_sha256": expected_contract_sha256,
+        "trace_sha256": expected_trace_digest,
+    }
+    for field, expected in expected_claims.items():
+        if expected is not None and signed_report.get(field) != expected:
+            errors.append(f"signed scorer report {field} does not match independent evidence")
 
     for field in ("task_id", "run_id", "issued_at", "signature"):
         if type(signed_report.get(field)) is not str or not signed_report[field]:
