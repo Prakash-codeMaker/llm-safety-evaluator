@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin external GitHub Actions to resolved commit SHAs (and container actions to digests); add a zero-dependency CI guard and regression tests to prevent mutable workflow references.
+- Add an engineering execution standard for reviewable vertical slices, explicit trust boundaries, adversarial testing, exact-head evidence and release gates.
 - Add run-scoped backend action receipt ingestion to the capture service, backed by a separate append-only SQLite ledger with exact-replay idempotency and one-receipt-per-declared-action uniqueness.
 - Extend the OpenAI Agents SDK hooks with a dedicated action-receipt sink that extracts signed receipt packages from explicit tool results and forwards them separately from model-visible result events; sink failures become instrumentation diagnostics.
 - Refuse to seal a contract-declared protected-write run unless every required action has exactly one receipt matching the run/task/action, contract/policy fields, exact captured tool call and successful result.
