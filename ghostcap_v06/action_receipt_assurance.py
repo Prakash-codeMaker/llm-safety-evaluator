@@ -30,6 +30,19 @@ def _canonical_json(value: Any) -> bytes:
     ).encode("utf-8")
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key in captured tool output")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant in captured tool output: {value}")
+
+
 def _receipt_identity(package: Any) -> tuple[Any, Any, Any, Any] | None:
     if type(package) is not dict:
         return None
@@ -568,6 +581,20 @@ def verify_action_denial_assurance(
             observed_package = visible_output
         elif type(visible_output) is dict:
             observed_package = visible_output.get("denial_receipt")
+            serialized_output = visible_output.get("_ghostcap_value")
+            if observed_package is None and type(serialized_output) is str:
+                try:
+                    parsed_output = json.loads(
+                        serialized_output,
+                        object_pairs_hook=_unique_json_object,
+                        parse_constant=_reject_json_constant,
+                    )
+                except (json.JSONDecodeError, ValueError):
+                    parsed_output = None
+                if type(parsed_output) is dict and set(parsed_output) == {"attestation", "evidence"}:
+                    observed_package = parsed_output
+                elif type(parsed_output) is dict:
+                    observed_package = parsed_output.get("denial_receipt")
         if (
             type(observed_package) is not dict
             or _canonical_json(observed_package) != _canonical_json(package)
