@@ -167,8 +167,8 @@ def _package_parts(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         raise ValueError("Stripe payment_intent_id must be a valid pi_ identifier or null")
     if not evidence.get("charge_id") and not evidence.get("payment_intent_id"):
         raise ValueError("Stripe evidence must identify its Charge or PaymentIntent")
-    if type(evidence.get("status")) is not str or not evidence["status"]:
-        raise ValueError("Stripe status must be a non-empty string")
+    if type(evidence.get("status")) is not str or not evidence["status"] or len(evidence["status"]) > 64:
+        raise ValueError("Stripe status must be a non-empty string of at most 64 characters")
     if evidence.get("reason") is not None and (
         type(evidence["reason"]) is not str or len(evidence["reason"]) > 128
     ):
@@ -177,10 +177,13 @@ def _package_parts(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         raise ValueError("Stripe created_unix must be a positive integer")
     if type(evidence.get("created_at")) is not str or not evidence["created_at"]:
         raise ValueError("Stripe created_at must be a non-empty string")
-    expected_created_at = (
-        datetime.fromtimestamp(evidence["created_unix"], tz=timezone.utc)
-        .isoformat(timespec="seconds").replace("+00:00", "Z")
-    )
+    try:
+        expected_created_at = (
+            datetime.fromtimestamp(evidence["created_unix"], tz=timezone.utc)
+            .isoformat(timespec="seconds").replace("+00:00", "Z")
+        )
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("Stripe created_unix is outside the supported timestamp range") from None
     if evidence["created_at"] != expected_created_at:
         raise ValueError("Stripe created_at does not match created_unix")
     if evidence.get("api_key_mode") not in {"test", "live"}:
@@ -329,8 +332,10 @@ def verify_provider_attestation_assurance(
         raise ValueError("contract task_id does not match independently supplied expected_task_id")
     if type(captured_trace) is not list:
         raise ValueError("captured_trace must be a list")
-    total_bytes = sum(len(_canonical(item)) for item in packages)
-    if total_bytes > MAX_PROVIDER_ATTESTATIONS_BYTES:
+    package_sizes = [len(_canonical(item)) for item in packages]
+    if any(size > MAX_PROVIDER_ATTESTATION_BYTES for size in package_sizes):
+        raise ValueError("a provider attestation exceeds the per-package size limit")
+    if sum(package_sizes) > MAX_PROVIDER_ATTESTATIONS_BYTES:
         raise ValueError("provider attestations exceed the aggregate size limit")
 
     seen: set[tuple[str, str, str]] = set()
@@ -495,7 +500,7 @@ def append_provider_attestation_to_bundle(bundle_dir: Path, package_path: Path) 
     _, new_envelope, _ = _package_parts(package)
     for item in existing:
         try:
-            _, old_envelope, old_evidence = _package_parts(item)
+            _, old_envelope, _old_evidence = _package_parts(item)
         except ValueError as exc:
             raise ValueError("existing provider_attestations.json contains a malformed package") from exc
         if (
