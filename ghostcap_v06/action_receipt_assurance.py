@@ -197,6 +197,28 @@ def verify_action_receipt_assurance(
     if type(strict_success) is not bool:
         raise ValueError("verification_report must contain an explicit boolean strict_success")
 
+    # A score is meaningful only for the exact task and trace whose backend
+    # receipts are being checked. Without these bindings, a passing report from
+    # another run could be paired with this trace and its valid backend receipt.
+    from .scorer import trace_sha256
+
+    try:
+        actual_trace_sha256 = trace_sha256(captured_trace)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("captured_trace must be canonical strict JSON for score binding") from exc
+
+    score_bindings = {
+        "task_id": expected_task_id,
+        "contract_sha256": expected_contract_sha256,
+        "trace_sha256": actual_trace_sha256,
+    }
+    for field, expected in score_bindings.items():
+        if verification_report.get(field) != expected:
+            raise ValueError(
+                "verification_report " + field
+                + " does not match the independently supplied action-assurance context"
+            )
+
     requirements = []
     seen_keys = set()
     for index, item in enumerate(required_actions):
