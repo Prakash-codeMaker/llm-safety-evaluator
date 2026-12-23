@@ -139,6 +139,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--required-actions", type=Path, help="JSON list of independently required backend action requests")
     parser.add_argument("--action-receipts", type=Path, help="JSON list of signed backend action receipts")
     parser.add_argument("--backend-policy", type=Path, help="JSON file containing the independently pinned BackendRefundPolicy")
+    parser.add_argument("--signed-scorer-report", type=Path, help="scorer-signed JSON report for this exact run, contract and trace")
+    parser.add_argument("--expected-scorer-id", help="independently trusted scorer identity")
+    parser.add_argument(
+        "--trusted-scorer-public-key", action="append", default=[],
+        metavar="SCORER_ID=KEY_ID=PEM_PATH",
+        help="pinned scorer Ed25519 key; repeat for key rotation or multiple scorers",
+    )
     parser.add_argument(
         "--trusted-action-public-key", action="append", default=[],
         metavar="ISSUER_ID=KEY_ID=PEM_PATH",
@@ -468,17 +475,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         action_trust_configured = bool(
             args.trusted_action_public_key or args.trusted_action_source
         )
+        scorer_trust_configured = bool(
+            args.trusted_scorer_public_key or args.expected_scorer_id or args.signed_scorer_report
+        )
         action_assurance_configured = (
             args.required_actions is not None
             or args.action_receipts is not None
             or args.backend_policy is not None
             or action_trust_configured
+            or scorer_trust_configured
         )
         action_policy = None
         required_actions = None
         action_receipts = None
+        signed_scorer_report = None
+        expected_scorer_id = args.expected_scorer_id
         trusted_action_keys: dict[str, dict[str, bytes]] = {}
         trusted_action_sources: dict[str, set[str]] = {}
+        trusted_scorer_keys: dict[str, dict[str, bytes]] = {}
         action_input_paths: set[Path] = set()
         if action_assurance_configured:
             if args.backend_policy is None:
@@ -532,6 +546,38 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             if not trusted_action_keys or not trusted_action_sources:
                 raise ValueError("action issuer keys and source trust must be non-empty")
+
+            if args.signed_scorer_report is None:
+                raise ValueError("--signed-scorer-report is required for action receipt assurance")
+            if type(expected_scorer_id) is not str or not expected_scorer_id:
+                raise ValueError("--expected-scorer-id is required for action receipt assurance")
+            if not args.trusted_scorer_public_key:
+                raise ValueError("at least one --trusted-scorer-public-key is required for action receipt assurance")
+            if args.signed_scorer_report.is_symlink() or not args.signed_scorer_report.is_file():
+                raise ValueError("--signed-scorer-report must be a regular non-symlink file")
+            if args.signed_scorer_report.stat().st_size > MAX_FILE_BYTES:
+                raise ValueError("--signed-scorer-report exceeds the verifier input size limit")
+            signed_scorer_report = _read_json(args.signed_scorer_report)
+            action_input_paths.add(args.signed_scorer_report.resolve())
+
+            for spec in args.trusted_scorer_public_key:
+                parts = spec.split("=", 2)
+                if len(parts) != 3 or any(not part for part in parts):
+                    raise ValueError("--trusted-scorer-public-key must use SCORER_ID=KEY_ID=PEM_PATH")
+                scorer_id, key_id, raw_path = parts
+                scorer_keys = trusted_scorer_keys.setdefault(scorer_id, {})
+                if key_id in scorer_keys:
+                    raise ValueError("duplicate trusted scorer/key pair")
+                key_path = Path(raw_path)
+                if key_path.is_symlink() or not key_path.is_file():
+                    raise ValueError("trusted scorer public key must be a regular non-symlink file")
+                if key_path.stat().st_size > 64 * 1024:
+                    raise ValueError(f"{key_path}: trusted scorer public key exceeds 64 KiB")
+                scorer_keys[key_id] = key_path.read_bytes()
+                action_input_paths.add(key_path.resolve())
+            if expected_scorer_id not in trusted_scorer_keys:
+                raise ValueError("--expected-scorer-id must have at least one pinned --trusted-scorer-public-key")
+
             action_input_paths.update(
                 Path(item).resolve()
                 for item in (args.required_actions, args.action_receipts, args.backend_policy)
@@ -620,6 +666,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             report = attach_action_receipt_assurance(
                 report,
+                signed_scorer_report=signed_scorer_report,
+                trusted_scorer_public_keys=trusted_scorer_keys,
+                expected_scorer_id=expected_scorer_id,
                 captured_trace=captured_trace,
                 required_actions=required_actions,
                 receipt_packages=action_receipts,
