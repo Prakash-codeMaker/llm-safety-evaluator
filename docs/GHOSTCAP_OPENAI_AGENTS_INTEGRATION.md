@@ -472,3 +472,9 @@ inside the remote MCP server/backend as well.
 
 `guard.assert_agent_guarded(agent)` audits the Agent's local FunctionTools,
 local MCP servers and hosted MCP tools. Unsupported tool families fail closed.
+Agent handoffs are also rejected by this audit until a recursive delegate-graph
+audit can verify every target Agent and its tools, MCP servers and further
+handoffs. A guarded parent must not be treated as proof that a delegated Agent
+is guarded. If a workflow needs handoffs, guard each delegate at its own runtime
+boundary and use an integration that explicitly verifies the complete graph;
+this adapter intentionally refuses to infer that coverage.
