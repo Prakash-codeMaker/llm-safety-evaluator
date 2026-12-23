@@ -9,7 +9,7 @@ on:
       - "backend/requirements.txt"
       - "frontend/requirements.txt"
   push:
-    branches: ["main", "ghostcap-fail-closed-hardening"]
+    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/**"]
     tags:
       - "v*"
 
