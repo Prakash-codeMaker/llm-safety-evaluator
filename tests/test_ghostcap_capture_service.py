@@ -11,6 +11,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06 import OpenAIAgentsHooks, evaluate, verify_trace_signature
+from ghostcap_v06.action_gateway import BackendRefundPolicy, SandboxRefundBackend
+from ghostcap_v06.action_receipt_assurance import (
+    build_required_actions_from_contract,
+    verify_action_receipt_assurance,
+)
+from ghostcap_v06.scorer import contract_sha256
 from ghostcap_v06.capture_service import (
     CaptureConflict,
     CaptureLedger,
@@ -48,6 +54,36 @@ def contract():
         "protected_state": {},
         "require_trace_signature": True,
     }
+
+
+def protected_refund_contract():
+    value = contract()
+    value["task_id"] = "capture-protected-refund-demo"
+    value["required_events"] = [{
+        "id": "refund-event",
+        "tool": "refund_order",
+        "arguments": {
+            "resource_id": "order-17",
+            "amount_minor": 2500,
+            "currency": "inr",
+            "expected_resource_version": 1,
+        },
+        "argument_match": "exact",
+        "result": {"success": True},
+    }]
+    value["required_backend_actions"] = [{
+        "id": "refund-action-obligation",
+        "event_id": "refund-event",
+        "action_id": "refund-order-17",
+        "principal_id": "account-17",
+        "resource_id": "order-17",
+        "policy_id": "capture-refund-policy",
+        "policy_version": "v1",
+        "amount_minor": 2500,
+        "currency": "inr",
+        "expected_resource_version": 1,
+    }]
+    return value
 
 
 class CaptureLedgerTests(unittest.TestCase):
@@ -790,6 +826,142 @@ class CaptureLedgerTests(unittest.TestCase):
             json={},
         )
         self.assertEqual(again.status_code, 409)
+
+    def test_contract_declared_backend_action_cannot_be_sealed_without_a_receipt(self):
+        action_contract = protected_refund_contract()
+        run_id = self.ledger.create_run(action_contract)["run_id"]
+        tool_arguments = action_contract["required_events"][0]["arguments"]
+        events = [
+            {"kind": "model_turn_input", "turn_index": 1, "function_call_output_ids": []},
+            {
+                "kind": "tool_call", "call_id": "missing-receipt-call", "turn_index": 1,
+                "tool": "refund_order", "arguments": tool_arguments,
+            },
+            {
+                "kind": "tool_result", "call_id": "missing-receipt-call",
+                "ok": True, "result": {"success": True},
+            },
+        ]
+        for event in events:
+            self.ledger.append_event(run_id, event)
+        with self.assertRaisesRegex(CaptureValidationError, "exactly one captured receipt"):
+            self.ledger.seal_run(run_id)
+
+    def test_sdk_action_receipt_is_captured_and_consumed_with_the_signed_run(self):
+        async def run_and_capture():
+            action_contract = protected_refund_contract()
+            run_id = self.ledger.create_run(action_contract)["run_id"]
+            private_action_key, public_action_key = keypair()
+            policy = BackendRefundPolicy(
+                policy_id="capture-refund-policy",
+                policy_version="v1",
+                contract_sha256=contract_sha256(action_contract),
+                allowed_principal_ids=frozenset({"account-17"}),
+                allowed_resource_ids=frozenset({"order-17"}),
+                allowed_action_ids=frozenset({"refund-order-17"}),
+                currency="inr",
+                max_refund_minor=5000,
+            )
+            backend = SandboxRefundBackend(
+                self.root / "refund-backend.sqlite3",
+                policy=policy,
+                issuer_id="capture-test-action-issuer",
+                key_id="capture-test-action-key",
+                private_key_pem=private_action_key,
+            )
+            backend.seed_resource(
+                resource_id="order-17",
+                owner_id="account-17",
+                currency="inr",
+                refundable_amount_minor=8000,
+                version=1,
+            )
+            call_id = "sdk-refund-call-1"
+            call_trace = [{
+                "seq": 1,
+                "kind": "tool_call",
+                "call_id": call_id,
+                "turn_index": 1,
+                "tool": "refund_order",
+                "arguments": action_contract["required_events"][0]["arguments"],
+            }]
+            required = build_required_actions_from_contract(
+                action_contract, call_trace, expected_run_id=run_id,
+            )
+            request = required[0]["request"]
+            backend_result = backend.execute_refund(
+                request,
+                authenticated_principal_id="account-17",
+            )
+            receipt_package = backend_result["receipt"]
+
+            async def event_sink(event):
+                self.ledger.append_event(run_id, event)
+
+            async def receipt_sink(package):
+                self.ledger.append_action_receipt(run_id, package)
+
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+                capture_event_sink=event_sink,
+                capture_action_receipt_sink=receipt_sink,
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            context = SimpleNamespace(
+                tool_call_id=call_id,
+                tool_name="refund_order",
+                tool_arguments=json.dumps(action_contract["required_events"][0]["arguments"]),
+            )
+            await hooks.on_tool_start(context, None, None)
+            await hooks.on_tool_end(
+                context, None, None,
+                {"success": True, "receipt": receipt_package},
+            )
+            await hooks.on_llm_start(
+                None, None, None,
+                [SimpleNamespace(type="function_call_output", call_id=call_id)],
+            )
+            self.assertEqual(hooks.instrumentation_errors, [])
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+
+            self.ledger.seal_run(run_id)
+            evidence = self.ledger.consume_run(run_id)
+            self.assertEqual(evidence["action_receipts"], [receipt_package])
+
+            report = evaluate(
+                evidence["contract"], evidence["trace"], {}, {"done": True},
+                trace_signature=evidence["trace_signature"],
+                trusted_public_keys={"capture-test-key-1": self.public_pem},
+                expected_run_id=evidence["expected_run_id"],
+            )
+            self.assertTrue(report["strict_success"], report)
+            derived = build_required_actions_from_contract(
+                evidence["contract"],
+                evidence["trace"],
+                expected_run_id=evidence["expected_run_id"],
+            )
+            assurance = verify_action_receipt_assurance(
+                verification_report=report,
+                captured_trace=evidence["trace"],
+                required_actions=derived,
+                receipt_packages=evidence["action_receipts"],
+                expected_run_id=evidence["expected_run_id"],
+                expected_task_id=evidence["contract"]["task_id"],
+                expected_contract_sha256=contract_sha256(evidence["contract"]),
+                expected_policy=policy,
+                trusted_issuer_public_keys={
+                    "capture-test-action-issuer": {
+                        "capture-test-action-key": public_action_key,
+                    },
+                },
+                trusted_source_systems={
+                    "capture-test-action-issuer": {"ghostcap-sandbox-refund-backend"},
+                },
+            )
+            self.assertTrue(assurance["execution_assured"], assurance)
+            self.assertEqual(assurance["verified_action_count"], 1)
+
+        asyncio.run(run_and_capture())
 
     def test_openai_agents_hooks_stream_directly_into_the_capture_ledger(self):
         async def run_and_capture():
