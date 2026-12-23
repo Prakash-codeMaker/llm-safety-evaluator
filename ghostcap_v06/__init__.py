@@ -30,6 +30,8 @@ from .action_receipt_assurance import (
     build_required_actions_from_contract,
     verify_action_receipt_assurance,
     attach_action_receipt_assurance,
+    verify_action_denial_assurance,
+    attach_action_denial_assurance,
 )
 from .stripe_refunds import (
     StripeAPIClient,
@@ -90,6 +92,8 @@ __all__ = [
     "build_required_actions_from_contract",
     "verify_action_receipt_assurance",
     "attach_action_receipt_assurance",
+    "verify_action_denial_assurance",
+    "attach_action_denial_assurance",
     "StripeAPIClient",
     "StripeAdapterError",
     "create_stripe_refund_attestation",
