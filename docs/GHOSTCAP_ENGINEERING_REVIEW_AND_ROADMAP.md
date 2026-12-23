@@ -307,10 +307,44 @@ The project should prefer one deeply validated execution path over many shallow 
 - [ ] Review the scorer and contract semantics independently.
 - [ ] Review capture-service HTTP, database, credential and signing-key boundaries.
 - [ ] Add/verify handoff and direct MCP bypass regressions.
-- [ ] Select one backend-owned sandbox write path for authoritative enforcement.
-- [ ] Specify action receipt schema and idempotency behavior.
+- [x] Implement a bounded resource-owning sandbox refund backend with backend-pinned policy, authenticated-principal binding, atomic resource/receipt persistence and idempotent execution.
+- [x] Specify a signed backend action-receipt schema and correlate receipts to exact captured tool calls/results.
+- [x] Add contract-declared `required_backend_actions` and fail-closed offline verification; retain the external action-list format only for legacy contracts.
+- [ ] Integrate receipt collection and verification into the runtime/capture path so operators do not have to export receipt packages manually.
+- [ ] Replace the local SQLite sandbox with one real system-of-record integration in a customer-controlled test environment.
 - [ ] Define one customer workflow and domain-owner acceptance criteria.
 - [ ] Keep production and certification claims gated on independent evidence.
+
+## 9. Backend action-receipt milestone and remaining gap
+
+The alpha branch now contains one bounded **sandbox reference path** for an
+authoritative write boundary:
+
+- a resource-owning refund backend checks backend-pinned policy, authenticated
+  principal, ownership, contract/policy version, amount/currency and resource
+  version before mutation;
+- resource mutation and signed receipt persistence occur in one SQLite
+  transaction, with idempotency and rollback on signing/persistence failure;
+- the verifier correlates the backend receipt with the exact successful
+  captured tool call and result;
+- new contracts can declare protected writes in
+  `required_backend_actions`, linked to exact single-occurrence task events;
+- `ghostcap-verify-bundle` derives expected receipt requests from the verified
+  contract/trace and fails closed when declared receipts or trust configuration
+  are absent.
+
+This closes the earlier *schema and sandbox-reference* milestone, not the
+production integration. Receipt packages are still supplied to the offline
+verifier as files; runtime/capture-service automatic receipt collection is
+not implemented. The resource store is a local SQLite demo, not a payment
+provider, customer database or authoritative production system of record.
+The backend is only as trustworthy as its host, authentication middleware,
+policy provisioning and signing-key custody.
+
+Next engineering work should focus on one customer-controlled system of
+record, automatic runtime receipt collection, independent deployment/key
+review, and adversarial tests for bypass and partial failure. Do not generalize
+from this refund reference path to every tool, backend or side effect.
 
 ## Final engineering direction
 
