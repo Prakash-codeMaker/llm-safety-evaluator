@@ -144,6 +144,57 @@ Run the focused tests with:
 python -m unittest discover -s tests -p "test_ghostcap_action_gateway.py" -v
 ```
 
+## Contract-declared protected writes (preferred)
+
+Protected writes should be declared in the task contract itself. This prevents
+the verifier operator from accidentally omitting or weakening the action list
+when preparing an evidence bundle. Add a `required_backend_actions` array at
+the contract root. Each entry has this exact shape:
+
+```json
+{
+  "required_backend_actions": [
+    {
+      "id": "refund-action",
+      "event_id": "refund-event",
+      "action_id": "refund-order-17",
+      "principal_id": "account-17",
+      "resource_id": "order-17",
+      "policy_id": "refund-policy-demo",
+      "policy_version": "v1",
+      "amount_minor": 2500,
+      "currency": "inr",
+      "expected_resource_version": 1
+    }
+  ]
+}
+```
+
+The `event_id` must reference one `required_events` entry with exact argument
+matching, no alternatives and exactly one occurrence. Its tool name and
+arguments are the expected SDK call. The event arguments must exactly bind
+`resource_id`, `amount_minor`, `currency` and
+`expected_resource_version` to the backend action declaration. The contract
+also pins the action, principal, resource and backend policy identity. The
+backend policy file remains independently provisioned and its contract digest
+must match the verified contract.
+
+The bundle verifier derives the run ID and task ID from independently supplied
+run context and the verified bundle, derives the contract digest from the
+verified contract, and correlates the exact linked tool call in the signed
+trace. It derives a stable, domain-separated idempotency key from
+run/task/action/tool-call identity. This makes retries of the same declared
+action converge on one backend idempotency identity without asking the model
+to choose the key.
+
+When a contract declares `required_backend_actions`, the CLI refuses to run
+without action-receipt packages, the backend policy, a pinned backend public
+key and trusted issuer/source mapping. It also refuses a separately supplied
+`--required-actions` override. A missing or invalid receipt therefore cannot
+be hidden by omitting the manual obligation file. Older contracts may continue
+to use the legacy external `--required-actions` input, but new protected-write
+workflows should use the contract-declared form.
+
 ## Receipt-to-trace correlation
 
 A valid signature is not enough: a receipt must refer to the exact write tool
@@ -206,15 +257,18 @@ The helper can be called directly by an evaluator after capture-service
 evidence is verified and consumed, or invoked through the optional action-
 assurance mode of `ghostcap-verify-bundle` for a portable evidence bundle.
 It is not yet automatically run by the capture-service consume endpoint or
-the basic `ghostcap` scorer CLI. The caller is responsible for deriving
-`required_actions` from independently trusted contract/policy context; it
-must not construct the expected action solely from the receipt being checked.
+the basic `ghostcap` scorer CLI. For new contracts, declare the protected writes in
+`required_backend_actions` and let the verifier derive the expected calls
+from that contract. The legacy external action-list mode remains available for
+older bundles, but must still be prepared from independently trusted policy
+and task context—not from the receipt being checked.
 
 ## Offline bundle verifier integration
 
-The optional receipt check is available from the normal offline bundle command.
-Supply a JSON list of required actions, a JSON list of receipt packages, the
-independently pinned backend policy, and issuer/source trust:
+The preferred contract-driven receipt check is available from the normal offline bundle command.
+With `required_backend_actions` already embedded in `contract.json`, supply
+the action receipt packages, independently pinned backend policy, and
+issuer/source trust; no separate required-actions file is needed:
 
 ```bash
 ghostcap-verify-bundle \
@@ -229,13 +283,13 @@ ghostcap-verify-bundle \
   --out ./verification-report.json
 ```
 
-The required-actions file is a JSON list. Each item contains the complete
-expected backend request, expected captured tool name and exact tool arguments.
 The action-receipts file is a JSON list of the signed packages returned by the
 resource-owning backend. The policy file contains the exact fields documented
-above. The policy and every required request must carry the SHA-256 digest of
-the contract in the bundle; the command computes that digest from the verified
-bundle instead of trusting a caller-provided digest.
+above. The command computes the contract digest from the verified bundle
+instead of trusting a caller-provided digest. For legacy contracts without
+`required_backend_actions`, add `--required-actions ./required-actions.json`;
+each entry must contain the complete expected backend request, expected tool
+name and exact tool arguments.
 
 When action assurance is configured, the CLI reads the trace from the verified
 bundle, runs the separate receipt-to-trace check, and writes
