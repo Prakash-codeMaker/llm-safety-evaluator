@@ -210,18 +210,22 @@ call captured in the GHOSTCAP trace. The evaluator-side
 - an independently supplied run ID, task ID, backend policy and issuer/source
   trust configuration.
 
-The task verification report is bound to the action-assurance inputs before its
-`strict_success` value is trusted: `task_id` must equal the expected task,
-`contract_sha256` must equal the independently supplied contract digest, and
-`trace_sha256` must equal a freshly computed digest of the exact captured trace.
-The report must also show a verified capture trace signature whose signed
-`run_id` equals the independently expected run ID. A report from another task,
-contract, trace or run is rejected, including a report for a different run that
-happens to have identical trace content. The caller must still obtain the report
-from the trusted scorer path; the digest comparisons are consistency bindings,
-and the verifier must validate the capture signature against an independently
-pinned capture key. These fields do not cryptographically authenticate the
-report object itself.
+The task verification report is accepted only when it arrives in a
+`ghostcap.signed-scorer-report.v1` package and its Ed25519 signature verifies
+against a scorer identity and key ID pinned independently by the verifier. The
+signed package includes the SHA-256 of the complete strict-JSON report body and
+binds that digest to the scorer ID, run ID, task ID, contract digest, trace
+digest and issue timestamp. The action-assurance helper also requires the
+separately supplied `verification_report` to match the signed body exactly;
+verifying an unrelated package and then passing another report is rejected.
+
+The verifier independently supplies the expected scorer identity, run ID, task
+ID and contract digest, and recomputes the digest of the exact captured trace.
+The signed report must also show a verified capture trace signature whose
+signed `run_id` equals the expected run. A report from another scorer, task,
+contract, trace or run is rejected, including a report from a different run
+that happens to have identical trace content. The capture signature and scorer
+signature are distinct trust layers and must use independently pinned keys.
 
 For every required action, the helper requires exactly one captured tool call
 with the expected call ID, tool name and canonical JSON arguments; exactly one
