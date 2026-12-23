@@ -20,6 +20,16 @@ GHOSTCAP now has a separate scorer-report signature. It binds the complete canon
 
 The Ed25519 signature covers those identity/context claims and the report digest. The report body is included in the package; the verifier recomputes its digest before accepting the signature.
 
+## Defensive input limits
+
+The verifier accepts only strict JSON values, rejects cyclic object graphs and
+limits nested JSON containers to 128 levels before serialization. The canonical
+report body is capped at 25 MiB. Scorer and task/run identifiers are bounded,
+issue timestamps are limited to 64 characters, and the Ed25519 signature must
+use the canonical 88-character Base64 representation of exactly 64 bytes.
+These checks are input-hardening limits, not substitutes for process-level
+request-size limits or isolation when the verifier handles untrusted files.
+
 ## Trust roles
 
 Keep these roles and trust anchors distinct:
