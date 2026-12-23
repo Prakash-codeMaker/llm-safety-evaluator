@@ -24,6 +24,7 @@ from .action_gateway import (
     SandboxRefundBackend,
     verify_backend_action_receipt,
 )
+from .action_gateway_service import create_app as create_action_app
 from .stripe_refunds import (
     StripeAPIClient,
     StripeAdapterError,
@@ -78,6 +79,7 @@ __all__ = [
     "BackendRefundPolicy",
     "SandboxRefundBackend",
     "verify_backend_action_receipt",
+    "create_action_app",
     "StripeAPIClient",
     "StripeAdapterError",
     "create_stripe_refund_attestation",
