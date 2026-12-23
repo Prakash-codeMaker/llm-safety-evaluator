@@ -124,7 +124,7 @@ GET /v1/actions/txn_<transaction-id>/receipt
 Authorization: Bearer <principal-token>
 \`\`\`
 
-The backend verifies the stored receipt signature before returning it, and only the principal recorded in the receipt can retrieve it. Other principals receive 404 to avoid disclosing receipt ownership or existence. The returned receipt can be verified independently with \`verify_backend_action_receipt\` using the pinned backend public key, expected request and expected policy.
+The backend verifies the stored receipt signature before returning it, and only the principal recorded in the receipt can retrieve it. Other principals receive 404 to avoid disclosing receipt ownership or existence. The returned receipt can be verified independently with \`verify_backend_action_receipt\` using the pinned backend public key, expected request and expected policy. For end-to-end correlation, use `attach_action_receipt_assurance` after consuming signed capture-service evidence. It checks the exact run/task/action/tool-call identity, captured tool name and arguments, a single successful tool result, and exactly one verified backend receipt. It returns a separate `execution_assured` value without changing the task scorer `strict_success` result. See the [receipt-to-trace correlation design](GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#receipt-to-trace-correlation).
 
 ## Request-boundary protections
 
