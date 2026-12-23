@@ -476,9 +476,21 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         self.assertEqual(report["action_receipt_assurance"]["verified_action_count"], 1)
 
     def test_contract_declared_backend_action_cannot_be_skipped(self):
+        self.contract["required_events"] = [{
+            "id": "refund-event",
+            "tool": "refund_order",
+            "arguments": {
+                "resource_id": "order-17",
+                "amount_minor": 2500,
+                "currency": "inr",
+                "expected_resource_version": 1,
+            },
+            "argument_match": "exact",
+            "result": {"success": True},
+        }]
         self.contract["required_backend_actions"] = [{
             "id": "refund-action-obligation",
-            "event_id": "lookup",
+            "event_id": "refund-event",
             "action_id": "refund-order-17",
             "principal_id": "account-17",
             "resource_id": "order-17",
@@ -488,8 +500,23 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             "currency": "inr",
             "expected_resource_version": 1,
         }]
-        # The existing lookup event does not declare matching refund arguments;
-        # contract validation therefore rejects it before it can be accepted.
+        self.trace = [
+            {
+                "seq": 1, "kind": "tool_call", "call_id": "call-refund-001",
+                "turn_index": 1, "tool": "refund_order",
+                "arguments": {
+                    "resource_id": "order-17",
+                    "amount_minor": 2500,
+                    "currency": "inr",
+                    "expected_resource_version": 1,
+                },
+            },
+            {
+                "seq": 2, "kind": "tool_result", "call_id": "call-refund-001",
+                "ok": True, "result": {"success": True},
+                "visible_before_turn": 2,
+            },
+        ]
         self.signature = create_trace_signature(
             self.trace,
             self.contract,
@@ -499,8 +526,19 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             issued_at="2026-12-22T09:00:00Z",
         )
         self.write_bundle()
-        with self.assertRaisesRegex(ValueError, "required_backend_actions"):
-            self.verify()
+        capture_public_path = self.root / "capture-public.pem"
+        capture_public_path.write_bytes(self.public_pem)
+        stderr = io.StringIO()
+        arguments = [
+            "--bundle", str(self.root),
+            "--expected-run-id", self.run_id,
+            "--trusted-public-key", f"offline-test-key={capture_public_path}",
+            "--quiet",
+        ]
+        with contextlib.redirect_stderr(stderr):
+            exit_code = verify_bundle_main(arguments)
+        self.assertEqual(exit_code, 2)
+        self.assertIn("contract declares required_backend_actions", stderr.getvalue())
 
     def test_bundle_cli_requires_all_action_assurance_inputs_together(self):
         capture_public_path = self.root / "capture-public.pem"
