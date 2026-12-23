@@ -7,6 +7,7 @@ It never rewrites the scorer's strict_success field.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping
@@ -38,6 +39,111 @@ def _receipt_identity(package: Any) -> tuple[Any, Any, Any, Any] | None:
         envelope.get("action_id"),
         evidence.get("tool_call_id"),
     )
+
+
+def build_required_actions_from_contract(
+    contract: Any,
+    captured_trace: Any,
+    *,
+    expected_run_id: str,
+) -> list[dict[str, Any]]:
+    """Derive backend receipt obligations from the already-verified task contract.
+
+    The linked required event supplies the exact tool name and exact arguments.
+    Run/task/contract/call identity is filled from independently verified bundle
+    context and the captured call. The idempotency key is deterministic and
+    domain-separated so retries of the same action use the same backend key.
+    """
+    from .scorer import contract_sha256
+
+    if type(contract) is not dict:
+        raise ValueError("contract must be an object")
+    if type(captured_trace) is not list:
+        raise ValueError("captured_trace must be a list")
+    if type(expected_run_id) is not str or not expected_run_id:
+        raise ValueError("expected_run_id must be a non-empty string")
+    actions = contract.get("required_backend_actions", [])
+    if type(actions) is not list:
+        raise ValueError("contract.required_backend_actions must be a list")
+    if not actions:
+        return []
+
+    task_id = contract.get("task_id")
+    if type(task_id) is not str or not task_id:
+        raise ValueError("contract.task_id must be a non-empty string")
+    obligations = contract.get("required_events")
+    if type(obligations) is not list:
+        raise ValueError("contract.required_events must be a list")
+    events_by_id = {
+        event.get("id"): event for event in obligations
+        if type(event) is dict and type(event.get("id")) is str
+    }
+    digest = contract_sha256(contract)
+    derived: list[dict[str, Any]] = []
+
+    for index, action in enumerate(actions):
+        if type(action) is not dict:
+            raise ValueError(f"contract.required_backend_actions[{index}] must be an object")
+        event = events_by_id.get(action.get("event_id"))
+        if type(event) is not dict:
+            raise ValueError(f"contract.required_backend_actions[{index}] references an unknown event")
+        expected_tool = event.get("tool")
+        expected_arguments = event.get("arguments")
+        if type(expected_tool) is not str or not expected_tool or type(expected_arguments) is not dict:
+            raise ValueError(f"contract.required_backend_actions[{index}] references an invalid event")
+
+        matching_calls = [
+            item for item in captured_trace
+            if type(item) is dict
+            and item.get("kind") == "tool_call"
+            and item.get("tool") == expected_tool
+            and type(item.get("arguments")) is dict
+            and _canonical_json(item["arguments"]) == _canonical_json(expected_arguments)
+        ]
+        if matching_calls and type(matching_calls[0].get("call_id")) is str and matching_calls[0]["call_id"]:
+            call_id = matching_calls[0]["call_id"]
+        else:
+            # Preserve the obligation as missing evidence instead of silently
+            # dropping it when its required tool call is absent from the trace.
+            missing_material = _canonical_json({
+                "run_id": expected_run_id,
+                "task_id": task_id,
+                "action_id": action.get("action_id"),
+                "event_id": action.get("event_id"),
+            })
+            call_id = "ghostcap-missing-" + hashlib.sha256(missing_material).hexdigest()[:24]
+
+        request_identity = {
+            "schema": "ghostcap.backend-action-idempotency.v1",
+            "run_id": expected_run_id,
+            "task_id": task_id,
+            "action_id": action.get("action_id"),
+            "tool_call_id": call_id,
+        }
+        idempotency_key = "ghostcap-" + hashlib.sha256(
+            _canonical_json(request_identity)
+        ).hexdigest()
+
+        derived.append({
+            "request": {
+                "run_id": expected_run_id,
+                "task_id": task_id,
+                "action_id": action["action_id"],
+                "tool_call_id": call_id,
+                "principal_id": action["principal_id"],
+                "resource_id": action["resource_id"],
+                "policy_id": action["policy_id"],
+                "policy_version": action["policy_version"],
+                "contract_sha256": digest,
+                "amount_minor": action["amount_minor"],
+                "currency": action["currency"],
+                "expected_resource_version": action["expected_resource_version"],
+                "idempotency_key": idempotency_key,
+            },
+            "tool_name": expected_tool,
+            "tool_arguments": dict(expected_arguments),
+        })
+    return derived
 
 
 def verify_action_receipt_assurance(
