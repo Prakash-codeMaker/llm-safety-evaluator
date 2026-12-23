@@ -164,6 +164,21 @@ This is the most important architectural milestone.
 
 **Exit evidence:** a sandbox backend refuses unauthorized writes even when the agent bypasses its Python wrapper; accepted writes produce independently verifiable receipts; replay and duplicate-write tests pass.
 
+### P1 prototype checkpoint — 23 December 2026
+
+A first sandbox implementation is now on the PR branch:
+
+- `ghostcap_v06/action_gateway.py` adds a resource-owning refund backend with a backend-pinned policy and a separately supplied authenticated principal.
+- The backend checks principal identity, resource ownership, action/resource allowlists, policy and contract versions, amount/currency limits and the expected resource version before mutation.
+- The resource update and signed `ghostcap.backend-action-receipt.v1` evidence are committed in one SQLite transaction. The evidence is carried in the existing Ed25519 external-attestation envelope rather than a competing signature format.
+- Idempotency keys and run/task/action/tool-call identity prevent duplicate mutations. A stale version or unauthorized direct backend request is rejected.
+- `verify_backend_action_receipt` checks a pinned issuer/source, the independently supplied request and policy, the signed evidence digest and the exact version/balance transition. The verified report can feed the existing external-corroboration section without changing `strict_success`.
+- Focused tests cover direct backend invocation without the agent-side guard, identity spoofing, policy denial, stale state, retries, concurrency, receipt tampering, replay and corroboration.
+
+This is a **sandbox reference prototype**, not completion of P1. It does not expose an authenticated network service, integrate with a live resource-owning backend, manage tenant identity or KMS/HSM keys, or automatically join backend receipts to capture-service lifecycle evidence. The principal passed to the method must come from trusted backend authentication middleware; a production server must never derive it from an agent-controlled payload. The SQLite file and signing key must remain inaccessible to the agent.
+
+**Next P1 step:** put the same policy/receipt protocol behind one real authenticated sandbox service, derive principal identity from service credentials, and connect its receipts to a captured GHOSTCAP run end to end. The exit criteria above remain open until those tests run against that actual service boundary.
+
 ### P2 — Complete agent graph and runtime coverage
 
 1. Implement recursive handoff graph inspection with cycle detection and bounded traversal.
