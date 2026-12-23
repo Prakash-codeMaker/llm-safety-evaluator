@@ -22,6 +22,9 @@ BUNDLE_FILES = {
     "final_state": "final_state.json",
     "trace_signature": "trace_signature.json",
 }
+BUNDLE_OPTIONAL_FILES = {
+    "action_receipts": "action_receipts.json",
+}
 RECEIPT_SCHEMA = "ghostcap.verification-receipt.v1"
 MAX_FILE_BYTES = 25 * 1024 * 1024
 _VERIFIER_KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
@@ -177,12 +180,22 @@ def verify_bundle(
     if manifest["run_id"] != expected_run_id:
         raise ValueError("manifest run_id does not match independently supplied expected_run_id")
     files = manifest.get("files")
-    if type(files) is not dict or set(files) != set(BUNDLE_FILES.values()):
-        raise ValueError("manifest files must list exactly the five required evidence files")
+    required_filenames = set(BUNDLE_FILES.values())
+    optional_filenames = set(BUNDLE_OPTIONAL_FILES.values())
+    if (
+        type(files) is not dict
+        or not required_filenames.issubset(set(files))
+        or not set(files).issubset(required_filenames | optional_filenames)
+    ):
+        raise ValueError("manifest files must list the five required evidence files and only supported optional members")
 
     paths: dict[str, Path] = {}
     verified_file_digests: dict[str, str] = {}
-    for logical_name, filename in BUNDLE_FILES.items():
+    manifest_members = {
+        **BUNDLE_FILES,
+        **{key: value for key, value in BUNDLE_OPTIONAL_FILES.items() if value in files},
+    }
+    for logical_name, filename in manifest_members.items():
         expected = files.get(filename)
         if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
             raise ValueError(f"manifest digest for {filename} must be lowercase SHA-256")
@@ -200,6 +213,11 @@ def verify_bundle(
     initial_state = _read_json(paths["initial_state"])
     final_state = _read_json(paths["final_state"])
     signature = _read_json(paths["trace_signature"])
+    action_receipts = None
+    if "action_receipts" in paths:
+        action_receipts = _read_json(paths["action_receipts"])
+        if type(action_receipts) is not list:
+            raise ValueError("action_receipts.json must contain a JSON list")
     if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]:
         raise ValueError("manifest task_id does not match the evidence contract")
     if type(signature) is not dict:
@@ -219,6 +237,8 @@ def verify_bundle(
         "task_id": manifest["task_id"],
         "run_id": expected_run_id,
         "file_sha256": verified_file_digests,
+        "action_receipts_file_present": action_receipts is not None,
+        "action_receipt_count": 0 if action_receipts is None else len(action_receipts),
         "trust_note": (
             "Manifest digests detect bundle member changes but do not authenticate "
             "the manifest. Signature trust comes from the independently pinned "
@@ -445,11 +465,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             keys[key_id] = key_path.read_bytes()
         if not keys:
             raise ValueError("at least one independently trusted --trusted-public-key is required")
-        action_inputs = (args.required_actions, args.action_receipts, args.backend_policy)
         action_trust_configured = bool(
             args.trusted_action_public_key or args.trusted_action_source
         )
-        action_assurance_configured = any(item is not None for item in action_inputs) or action_trust_configured
+        action_assurance_configured = (
+            args.required_actions is not None
+            or args.action_receipts is not None
+            or args.backend_policy is not None
+            or action_trust_configured
+        )
         action_policy = None
         required_actions = None
         action_receipts = None
@@ -457,11 +481,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         trusted_action_sources: dict[str, set[str]] = {}
         action_input_paths: set[Path] = set()
         if action_assurance_configured:
-            if args.action_receipts is None or args.backend_policy is None:
-                raise ValueError(
-                    "--action-receipts and --backend-policy must be supplied together "
-                    "with --required-actions, or used with contract-declared required_backend_actions"
-                )
+            if args.backend_policy is None:
+                raise ValueError("--backend-policy is required for action receipt assurance")
             for action_path in (args.required_actions, args.action_receipts, args.backend_policy):
                 if action_path is not None and (action_path.is_symlink() or not action_path.is_file()):
                     raise ValueError("action assurance input files must be regular non-symlink files")
@@ -484,9 +505,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 required_actions = _read_json(args.required_actions)
                 if type(required_actions) is not list:
                     raise ValueError("--required-actions must contain a JSON list")
-            action_receipts = _read_json(args.action_receipts)
-            if type(action_receipts) is not list:
-                raise ValueError("--action-receipts must contain a JSON list")
 
             for spec in args.trusted_action_public_key:
                 parts = spec.split("=", 2)
@@ -531,6 +549,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         protected_inputs = {
             (bundle_root / "manifest.json").resolve(),
             *((bundle_root / filename).resolve() for filename in BUNDLE_FILES.values()),
+            *((bundle_root / filename).resolve() for filename in BUNDLE_OPTIONAL_FILES.values()),
         }
         protected_inputs.update(
             Path(spec.split("=", 1)[1]).resolve()
@@ -582,6 +601,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "this bundle has no contract-declared required_backend_actions; "
                     "supply --required-actions for legacy external obligations"
                 )
+
+            if args.action_receipts is not None:
+                action_receipts = _read_json(args.action_receipts)
+                action_input_paths.add(args.action_receipts.resolve())
+            elif report["offline_bundle"]["file_sha256"].get("action_receipts.json"):
+                action_receipts_path = bundle_root / "action_receipts.json"
+                if _sha256(action_receipts_path) != report["offline_bundle"]["file_sha256"]["action_receipts.json"]:
+                    raise ValueError("bundle action receipts changed after task verification")
+                action_receipts = _read_json(action_receipts_path)
+            else:
+                raise ValueError(
+                    "action receipt assurance requires receipts embedded in the capture bundle "
+                    "or an explicit --action-receipts file"
+                )
+            if type(action_receipts) is not list:
+                raise ValueError("action receipts must contain a JSON list")
+
             report = attach_action_receipt_assurance(
                 report,
                 captured_trace=captured_trace,
