@@ -320,7 +320,23 @@ class OpenAIAgentsHooks(_RunHooksBase):
             return None
 
     @staticmethod
-    def _function_output_matches_captured_result(output: Any, captured_result: dict[str, Any]) -> bool:
+    def _model_output_value(value: Any) -> Any:
+        """Return the strict JSON value the SDK is expected to expose to the model."""
+        if isinstance(value, Mapping):
+            candidate: Any = dict(value)
+        else:
+            model_dump = getattr(value, "model_dump", None)
+            if callable(model_dump):
+                try:
+                    candidate = model_dump(mode="json")
+                except TypeError:
+                    candidate = model_dump()
+            else:
+                candidate = value
+        return _strict_json_copy(candidate)
+
+    @staticmethod
+    def _function_output_matches_captured_result(output: Any, expected: Any) -> bool:
         """Return true only when the model input contains the recorded result value.
 
         Responses function_call_output items carry a string for ordinary function
@@ -329,15 +345,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
         without Python's bool/int equality coercion. Unknown or transformed
         structured outputs are conservatively not treated as observed evidence.
         """
-        expected: Any = captured_result
-        if type(captured_result) is dict and set(captured_result) == {"_ghostcap_value"}:
-            expected = captured_result["_ghostcap_value"]
-
         if type(output) is str:
             if type(expected) is str and output == expected:
                 return True
             try:
-                parsed = json.loads(
+                actual = json.loads(
                     output,
                     object_pairs_hook=_unique_json_object,
                     parse_constant=_reject_json_constant,
@@ -346,7 +358,6 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 # The SDK stringifies primitive non-string values when no object
                 # schema is declared (e.g. True -> "True", None -> "None").
                 return type(expected) in (bool, int, float, type(None)) and output == str(expected)
-            actual = parsed
         else:
             try:
                 actual = _strict_json_copy(output)
@@ -613,7 +624,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 result=result_object,
                 **({"effects": effects} if effects is not None else {}),
             )
-            self._captured_results[call_id] = deepcopy(result_object)
+            try:
+                self._captured_results[call_id] = self._model_output_value(result)
+            except Exception as exc:
+                self._error("model_output_serializer", exc, call_id)
             capture_result_event = {
                 "kind": "tool_result",
                 "call_id": call_id,
