@@ -8,6 +8,8 @@ on:
       - "requirements*.txt"
       - "backend/requirements.txt"
       - "frontend/requirements.txt"
+      - "ghostcap_v06/**"
+      - "tests/test_ghostcap_action_denial_pipeline.py"
   push:
     branches: ["main"]
     tags:
