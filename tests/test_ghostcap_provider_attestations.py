@@ -80,7 +80,7 @@ class ProviderAttestationTests(unittest.TestCase):
                 "kind": "tool_result",
                 "call_id": self.call_id,
                 "ok": True,
-                "result": {"refund_id": self.refund_id},
+                "result": {"_ghostcap_value": json.dumps({"refund_id": self.refund_id})},
             },
         ]
         evidence = {
@@ -93,7 +93,7 @@ class ProviderAttestationTests(unittest.TestCase):
             "payment_intent_id": self.resource_id,
             "status": "succeeded",
             "reason": "requested_by_customer",
-            "created_unix": 1798000000,
+            "created_unix": 1798020000,
             "created_at": "2026-12-23T10:00:00Z",
             "api_key_mode": "test",
             "tool_call_id": self.call_id,
@@ -159,6 +159,35 @@ class ProviderAttestationTests(unittest.TestCase):
                 )
                 self.assertFalse(report["verified"])
                 self.assertTrue(report["errors"])
+
+
+    def test_duplicate_provider_refund_for_one_contract_action_is_rejected(self):
+        duplicate = json.loads(json.dumps(self.package))
+        duplicate["evidence"]["tool_call_id"] = "second-call"
+        report = verify_provider_attestation_assurance(
+            packages=[self.package, duplicate],
+            contract=self.contract,
+            captured_trace=self.trace + [
+                {
+                    "kind": "tool_call",
+                    "call_id": "second-call",
+                    "tool": "stripe_refund",
+                    "arguments": dict(self.contract["required_events"][0]["arguments"]),
+                },
+                {
+                    "kind": "tool_result",
+                    "call_id": "second-call",
+                    "ok": True,
+                    "result": {"refund_id": self.refund_id},
+                },
+            ],
+            expected_run_id=self.run_id,
+            expected_task_id=self.task_id,
+            trusted_issuer_public_keys=self.trusted_keys,
+            trusted_source_systems=self.trusted_sources,
+        )
+        self.assertFalse(report["verified"])
+        self.assertTrue(any("same contract action" in error for error in report["errors"]))
 
     def _write_bundle(self, root: Path):
         members = {
