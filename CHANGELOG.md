@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a backend-enforced sandbox refund gateway with backend-pinned policy checks, authenticated-principal binding, optimistic resource-version preconditions, atomic state/receipt persistence, signed action receipts and idempotent execution.
+- Add an authenticated GHOSTCAP sandbox action HTTP service with server-owned bearer-token-to-principal mapping, owner-scoped resource reads, request-body principal/idempotency separation, verified receipt retrieval and strict HTTP request-boundary protections.
+- Add backend and HTTP regressions for direct-call authorization, principal spoofing, policy denial, stale resource versions, duplicate/concurrent requests, receipt signing/persistence rollback, receipt verification/retrieval, replay and malformed/oversized JSON.
+
 - Add `ghostcap-pack`, an offline scenario-pack runner for up to 100 known-good/adversarial evidence cases. It separates false accepts, false rejects and unscored evidence; reports observation, effect, integrity and signature gaps; and exits non-zero for misclassifications or unscored cases.
 - Add a synthetic four-case calendar pack and scenario-runner regression tests for confusion-matrix accounting, missing inputs, signature/effect gaps, path traversal and CI exit codes.
 - Add `ghostcap-compare`, a CI-friendly same-contract regression comparator for GHOSTCAP reports. It fingerprints canonical workflow contracts, rejects incomparable reports, and reports strict-success, score-dimension and per-obligation regressions/improvements.
