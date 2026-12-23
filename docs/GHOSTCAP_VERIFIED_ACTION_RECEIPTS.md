@@ -144,6 +144,69 @@ Run the focused tests with:
 python -m unittest discover -s tests -p "test_ghostcap_action_gateway.py" -v
 \`\`\`
 
+## Receipt-to-trace correlation
+
+A valid signature is not enough: a receipt must refer to the exact write tool
+call captured in the GHOSTCAP trace. The evaluator-side
+`verify_action_receipt_assurance` helper (or the report-copying
+`attach_action_receipt_assurance` helper) accepts:
+
+- the ordinary task-contract verification report;
+- the trace returned by the capture service after the run is sealed and consumed;
+- a list of required actions, each containing the full independently expected
+  backend request, expected tool name and exact expected tool arguments;
+- the action receipt packages returned by the backend;
+- an independently supplied run ID, task ID, backend policy and issuer/source
+  trust configuration.
+
+For every required action, the helper requires exactly one captured tool call
+with the expected call ID, tool name and canonical JSON arguments; exactly one
+captured result with `ok=true`; and exactly one backend receipt whose
+signature, action request, policy digest and state transition verify. A receipt
+for another call ID, an unconfigured action, or an unexpected extra receipt is
+not silently accepted. Missing, duplicate, unclaimed or mismatched evidence
+fails the separate action-assurance result.
+
+The helper attaches `action_receipt_assurance` without changing the scorer's
+`strict_success` field. Its `execution_assured` value is true only when the
+task-contract scorer already passed and every declared write obligation has
+one verified receipt correlated to one successful captured call. This keeps
+task correctness and backend execution assurance distinct instead of allowing
+a payment receipt to turn a failed task into a pass.
+
+Illustrative evaluator call:
+
+```python
+augmented = attach_action_receipt_assurance(
+    verification_report,
+    captured_trace=captured_evidence["trace"],
+    required_actions=[
+        {
+            "request": expected_backend_request,
+            "tool_name": "refund_order",
+            "tool_arguments": {
+                "resource_id": "order-17",
+                "amount_minor": 2500,
+                "currency": "inr",
+                "expected_resource_version": 1,
+            },
+        }
+    ],
+    receipt_packages=[action_receipt],
+    expected_run_id=captured_evidence["expected_run_id"],
+    expected_task_id="refund-order-17",
+    expected_policy=backend_policy,
+    trusted_issuer_public_keys=trusted_backend_keys,
+    trusted_source_systems=trusted_backend_sources,
+)
+```
+
+This helper must be invoked by the evaluator after the capture-service evidence
+has been verified and consumed. It is not yet automatically run by the capture
+service or standard scorer CLI. The caller is responsible for deriving
+`required_actions` from independently trusted contract/policy context; it
+must not construct the expected action solely from the receipt being checked.
+
 ## What this does not prove
 
 This is a scoped engineering prototype, not production write-control infrastructure.
