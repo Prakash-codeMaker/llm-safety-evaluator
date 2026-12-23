@@ -172,7 +172,7 @@ class CaptureLedger:
                     """
                     UPDATE capture_runs
                        SET event_bytes = COALESCE(
-                           (SELECT SUM(length(event_json))
+                           (SELECT SUM(length(CAST(event_json AS BLOB)))
                               FROM capture_events
                              WHERE capture_events.run_id = capture_runs.run_id),
                            0

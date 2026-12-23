@@ -77,11 +77,7 @@ class CaptureStorageQuotaTests(unittest.TestCase):
     def test_existing_ledger_migration_backfills_event_bytes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             database = Path(temp_dir) / "legacy.sqlite3"
-            event_json = _canonical_json({
-                "kind": "model_turn_input",
-                "turn_index": 1,
-                "function_call_output_ids": [],
-            })
+            event_json = _canonical_json({"note": "café"})
             with sqlite3.connect(database) as db:
                 db.executescript(
                     """
