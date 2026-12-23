@@ -205,12 +205,8 @@ def verify_action_receipt_assurance(
         trusted_scorer_public_keys=trusted_scorer_public_keys,
         expected_scorer_id=expected_scorer_id,
         expected_run_id=expected_run_id,
-        contract={
-            "task_id": expected_task_id,
-            # The complete contract is authenticated by its independently
-            # supplied digest; the verifier below checks that digest against
-            # the signed package and checks the captured trace itself.
-        },
+        expected_task_id=expected_task_id,
+        expected_contract_sha256=expected_contract_sha256,
         captured_trace=captured_trace,
     )
     if scorer_verification.get("verified") is not True:
