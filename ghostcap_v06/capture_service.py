@@ -45,6 +45,74 @@ class CaptureValidationError(CaptureServiceError):
     """A request is malformed or cannot be represented as strict JSON."""
 
 
+class RequestBodyLimitMiddleware:
+    """Reject oversized write requests before FastAPI parses their JSON bodies."""
+
+    def __init__(self, app, *, max_body_bytes: int) -> None:
+        if type(max_body_bytes) is not int or max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be a positive integer")
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    @staticmethod
+    async def _send_error(send, status: int, detail: str) -> None:
+        body = json.dumps({"detail": detail}, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http" or scope.get("method") not in {"POST", "PUT", "PATCH"}:
+            await self.app(scope, receive, send)
+            return
+
+        content_lengths = [
+            value for name, value in scope.get("headers", [])
+            if name.lower() == b"content-length"
+        ]
+        if len(content_lengths) > 1:
+            await self._send_error(send, 400, "invalid Content-Length")
+            return
+        if content_lengths:
+            try:
+                declared_length = int(content_lengths[0])
+            except (TypeError, ValueError):
+                await self._send_error(send, 400, "invalid Content-Length")
+                return
+            if declared_length < 0:
+                await self._send_error(send, 400, "invalid Content-Length")
+                return
+            if declared_length > self.max_body_bytes:
+                await self._send_error(send, 413, "request body too large")
+                return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_body_bytes:
+                    raise _RequestBodyTooLarge
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except _RequestBodyTooLarge:
+            await self._send_error(send, 413, "request body too large")
+
+
+class _RequestBodyTooLarge(Exception):
+    """Internal signal used to stop consuming an oversized ASGI request."""
+
+
 def _canonical_json(value: Any) -> str:
     try:
         return json.dumps(
@@ -594,6 +662,10 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
         raise ValueError("capture bearer token must be at least 32 characters")
 
     app = FastAPI(title="GHOSTCAP trusted capture service", version="0.1.0")
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        max_body_bytes=CaptureLedger.MAX_CONTRACT_BYTES + 64 * 1024,
+    )
 
     def authenticate(authorization: str | None) -> None:
         expected = "Bearer " + token

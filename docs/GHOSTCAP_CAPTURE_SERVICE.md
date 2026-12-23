@@ -57,6 +57,8 @@ export GHOSTCAP_CAPTURE_BEARER_TOKEN="$(python -c 'import secrets; print(secrets
 python -m ghostcap_v06.capture_service --database var/ghostcap-capture.sqlite3
 ```
 
+The HTTP layer rejects write-request bodies larger than 4 MiB plus a small JSON envelope allowance before FastAPI parses them. It checks both declared `Content-Length` and streamed chunks, so the limit also applies when `Content-Length` is absent.
+
 The service binds to loopback by default. The health endpoint is `GET /health`. Authenticated run endpoints are:
 
 | Method | Endpoint | Purpose |
