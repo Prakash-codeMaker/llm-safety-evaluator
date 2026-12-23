@@ -262,6 +262,8 @@ class CaptureLedger:
                 BEGIN
                     SELECT RAISE(ABORT, 'capture action receipts are append-only');
                 END;
+                CREATE UNIQUE INDEX IF NOT EXISTS capture_action_receipts_unique_action
+                    ON capture_action_receipts(run_id, action_id);
                 CREATE TABLE IF NOT EXISTS capture_event_index (
                     run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
                     seq INTEGER NOT NULL,
@@ -859,16 +861,20 @@ class CaptureLedger:
 
             prior = db.execute(
                 """
-                SELECT receipt_json FROM capture_action_receipts
-                 WHERE run_id=? AND issuer_id=? AND action_id=? AND tool_call_id=?
+                SELECT issuer_id, tool_call_id, receipt_json FROM capture_action_receipts
+                 WHERE run_id=? AND action_id=?
                 """,
-                (run_id, envelope["issuer_id"], envelope["action_id"], call_id),
+                (run_id, envelope["action_id"]),
             ).fetchone()
             canonical = _canonical_json(safe)
             if prior is not None:
-                if prior["receipt_json"] != canonical:
+                if (
+                    prior["issuer_id"] != envelope["issuer_id"]
+                    or prior["tool_call_id"] != call_id
+                    or prior["receipt_json"] != canonical
+                ):
                     db.rollback()
-                    raise CaptureConflict("a different receipt already claims this backend action/tool-call identity")
+                    raise CaptureConflict("a different receipt already claims this contract-declared backend action")
                 db.commit()
                 return {
                     "run_id": run_id,
