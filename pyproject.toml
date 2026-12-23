@@ -28,7 +28,7 @@ ghostcap-capture = "ghostcap_v06.capture_service:main"
 
 [project.optional-dependencies]
 capture-service = [
-  "cryptography>=42,<50",
+  "cryptography>=50,<51",
   "fastapi>=0.110,<1.0",
   "uvicorn>=0.27,<1.0",
 ]

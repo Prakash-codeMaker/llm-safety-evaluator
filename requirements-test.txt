@@ -1,5 +1,5 @@
 -r requirements-evaluation.txt
-cryptography>=42,<50
+cryptography>=50,<51
 -r frontend/requirements.txt
 fastapi>=0.110,<1.0
 uvicorn>=0.27,<1.0
