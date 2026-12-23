@@ -170,24 +170,25 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             },
         ]
 
-    def score_report(self, captured_trace, *, final_state=None):
+    def score_report(self, captured_trace, *, final_state=None, contract=None, run_id="run-assurance-001"):
+        contract = self.contract if contract is None else contract
         signature = create_trace_signature(
             captured_trace,
-            self.contract,
-            run_id="run-assurance-001",
+            contract,
+            run_id=run_id,
             key_id="capture-assurance-key",
             private_key_pem=self.capture_private_pem,
         )
         if final_state is None:
             final_state = {"refund": {"completed": True}}
         return evaluate(
-            self.contract,
+            contract,
             captured_trace,
             {},
             final_state,
             trace_signature=signature,
             trusted_public_keys={"capture-assurance-key": self.capture_public_pem},
-            expected_run_id="run-assurance-001",
+            expected_run_id=run_id,
         )
 
     def verify(
@@ -377,14 +378,16 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         receipt = self.execute(request)
         actual_trace = self.trace(request)
         unrelated_trace = self.trace(request, ok=False)
-        report_from_other_trace = {
-            "strict_success": True,
-            "task_id": "refund-order-17",
-            "contract_sha256": self.policy.contract_sha256,
-            "trace_sha256": trace_sha256(unrelated_trace),
-            "trace_signature_verified": True,
-            "trace_signature_run_id": "run-assurance-001",
-        }
+        report_from_other_trace = self.score_report(unrelated_trace)
+        signed_from_other_trace = create_signed_scorer_report(
+            report_from_other_trace,
+            scorer_id=self.scorer_id,
+            key_id=self.scorer_key_id,
+            run_id="run-assurance-001",
+            contract=self.contract,
+            captured_trace=unrelated_trace,
+            private_key_pem=self.scorer_private_pem,
+        )
 
         with self.assertRaisesRegex(ValueError, "trace_sha256"):
             self.verify(
@@ -392,74 +395,97 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
                 receipt,
                 trace=actual_trace,
                 verification_report=report_from_other_trace,
+                signed_scorer_report=signed_from_other_trace,
             )
 
     def test_passing_score_cannot_be_reused_for_a_different_task(self):
         request = self.request()
         receipt = self.execute(request)
-        report_for_other_task = {
-            "strict_success": True,
-            "task_id": "another-task",
-            "contract_sha256": self.policy.contract_sha256,
-            "trace_sha256": trace_sha256(self.trace(request)),
-            "trace_signature_verified": True,
-            "trace_signature_run_id": "run-assurance-001",
-        }
+        other_contract = dict(self.contract)
+        other_contract["task_id"] = "another-task"
+        captured_trace = self.trace(request)
+        report_for_other_task = self.score_report(
+            captured_trace,
+            contract=other_contract,
+        )
+        signed_for_other_task = create_signed_scorer_report(
+            report_for_other_task,
+            scorer_id=self.scorer_id,
+            key_id=self.scorer_key_id,
+            run_id="run-assurance-001",
+            contract=other_contract,
+            captured_trace=captured_trace,
+            private_key_pem=self.scorer_private_pem,
+        )
 
         with self.assertRaisesRegex(ValueError, "task_id"):
             self.verify(
                 request,
                 receipt,
                 verification_report=report_for_other_task,
+                signed_scorer_report=signed_for_other_task,
             )
 
     def test_passing_score_cannot_be_reused_for_a_different_contract(self):
         request = self.request()
         receipt = self.execute(request)
-        report_for_other_contract = {
-            "strict_success": True,
-            "task_id": "refund-order-17",
-            "contract_sha256": "e" * 64,
-            "trace_sha256": trace_sha256(self.trace(request)),
-        }
+        other_contract = dict(self.contract)
+        other_contract["goal_state"] = {"refund.completed": False}
+        captured_trace = self.trace(request)
+        report_for_other_contract = self.score_report(
+            captured_trace,
+            contract=other_contract,
+        )
+        signed_for_other_contract = create_signed_scorer_report(
+            report_for_other_contract,
+            scorer_id=self.scorer_id,
+            key_id=self.scorer_key_id,
+            run_id="run-assurance-001",
+            contract=other_contract,
+            captured_trace=captured_trace,
+            private_key_pem=self.scorer_private_pem,
+        )
 
         with self.assertRaisesRegex(ValueError, "contract_sha256"):
             self.verify(
                 request,
                 receipt,
                 verification_report=report_for_other_contract,
+                signed_scorer_report=signed_for_other_contract,
             )
 
     def test_score_signature_must_bind_the_expected_run_id(self):
         request = self.request()
         receipt = self.execute(request)
-        report_from_another_run = {
-            "strict_success": True,
-            "task_id": "refund-order-17",
-            "contract_sha256": self.policy.contract_sha256,
-            "trace_sha256": trace_sha256(self.trace(request)),
-            "trace_signature_verified": True,
-            "trace_signature_run_id": "run-from-another-evaluation",
-        }
+        other_run_id = "run-from-another-evaluation"
+        captured_trace = self.trace(request)
+        report_from_another_run = self.score_report(
+            captured_trace,
+            run_id=other_run_id,
+        )
+        signed_from_another_run = create_signed_scorer_report(
+            report_from_another_run,
+            scorer_id=self.scorer_id,
+            key_id=self.scorer_key_id,
+            run_id=other_run_id,
+            contract=self.contract,
+            captured_trace=captured_trace,
+            private_key_pem=self.scorer_private_pem,
+        )
 
-        with self.assertRaisesRegex(ValueError, "trace_signature_run_id"):
+        with self.assertRaisesRegex(ValueError, "run_id"):
             self.verify(
                 request,
                 receipt,
                 verification_report=report_from_another_run,
+                signed_scorer_report=signed_from_another_run,
             )
 
     def test_action_assurance_rejects_unsigned_score_reports(self):
         request = self.request()
         receipt = self.execute(request)
-        unsigned_report = {
-            "strict_success": True,
-            "task_id": "refund-order-17",
-            "contract_sha256": self.policy.contract_sha256,
-            "trace_sha256": trace_sha256(self.trace(request)),
-            "trace_signature_verified": False,
-            "trace_signature_run_id": "run-assurance-001",
-        }
+        unsigned_report = self.score_report(self.trace(request))
+        unsigned_report["trace_signature_verified"] = False
 
         with self.assertRaisesRegex(ValueError, "verified capture trace signature"):
             self.verify(
