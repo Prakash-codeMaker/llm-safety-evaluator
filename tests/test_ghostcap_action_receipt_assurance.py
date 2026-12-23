@@ -325,6 +325,17 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         original = self.score_report(captured_trace)
         augmented = attach_action_receipt_assurance(
             original,
+            signed_scorer_report=create_signed_scorer_report(
+                original,
+                scorer_id=self.scorer_id,
+                key_id=self.scorer_key_id,
+                run_id="run-assurance-001",
+                contract=self.contract,
+                captured_trace=captured_trace,
+                private_key_pem=self.scorer_private_pem,
+            ),
+            trusted_scorer_public_keys=self.trusted_scorer_keys,
+            expected_scorer_id=self.scorer_id,
             captured_trace=captured_trace,
             required_actions=self.required(request),
             receipt_packages=[receipt],
