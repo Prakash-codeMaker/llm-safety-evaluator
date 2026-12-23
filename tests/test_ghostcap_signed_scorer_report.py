@@ -211,5 +211,66 @@ class SignedScorerReportTests(unittest.TestCase):
         self.assertTrue(any("missing or unsupported fields" in error for error in verified["errors"]))
 
 
+    def test_signed_metadata_fields_are_all_covered_by_the_signature(self):
+        signed = self.sign()
+        substitutions = {
+            "schema": "ghostcap.signed-scorer-report.v0",
+            "algorithm": "RSA",
+            "scorer_id": "ghostcap-untrusted-scorer",
+            "key_id": "unknown-scorer-key",
+            "run_id": "alternate-run",
+            "task_id": "alternate-task",
+            "contract_sha256": "0" * 64,
+            "trace_sha256": "1" * 64,
+            "report_sha256": "2" * 64,
+            "issued_at": "2026-12-23T08:01:01Z",
+        }
+        for field, replacement in substitutions.items():
+            with self.subTest(field=field):
+                tampered = dict(signed)
+                tampered[field] = replacement
+                self.assertFalse(self.verify(tampered)["verified"])
+
+    def test_oversized_signature_is_rejected_before_base64_decoding(self):
+        signed = self.sign()
+        signed["signature"] = "A" * 1_000_000
+        verified = self.verify(signed)
+        self.assertFalse(verified["verified"])
+        self.assertTrue(any("88-character" in error for error in verified["errors"]))
+
+    def test_cyclic_report_object_is_rejected_without_recursion(self):
+        invalid = dict(self.report)
+        cyclic = []
+        cyclic.append(cyclic)
+        invalid["cycle"] = cyclic
+        with self.assertRaisesRegex(ValueError, "strict-JSON"):
+            self.sign(invalid)
+
+    def test_pathologically_nested_report_is_rejected_at_depth_limit(self):
+        invalid = dict(self.report)
+        nested = []
+        cursor = nested
+        for _ in range(130):
+            child = []
+            cursor.append(child)
+            cursor = child
+        invalid["nested"] = nested
+        with self.assertRaisesRegex(ValueError, "strict-JSON"):
+            self.sign(invalid)
+
+    def test_oversized_identity_and_timestamp_fields_are_rejected(self):
+        signed = self.sign()
+        signed["task_id"] = "t" * 257
+        verified = self.verify(signed)
+        self.assertFalse(verified["verified"])
+        self.assertTrue(any("task_id" in error for error in verified["errors"]))
+
+        signed = self.sign()
+        signed["issued_at"] = "2" * 65
+        verified = self.verify(signed)
+        self.assertFalse(verified["verified"])
+        self.assertTrue(any("issued_at" in error for error in verified["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()
