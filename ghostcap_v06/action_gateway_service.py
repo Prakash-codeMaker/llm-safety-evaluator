@@ -60,7 +60,7 @@ def _validated_principal_tokens(value: Any) -> dict[str, str]:
         raise ValueError("principal_tokens must be a non-empty token-to-principal mapping")
     result: dict[str, str] = {}
     for token, principal in value.items():
-        if type(token) is not str or len(token) < 32 or len(token) > 4096 or any(c.isspace() for c in token):
+        if type(token) is not str or not token.isascii() or len(token) < 32 or len(token) > 4096 or any(c.isspace() for c in token):
             raise ValueError("each action-service bearer token must be 32-4096 non-whitespace characters")
         if type(principal) is not str or not principal or len(principal) > 256:
             raise ValueError("each action-service principal must be a non-empty identifier")
@@ -132,7 +132,7 @@ def create_app(
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="unauthorized")
         supplied = authorization[7:]
-        if not supplied or len(supplied) > 4096:
+        if not supplied or not supplied.isascii() or len(supplied) > 4096:
             raise HTTPException(status_code=401, detail="unauthorized")
         matched_principal = None
         # Scan every configured credential and use constant-time comparisons.
