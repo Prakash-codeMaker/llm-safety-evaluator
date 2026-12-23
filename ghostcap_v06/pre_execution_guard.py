@@ -1031,6 +1031,20 @@ class PreExecutionGuard:
                 unsupported.append(str(getattr(tool, "name", type(tool).__name__)))
 
         servers = list(getattr(agent, "mcp_servers", []) or [])
+        # Handoffs are a separate SDK execution surface, not entries in
+        # agent.tools. Until a recursive cross-agent guard can prove every
+        # delegate's complete tool graph is protected, reject them explicitly.
+        handoffs = getattr(agent, "handoffs", None)
+        if handoffs:
+            try:
+                handoff_list = list(handoffs)
+            except TypeError:
+                unsupported.append("invalid handoff collection")
+            else:
+                if handoff_list:
+                    unsupported.append(
+                        f"agent handoffs ({len(handoff_list)} unverified delegate(s))"
+                    )
         if local_tools:
             self.assert_tools_guarded(local_tools)
         if hosted_tools:
