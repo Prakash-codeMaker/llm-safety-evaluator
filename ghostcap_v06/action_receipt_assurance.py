@@ -219,6 +219,15 @@ def verify_action_receipt_assurance(
                 + " does not match the independently supplied action-assurance context"
             )
 
+    # Identical trace/contract content can occur in two distinct runs. For
+    # protected writes, require the capture signature to bind this exact run ID.
+    if verification_report.get("trace_signature_verified") is not True:
+        raise ValueError("verification_report must contain a verified capture trace signature")
+    if verification_report.get("trace_signature_run_id") != expected_run_id:
+        raise ValueError(
+            "verification_report trace_signature_run_id does not match the expected run ID"
+        )
+
     requirements = []
     seen_keys = set()
     for index, item in enumerate(required_actions):
