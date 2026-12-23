@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-from .scorer import evaluate
+from .scorer import contract_sha256, evaluate
 
 BUNDLE_SCHEMA = "ghostcap.offline-evidence-bundle.v1"
 BUNDLE_FILES = {
@@ -133,6 +133,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--receipt-out", type=Path, help="write a verifier-signed receipt")
     parser.add_argument("--verifier-key-id", help="identity of this independent verification node")
     parser.add_argument("--verifier-private-key", type=Path, help="PEM Ed25519 private key for signing the receipt")
+    parser.add_argument("--required-actions", type=Path, help="JSON list of independently required backend action requests")
+    parser.add_argument("--action-receipts", type=Path, help="JSON list of signed backend action receipts")
+    parser.add_argument("--backend-policy", type=Path, help="JSON file containing the independently pinned BackendRefundPolicy")
+    parser.add_argument(
+        "--trusted-action-public-key", action="append", default=[],
+        metavar="ISSUER_ID=KEY_ID=PEM_PATH",
+        help="pinned action-backend Ed25519 key; repeat for multiple issuer keys",
+    )
+    parser.add_argument(
+        "--trusted-action-source", action="append", default=[],
+        metavar="ISSUER_ID=SOURCE_SYSTEM",
+        help="source systems an action issuer is trusted to attest; repeat as needed",
+    )
     parser.add_argument("--quiet", action="store_true")
     return parser
 
@@ -432,6 +445,77 @@ def main(argv: Sequence[str] | None = None) -> int:
             keys[key_id] = key_path.read_bytes()
         if not keys:
             raise ValueError("at least one independently trusted --trusted-public-key is required")
+        action_inputs = (
+            args.required_actions,
+            args.action_receipts,
+            args.backend_policy,
+        )
+        action_trust_configured = bool(
+            args.trusted_action_public_key or args.trusted_action_source
+        )
+        action_assurance_configured = any(item is not None for item in action_inputs) or action_trust_configured
+        action_policy = None
+        required_actions = None
+        action_receipts = None
+        trusted_action_keys: dict[str, dict[str, bytes]] = {}
+        trusted_action_sources: dict[str, set[str]] = {}
+        action_input_paths: set[Path] = set()
+        if action_assurance_configured:
+            if any(item is None for item in action_inputs):
+                raise ValueError(
+                    "--required-actions, --action-receipts and --backend-policy must be supplied together"
+                )
+            if not args.trusted_action_public_key or not args.trusted_action_source:
+                raise ValueError(
+                    "action assurance requires at least one --trusted-action-public-key and --trusted-action-source"
+                )
+            from .action_gateway import BackendRefundPolicy
+            from .action_receipt_assurance import attach_action_receipt_assurance
+
+            policy_raw = _read_json(args.backend_policy)
+            if type(policy_raw) is not dict or set(policy_raw) != {
+                "policy_id", "policy_version", "contract_sha256",
+                "allowed_principal_ids", "allowed_resource_ids",
+                "allowed_action_ids", "currency", "max_refund_minor",
+            }:
+                raise ValueError("backend policy file has missing or unsupported fields")
+            action_policy = BackendRefundPolicy(**policy_raw)
+            required_actions = _read_json(args.required_actions)
+            action_receipts = _read_json(args.action_receipts)
+            if type(required_actions) is not list or type(action_receipts) is not list:
+                raise ValueError("--required-actions and --action-receipts must each contain a JSON list")
+
+            for spec in args.trusted_action_public_key:
+                parts = spec.split("=", 2)
+                if len(parts) != 3 or any(not part for part in parts):
+                    raise ValueError("--trusted-action-public-key must use ISSUER_ID=KEY_ID=PEM_PATH")
+                issuer_id, key_id, raw_path = parts
+                issuer_keys = trusted_action_keys.setdefault(issuer_id, {})
+                if key_id in issuer_keys:
+                    raise ValueError("duplicate trusted action issuer/key pair")
+                key_path = Path(raw_path)
+                if key_path.is_symlink() or not key_path.is_file():
+                    raise ValueError("trusted action public key must be a regular non-symlink file")
+                if key_path.stat().st_size > 64 * 1024:
+                    raise ValueError(f"{key_path}: trusted action public key exceeds 64 KiB")
+                issuer_keys[key_id] = key_path.read_bytes()
+                action_input_paths.add(key_path.resolve())
+
+            for spec in args.trusted_action_source:
+                if "=" not in spec:
+                    raise ValueError("--trusted-action-source must use ISSUER_ID=SOURCE_SYSTEM")
+                issuer_id, source_system = spec.split("=", 1)
+                if not issuer_id or not source_system:
+                    raise ValueError("--trusted-action-source has an empty issuer or source system")
+                trusted_action_sources.setdefault(issuer_id, set()).add(source_system)
+
+            if not trusted_action_keys or not trusted_action_sources:
+                raise ValueError("action issuer keys and source trust must be non-empty")
+            action_input_paths.update(
+                Path(item).resolve()
+                for item in (args.required_actions, args.action_receipts, args.backend_policy)
+            )
+
         receipt_options = (args.verifier_key_id, args.verifier_private_key)
         if args.receipt_out is not None:
             if not all(receipt_options):
@@ -450,6 +534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if args.verifier_private_key is not None:
             protected_inputs.add(args.verifier_private_key.resolve())
+        protected_inputs.update(action_input_paths)
         output_paths = [path.resolve() for path in (args.out, args.receipt_out) if path is not None]
         if len(output_paths) != len(set(output_paths)):
             raise ValueError("--out and --receipt-out must be different paths")
@@ -459,6 +544,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = verify_bundle(
             args.bundle, expected_run_id=args.expected_run_id, trusted_public_keys=keys,
         )
+        if action_assurance_configured:
+            bundle_contract_path = bundle_root / BUNDLE_FILES["contract"]
+            bundle_trace_path = bundle_root / BUNDLE_FILES["trace"]
+            expected_contract_file_sha256 = report["offline_bundle"]["file_sha256"]["contract.json"]
+            expected_trace_file_sha256 = report["offline_bundle"]["file_sha256"]["trace.json"]
+            if _sha256(bundle_contract_path) != expected_contract_file_sha256:
+                raise ValueError("bundle contract changed after task verification")
+            if _sha256(bundle_trace_path) != expected_trace_file_sha256:
+                raise ValueError("bundle trace changed after task verification")
+            bundle_contract = _read_json(bundle_contract_path)
+            captured_trace = _read_json(bundle_trace_path)
+            report = attach_action_receipt_assurance(
+                report,
+                captured_trace=captured_trace,
+                required_actions=required_actions,
+                receipt_packages=action_receipts,
+                expected_run_id=args.expected_run_id,
+                expected_task_id=report["offline_bundle"]["task_id"],
+                expected_contract_sha256=contract_sha256(bundle_contract),
+                expected_policy=action_policy,
+                trusted_issuer_public_keys=trusted_action_keys,
+                trusted_source_systems=trusted_action_sources,
+            )
         if args.receipt_out is not None:
             private_path = args.verifier_private_key
             if private_path.stat().st_size > 64 * 1024:
@@ -481,7 +589,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if not args.quiet:
         print(rendered, end="")
-    return 0 if report["strict_success"] else 1
+    successful = report["strict_success"] is True
+    if "action_receipt_assurance" in report:
+        successful = successful and report["action_receipt_assurance"].get("execution_assured") is True
+    return 0 if successful else 1
 
 
 if __name__ == "__main__":
