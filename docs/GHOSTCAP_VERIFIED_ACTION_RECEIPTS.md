@@ -195,6 +195,7 @@ augmented = attach_action_receipt_assurance(
     receipt_packages=[action_receipt],
     expected_run_id=captured_evidence["expected_run_id"],
     expected_task_id="refund-order-17",
+    expected_contract_sha256=contract_sha256(captured_evidence["contract"]),
     expected_policy=backend_policy,
     trusted_issuer_public_keys=trusted_backend_keys,
     trusted_source_systems=trusted_backend_sources,
@@ -253,7 +254,7 @@ not interpret it as a replacement for `action_receipt_assurance.execution_assure
 This is a scoped engineering prototype, not production write-control infrastructure.
 
 - It does not call Stripe or any live payment provider. The Stripe adapter in this repository remains read-only.
-- It does not provide an HTTP API, authentication middleware, customer identity system, tenant isolation, authorization administration or key rotation. The authenticated-principal argument is a backend integration seam, not a substitute for implementing the real identity boundary.
+- A local authenticated FastAPI action service is now provided, with server-side bearer-token-to-principal mapping and owner-scoped resource reads. It is not an enterprise identity system and does not yet provide tenant isolation, authorization administration, token lifecycle management or managed key rotation.
 - It uses local SQLite for a deterministic sandbox. A production backend must use the system of record and make its database transaction, outbox/receipt persistence and external side-effect semantics explicit.
 - A successful signature proves that the holder of the pinned backend key signed the statement. It does not independently prove that the backend, key custody, database host, policy provisioning or deployment was uncompromised.
 - The receipt's source timestamp is not a trusted timestamp-authority attestation.
@@ -263,4 +264,4 @@ This is a scoped engineering prototype, not production write-control infrastruct
 
 ## Remaining P1 work
 
-This prototype is useful evidence for the P1 architecture, but the P1 exit criteria are not complete. The next steps are to expose the method through a real authenticated resource-owning service, derive principal identity from verified credentials, bind the action to the service's actual resource version/transaction, protect signing keys with managed key custody, and connect backend receipts to GHOSTCAP's capture and independent-verification pipeline. Then test service bypasses, outages, partial external failures, concurrent writes and recovery against that real backend.
+This prototype is useful evidence for the P1 architecture, but the P1 exit criteria are not complete. The next steps are to replace the SQLite sandbox with a real resource-owning system of record, derive identity from the organisation's verified identity provider, protect signing keys with managed KMS/HSM custody, derive required receipt obligations directly from the independently pinned task contract, and invoke receipt assurance automatically after capture evidence verification. Then test service bypasses, outages, partial external failures, concurrent writes, transaction/outbox behavior and recovery against that real backend.
