@@ -194,8 +194,8 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         request = self.request()
         receipt = self.execute(request)
         report = self.verify(request, receipt)
-        self.assertEqual(report["status"], "complete")
-        self.assertTrue(report["execution_assured"])
+        self.assertEqual(report["status"], "complete", report)
+        self.assertTrue(report["execution_assured"], report)
         self.assertEqual(report["verified_action_count"], 1)
         self.assertEqual(report["actions"][0]["tool_call_id"], request["tool_call_id"])
         self.assertEqual(report["actions"][0]["transaction_id"], receipt["evidence"]["transaction_id"])
@@ -299,8 +299,8 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             trusted_issuer_public_keys=self.trusted_keys,
             trusted_source_systems=self.trusted_sources,
         )
-        self.assertTrue(augmented["strict_success"])
-        self.assertTrue(augmented["action_receipt_assurance"]["execution_assured"])
+        self.assertTrue(augmented["strict_success"], augmented)
+        self.assertTrue(augmented["action_receipt_assurance"]["execution_assured"], augmented["action_receipt_assurance"])
         self.assertNotIn("action_receipt_assurance", original)
 
     def test_receipt_completeness_does_not_turn_a_failed_contract_into_success(self):
