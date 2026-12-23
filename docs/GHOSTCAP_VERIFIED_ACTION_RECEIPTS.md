@@ -140,7 +140,7 @@ A successful result can be passed to the existing \`attach_external_corroboratio
 Run the focused tests with:
 
 \`\`\`bash
-python -m unittest tests.test_ghostcap_action_gateway -v
+python -m unittest discover -s tests -p "test_ghostcap_action_gateway.py" -v
 \`\`\`
 
 ## What this does not prove
