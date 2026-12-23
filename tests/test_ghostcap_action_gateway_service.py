@@ -10,7 +10,10 @@ from fastapi.testclient import TestClient
 
 from ghostcap_v06.action_gateway import BackendRefundPolicy, SandboxRefundBackend
 from ghostcap_v06.action_gateway_service import create_app
-from ghostcap_v06.action_gateway import verify_backend_action_receipt
+from ghostcap_v06.action_gateway import (
+    verify_backend_action_denial_receipt,
+    verify_backend_action_receipt,
+)
 
 
 class ActionGatewayHTTPTests(unittest.TestCase):
@@ -219,11 +222,41 @@ class ActionGatewayHTTPTests(unittest.TestCase):
             self.backend.get_resource("order-17")["refundable_amount_minor"], 8000
         )
 
-    def test_out_of_policy_amount_is_forbidden_without_mutation(self):
-        response = self.post_refund(body=self.body(amount_minor=6000))
+    def test_out_of_policy_amount_returns_signed_denial_receipt_without_mutation(self):
+        request_body = self.body(amount_minor=6000)
+        response = self.post_refund(body=request_body)
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(
             self.backend.get_resource("order-17")["refundable_amount_minor"], 8000
+        )
+
+        request = dict(request_body)
+        request["principal_id"] = "account-17"
+        request["resource_id"] = "order-17"
+        request["idempotency_key"] = self.idempotency_key
+        denial = response.json().get("denial_receipt")
+        self.assertIsInstance(denial, dict, response.text)
+        verification = verify_backend_action_denial_receipt(
+            denial,
+            expected_request=request,
+            expected_authenticated_principal_id="account-17",
+            expected_policy=self.policy,
+            trusted_issuer_public_keys={
+                "ghostcap-http-backend": {
+                    "http-backend-key-1": self.public_pem,
+                },
+            },
+            trusted_source_systems={
+                "ghostcap-http-backend": {
+                    "ghostcap-sandbox-refund-backend",
+                },
+            },
+        )
+        self.assertTrue(verification["verified"], verification)
+        self.assertEqual(verification["execution_outcome"], "rejected")
+        self.assertEqual(
+            verification["action_denial_receipt"]["reason_code"],
+            "amount_or_currency_policy",
         )
 
     def test_receipt_can_be_retrieved_only_by_its_authenticated_principal(self):
