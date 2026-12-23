@@ -1,0 +1,281 @@
+
+"""Correlate backend-signed action receipts with captured tool-call evidence.
+
+This layer is separate from the task-contract scorer. It reports whether
+required resource-owning-backend receipts match captured calls and results.
+It never rewrites the scorer's strict_success field.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Mapping
+from typing import Any
+
+from .action_gateway import BackendRefundPolicy, verify_backend_action_receipt
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _receipt_identity(package: Any) -> tuple[Any, Any, Any] | None:
+    if type(package) is not dict:
+        return None
+    envelope = package.get("attestation")
+    if type(envelope) is not dict:
+        return None
+    return (envelope.get("run_id"), envelope.get("task_id"), envelope.get("action_id"))
+
+
+def verify_action_receipt_assurance(
+    *,
+    verification_report: Mapping[str, Any],
+    captured_trace: Any,
+    required_actions: Any,
+    receipt_packages: Any,
+    expected_run_id: str,
+    expected_task_id: str,
+    expected_policy: BackendRefundPolicy,
+    trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
+    trusted_source_systems: Mapping[str, Collection[str]],
+) -> dict[str, Any]:
+    """Verify required receipts against independent expectations and captured events.
+
+    Each required action has exactly three keys: request (the complete,
+    independently expected backend request), tool_name (the expected captured
+    tool name), and tool_arguments (the exact expected JSON arguments).
+    """
+    if not isinstance(verification_report, Mapping):
+        raise ValueError("verification_report must be a mapping")
+    if type(expected_run_id) is not str or not expected_run_id:
+        raise ValueError("expected_run_id must be a non-empty string")
+    if type(expected_task_id) is not str or not expected_task_id:
+        raise ValueError("expected_task_id must be a non-empty string")
+    if not isinstance(expected_policy, BackendRefundPolicy):
+        raise ValueError("expected_policy must be a BackendRefundPolicy")
+    if type(required_actions) is not list or type(receipt_packages) is not list:
+        raise ValueError("required_actions and receipt_packages must be lists")
+    if type(captured_trace) is not list:
+        raise ValueError("captured_trace must be a list")
+    strict_success = verification_report.get("strict_success")
+    if type(strict_success) is not bool:
+        raise ValueError("verification_report must contain an explicit boolean strict_success")
+
+    requirements = []
+    seen_keys = set()
+    for index, item in enumerate(required_actions):
+        if type(item) is not dict or set(item) != {"request", "tool_name", "tool_arguments"}:
+            raise ValueError(f"required_actions[{index}] must contain exactly request, tool_name and tool_arguments")
+        request = item["request"]
+        if type(request) is not dict:
+            raise ValueError(f"required_actions[{index}].request must be an object")
+        if request.get("run_id") != expected_run_id or request.get("task_id") != expected_task_id:
+            raise ValueError(f"required_actions[{index}] does not match the independently expected run/task")
+        tool_name = item["tool_name"]
+        tool_arguments = item["tool_arguments"]
+        if type(tool_name) is not str or not tool_name or type(tool_arguments) is not dict:
+            raise ValueError(f"required_actions[{index}] must include a tool name and JSON-object arguments")
+        try:
+            _canonical_json(tool_arguments)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"required_actions[{index}].tool_arguments must be strict JSON") from exc
+        call_id = request.get("tool_call_id")
+        action_id = request.get("action_id")
+        if type(call_id) is not str or not call_id or type(action_id) is not str or not action_id:
+            raise ValueError(f"required_actions[{index}] must include action_id and tool_call_id")
+        key = (action_id, call_id)
+        if key in seen_keys:
+            raise ValueError("required_actions must not duplicate action_id/tool_call_id pairs")
+        seen_keys.add(key)
+        requirements.append({
+            "request": dict(request),
+            "tool_name": tool_name,
+            "tool_arguments": dict(tool_arguments),
+        })
+
+    if not requirements:
+        if receipt_packages:
+            unclaimed = len(receipt_packages)
+            status = "invalid"
+        else:
+            unclaimed = 0
+            status = "not_configured"
+        return {
+            "schema": "ghostcap.action-receipt-assurance.v1",
+            "status": status,
+            "required_action_count": 0,
+            "verified_action_count": 0,
+            "missing_actions": [],
+            "invalid_actions": [],
+            "unclaimed_receipt_count": unclaimed,
+            "execution_assured": None,
+            "task_strict_success": strict_success,
+            "affects_strict_success": False,
+        }
+
+    trace_calls: dict[str, list[dict[str, Any]]] = {}
+    trace_results: dict[str, list[dict[str, Any]]] = {}
+    for event in captured_trace:
+        if type(event) is not dict:
+            continue
+        call_id = event.get("call_id")
+        if type(call_id) is not str:
+            continue
+        if event.get("kind") == "tool_call":
+            trace_calls.setdefault(call_id, []).append(event)
+        elif event.get("kind") == "tool_result":
+            trace_results.setdefault(call_id, []).append(event)
+
+    expected_identities = {
+        (expected_run_id, expected_task_id, item["request"]["action_id"])
+        for item in requirements
+    }
+    receipts_by_identity: dict[tuple[Any, Any, Any], list[Any]] = {}
+    unclaimed = 0
+    for package in receipt_packages:
+        identity = _receipt_identity(package)
+        if identity not in expected_identities:
+            unclaimed += 1
+        else:
+            receipts_by_identity.setdefault(identity, []).append(package)
+
+    results = []
+    missing = []
+    invalid = []
+    verified_count = 0
+    duplicate_count = 0
+
+    for item in requirements:
+        request = item["request"]
+        action_id = request["action_id"]
+        call_id = request["tool_call_id"]
+        identity = (expected_run_id, expected_task_id, action_id)
+        candidates = receipts_by_identity.get(identity, [])
+        errors = []
+
+        calls = trace_calls.get(call_id, [])
+        call_results = trace_results.get(call_id, [])
+        if len(calls) != 1:
+            errors.append("captured trace must contain exactly one tool_call for the required tool_call_id")
+        else:
+            call = calls[0]
+            if call.get("tool") != item["tool_name"]:
+                errors.append("captured tool name does not match the required action")
+            try:
+                if _canonical_json(call.get("arguments")) != _canonical_json(item["tool_arguments"]):
+                    errors.append("captured tool arguments do not match the independently expected arguments")
+            except (TypeError, ValueError, OverflowError):
+                errors.append("captured tool arguments are not strict JSON")
+        if len(call_results) != 1:
+            errors.append("captured trace must contain exactly one tool_result for the required tool_call_id")
+        elif call_results[0].get("ok") is not True:
+            errors.append("captured tool result is not explicitly successful")
+
+        if not candidates:
+            missing.append({"action_id": action_id, "tool_call_id": call_id})
+            results.append({
+                "action_id": action_id,
+                "tool_call_id": call_id,
+                "status": "missing_receipt",
+                "verified": False,
+                "errors": errors + ["required backend action receipt is missing"],
+            })
+            continue
+        if len(candidates) > 1:
+            duplicate_count += len(candidates) - 1
+            errors.append("multiple backend receipts claim the same required run/task/action identity")
+            invalid.append({"action_id": action_id, "tool_call_id": call_id, "errors": errors})
+            results.append({
+                "action_id": action_id,
+                "tool_call_id": call_id,
+                "status": "duplicate_receipts",
+                "verified": False,
+                "errors": errors,
+            })
+            continue
+
+        receipt_report = verify_backend_action_receipt(
+            candidates[0],
+            expected_request=request,
+            expected_policy=expected_policy,
+            trusted_issuer_public_keys=trusted_issuer_public_keys,
+            trusted_source_systems=trusted_source_systems,
+        )
+        if receipt_report.get("verified") is not True:
+            errors.extend(receipt_report.get("errors", ["backend receipt verification failed"]))
+        if errors:
+            invalid.append({"action_id": action_id, "tool_call_id": call_id, "errors": errors})
+            results.append({
+                "action_id": action_id,
+                "tool_call_id": call_id,
+                "status": "invalid",
+                "verified": False,
+                "errors": errors,
+            })
+            continue
+
+        verified_count += 1
+        evidence = receipt_report.get("action_receipt", {})
+        results.append({
+            "action_id": action_id,
+            "tool_call_id": call_id,
+            "status": "verified",
+            "verified": True,
+            "outcome": receipt_report.get("outcome"),
+            "transaction_id": evidence.get("transaction_id"),
+            "resource_version_before": evidence.get("resource_version_before"),
+            "resource_version_after": evidence.get("resource_version_after"),
+        })
+
+    if invalid or unclaimed or duplicate_count:
+        status = "invalid"
+    elif missing and verified_count:
+        status = "partial"
+    elif missing:
+        status = "missing"
+    else:
+        status = "complete"
+
+    return {
+        "schema": "ghostcap.action-receipt-assurance.v1",
+        "status": status,
+        "required_action_count": len(requirements),
+        "verified_action_count": verified_count,
+        "missing_actions": missing,
+        "invalid_actions": invalid,
+        "unclaimed_receipt_count": unclaimed,
+        "duplicate_receipt_count": duplicate_count,
+        "actions": results,
+        "execution_assured": bool(strict_success is True and status == "complete"),
+        "task_strict_success": strict_success,
+        "affects_strict_success": False,
+        "interpretation": (
+            "Execution assurance requires a passing task-contract score and exactly one "
+            "verified backend receipt for every declared write action, correlated to one "
+            "successful captured tool call. This report does not mutate strict_success."
+        ),
+    }
+
+
+def attach_action_receipt_assurance(
+    verification_report: Mapping[str, Any],
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Attach a separate action-assurance result without changing strict_success."""
+    if not isinstance(verification_report, Mapping):
+        raise ValueError("verification_report must be a mapping")
+    strict_success = verification_report.get("strict_success")
+    augmented = dict(verification_report)
+    augmented["action_receipt_assurance"] = verify_action_receipt_assurance(
+        verification_report=verification_report,
+        **kwargs,
+    )
+    if augmented.get("strict_success") is not strict_success:
+        raise AssertionError("action receipt assurance must not mutate strict_success")
+    return augmented
