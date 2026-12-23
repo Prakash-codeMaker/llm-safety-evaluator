@@ -4,6 +4,21 @@ from __future__ import annotations
 from typing import Any
 
 SCHEMA_VERSION = "0.6.0"
+
+
+def trace_sha256(trace: list[dict[str, Any]]) -> str:
+    """Return the SHA-256 digest of a strict-JSON trace using canonical encoding."""
+    import hashlib
+    import json
+
+    try:
+        encoded = json.dumps(
+            trace, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("trace must contain strict JSON values") from exc
+    return hashlib.sha256(encoded).hexdigest()
 _MISSING = object()
 
 

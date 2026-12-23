@@ -24,6 +24,14 @@ classifiers = [
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
+ghostcap-capture = "ghostcap_v06.capture_service:main"
+
+[project.optional-dependencies]
+capture-service = [
+  "cryptography>=42,<50",
+  "fastapi>=0.110,<1.0",
+  "uvicorn>=0.27,<1.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
