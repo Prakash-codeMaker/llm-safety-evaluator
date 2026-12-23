@@ -8,6 +8,9 @@ The capture service is a separate process that records a run's task contract and
 
 The ledger uses SQLite, an append-only event table, a one-time consume state transition, and a shared bearer token for its HTTP API. The signature envelope includes the schema version, algorithm, key ID, run ID, SHA-256 hashes of the trace and contract, signing time, and detached signature.
 
+Each run is also bounded to 64 MiB of captured event JSON (with existing per-event and event-count limits). Older SQLite ledgers are migrated in place, preserving events while backfilling the byte total.
+
+
 ## Install
 
 From the repository root:

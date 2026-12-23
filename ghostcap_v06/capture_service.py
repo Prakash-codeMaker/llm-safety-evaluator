@@ -79,6 +79,7 @@ class CaptureLedger:
     MAX_CONTRACT_BYTES = 4 * 1024 * 1024
     MAX_EVENT_BYTES = 1024 * 1024
     MAX_EVENTS_PER_RUN = 20000
+    MAX_CAPTURE_BYTES_PER_RUN = 64 * 1024 * 1024
 
     def __init__(
         self,
@@ -130,7 +131,8 @@ class CaptureLedger:
                     sealed_at TEXT,
                     consumed_at TEXT,
                     trace_json TEXT,
-                    signature_json TEXT
+                    signature_json TEXT,
+                    event_bytes INTEGER NOT NULL DEFAULT 0 CHECK (event_bytes >= 0)
                 );
                 CREATE TABLE IF NOT EXISTS capture_events (
                     run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
@@ -156,6 +158,27 @@ class CaptureLedger:
                 END;
                 """
             )
+
+            # Backward-compatible migration for ledgers created before the
+            # per-run byte budget was introduced. Existing event data is kept.
+            run_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(capture_runs)").fetchall()
+            }
+            if "event_bytes" not in run_columns:
+                db.execute(
+                    "ALTER TABLE capture_runs ADD COLUMN event_bytes INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execute(
+                    """
+                    UPDATE capture_runs
+                       SET event_bytes = COALESCE(
+                           (SELECT SUM(length(event_json))
+                              FROM capture_events
+                             WHERE capture_events.run_id = capture_runs.run_id),
+                           0
+                       )
+                    """
+                )
         if os.name == "posix":
             try:
                 os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
@@ -259,15 +282,22 @@ class CaptureLedger:
         """Append one immutable event; sequence numbers are assigned by this service."""
         _non_empty_string(run_id, "run_id", 64)
         safe_event = self._validate_event(event)
+        event_json = _canonical_json(safe_event)
+        event_size = len(event_json.encode("utf-8"))
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            run = db.execute("SELECT status FROM capture_runs WHERE run_id = ?", (run_id,)).fetchone()
+            run = db.execute(
+                "SELECT status, event_bytes FROM capture_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
             if run is None:
                 db.rollback()
                 raise CaptureNotFound("unknown capture run")
             if run["status"] != "open":
                 db.rollback()
                 raise CaptureConflict("events can only be appended to an open run")
+            if run["event_bytes"] + event_size > self.MAX_CAPTURE_BYTES_PER_RUN:
+                db.rollback()
+                raise CaptureConflict("capture run byte limit exceeded")
             count = db.execute(
                 "SELECT COUNT(*) FROM capture_events WHERE run_id = ?", (run_id,)
             ).fetchone()[0]
@@ -277,7 +307,11 @@ class CaptureLedger:
             seq = count + 1
             db.execute(
                 "INSERT INTO capture_events (run_id, seq, event_json) VALUES (?, ?, ?)",
-                (run_id, seq, _canonical_json(safe_event)),
+                (run_id, seq, event_json),
+            )
+            db.execute(
+                "UPDATE capture_runs SET event_bytes = event_bytes + ? WHERE run_id = ? AND status = 'open'",
+                (event_size, run_id),
             )
             db.commit()
         return {"run_id": run_id, "seq": seq, "accepted": True}
