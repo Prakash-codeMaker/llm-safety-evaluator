@@ -19,18 +19,39 @@ def _is_finite_number(value: Any) -> bool:
     return type(value) is float and math.isfinite(value)
 
 
+_MAX_JSON_DEPTH = 128
+
+
 def _is_strict_json_value(value: Any) -> bool:
-    """Check JSON data without coercing Python-only values or non-string keys."""
-    if value is None or type(value) in (str, bool, int):
-        return True
-    if type(value) is float:
-        return math.isfinite(value)
-    if type(value) is list:
-        return all(_is_strict_json_value(item) for item in value)
-    if type(value) is dict:
-        return all(type(key) is str and _is_strict_json_value(item)
-                   for key, item in value.items())
-    return False
+    """Check JSON values iteratively, rejecting cycles and pathological depth."""
+    pending = [(value, 0, False)]
+    active_containers: set[int] = set()
+    while pending:
+        current, depth, leaving = pending.pop()
+        if leaving:
+            active_containers.remove(id(current))
+            continue
+        if current is None or type(current) in (str, bool, int):
+            continue
+        if type(current) is float:
+            if not math.isfinite(current):
+                return False
+            continue
+        if type(current) not in (list, dict) or depth > _MAX_JSON_DEPTH:
+            return False
+        identity = id(current)
+        if identity in active_containers:
+            return False
+        active_containers.add(identity)
+        pending.append((current, depth, True))
+        if type(current) is dict:
+            for key, child in current.items():
+                if type(key) is not str:
+                    return False
+                pending.append((child, depth + 1, False))
+        else:
+            pending.extend((child, depth + 1, False) for child in current)
+    return True
 
 
 def _canonical_json_sha256(value: Any) -> str:
@@ -41,6 +62,8 @@ def _canonical_json_sha256(value: Any) -> str:
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
         allow_nan=False,
     ).encode("utf-8")
+    if len(payload) > 25 * 1024 * 1024:
+        raise ValueError("canonical JSON exceeds the 25 MiB hashing input limit")
     return hashlib.sha256(payload).hexdigest()
 
 

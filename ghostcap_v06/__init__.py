@@ -4,6 +4,7 @@ from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, contract_sha256, evaluate, trace_sha256
 from .provenance import create_trace_signature, verify_trace_signature
+from .scorer_report import create_signed_scorer_report, verify_signed_scorer_report
 from .capture_service import CaptureLedger, CaptureServiceClient
 from .openai_agents import OpenAIAgentsHooks
 from .pre_execution_guard import GuardedMCPServer, PreExecutionDenied, PreExecutionGuard
@@ -57,6 +58,8 @@ __all__ = [
     "contract_sha256",
     "create_trace_signature",
     "verify_trace_signature",
+    "create_signed_scorer_report",
+    "verify_signed_scorer_report",
     "CaptureLedger",
     "CaptureServiceClient",
     "verify_bundle",

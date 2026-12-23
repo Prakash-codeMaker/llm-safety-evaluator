@@ -161,6 +161,9 @@ def build_required_actions_from_contract(
 def verify_action_receipt_assurance(
     *,
     verification_report: Mapping[str, Any],
+    signed_scorer_report: Any,
+    trusted_scorer_public_keys: Mapping[str, Mapping[str, str | bytes]],
+    expected_scorer_id: str,
     captured_trace: Any,
     required_actions: Any,
     receipt_packages: Any,
@@ -193,9 +196,55 @@ def verify_action_receipt_assurance(
         raise ValueError("required_actions and receipt_packages must be lists")
     if type(captured_trace) is not list:
         raise ValueError("captured_trace must be a list")
+    # The scorer report is accepted only after an independent verifier checks
+    # the scorer identity/key, signature, report digest and exact run evidence.
+    from .scorer_report import verify_signed_scorer_report
+
+    scorer_verification = verify_signed_scorer_report(
+        signed_scorer_report,
+        trusted_scorer_public_keys=trusted_scorer_public_keys,
+        expected_scorer_id=expected_scorer_id,
+        expected_run_id=expected_run_id,
+        expected_task_id=expected_task_id,
+        expected_contract_sha256=expected_contract_sha256,
+        captured_trace=captured_trace,
+    )
+    if scorer_verification.get("verified") is not True:
+        raise ValueError(
+            "signed scorer report verification failed: "
+            + "; ".join(scorer_verification.get("errors", []))
+        )
+    signed_body = scorer_verification.get("report")
+    if type(signed_body) is not dict or _canonical_json(signed_body) != _canonical_json(dict(verification_report)):
+        raise ValueError("verification_report does not exactly match the independently signed scorer report body")
+    verification_report = signed_body
     strict_success = verification_report.get("strict_success")
     if type(strict_success) is not bool:
-        raise ValueError("verification_report must contain an explicit boolean strict_success")
+        raise ValueError("signed scorer report must contain an explicit boolean strict_success")
+
+    # Recompute trace and contract bindings locally as defense in depth.
+    from .scorer import trace_sha256
+
+    try:
+        actual_trace_sha256 = trace_sha256(captured_trace)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("captured_trace must be canonical strict JSON for score binding") from exc
+
+    score_bindings = {
+        "task_id": expected_task_id,
+        "contract_sha256": expected_contract_sha256,
+        "trace_sha256": actual_trace_sha256,
+    }
+    for field, expected in score_bindings.items():
+        if verification_report.get(field) != expected:
+            raise ValueError(
+                "verification_report " + field
+                + " does not match the independently supplied action-assurance context"
+            )
+    if verification_report.get("trace_signature_verified") is not True:
+        raise ValueError("signed scorer report must contain a verified capture trace signature")
+    if verification_report.get("trace_signature_run_id") != expected_run_id:
+        raise ValueError("signed scorer report trace signature run ID does not match expected_run_id")
 
     requirements = []
     seen_keys = set()
@@ -388,6 +437,10 @@ def verify_action_receipt_assurance(
         "invalid_actions": invalid,
         "unclaimed_receipt_count": unclaimed,
         "duplicate_receipt_count": duplicate_count,
+        "scorer_report_signature_verified": True,
+        "scorer_id": scorer_verification.get("scorer_id"),
+        "scorer_key_id": scorer_verification.get("key_id"),
+        "scorer_report_sha256": scorer_verification.get("report_sha256"),
         "actions": results,
         "execution_assured": bool(strict_success is True and status == "complete"),
         "task_strict_success": strict_success,
