@@ -23,6 +23,7 @@ from .action_gateway import (
     BackendRefundPolicy,
     SandboxRefundBackend,
     verify_backend_action_receipt,
+    verify_backend_action_denial_receipt,
 )
 from .action_gateway_service import create_app as create_action_app
 from .action_receipt_assurance import (
@@ -84,6 +85,7 @@ __all__ = [
     "BackendRefundPolicy",
     "SandboxRefundBackend",
     "verify_backend_action_receipt",
+    "verify_backend_action_denial_receipt",
     "create_action_app",
     "build_required_actions_from_contract",
     "verify_action_receipt_assurance",
