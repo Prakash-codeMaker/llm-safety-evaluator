@@ -24,6 +24,8 @@ _SIGNATURE_FIELDS_V1 = {
 EVIDENCE_SIGNATURE_SCHEMA = "ghostcap.evidence-signature.v2"
 _SIGNATURE_FIELDS_V2 = _SIGNATURE_FIELDS_V1 | {"evidence_context_sha256"}
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+_MAX_SIGNATURE_B64_LENGTH = 88
+_MAX_TIMESTAMP_LENGTH = 64
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
@@ -34,7 +36,7 @@ def _canonical_json_bytes(value: Any) -> bytes:
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
             allow_nan=False,
         ).encode("utf-8")
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("value must be strict JSON") from exc
 
 
@@ -55,7 +57,7 @@ def _key_bytes(value: str | bytes, label: str) -> bytes:
 
 
 def _valid_timestamp(value: Any) -> bool:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value or len(value) > _MAX_TIMESTAMP_LENGTH:
         return False
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -182,10 +184,14 @@ def verify_trace_signature(
 
     # Exact types avoid bool/int coercion and make the signed schema unambiguous.
     string_fields = expected_fields - {"signature"}
-    if (any(type(signature.get(field)) is not str or not signature[field]
-            for field in string_fields)
-            or type(signature.get("signature")) is not str or not signature["signature"]):
+    if any(type(signature.get(field)) is not str or not signature[field] for field in string_fields):
         errors.append("trace signature envelope fields must be non-empty strings")
+        return result
+    if (type(signature.get("signature")) is not str
+            or len(signature["signature"]) != _MAX_SIGNATURE_B64_LENGTH):
+        errors.append(
+            "trace signature must use the canonical 88-character Base64 encoding of a 64-byte Ed25519 signature"
+        )
         return result
     result.update({
         "key_id": signature.get("key_id"),
@@ -213,8 +219,8 @@ def verify_trace_signature(
         errors.append("trace signature key_id is malformed")
     if not _valid_timestamp(signature["issued_at"]):
         errors.append("trace signature issued_at must be timezone-aware ISO-8601")
-    if type(expected_run_id) is not str or not expected_run_id:
-        errors.append("expected_run_id must be supplied from the trusted run context")
+    if type(expected_run_id) is not str or not expected_run_id or len(expected_run_id) > 256:
+        errors.append("expected_run_id must be supplied from trusted context and be at most 256 characters")
     elif signature["run_id"] != expected_run_id:
         errors.append("trace signature run_id does not match the trusted expected_run_id")
     if type(contract) is not dict or type(contract.get("task_id")) is not str:
@@ -267,8 +273,9 @@ def verify_trace_signature(
         except (ValueError, TypeError) as exc:
             errors.append("trace signature is not valid base64")
             return result
-        if len(decoded_signature) != 64:
-            errors.append("Ed25519 signatures must decode to exactly 64 bytes")
+        if (len(decoded_signature) != 64
+                or base64.b64encode(decoded_signature).decode("ascii") != signature["signature"]):
+            errors.append("trace signature must use canonical Base64 for exactly 64 Ed25519 signature bytes")
             return result
         try:
             public_key.verify(decoded_signature, _signing_payload(signature))
