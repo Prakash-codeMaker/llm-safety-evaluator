@@ -134,6 +134,7 @@ A successful result can be passed to the existing \`attach_external_corroboratio
 - reuse of a tool-call identity with a different idempotency key;
 - concurrent duplicate requests executing exactly once;
 - signature/evidence tampering and independently supplied request/policy mismatch;
+- rollback of the resource mutation when signing or receipt persistence fails;
 - integration with external corroboration and persisted replay protection;
 - immutable action-receipt rows in the sandbox ledger.
 
