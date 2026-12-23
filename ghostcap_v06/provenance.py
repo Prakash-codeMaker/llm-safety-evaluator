@@ -26,18 +26,22 @@ _SIGNATURE_FIELDS_V2 = _SIGNATURE_FIELDS_V1 | {"evidence_context_sha256"}
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _MAX_SIGNATURE_B64_LENGTH = 88
 _MAX_TIMESTAMP_LENGTH = 64
+_MAX_SIGNATURE_PAYLOAD_BYTES = 25 * 1024 * 1024
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
     if not _is_strict_json_value(value):
         raise ValueError("value must contain only strict JSON values")
     try:
-        return json.dumps(
+        payload = json.dumps(
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
             allow_nan=False,
         ).encode("utf-8")
     except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("value must be strict JSON") from exc
+    if len(payload) > _MAX_SIGNATURE_PAYLOAD_BYTES:
+        raise ValueError("canonical signature payload exceeds the 25 MiB input limit")
+    return payload
 
 
 def _contract_sha256(contract: dict[str, Any]) -> str:
