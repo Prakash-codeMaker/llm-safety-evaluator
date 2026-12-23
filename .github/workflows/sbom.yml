@@ -10,6 +10,7 @@ on:
       - "frontend/requirements.txt"
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_action_denial_pipeline.py"
+      - "tests/test_ghostcap_provider_attestations.py"
   push:
     branches: ["main"]
     tags:
