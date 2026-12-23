@@ -195,6 +195,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
         self._turn_index = 0
         self._pending: dict[str, dict[str, Any]] = {}
         self._completed: set[str] = set()
+        # Keep the normalized result that was actually recorded so visibility
+        # can be checked against the model-input payload, not only its call ID.
+        self._captured_results: dict[str, dict[str, Any]] = {}
         self._visible: set[str] = set()
         self.instrumentation_errors: list[dict[str, str]] = []
 
@@ -317,8 +320,54 @@ class OpenAIAgentsHooks(_RunHooksBase):
             return None
 
     @staticmethod
-    def _visible_function_call_ids(input_items: Any) -> list[str]:
-        """Extract IDs from actual Responses function_call_output input items."""
+    def _function_output_matches_captured_result(output: Any, captured_result: dict[str, Any]) -> bool:
+        """Return true only when the model input contains the recorded result value.
+
+        Responses function_call_output items carry a string for ordinary function
+        tools. The SDK JSON-serializes object/list values, preserves strings as-is,
+        and stringifies primitive non-string values. Compare those representations
+        without Python's bool/int equality coercion. Unknown or transformed
+        structured outputs are conservatively not treated as observed evidence.
+        """
+        expected: Any = captured_result
+        if type(captured_result) is dict and set(captured_result) == {"_ghostcap_value"}:
+            expected = captured_result["_ghostcap_value"]
+
+        if type(output) is str:
+            if type(expected) is str and output == expected:
+                return True
+            try:
+                parsed = json.loads(
+                    output,
+                    object_pairs_hook=_unique_json_object,
+                    parse_constant=_reject_json_constant,
+                )
+            except (UnicodeError, json.JSONDecodeError, ValueError):
+                # The SDK stringifies primitive non-string values when no object
+                # schema is declared (e.g. True -> "True", None -> "None").
+                return type(expected) in (bool, int, float, type(None)) and output == str(expected)
+            actual = parsed
+        else:
+            try:
+                actual = _strict_json_copy(output)
+            except (TypeError, ValueError, OverflowError):
+                return False
+
+        try:
+            expected_json = json.dumps(
+                expected, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+            actual_json = json.dumps(
+                actual, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return actual_json == expected_json
+
+    def _visible_function_call_ids(self, input_items: Any) -> list[str]:
+        """Extract IDs only when the model-input payload matches recorded output."""
         if not isinstance(input_items, (list, tuple)):
             return []
         found: list[str] = []
@@ -326,7 +375,14 @@ class OpenAIAgentsHooks(_RunHooksBase):
             if _field(item, "type") != "function_call_output":
                 continue
             call_id = _field(item, "call_id") or _field(item, "tool_call_id")
-            if isinstance(call_id, str) and call_id and call_id not in found:
+            if not isinstance(call_id, str) or not call_id or call_id in found:
+                continue
+            captured = self._captured_results.get(call_id)
+            if (
+                call_id in self._completed
+                and captured is not None
+                and self._function_output_matches_captured_result(_field(item, "output"), captured)
+            ):
                 found.append(call_id)
         return found
 
@@ -551,6 +607,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 result=result_object,
                 **({"effects": effects} if effects is not None else {}),
             )
+            self._captured_results[call_id] = deepcopy(result_object)
             capture_result_event = {
                 "kind": "tool_result",
                 "call_id": call_id,
