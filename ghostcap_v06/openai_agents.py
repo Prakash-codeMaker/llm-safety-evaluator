@@ -340,11 +340,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
     def _function_output_matches_captured_result(output: Any, expected: Any) -> bool:
         """Return true only when the model input contains the recorded result value.
 
-        Responses function_call_output items carry a string for ordinary function
-        tools. The SDK JSON-serializes object/list values, preserves strings as-is,
-        and stringifies primitive non-string values. Compare those representations
-        without Python's bool/int equality coercion. Unknown or transformed
-        structured outputs are conservatively not treated as observed evidence.
+        Responses function_call_output items commonly carry a string. Depending
+        on the tool's output schema and SDK conversion path, that string may be
+        str(result), a JSON representation, or a primitive string form. Compare
+        only exact supported representations without Python's bool/int equality
+        coercion. Unknown or transformed structured outputs remain unobserved.
         """
         if type(output) is str:
             # Without an output schema, OpenAI Agents 0.28.0 converts an
