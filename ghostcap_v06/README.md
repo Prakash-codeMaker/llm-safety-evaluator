@@ -346,6 +346,19 @@ independent deployment review remain open. See the [authenticated action
 service guide](../docs/GHOSTCAP_ACTION_SERVICE.md) and the [verified action
 receipt design and limitations](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md).
 
+The new `verify_action_receipt_assurance` and
+`attach_action_receipt_assurance` helpers correlate each required backend
+receipt with exactly one captured tool call and explicitly successful tool
+result. They verify the receipt against an independently supplied request,
+policy, run/task identity and pinned issuer/source. The separate
+`action_receipt_assurance.execution_assured` result is true only when the
+contract scorer passed and all declared write actions have exactly one valid
+matching receipt. Missing, duplicate, unclaimed or mismatched receipts fail
+this assurance check. The original `strict_success` field is never modified.
+This is an evaluator-side integration step; it is not yet automatically run by
+the capture-service consume endpoint or the standard scorer CLI.
+See the [action receipt assurance design](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#receipt-to-trace-correlation).
+
 ### Receipt transparency log and independent witnesses
 
 The alpha transparency-log implementation appends authenticated verifier receipts into an append-only SQLite ledger. It uses domain-separated Merkle leaf/node hashes and supports signed tree checkpoints, inclusion proofs for a receipt, and consistency proofs between two tree sizes.
