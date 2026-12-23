@@ -317,6 +317,10 @@ class AgentHandoffAuditTests(unittest.TestCase):
             guard.assert_agent_guarded(agent_with_handoff)
 
 
+@unittest.skipIf(
+    HostedMCPTool is None or Agent is None,
+    "Hosted MCP guard tests require an SDK version with HostedMCPTool support",
+)
 class HostedMCPGuardTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.guard = PreExecutionGuard(
