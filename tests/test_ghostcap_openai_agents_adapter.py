@@ -54,7 +54,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
             [{
                 "type": "function_call_output",
                 "call_id": "call-check-1",
-                "output": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+                "output": str(result),
             }],
         )
 
@@ -86,6 +86,33 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         result = hooks.to_trace()[1]
         self.assertIsNone(result["visible_before_turn"])
+
+    async def test_schema_bound_json_output_is_visible_when_complete(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-schema-json",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        result = {"status": "ok", "owner": "account-7"}
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, result)
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-schema-json",
+                "output": json.dumps(result, separators=(",", ":")),
+            }],
+        )
+
+        self.assertEqual(hooks.to_trace()[1]["visible_before_turn"], 2)
 
     async def test_matching_call_id_with_substituted_output_is_not_visible(self):
         hooks = OpenAIAgentsHooks(
