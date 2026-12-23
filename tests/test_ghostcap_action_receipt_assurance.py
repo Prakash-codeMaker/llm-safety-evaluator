@@ -14,6 +14,7 @@ from ghostcap_v06.action_receipt_assurance import (
 )
 from ghostcap_v06.provenance import create_trace_signature
 from ghostcap_v06.scorer import contract_sha256, evaluate, trace_sha256
+from ghostcap_v06.scorer_report import create_signed_scorer_report
 
 
 class ActionReceiptAssuranceTests(unittest.TestCase):
@@ -61,6 +62,22 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             serialization.Encoding.PEM,
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
+
+        scorer_private = Ed25519PrivateKey.generate()
+        self.scorer_private_pem = scorer_private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        self.scorer_public_pem = scorer_private.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        self.scorer_id = "ghostcap-action-assurance-scorer"
+        self.scorer_key_id = "action-assurance-scorer-key-01"
+        self.trusted_scorer_keys = {
+            self.scorer_id: {self.scorer_key_id: self.scorer_public_pem}
+        }
 
         self.policy = BackendRefundPolicy(
             policy_id="receipt-assurance-policy",
@@ -175,13 +192,26 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
 
     def verify(
         self, request, receipt, *, trace=None, receipts=None,
-        verification_report=None,
+        verification_report=None, signed_scorer_report=None,
     ):
         captured_trace = self.trace(request) if trace is None else trace
         if verification_report is None:
             verification_report = self.score_report(captured_trace)
+        if signed_scorer_report is None:
+            signed_scorer_report = create_signed_scorer_report(
+                verification_report,
+                scorer_id=self.scorer_id,
+                key_id=self.scorer_key_id,
+                run_id="run-assurance-001",
+                contract=self.contract,
+                captured_trace=captured_trace,
+                private_key_pem=self.scorer_private_pem,
+            )
         return verify_action_receipt_assurance(
             verification_report=verification_report,
+            signed_scorer_report=signed_scorer_report,
+            trusted_scorer_public_keys=self.trusted_scorer_keys,
+            expected_scorer_id=self.scorer_id,
             captured_trace=captured_trace,
             required_actions=self.required(request),
             receipt_packages=[receipt] if receipts is None else receipts,
@@ -199,6 +229,9 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         report = self.verify(request, receipt)
         self.assertEqual(report["status"], "complete", report)
         self.assertTrue(report["execution_assured"], report)
+        self.assertTrue(report["scorer_report_signature_verified"])
+        self.assertEqual(report["scorer_id"], self.scorer_id)
+        self.assertEqual(report["scorer_key_id"], self.scorer_key_id)
         self.assertEqual(report["verified_action_count"], 1)
         self.assertEqual(report["actions"][0]["tool_call_id"], request["tool_call_id"])
         self.assertEqual(report["actions"][0]["transaction_id"], receipt["evidence"]["transaction_id"])
@@ -428,7 +461,7 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         request = self.request()
         receipt = self.execute(request)
 
-        with self.assertRaisesRegex(ValueError, "task_id"):
+        with self.assertRaisesRegex(ValueError, "schema_version"):
             self.verify(
                 request,
                 receipt,
@@ -439,7 +472,18 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         request = self.request()
         with self.assertRaisesRegex(ValueError, "policy contract digest"):
             verify_action_receipt_assurance(
-                verification_report={"strict_success": True},
+                verification_report=self.score_report(self.trace(request)),
+                signed_scorer_report=create_signed_scorer_report(
+                    self.score_report(self.trace(request)),
+                    scorer_id=self.scorer_id,
+                    key_id=self.scorer_key_id,
+                    run_id="run-assurance-001",
+                    contract=self.contract,
+                    captured_trace=self.trace(request),
+                    private_key_pem=self.scorer_private_pem,
+                ),
+                trusted_scorer_public_keys=self.trusted_scorer_keys,
+                expected_scorer_id=self.scorer_id,
                 captured_trace=self.trace(request),
                 required_actions=self.required(request),
                 receipt_packages=[],
