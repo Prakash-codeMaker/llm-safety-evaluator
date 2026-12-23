@@ -290,6 +290,8 @@ class ActionGatewayHTTPTests(unittest.TestCase):
             create_app(self.backend, principal_tokens={"short": "account-17"})
         with self.assertRaisesRegex(ValueError, "non-empty"):
             create_app(self.backend, principal_tokens={})
+        with self.assertRaisesRegex(ValueError, "32-4096"):
+            create_app(self.backend, principal_tokens={"é" * 40: "account-17"})
 
 
 if __name__ == "__main__":
