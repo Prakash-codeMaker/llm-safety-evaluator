@@ -126,6 +126,15 @@ Authorization: Bearer <principal-token>
 
 The backend verifies the stored receipt signature before returning it, and only the principal recorded in the receipt can retrieve it. Other principals receive 404 to avoid disclosing receipt ownership or existence. The returned receipt can be verified independently with `verify_backend_action_receipt` using the pinned backend public key, expected request and expected policy. For end-to-end correlation, use `attach_action_receipt_assurance` after consuming signed capture-service evidence. It checks the exact run/task/action/tool-call identity, captured tool name and arguments, a single successful tool result, and exactly one verified backend receipt. It returns a separate `execution_assured` value without changing the task scorer `strict_success` result. See the [receipt-to-trace correlation design](GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#receipt-to-trace-correlation).
 
+When this endpoint is used as an agent tool, return the complete signed package in
+the tool result (the normal response shape already contains `receipt`). Configure
+the SDK adapter with `capture_action_receipt_sink` so the package is appended to
+the same run-scoped capture ledger separately from the normal tool-result event.
+The capture service checks its structure and contract/call linkage and refuses
+to seal a run missing any declared receipt. Its receipt check at ingestion is
+not a substitute for the independent Ed25519 signature verification described
+above; the offline verifier performs that check using the pinned backend key.
+
 ## Request-boundary protections
 
 The service reuses GHOSTCAP's strict HTTP body middleware. It rejects oversized bodies, duplicate authorization/idempotency/content-type/framing headers, conflicting content-length and transfer-encoding, malformed lengths, duplicate JSON keys, non-standard JSON constants and excessive JSON nesting before FastAPI decodes the body.
