@@ -696,10 +696,10 @@ class CaptureLedger:
         if (
             envelope.get("schema") != "ghostcap.external-action-attestation.v1"
             or envelope.get("algorithm") != "Ed25519"
-            or type(envelope.get("issuer_id")) is not str
-            or not envelope["issuer_id"]
-            or type(envelope.get("key_id")) is not str
-            or not envelope["key_id"]
+            or any(
+                type(envelope.get(field)) is not str or not envelope[field]
+                for field in ("issuer_id", "key_id", "run_id", "task_id", "action_id", "source_record_id")
+            )
             or type(envelope.get("signature")) is not str
             or not envelope["signature"]
         ):
@@ -710,6 +710,7 @@ class CaptureLedger:
             or not evidence["tool_call_id"]
             or type(evidence.get("transaction_id")) is not str
             or not evidence["transaction_id"]
+            or envelope.get("source_record_id") != evidence.get("transaction_id")
         ):
             raise CaptureValidationError("backend action receipt evidence is malformed")
         return safe, envelope, evidence
@@ -1274,6 +1275,15 @@ class CaptureServiceClient:
             bearer_token=token,
         )
 
+    def action_receipt_sink(self, run_id: str):
+        """Return a callback suitable for OpenAIAgentsHooks.capture_action_receipt_sink."""
+        _non_empty_string(run_id, "run_id", 64)
+
+        def sink(package: dict[str, Any]) -> dict[str, Any]:
+            return self.append_action_receipt(run_id, package)
+
+        return sink
+
     def seal_run(self, run_id: str) -> dict[str, Any]:
         token = self._run_tokens.get(run_id)
         if token is None:
@@ -1347,11 +1357,13 @@ class CaptureServiceClient:
         recovery_path = target / ".capture-consumed-evidence.json"
         try:
             evidence = self.consume_run(run_id)
-            recovery_path.write_text(
-                json.dumps(evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False),
-                encoding="utf-8",
-            )
-            with recovery_path.open("rb") as handle:
+            recovery_raw = json.dumps(
+                evidence, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")
+            with recovery_path.open("xb") as handle:
+                handle.write(recovery_raw)
+                handle.flush()
                 os.fsync(handle.fileno())
 
             contract = evidence.get("contract")
@@ -1384,7 +1396,7 @@ class CaptureServiceClient:
             for filename, value in members.items():
                 raw = (
                     json.dumps(value, sort_keys=True, separators=(",", ":"),
-                               ensure_ascii=False, allow_nan=False) + "\\n"
+                               ensure_ascii=False, allow_nan=False) + "\n"
                 ).encode("utf-8")
                 path = target / filename
                 with path.open("xb") as handle:
@@ -1399,7 +1411,7 @@ class CaptureServiceClient:
                 "run_id": evidence.get("expected_run_id", run_id),
                 "files": file_digests,
             }
-            manifest_raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\\n").encode("utf-8")
+            manifest_raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
             with (target / "manifest.json").open("xb") as handle:
                 handle.write(manifest_raw)
                 handle.flush()
