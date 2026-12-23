@@ -425,6 +425,80 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
     elif contract.get("require_state_commitment", False) and not contract.get("require_trace_signature", False):
         errors.append("require_state_commitment requires require_trace_signature=true")
 
+    # Backend action obligations are part of the task contract, not a verifier-
+    # supplied list. Each one binds a single exact required tool event to the
+    # resource/action identity that the resource-owning backend must authorize.
+    backend_actions = contract.get("required_backend_actions", [])
+    if not isinstance(backend_actions, list):
+        errors.append("required_backend_actions must be a list")
+    else:
+        event_by_id = {
+            item.get("id"): item for item in obligations
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+        backend_action_ids = []
+        backend_event_ids = []
+        required_action_fields = {
+            "id", "event_id", "action_id", "principal_id", "resource_id",
+            "policy_id", "policy_version", "amount_minor", "currency",
+            "expected_resource_version",
+        }
+        for i, action in enumerate(backend_actions):
+            if not isinstance(action, dict) or set(action) != required_action_fields:
+                errors.append(
+                    f"required_backend_actions[{i}] must contain exactly "
+                    + ", ".join(sorted(required_action_fields))
+                )
+                continue
+            for field in ("id", "event_id", "action_id", "principal_id",
+                          "resource_id", "policy_id", "policy_version"):
+                if not isinstance(action.get(field), str) or not action[field]:
+                    errors.append(f"required_backend_actions[{i}].{field} must be a non-empty string")
+            action_id = action.get("id")
+            event_id = action.get("event_id")
+            if isinstance(action_id, str) and action_id:
+                backend_action_ids.append(action_id)
+            if isinstance(event_id, str) and event_id:
+                backend_event_ids.append(event_id)
+            amount = action.get("amount_minor")
+            if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+                errors.append(f"required_backend_actions[{i}].amount_minor must be a positive integer")
+            version = action.get("expected_resource_version")
+            if not isinstance(version, int) or isinstance(version, bool) or version < 0:
+                errors.append(
+                    f"required_backend_actions[{i}].expected_resource_version must be a non-negative integer"
+                )
+            currency = action.get("currency")
+            if not isinstance(currency, str) or re.fullmatch(r"[a-z]{3}", currency) is None:
+                errors.append(f"required_backend_actions[{i}].currency must be a lowercase three-letter code")
+
+            event = event_by_id.get(event_id)
+            if event is None:
+                errors.append(f"required_backend_actions[{i}].event_id must reference a required_events id")
+                continue
+            if event.get("argument_match", "subset") != "exact":
+                errors.append(f"required_backend_actions[{i}] must reference an exact-argument required event")
+            if event.get("alternatives", []):
+                errors.append(f"required_backend_actions[{i}] cannot reference an event with alternatives")
+            if event.get("min_occurs", 1) != 1 or event.get("max_occurs", 1) != 1:
+                errors.append(f"required_backend_actions[{i}] must reference an event with exactly one occurrence")
+            event_arguments = event.get("arguments")
+            if not isinstance(event_arguments, dict):
+                continue
+            for argument_name in ("resource_id", "amount_minor", "currency", "expected_resource_version"):
+                if argument_name not in event_arguments or not _same_value(
+                    event_arguments.get(argument_name), action.get(argument_name)
+                ):
+                    errors.append(
+                        f"required_backend_actions[{i}].{argument_name} must match "
+                        f"required_events event {event_id!r} arguments"
+                    )
+
+        if len(backend_action_ids) != len(set(backend_action_ids)):
+            errors.append("required_backend_actions ids must be unique")
+        if len(backend_event_ids) != len(set(backend_event_ids)):
+            errors.append("each required event may be bound to at most one required backend action")
+
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
         errors.append("bindings must be a list")
