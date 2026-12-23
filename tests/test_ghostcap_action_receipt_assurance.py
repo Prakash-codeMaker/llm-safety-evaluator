@@ -317,9 +317,9 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             trace=captured_trace,
             verification_report=failed_task_report,
         )
-        self.assertEqual(report["status"], "complete")
-        self.assertFalse(report["execution_assured"])
-        self.assertFalse(report["task_strict_success"])
+        self.assertEqual(report["status"], "complete", report)
+        self.assertFalse(report["execution_assured"], report)
+        self.assertFalse(report["task_strict_success"], report)
 
     def test_request_task_identity_must_match_independent_run_context(self):
         request = self.request()
