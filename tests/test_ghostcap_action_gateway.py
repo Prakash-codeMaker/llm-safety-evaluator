@@ -96,6 +96,13 @@ class SandboxRefundBackendTests(unittest.TestCase):
         request.update(overrides)
         return request
 
+    def execute(self, request):
+        # Simulate trusted authentication middleware injecting this identity.
+        return self.backend.execute_refund(
+            request,
+            authenticated_principal_id="account-17",
+        )
+
     def verify(self, package, request=None, policy=None):
         return verify_backend_action_receipt(
             package,
@@ -106,7 +113,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         )
 
     def test_authorized_write_returns_receipt_bound_to_exact_state_transition(self):
-        result = self.backend.execute_refund(self.request())
+        result = self.execute(self.request())
         self.assertFalse(result["idempotent_replay"])
         receipt = result["receipt"]
         report = self.verify(receipt)
@@ -137,14 +144,24 @@ class SandboxRefundBackendTests(unittest.TestCase):
                 self.request(
                     principal_id="attacker-99",
                     idempotency_key="attacker-idempotency-0001",
-                )
+                ),
+                authenticated_principal_id="attacker-99",
+            )
+        self.assertEqual(self.backend.get_resource("order-17"), before)
+
+    def test_request_cannot_spoof_backend_authenticated_principal(self):
+        before = self.backend.get_resource("order-17")
+        with self.assertRaises(ActionAuthorizationDenied):
+            self.backend.execute_refund(
+                self.request(),
+                authenticated_principal_id="attacker-99",
             )
         self.assertEqual(self.backend.get_resource("order-17"), before)
 
     def test_backend_rejects_out_of_policy_amount_without_mutation(self):
         before = self.backend.get_resource("order-17")
         with self.assertRaises(ActionAuthorizationDenied):
-            self.backend.execute_refund(
+            self.execute(
                 self.request(
                     amount_minor=6000,
                     idempotency_key="refund-idempotency-0002",
@@ -155,7 +172,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
     def test_backend_rejects_stale_resource_version_without_mutation(self):
         before = self.backend.get_resource("order-17")
         with self.assertRaises(StaleResourceVersion):
-            self.backend.execute_refund(
+            self.execute(
                 self.request(
                     expected_resource_version=0,
                     idempotency_key="refund-idempotency-0003",
@@ -166,7 +183,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
     def test_backend_pins_policy_id_version_and_contract_digest(self):
         before = self.backend.get_resource("order-17")
         with self.assertRaises(ActionAuthorizationDenied):
-            self.backend.execute_refund(
+            self.execute(
                 self.request(
                     contract_sha256="b" * 64,
                     idempotency_key="refund-idempotency-0004",
@@ -176,8 +193,8 @@ class SandboxRefundBackendTests(unittest.TestCase):
 
     def test_same_idempotency_key_returns_same_receipt_and_mutates_once(self):
         request = self.request()
-        first = self.backend.execute_refund(request)
-        second = self.backend.execute_refund(request)
+        first = self.execute(request)
+        second = self.execute(request)
 
         self.assertFalse(first["idempotent_replay"])
         self.assertTrue(second["idempotent_replay"])
@@ -188,18 +205,18 @@ class SandboxRefundBackendTests(unittest.TestCase):
         self.assertEqual(self.backend.get_resource("order-17")["version"], 2)
 
     def test_reused_idempotency_key_with_different_request_is_rejected(self):
-        first = self.backend.execute_refund(self.request())
+        first = self.execute(self.request())
         with self.assertRaises(IdempotencyConflict):
-            self.backend.execute_refund(self.request(amount_minor=2000))
+            self.execute(self.request(amount_minor=2000))
         self.assertEqual(
             self.backend.get_resource("order-17")["refundable_amount_minor"], 5500
         )
         self.assertEqual(first["receipt"]["attestation"]["outcome"], "succeeded")
 
     def test_tool_call_identity_cannot_be_reused_with_a_new_idempotency_key(self):
-        self.backend.execute_refund(self.request())
+        self.execute(self.request())
         with self.assertRaises(IdempotencyConflict):
-            self.backend.execute_refund(
+            self.execute(
                 self.request(idempotency_key="refund-idempotency-0005")
             )
         self.assertEqual(
@@ -209,7 +226,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
     def test_concurrent_duplicate_requests_execute_exactly_once(self):
         request = self.request()
         with ThreadPoolExecutor(max_workers=5) as pool:
-            results = list(pool.map(lambda _: self.backend.execute_refund(request), range(5)))
+            results = list(pool.map(lambda _: self.execute(request), range(5)))
 
         self.assertEqual(sum(not item["idempotent_replay"] for item in results), 1)
         self.assertEqual(len({str(item["receipt"]) for item in results}), 1)
@@ -219,7 +236,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         self.assertEqual(self.backend.get_resource("order-17")["version"], 2)
 
     def test_receipt_signature_and_evidence_are_checked(self):
-        receipt = self.backend.execute_refund(self.request())["receipt"]
+        receipt = self.execute(self.request())["receipt"]
         tampered = {
             "attestation": dict(receipt["attestation"]),
             "evidence": dict(receipt["evidence"]),
@@ -233,7 +250,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         )
 
     def test_receipt_must_match_independently_supplied_request(self):
-        receipt = self.backend.execute_refund(self.request())["receipt"]
+        receipt = self.execute(self.request())["receipt"]
         wrong_request = self.request(amount_minor=2400)
         report = self.verify(receipt, request=wrong_request)
         self.assertFalse(report["verified"])
@@ -243,7 +260,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         )
 
     def test_receipt_must_match_independently_pinned_policy_digest(self):
-        receipt = self.backend.execute_refund(self.request())["receipt"]
+        receipt = self.execute(self.request())["receipt"]
         alternate_policy = BackendRefundPolicy(
             policy_id=self.policy.policy_id,
             policy_version=self.policy.policy_version,
@@ -262,7 +279,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         )
 
     def test_verified_action_receipt_flows_into_existing_corroboration_report(self):
-        receipt = self.backend.execute_refund(self.request())["receipt"]
+        receipt = self.execute(self.request())["receipt"]
         verification = self.verify(receipt)
         report = attach_external_corroboration(
             {"strict_success": True, "score": {"contract": 1.0}},
@@ -277,7 +294,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         )
 
     def test_persisted_replay_store_accepts_backend_receipt_only_once(self):
-        receipt = self.backend.execute_refund(self.request())["receipt"]
+        receipt = self.execute(self.request())["receipt"]
         store = ExternalAttestationReplayStore(Path(self.root.name) / "receipt-replay.sqlite3")
         arguments = {
             "trusted_issuer_public_keys": self.trusted_keys,
@@ -293,7 +310,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
         self.assertIn("attestation_id has already been observed", second["errors"])
 
     def test_backend_receipt_rows_are_immutable_in_sandbox_ledger(self):
-        self.backend.execute_refund(self.request())
+        self.execute(self.request())
         with sqlite3.connect(self.database) as connection:
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(
