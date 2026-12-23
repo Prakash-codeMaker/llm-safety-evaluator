@@ -27,17 +27,19 @@ For the standalone HTTP capture/signing service and its stdlib client:
     python -m pip install ".[capture-service]"
     ghostcap-capture --help
 
-The service keeps the Ed25519 private key in its own process, allocates UUID run IDs, persists append-only events in a private SQLite database, derives result visibility from model-input events, and allows a sealed evidence package to be consumed once. Pass `capture_event_sink` to `OpenAIAgentsHooks`; after the run, call `await capture.seal_run_after_hooks(run_id, hooks)`. This helper flushes diagnostics, refuses to seal when the flush fails or `hooks.instrumentation_errors` is non-empty, and performs sealing off the event loop. Then call `consume_run()` from the separate evaluator client. Verify the consumed bundle against a separately pinned public key and its `expected_run_id`. Full setup and security limits are in the [capture service integration guide](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md#standalone-capture-service-and-one-time-evidence-consumption).
+The service keeps the Ed25519 private key in its own process, allocates UUID run IDs, and stores append-only lifecycle events and backend action receipts in a private SQLite database. Pass both `capture_event_sink` and `capture_action_receipt_sink` to `OpenAIAgentsHooks`; the adapter extracts explicit signed receipt packages returned by protected-write tools and forwards them with the run-scoped writer capability. After the run, call `await capture.seal_run_after_hooks(run_id, hooks)`. For contracts declaring `required_backend_actions`, sealing refuses incomplete, duplicate or mismatched receipts. Then call `consume_to_bundle()` from the separate evaluator client: it performs the one-time consume and creates a portable bundle whose optional `action_receipts.json` member is included in the manifest hashes. The offline verifier checks those receipts against separately pinned backend keys and issuer/source trust. Full setup and security limits are in the [capture service integration guide](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md#standalone-capture-service-and-one-time-evidence-consumption).
 
 ### Portable offline evidence bundles
 
-An evaluator can verify a consumed evidence package on a separate machine without contacting the capture service. Copy these five files into one directory:
+An evaluator can verify a consumed evidence package on a separate machine without contacting the capture service. The five required files are:
 
 - `contract.json`
 - `trace.json`
 - `initial_state.json`
 - `final_state.json`
 - `trace_signature.json`
+
+For runs declaring `required_backend_actions`, `consume_to_bundle()` also adds the optional `action_receipts.json` member and includes its SHA-256 digest in `manifest.json`.
 
 Create `manifest.json` with schema `ghostcap.offline-evidence-bundle.v1`, the contract `task_id`, the capture-service `run_id`, and a `files` object mapping each filename to the lowercase SHA-256 digest of its exact file bytes. The manifest is an integrity index, not a trust anchor.
 
@@ -56,27 +58,31 @@ Supply the expected run ID through an independent trusted channel, not by copyin
 
 #### Backend action-receipt assurance
 
-For protected writes, prefer declaring `required_backend_actions` directly in
-the task contract. Each descriptor links one resource-owning backend action to
-an exact, single-occurrence `required_events` entry. Contract validation pins
-the action/principal/resource/policy identifiers and checks the amount,
-currency, resource version and action parameters against the exact tool
-arguments.
+For protected writes, declare `required_backend_actions` directly in the task
+contract. Each descriptor links a resource-owning backend action to an exact,
+single-occurrence `required_events` entry. Contract validation pins the
+action/principal/resource/policy identifiers and checks amount, currency,
+resource version and action parameters against the exact tool arguments.
 
-The offline verifier then derives the expected tool call, task/run identity,
+The SDK hook can extract a signed receipt returned by the tool and forward it
+through `capture_action_receipt_sink`. The capture service stores it alongside
+the run and refuses to seal unless every declared protected write has exactly
+one receipt matching the contract, run, tool call and successful result.
+`consume_to_bundle()` includes those receipt packages in the
+manifest-hashed `action_receipts.json` file.
+
+The offline verifier derives the expected tool call, task/run identity,
 contract digest and deterministic idempotency key from the verified contract
-and signed trace. The contract cannot be scored as a pass through this path
-unless the caller also supplies signed backend receipt packages, the
-independently pinned backend policy, trusted backend public key and trusted
-issuer/source mapping. Do not supply a separate `--required-actions` file
-when the contract already declares these obligations.
+and signed trace. It reads the embedded receipt file and requires the
+independently pinned backend policy, trusted backend public key and
+issuer/source mapping. It verifies the backend signatures independently; the
+capture service's ingestion check is structural/correlation validation only.
 
 ```bash
 ghostcap-verify-bundle \
   --bundle ./evidence-run-123 \
   --expected-run-id "run-id-from-independent-run-control" \
   --trusted-public-key "capture-prod-2=./capture-public.pem" \
-  --action-receipts ./action-receipts.json \
   --backend-policy ./backend-policy.json \
   --trusted-action-public-key "sandbox-backend=backend-key-1=./backend-public.pem" \
   --trusted-action-source "sandbox-backend=ghostcap-sandbox-refund-backend" \
@@ -84,19 +90,20 @@ ghostcap-verify-bundle \
 ```
 
 Legacy contracts without `required_backend_actions` can still use the
-separately prepared `--required-actions ./required-actions.json` input. In
-either mode, exit code 0 requires both a passing task-contract score and
-`action_receipt_assurance.execution_assured=true`. A missing, duplicate,
-unclaimed or mismatched receipt makes the command fail even when the
-underlying `strict_success` remains true. The report keeps task correctness
-and backend execution assurance separate.
+separately prepared `--required-actions ./required-actions.json` input and an
+explicit `--action-receipts` file when the bundle does not contain the
+optional receipt member. In either mode, exit code 0 requires both a passing
+task-contract score and `action_receipt_assurance.execution_assured=true`.
+Task correctness and backend execution assurance remain separate.
 
-The public helper `build_required_actions_from_contract` is also available for
-integrations that need the derived expected-action objects before invoking the
-receipt verifier. See the [verified action receipt guide](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#contract-declared-protected-writes-preferred)
+See the [verified action receipt guide](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#contract-declared-protected-writes-preferred)
 for the contract schema, trust requirements and limitations.
 
-`ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
+`CaptureServiceClient.consume_to_bundle()` exports one-time consumed evidence
+and creates the manifest, including the optional receipt member.
+`ghostcap-verify-bundle` verifies that assembled bundle; it does not itself
+contact the capture service.
+
 ### Cross-organization receipt federation API (alpha)
 
 `ghostcap-federation` exposes authenticated HTTP endpoints for participating organizations to submit and retrieve verifier-signed receipts. It stores submissions in the same SQLite transaction as the transparency-log Merkle leaf, so the organization/idempotency record cannot commit separately from the receipt.
