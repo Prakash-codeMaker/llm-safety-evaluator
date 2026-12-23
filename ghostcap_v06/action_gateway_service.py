@@ -144,16 +144,23 @@ def create_app(
             raise HTTPException(status_code=401, detail="unauthorized")
         return matched_principal
 
-    def translate_action_error(exc: Exception) -> None:
+    def translate_action_error(exc: Exception):
         if isinstance(exc, StaleResourceVersion):
-            raise HTTPException(status_code=409, detail="resource version is stale")
-        if isinstance(exc, IdempotencyConflict):
-            raise HTTPException(status_code=409, detail="idempotency or tool-call identity conflict")
-        if isinstance(exc, ActionAuthorizationDenied):
-            raise HTTPException(status_code=403, detail="action is not authorized")
-        if isinstance(exc, ValueError):
-            raise HTTPException(status_code=422, detail="action request is invalid")
-        raise HTTPException(status_code=500, detail="action service internal error")
+            status_code, detail = 409, "resource version is stale"
+        elif isinstance(exc, IdempotencyConflict):
+            status_code, detail = 409, "idempotency or tool-call identity conflict"
+        elif isinstance(exc, ActionAuthorizationDenied):
+            status_code, detail = 403, "action is not authorized"
+        elif isinstance(exc, ValueError):
+            raise HTTPException(status_code=422, detail="action request is invalid") from exc
+        else:
+            raise HTTPException(status_code=500, detail="action service internal error") from exc
+
+        denial_receipt = getattr(exc, "denial_receipt", None)
+        response = {"detail": detail}
+        if type(denial_receipt) is dict:
+            response["denial_receipt"] = denial_receipt
+        return JSONResponse(content=response, status_code=status_code)
 
     @app.get("/health")
     def health():
@@ -213,7 +220,7 @@ def create_app(
                 status_code=200 if result.get("idempotent_replay") is True else 201,
             )
         except (ActionAuthorizationDenied, IdempotencyConflict, ValueError) as exc:
-            translate_action_error(exc)
+            return translate_action_error(exc)
         except Exception:
             raise HTTPException(status_code=500, detail="action service internal error")
 
