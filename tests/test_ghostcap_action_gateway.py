@@ -256,6 +256,29 @@ class SandboxRefundBackendTests(unittest.TestCase):
         )
         self.assertEqual(self.backend.get_resource("order-17"), before)
 
+        wrong_identity = self.verify_denial(
+            caught.exception.denial_receipt,
+            request,
+            authenticated="account-17",
+        )
+        self.assertFalse(wrong_identity["verified"])
+        self.assertTrue(
+            any("authenticated principal" in error for error in wrong_identity["errors"]),
+            wrong_identity,
+        )
+
+        tampered = {
+            "attestation": dict(caught.exception.denial_receipt["attestation"]),
+            "evidence": dict(caught.exception.denial_receipt["evidence"]),
+        }
+        tampered["evidence"]["reason_code"] = "stale_resource_version"
+        tampered_report = self.verify_denial(
+            tampered,
+            request,
+            authenticated="attacker-99",
+        )
+        self.assertFalse(tampered_report["verified"])
+
     def test_repeated_denial_returns_same_immutable_signed_record(self):
         request = self.request(
             amount_minor=6000,
