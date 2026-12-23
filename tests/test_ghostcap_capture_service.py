@@ -828,6 +828,14 @@ class CaptureLedgerTests(unittest.TestCase):
         )
         self.assertEqual(again.status_code, 409)
 
+    def test_backend_action_receipt_payload_size_is_bounded(self):
+        oversized = {
+            "attestation": {},
+            "evidence": {"padding": "x" * (CaptureLedger.MAX_ACTION_RECEIPT_BYTES + 1)},
+        }
+        with self.assertRaisesRegex(CaptureValidationError, "per-receipt size limit"):
+            self.ledger._validate_action_receipt_package(oversized)
+
     def test_contract_declared_backend_action_cannot_be_sealed_without_a_receipt(self):
         action_contract = protected_refund_contract()
         run_id = self.ledger.create_run(action_contract)["run_id"]
