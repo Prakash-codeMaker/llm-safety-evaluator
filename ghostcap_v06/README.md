@@ -54,21 +54,28 @@ ghostcap-verify-bundle \
 
 Supply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.
 
-#### Optional backend action-receipt assurance
+#### Backend action-receipt assurance
 
-For workflows with protected writes, the offline verifier can also require signed
-receipts from the resource-owning backend. Supply independently prepared JSON
-files: `required-actions.json` (the exact expected backend request,
-tool name and tool arguments), `action-receipts.json` (the signed receipt
-packages), and `backend-policy.json` (the pinned backend policy). The
-policy and every required action must bind to the contract digest in the bundle.
+For protected writes, prefer declaring `required_backend_actions` directly in
+the task contract. Each descriptor links one resource-owning backend action to
+an exact, single-occurrence `required_events` entry. Contract validation pins
+the action/principal/resource/policy identifiers and checks the amount,
+currency, resource version and action parameters against the exact tool
+arguments.
+
+The offline verifier then derives the expected tool call, task/run identity,
+contract digest and deterministic idempotency key from the verified contract
+and signed trace. The contract cannot be scored as a pass through this path
+unless the caller also supplies signed backend receipt packages, the
+independently pinned backend policy, trusted backend public key and trusted
+issuer/source mapping. Do not supply a separate `--required-actions` file
+when the contract already declares these obligations.
 
 ```bash
 ghostcap-verify-bundle \
   --bundle ./evidence-run-123 \
   --expected-run-id "run-id-from-independent-run-control" \
   --trusted-public-key "capture-prod-2=./capture-public.pem" \
-  --required-actions ./required-actions.json \
   --action-receipts ./action-receipts.json \
   --backend-policy ./backend-policy.json \
   --trusted-action-public-key "sandbox-backend=backend-key-1=./backend-public.pem" \
@@ -76,12 +83,18 @@ ghostcap-verify-bundle \
   --out ./verification-report.json
 ```
 
-In this mode, exit code 0 requires both a passing task-contract score and
+Legacy contracts without `required_backend_actions` can still use the
+separately prepared `--required-actions ./required-actions.json` input. In
+either mode, exit code 0 requires both a passing task-contract score and
 `action_receipt_assurance.execution_assured=true`. A missing, duplicate,
-unclaimed or mismatched receipt makes the command return 1 even when the
-underlying `strict_success` remains true. The report keeps these two
-results separate. See the [verified action receipt guide](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#offline-bundle-verifier-integration)
-for the JSON structures and trust requirements.
+unclaimed or mismatched receipt makes the command fail even when the
+underlying `strict_success` remains true. The report keeps task correctness
+and backend execution assurance separate.
+
+The public helper `build_required_actions_from_contract` is also available for
+integrations that need the derived expected-action objects before invoking the
+receipt verifier. See the [verified action receipt guide](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#contract-declared-protected-writes-preferred)
+for the contract schema, trust requirements and limitations.
 
 `ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
 ### Cross-organization receipt federation API (alpha)
