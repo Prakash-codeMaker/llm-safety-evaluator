@@ -627,8 +627,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         contract_actions = bundle_contract.get("required_backend_actions", [])
         if contract_actions and not action_assurance_configured:
             raise ValueError(
-                "the task contract declares required_backend_actions; action receipts, backend policy, "
-                "trusted action public key and trusted action source are required"
+                "the task contract declares required_backend_actions; signed scorer report, "
+                "pinned scorer identity/key, action receipts, backend policy, trusted action public key "
+                "and trusted action source are required"
             )
         if action_assurance_configured:
             from .action_receipt_assurance import build_required_actions_from_contract
