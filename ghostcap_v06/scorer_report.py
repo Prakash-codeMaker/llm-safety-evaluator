@@ -23,6 +23,9 @@ _SCORER_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}")
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 MAX_SIGNED_REPORT_BYTES = 25 * 1024 * 1024
+_MAX_JSON_DEPTH = 128
+_MAX_IDENTIFIER_LENGTH = 256
+_MAX_TIMESTAMP_LENGTH = 64
 _PAYLOAD_FIELDS = {
     "schema",
     "algorithm",
@@ -38,15 +41,39 @@ _PAYLOAD_FIELDS = {
 
 
 def _strict_json(value: Any) -> bool:
-    if value is None or type(value) in (str, bool, int):
-        return True
-    if type(value) is float:
-        return math.isfinite(value)
-    if type(value) is list:
-        return all(_strict_json(item) for item in value)
-    if type(value) is dict:
-        return all(type(key) is str and _strict_json(item) for key, item in value.items())
-    return False
+    """Validate JSON-compatible values without recursive Python traversal.
+
+    A bounded, iterative walk rejects cycles and pathological nesting before
+    the JSON encoder sees attacker-controlled object graphs.
+    """
+    pending = [(value, 0, False)]
+    active_containers: set[int] = set()
+    while pending:
+        current, depth, leaving = pending.pop()
+        if leaving:
+            active_containers.remove(id(current))
+            continue
+        if current is None or type(current) in (str, bool, int):
+            continue
+        if type(current) is float:
+            if not math.isfinite(current):
+                return False
+            continue
+        if type(current) not in (list, dict) or depth > _MAX_JSON_DEPTH:
+            return False
+        identity = id(current)
+        if identity in active_containers:
+            return False
+        active_containers.add(identity)
+        pending.append((current, depth, True))
+        if type(current) is dict:
+            for key, child in current.items():
+                if type(key) is not str:
+                    return False
+                pending.append((child, depth + 1, False))
+        else:
+            pending.extend((child, depth + 1, False) for child in current)
+    return True
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
@@ -60,7 +87,7 @@ def _canonical_json_bytes(value: Any) -> bytes:
             ensure_ascii=False,
             allow_nan=False,
         ).encode("utf-8")
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("value must be canonical strict JSON") from exc
     if len(encoded) > MAX_SIGNED_REPORT_BYTES:
         raise ValueError("canonical scorer report exceeds the 25 MiB input limit")
@@ -112,7 +139,7 @@ def _load_public_key(pem: str | bytes):
 
 
 def _valid_timestamp(value: Any) -> bool:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value or len(value) > _MAX_TIMESTAMP_LENGTH:
         return False
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -133,9 +160,9 @@ def _validate_report_binding(
     if report.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("scorer report schema_version is unsupported")
     task_id = contract.get("task_id") if type(contract) is dict else None
-    if type(task_id) is not str or not task_id:
-        raise ValueError("contract.task_id must be a non-empty string")
-    if type(run_id) is not str or not run_id or len(run_id) > 256:
+    if type(task_id) is not str or not task_id or len(task_id) > _MAX_IDENTIFIER_LENGTH:
+        raise ValueError("contract.task_id must be a non-empty string of at most 256 characters")
+    if type(run_id) is not str or not run_id or len(run_id) > _MAX_IDENTIFIER_LENGTH:
         raise ValueError("run_id must be a non-empty string of at most 256 characters")
     if report.get("task_id") != task_id:
         raise ValueError("scorer report task_id does not match the independently supplied contract")
@@ -248,8 +275,8 @@ def verify_signed_scorer_report(
         errors.append("expected_scorer_id must be independently supplied and well-formed")
     if type(expected_run_id) is not str or not expected_run_id or len(expected_run_id) > 256:
         errors.append("expected_run_id must be independently supplied")
-    if type(expected_task_id) is not str or not expected_task_id:
-        errors.append("expected_task_id must be independently supplied")
+    if type(expected_task_id) is not str or not expected_task_id or len(expected_task_id) > _MAX_IDENTIFIER_LENGTH:
+        errors.append("expected_task_id must be independently supplied and at most 256 characters")
     if type(expected_contract_sha256) is not str or _SHA256_RE.fullmatch(expected_contract_sha256) is None:
         errors.append("expected_contract_sha256 must be an independently supplied lowercase SHA-256")
     try:
@@ -295,9 +322,7 @@ def verify_signed_scorer_report(
 
     scorer_id = signed_report.get("scorer_id")
     key_id = signed_report.get("key_id")
-    if type(expected_scorer_id) is not str or _SCORER_ID_RE.fullmatch(expected_scorer_id) is None:
-        errors.append("expected_scorer_id must be independently supplied and well-formed")
-    elif scorer_id != expected_scorer_id:
+    if type(expected_scorer_id) is str and _SCORER_ID_RE.fullmatch(expected_scorer_id) is not None and scorer_id != expected_scorer_id:
         errors.append("signed scorer report scorer_id does not match expected_scorer_id")
     if type(scorer_id) is not str or _SCORER_ID_RE.fullmatch(scorer_id) is None:
         errors.append("signed scorer report scorer_id is malformed")
@@ -315,9 +340,15 @@ def verify_signed_scorer_report(
         if expected is not None and signed_report.get(field) != expected:
             errors.append(f"signed scorer report {field} does not match independent evidence")
 
-    for field in ("task_id", "run_id", "issued_at", "signature"):
-        if type(signed_report.get(field)) is not str or not signed_report[field]:
-            errors.append(f"signed scorer report {field} must be a non-empty string")
+    for field in ("task_id", "run_id"):
+        value = signed_report.get(field)
+        if type(value) is not str or not value or len(value) > _MAX_IDENTIFIER_LENGTH:
+            errors.append(f"signed scorer report {field} must be a non-empty string of at most 256 characters")
+    if type(signed_report.get("issued_at")) is not str or not signed_report["issued_at"]:
+        errors.append("signed scorer report issued_at must be a non-empty string")
+    signature_text = signed_report.get("signature")
+    if type(signature_text) is not str or len(signature_text) != 88:
+        errors.append("signed scorer report signature must be the canonical 88-character encoding of a 64-byte Ed25519 signature")
     for field in ("contract_sha256", "trace_sha256", "report_sha256"):
         if type(signed_report.get(field)) is not str or _SHA256_RE.fullmatch(signed_report[field]) is None:
             errors.append(f"signed scorer report {field} must be lowercase 64-character SHA-256")
@@ -345,8 +376,8 @@ def verify_signed_scorer_report(
     try:
         from cryptography.exceptions import InvalidSignature
         signature = base64.b64decode(signed_report["signature"], validate=True)
-        if len(signature) != 64:
-            raise ValueError("Ed25519 signatures must decode to exactly 64 bytes")
+        if len(signature) != 64 or base64.b64encode(signature).decode("ascii") != signed_report["signature"]:
+            raise ValueError("Ed25519 signature must use canonical base64 for exactly 64 bytes")
         public_key = _load_public_key(signer_keys[key_id])
         public_key.verify(signature, _payload(signed_report))
     except ImportError as exc:
