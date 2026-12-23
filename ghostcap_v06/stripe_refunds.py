@@ -270,12 +270,20 @@ def create_stripe_refund_attestation(
     run_id: str,
     task_id: str,
     action_id: str,
+    tool_call_id: str,
+    contract_sha256: str,
     issuer_private_key_pem: str | bytes,
 ) -> dict[str, Any]:
     """Retrieve an authoritative Stripe refund record and sign its allow-listed evidence."""
     if not isinstance(client, StripeAPIClient):
         raise ValueError("client must be a StripeAPIClient")
+    if type(tool_call_id) is not str or not tool_call_id or len(tool_call_id) > 256:
+        raise ValueError("tool_call_id must be a non-empty identifier of at most 256 characters")
+    if type(contract_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", contract_sha256) is None:
+        raise ValueError("contract_sha256 must be lowercase 64-character hexadecimal")
     evidence = client.retrieve_refund(account_id, refund_id)
+    evidence["tool_call_id"] = tool_call_id
+    evidence["contract_sha256"] = contract_sha256
     status = evidence["status"]
     outcome = _REFUND_OUTCOMES.get(status, "unknown")
     return create_external_attestation(
@@ -374,6 +382,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-id", required=True, help="expected GHOSTCAP run ID from independent run control")
     parser.add_argument("--task-id", required=True)
     parser.add_argument("--action-id", required=True, help="contract action ID that this refund is intended to corroborate")
+    parser.add_argument("--tool-call-id", required=True, help="captured tool-call ID associated with this refund")
+    parser.add_argument("--contract-sha256", required=True, help="SHA-256 of the independently verified task contract")
     parser.add_argument("--issuer-id", required=True, help="independent auditor/issuer identity")
     parser.add_argument("--key-id", required=True, help="issuer Ed25519 key ID")
     parser.add_argument("--issuer-private-key-file", required=True, type=Path)
@@ -412,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
             run_id=args.run_id,
             task_id=args.task_id,
             action_id=args.action_id,
+            tool_call_id=args.tool_call_id,
+            contract_sha256=args.contract_sha256,
             issuer_private_key_pem=private_key,
         )
         encoded = json.dumps(package, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
