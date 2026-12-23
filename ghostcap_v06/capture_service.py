@@ -17,6 +17,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -825,9 +826,6 @@ class CaptureLedger:
             or re.fullmatch(r"[0-9a-f]{64}", evidence["request_sha256"]) is None
             or type(evidence.get("idempotency_key_sha256")) is not str
             or re.fullmatch(r"[0-9a-f]{64}", evidence["idempotency_key_sha256"]) is None
-            or envelope.get("source_record_id") != "denial_" + re.sub(
-                r"^denial_", "", envelope.get("source_record_id", "")
-            )
             or re.fullmatch(r"denial_[0-9a-f]{32}", envelope.get("source_record_id", "")) is None
             or envelope.get("attestation_id") != "action-denial-" + envelope.get("source_record_id", "")
         ):
@@ -940,6 +938,7 @@ class CaptureLedger:
         run_id: str,
         task_id: str,
         contract_sha256: str,
+        denied_action_ids: set[str] | None = None,
     ) -> None:
         required = contract.get("required_backend_actions", [])
         if type(required) is not list:
@@ -948,9 +947,23 @@ class CaptureLedger:
             if packages:
                 raise CaptureValidationError("action receipts were supplied for a contract with no required_backend_actions")
             return
-        if len(packages) != len(required):
+        denied_action_ids = denied_action_ids or set()
+        required_action_ids = {item.get("action_id") for item in required if type(item) is dict}
+        receipt_action_ids = [
+            package.get("attestation", {}).get("action_id")
+            if type(package) is dict and type(package.get("attestation")) is dict
+            else None
+            for package in packages
+        ]
+        if len(receipt_action_ids) != len(set(receipt_action_ids)):
+            raise CaptureValidationError("duplicate successful backend action receipt action_id")
+        if not set(receipt_action_ids).issubset(required_action_ids):
+            raise CaptureValidationError("successful backend action receipt is not declared by the task contract")
+        unresolved_actions = required_action_ids - set(receipt_action_ids) - denied_action_ids
+        if unresolved_actions:
             raise CaptureValidationError(
-                "refusing to seal: every contract-declared backend action must have exactly one captured receipt"
+                "refusing to seal: each contract-declared backend action needs one successful receipt "
+                "or a captured signed denial for its failed attempt"
             )
         receipt_bytes = sum(
             len(_canonical_json(package).encode("utf-8")) for package in packages
@@ -1403,11 +1416,6 @@ class CaptureLedger:
                 (run_id,),
             ).fetchall()
             action_receipts = [json.loads(row["receipt_json"]) for row in receipt_rows]
-            self._validate_required_action_receipts(
-                contract, trace, action_receipts,
-                run_id=run_id, task_id=run["task_id"],
-                contract_sha256=run["contract_sha256"],
-            )
             denial_rows = db.execute(
                 "SELECT denial_json FROM capture_action_denials WHERE run_id=? ORDER BY denial_index",
                 (run_id,),
@@ -1417,6 +1425,15 @@ class CaptureLedger:
                 contract, trace, action_denials,
                 run_id=run_id, task_id=run["task_id"],
                 contract_sha256=run["contract_sha256"],
+            )
+            denied_action_ids = {
+                package["attestation"]["action_id"] for package in action_denials
+            }
+            self._validate_required_action_receipts(
+                contract, trace, action_receipts,
+                run_id=run_id, task_id=run["task_id"],
+                contract_sha256=run["contract_sha256"],
+                denied_action_ids=denied_action_ids,
             )
             state_snapshots = {
                 stored["event"]["role"]: stored["event"]["state"]
