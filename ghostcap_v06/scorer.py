@@ -437,6 +437,7 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
             if isinstance(item, dict) and isinstance(item.get("id"), str)
         }
         backend_action_ids = []
+        backend_policy_action_ids = []
         backend_event_ids = []
         required_action_fields = {
             "id", "event_id", "action_id", "principal_id", "resource_id",
@@ -455,9 +456,12 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
                 if not isinstance(action.get(field), str) or not action[field]:
                     errors.append(f"required_backend_actions[{i}].{field} must be a non-empty string")
             action_id = action.get("id")
+            backend_policy_action_id = action.get("action_id")
             event_id = action.get("event_id")
             if isinstance(action_id, str) and action_id:
                 backend_action_ids.append(action_id)
+            if isinstance(backend_policy_action_id, str) and backend_policy_action_id:
+                backend_policy_action_ids.append(backend_policy_action_id)
             if isinstance(event_id, str) and event_id:
                 backend_event_ids.append(event_id)
             amount = action.get("amount_minor")
@@ -496,6 +500,8 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
 
         if len(backend_action_ids) != len(set(backend_action_ids)):
             errors.append("required_backend_actions ids must be unique")
+        if len(backend_policy_action_ids) != len(set(backend_policy_action_ids)):
+            errors.append("required_backend_actions action_id values must be unique")
         if len(backend_event_ids) != len(set(backend_event_ids)):
             errors.append("each required event may be bound to at most one required backend action")
 
