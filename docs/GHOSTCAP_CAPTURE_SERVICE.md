@@ -98,6 +98,9 @@ Resolve the envelope's `key_id` against a trusted key registry. A public key sup
 
 ## Security and deployment boundary
 
+The bundled HTTP client rejects remote plaintext HTTP, URL-embedded credentials, query strings and fragments, invalid timeouts, and redirects. Use a trusted HTTPS endpoint for remote transport; loopback HTTP is permitted for local development only.
+
+
 This service is **not multi-tenant**. It currently uses one configured bearer token for all clients, a local SQLite ledger, and one signing key per service process. It does not provide tenant-scoped authorization, customer-managed keys, key rotation/registry management, automatic retention/deletion, encrypted database storage, HSM/KMS integration, backup/recovery guarantees, billing, monitoring or an SLA.
 
 Keep it on loopback or inside a customer-controlled private network. The `--allow-remote-bind` flag only permits binding beyond loopback; it does not add TLS or mTLS. Remote access requires a correctly configured TLS/mTLS reverse proxy and network controls. Do not expose this alpha API directly to the public internet or use a shared bearer token as enterprise tenant isolation.

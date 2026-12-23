@@ -253,6 +253,8 @@ Install its optional dependencies with `python -m pip install ".[capture-service
 
 **Deployment boundary:** the current capture service is a local/single-operator prototype. Its shared bearer token and SQLite ledger do not provide tenant isolation or production SaaS security. Keep it on loopback or within a customer-controlled private network; do not expose it directly to the public internet.
 
+The HTTP client accepts plaintext HTTP only for loopback development endpoints, requires HTTPS for remote hosts, and does not follow redirects while sending the capture bearer token.
+
 ## Evidence and limits
 
 - v0.6 is an alpha reference implementation. It has not yet been integrated into a hosted production runner, and no new v0.6 model-evaluation result is claimed.

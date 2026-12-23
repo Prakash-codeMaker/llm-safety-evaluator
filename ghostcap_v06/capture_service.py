@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import ipaddress
+import math
 import json
 import os
 import secrets
@@ -21,7 +23,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .provenance import create_trace_signature
 from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, trace_sha256
@@ -453,15 +455,50 @@ class CaptureLedger:
         return dict(run)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Prevent bearer-authenticated requests from being forwarded to redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class CaptureServiceClient:
     """Small stdlib HTTP client used by the agent runtime and evaluation worker."""
 
     def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
+        if type(base_url) is not str or not base_url:
+            raise ValueError("base_url must be an absolute HTTP(S) URL")
+        try:
+            parsed = urlsplit(base_url)
+            # Accessing .port validates malformed and out-of-range port values.
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("base_url is malformed") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("base_url must be HTTP(S), with no credentials, query, or fragment")
+        host = parsed.hostname.lower().rstrip(".")
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        if parsed.scheme == "http" and not loopback:
+            raise ValueError("remote capture services must use HTTPS; HTTP is allowed only on loopback")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be a finite positive number")
+
         self.base_url = base_url.rstrip("/")
         self.bearer_token = _non_empty_string(bearer_token, "bearer_token", 4096)
         if len(self.bearer_token) < 32:
             raise ValueError("capture bearer token must be at least 32 characters")
-        self.timeout = timeout
+        self.timeout = float(timeout)
+        self._opener = urllib.request.build_opener(_NoRedirectHandler)
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if payload is None else _canonical_json(payload).encode("utf-8")
@@ -476,7 +513,7 @@ class CaptureServiceClient:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
         except urllib.error.HTTPError as exc:
             detail = exc.read(4096).decode("utf-8", errors="replace")
