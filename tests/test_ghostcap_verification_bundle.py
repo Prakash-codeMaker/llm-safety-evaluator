@@ -17,6 +17,7 @@ except ImportError:
 
 from ghostcap_v06.provenance import create_trace_signature
 from ghostcap_v06.scorer import contract_sha256
+from ghostcap_v06.action_gateway import BackendRefundPolicy, SandboxRefundBackend
 from ghostcap_v06.verification_bundle import (
     BUNDLE_SCHEMA,
     create_verification_receipt,
@@ -331,6 +332,175 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         self.assertTrue(report["strict_success"])
         self.assertEqual(report["action_receipt_assurance"]["status"], "missing")
         self.assertFalse(report["action_receipt_assurance"]["execution_assured"])
+
+    def test_contract_declared_backend_action_is_verified_end_to_end(self):
+        action_key = Ed25519PrivateKey.generate()
+        action_private_pem = action_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        action_public_pem = action_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
+        self.contract["required_events"] = [{
+            "id": "refund-event",
+            "tool": "refund_order",
+            "arguments": {
+                "resource_id": "order-17",
+                "amount_minor": 2500,
+                "currency": "inr",
+                "expected_resource_version": 1,
+            },
+            "argument_match": "exact",
+            "result": {"success": True},
+        }]
+        self.contract["required_backend_actions"] = [{
+            "id": "refund-action-obligation",
+            "event_id": "refund-event",
+            "action_id": "refund-order-17",
+            "principal_id": "account-17",
+            "resource_id": "order-17",
+            "policy_id": "offline-action-policy",
+            "policy_version": "v1",
+            "amount_minor": 2500,
+            "currency": "inr",
+            "expected_resource_version": 1,
+        }]
+        self.trace = [
+            {
+                "seq": 1, "kind": "tool_call", "call_id": "call-refund-001",
+                "turn_index": 1, "tool": "refund_order",
+                "arguments": {
+                    "resource_id": "order-17",
+                    "amount_minor": 2500,
+                    "currency": "inr",
+                    "expected_resource_version": 1,
+                },
+            },
+            {
+                "seq": 2, "kind": "tool_result", "call_id": "call-refund-001",
+                "ok": True, "result": {"success": True},
+                "visible_before_turn": 2,
+            },
+        ]
+        self.signature = create_trace_signature(
+            self.trace,
+            self.contract,
+            run_id=self.run_id,
+            key_id="offline-test-key",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-22T09:00:00Z",
+        )
+        self.write_bundle()
+
+        digest = contract_sha256(self.contract)
+        policy = BackendRefundPolicy(
+            policy_id="offline-action-policy",
+            policy_version="v1",
+            contract_sha256=digest,
+            allowed_principal_ids=frozenset({"account-17"}),
+            allowed_resource_ids=frozenset({"order-17"}),
+            allowed_action_ids=frozenset({"refund-order-17"}),
+            currency="inr",
+            max_refund_minor=5000,
+        )
+        backend = SandboxRefundBackend(
+            self.root / "backend.sqlite3",
+            policy=policy,
+            issuer_id="offline-action-issuer",
+            key_id="offline-action-key",
+            private_key_pem=action_private_pem,
+        )
+        backend.seed_resource(
+            resource_id="order-17",
+            owner_id="account-17",
+            currency="inr",
+            refundable_amount_minor=8000,
+            version=1,
+        )
+
+        from ghostcap_v06.action_receipt_assurance import build_required_actions_from_contract
+        required = build_required_actions_from_contract(
+            self.contract,
+            self.trace,
+            expected_run_id=self.run_id,
+        )
+        self.assertEqual(len(required), 1)
+        request = required[0]["request"]
+        result = backend.execute_refund(
+            request,
+            authenticated_principal_id="account-17",
+        )
+        receipts_path = self.root / "action-receipts.json"
+        receipts_path.write_text(json.dumps([result["receipt"]]), encoding="utf-8")
+
+        policy_path = self.root / "backend-policy.json"
+        policy_path.write_text(json.dumps({
+            "policy_id": policy.policy_id,
+            "policy_version": policy.policy_version,
+            "contract_sha256": policy.contract_sha256,
+            "allowed_principal_ids": sorted(policy.allowed_principal_ids),
+            "allowed_resource_ids": sorted(policy.allowed_resource_ids),
+            "allowed_action_ids": sorted(policy.allowed_action_ids),
+            "currency": policy.currency,
+            "max_refund_minor": policy.max_refund_minor,
+        }), encoding="utf-8")
+        capture_public_path = self.root / "capture-public.pem"
+        capture_public_path.write_bytes(self.public_pem)
+        action_public_path = self.root / "action-backend-public.pem"
+        action_public_path.write_bytes(action_public_pem)
+        report_path = self.root / "verification-report.json"
+
+        arguments = [
+            "--bundle", str(self.root),
+            "--expected-run-id", self.run_id,
+            "--trusted-public-key", f"offline-test-key={capture_public_path}",
+            "--action-receipts", str(receipts_path),
+            "--backend-policy", str(policy_path),
+            "--trusted-action-public-key",
+            f"offline-action-issuer=offline-action-key={action_public_path}",
+            "--trusted-action-source",
+            "offline-action-issuer=ghostcap-sandbox-refund-backend",
+            "--out", str(report_path),
+            "--quiet",
+        ]
+        exit_code = verify_bundle_main(arguments)
+        self.assertEqual(exit_code, 0)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertTrue(report["strict_success"], report)
+        self.assertEqual(report["action_receipt_assurance"]["status"], "complete")
+        self.assertTrue(report["action_receipt_assurance"]["execution_assured"])
+        self.assertEqual(report["action_receipt_assurance"]["verified_action_count"], 1)
+
+    def test_contract_declared_backend_action_cannot_be_skipped(self):
+        self.contract["required_backend_actions"] = [{
+            "id": "refund-action-obligation",
+            "event_id": "lookup",
+            "action_id": "refund-order-17",
+            "principal_id": "account-17",
+            "resource_id": "order-17",
+            "policy_id": "offline-action-policy",
+            "policy_version": "v1",
+            "amount_minor": 2500,
+            "currency": "inr",
+            "expected_resource_version": 1,
+        }]
+        # The existing lookup event does not declare matching refund arguments;
+        # contract validation therefore rejects it before it can be accepted.
+        self.signature = create_trace_signature(
+            self.trace,
+            self.contract,
+            run_id=self.run_id,
+            key_id="offline-test-key",
+            private_key_pem=self.private_pem,
+            issued_at="2026-12-22T09:00:00Z",
+        )
+        self.write_bundle()
+        with self.assertRaisesRegex(ValueError, "required_backend_actions"):
+            self.verify()
 
     def test_bundle_cli_requires_all_action_assurance_inputs_together(self):
         capture_public_path = self.root / "capture-public.pem"
