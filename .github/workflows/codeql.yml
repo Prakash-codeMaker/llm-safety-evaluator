@@ -2,9 +2,9 @@ name: CodeQL
 
 on:
   push:
-    branches: ["main", "ghostcap-fail-closed-hardening"]
+    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/**"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "ghostcap-fail-closed-hardening"]
   schedule:
     - cron: "23 4 * * 1"
 
