@@ -38,6 +38,10 @@ from .stripe_refunds import (
     StripeAdapterError,
     create_stripe_refund_attestation,
 )
+from .provider_attestations import (
+    append_provider_attestation_to_bundle,
+    verify_provider_attestation_assurance,
+)
 from .transparency_log import (
     append_receipt, create_signed_checkpoint, create_inclusion_proof,
     create_consistency_proof, verify_signed_checkpoint,
@@ -97,4 +101,6 @@ __all__ = [
     "StripeAPIClient",
     "StripeAdapterError",
     "create_stripe_refund_attestation",
+    "append_provider_attestation_to_bundle",
+    "verify_provider_attestation_assurance",
 ]
