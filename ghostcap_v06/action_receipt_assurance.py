@@ -155,7 +155,7 @@ def verify_action_receipt_assurance(
         )
         for item in requirements
     }
-    receipts_by_identity: dict[tuple[Any, Any, Any], list[Any]] = {}
+    receipts_by_identity: dict[tuple[Any, Any, Any, Any], list[Any]] = {}
     unclaimed = 0
     for package in receipt_packages:
         identity = _receipt_identity(package)
