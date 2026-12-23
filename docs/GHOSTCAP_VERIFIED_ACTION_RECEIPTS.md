@@ -323,7 +323,7 @@ This is a scoped engineering prototype, not production write-control infrastruct
 - A successful signature proves that the holder of the pinned backend key signed the statement. It does not independently prove that the backend, key custody, database host, policy provisioning or deployment was uncompromised.
 - The receipt's source timestamp is not a trusted timestamp-authority attestation.
 - The SDK hook can collect a receipt explicitly returned by a protected-write tool and forward it to the run-scoped capture receipt endpoint. This is collection, not independent signature validation: the offline verifier still checks the signature and pinned source trust. A tool that omits its receipt, or a receipt sink/capture outage, prevents a declared-action run from sealing cleanly.
-- Denied requests do not currently produce signed denial receipts. A separate security-event stream may be appropriate for production audit.
+- The sandbox backend now emits a separate append-only Ed25519 denial receipt for authenticated, schema-valid rejected write attempts. The signed `rejected` outcome is distinct from a successful action receipt, is exposed in sanitized HTTP 403/409 responses, and can be independently checked with `verify_backend_action_denial_receipt`. These denial packages are not yet ingested into the capture-service receipt ledger or bound into the standard offline evidence bundle; a production audit stream still needs explicit delivery, retention and replay policy.
 - The database immutability triggers protect against ordinary application updates/deletes, not a host administrator or attacker who can replace the database file or alter the backend process.
 
 ## Remaining P1 work
