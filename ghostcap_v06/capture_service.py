@@ -1262,6 +1262,15 @@ class CaptureServiceClient:
         self.register_run_token(run_id, capture_token)
         return run_id
 
+    def event_sink(self, run_id: str):
+        """Return a callback suitable for OpenAIAgentsHooks.capture_event_sink."""
+        _non_empty_string(run_id, "run_id", 64)
+
+        def sink(event: dict[str, Any]) -> dict[str, Any]:
+            return self.append_event(run_id, event)
+
+        return sink
+
     def append_event(self, run_id: str, event: dict[str, Any]) -> dict[str, Any]:
         token = self._run_tokens.get(run_id)
         if token is None:
