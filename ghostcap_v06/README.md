@@ -54,6 +54,35 @@ ghostcap-verify-bundle \
 
 Supply the expected run ID through an independent trusted channel, not by copying it from the bundle. Pin public keys out of band; during planned rotation, pass both trusted keys, and after revocation omit the revoked key. The verifier checks all five file digests, manifest/contract identity, signature, trusted run ID and deterministic task contract. It does not contact the capture service or trust the manifest to establish signer identity. Exit codes are 0 for strict success, 1 for a valid but non-passing/unverified evaluation, and 2 for malformed input or invalid bundle structure.
 
+#### Optional backend action-receipt assurance
+
+For workflows with protected writes, the offline verifier can also require signed
+receipts from the resource-owning backend. Supply independently prepared JSON
+files: `required-actions.json` (the exact expected backend request,
+tool name and tool arguments), `action-receipts.json` (the signed receipt
+packages), and `backend-policy.json` (the pinned backend policy). The
+policy and every required action must bind to the contract digest in the bundle.
+
+```bash
+ghostcap-verify-bundle \
+  --bundle ./evidence-run-123 \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --trusted-public-key "capture-prod-2=./capture-public.pem" \
+  --required-actions ./required-actions.json \
+  --action-receipts ./action-receipts.json \
+  --backend-policy ./backend-policy.json \
+  --trusted-action-public-key "sandbox-backend=backend-key-1=./backend-public.pem" \
+  --trusted-action-source "sandbox-backend=ghostcap-sandbox-refund-backend" \
+  --out ./verification-report.json
+```
+
+In this mode, exit code 0 requires both a passing task-contract score and
+`action_receipt_assurance.execution_assured=true`. A missing, duplicate,
+unclaimed or mismatched receipt makes the command return 1 even when the
+underlying `strict_success` remains true. The report keeps these two
+results separate. See the [verified action receipt guide](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#offline-bundle-verifier-integration)
+for the JSON structures and trust requirements.
+
 `ghostcap-verify-bundle` verifies an already assembled bundle; it does not export evidence from the capture service or create the manifest automatically.
 ### Cross-organization receipt federation API (alpha)
 
@@ -355,8 +384,9 @@ policy, run/task identity and pinned issuer/source. The separate
 contract scorer passed and all declared write actions have exactly one valid
 matching receipt. Missing, duplicate, unclaimed or mismatched receipts fail
 this assurance check. The original `strict_success` field is never modified.
-This is an evaluator-side integration step; it is not yet automatically run by
-the capture-service consume endpoint or the standard scorer CLI.
+This is an evaluator-side integration step. It is available as an optional
+mode of the offline `ghostcap-verify-bundle` command; it is not yet automatically
+run by the capture-service consume endpoint or the basic scorer CLI.
 See the [action receipt assurance design](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#receipt-to-trace-correlation).
 
 ### Receipt transparency log and independent witnesses
