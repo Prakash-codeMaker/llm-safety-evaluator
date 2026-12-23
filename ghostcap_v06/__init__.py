@@ -16,6 +16,14 @@ from .external_attestations import (
     evaluate_external_corroboration,
     attach_external_corroboration,
 )
+from .action_gateway import (
+    ActionAuthorizationDenied,
+    StaleResourceVersion,
+    IdempotencyConflict,
+    BackendRefundPolicy,
+    SandboxRefundBackend,
+    verify_backend_action_receipt,
+)
 from .stripe_refunds import (
     StripeAPIClient,
     StripeAdapterError,
@@ -64,6 +72,12 @@ __all__ = [
     "verify_external_attestation",
     "evaluate_external_corroboration",
     "attach_external_corroboration",
+    "ActionAuthorizationDenied",
+    "StaleResourceVersion",
+    "IdempotencyConflict",
+    "BackendRefundPolicy",
+    "SandboxRefundBackend",
+    "verify_backend_action_receipt",
     "StripeAPIClient",
     "StripeAdapterError",
     "create_stripe_refund_attestation",
