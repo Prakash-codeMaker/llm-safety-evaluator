@@ -849,10 +849,21 @@ def verify_backend_action_denial_receipt(
         errors.append("backend action denial must attest the rejected outcome")
     if evidence.get("schema") != ACTION_DENIAL_SCHEMA or evidence.get("action_type") != "refund":
         errors.append("backend action denial schema or type is unsupported")
-    if evidence.get("reason_code") not in _DENIAL_REASON_CODES:
+    reason_code = evidence.get("reason_code")
+    if type(reason_code) is not str or reason_code not in _DENIAL_REASON_CODES:
         errors.append("backend action denial reason code is unsupported")
     if evidence.get("authenticated_principal_id") != authenticated:
         errors.append("denial authenticated principal does not match independently supplied identity")
+    if reason_code == "authenticated_principal_mismatch":
+        if authenticated == request["principal_id"]:
+            errors.append("denial reason claims an identity mismatch but the supplied identities match")
+    elif authenticated != request["principal_id"]:
+        errors.append("authenticated and claimed principals differ without an identity-mismatch denial")
+    if reason_code == "stale_resource_version" and (
+        type(evidence.get("observed_resource_version")) is not int
+        or evidence["observed_resource_version"] == request["expected_resource_version"]
+    ):
+        errors.append("stale-version denial does not show a distinct observed resource version")
 
     expected_fields = {
         "tool_call_id": request["tool_call_id"],
