@@ -92,7 +92,7 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def write_bundle(self, *, action_receipts=None):
+    def write_bundle(self, *, action_receipts=None, provider_attestations=None):
         values = {
             "contract.json": self.contract,
             "trace.json": self.trace,
@@ -102,6 +102,8 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         }
         if action_receipts is not None:
             values["action_receipts.json"] = action_receipts
+        if provider_attestations is not None:
+            values["provider_attestations.json"] = provider_attestations
         files = {}
         for filename, value in values.items():
             raw = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -138,6 +140,20 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             expected_run_id=self.run_id,
             **kwargs,
         )
+
+
+    def test_provider_attestation_member_is_manifest_hashed_and_receipt_bound(self):
+        self.write_bundle(provider_attestations=[{"supplemental": "provider-proof"}])
+        report = self.verify()
+        self.assertTrue(report["offline_bundle"]["provider_attestations_file_present"])
+        self.assertEqual(report["offline_bundle"]["provider_attestation_count"], 1)
+        self.assertIn(
+            "provider_attestations.json",
+            report["offline_bundle"]["file_sha256"],
+        )
+        receipt = self.make_receipt(report)
+        verified = self.verify_receipt(receipt)
+        self.assertTrue(verified["verified"], verified)
 
     def test_valid_bundle_verifies_offline(self):
         report = self.verify()
