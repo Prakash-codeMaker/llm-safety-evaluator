@@ -207,6 +207,47 @@ service or standard scorer CLI. The caller is responsible for deriving
 `required_actions` from independently trusted contract/policy context; it
 must not construct the expected action solely from the receipt being checked.
 
+## Offline bundle verifier integration
+
+The optional receipt check is available from the normal offline bundle command.
+Supply a JSON list of required actions, a JSON list of receipt packages, the
+independently pinned backend policy, and issuer/source trust:
+
+```bash
+ghostcap-verify-bundle \
+  --bundle ./captured-run \
+  --expected-run-id "run-id-from-independent-run-control" \
+  --trusted-public-key "capture-key-1=./capture-public.pem" \
+  --required-actions ./required-actions.json \
+  --action-receipts ./action-receipts.json \
+  --backend-policy ./backend-policy.json \
+  --trusted-action-public-key "sandbox-backend=backend-key-1=./backend-public.pem" \
+  --trusted-action-source "sandbox-backend=ghostcap-sandbox-refund-backend" \
+  --out ./verification-report.json
+```
+
+The required-actions file is a JSON list. Each item contains the complete
+expected backend request, expected captured tool name and exact tool arguments.
+The action-receipts file is a JSON list of the signed packages returned by the
+resource-owning backend. The policy file contains the exact fields documented
+above. The policy and every required request must carry the SHA-256 digest of
+the contract in the bundle; the command computes that digest from the verified
+bundle instead of trusting a caller-provided digest.
+
+When action assurance is configured, the CLI reads the trace from the verified
+bundle, runs the separate receipt-to-trace check, and writes
+`action_receipt_assurance` into the report. Its exit code is zero only when
+the ordinary task result passed **and** `execution_assured=true`. A task may
+therefore retain `strict_success=true` while the CLI returns one because a
+required backend receipt is missing or invalid. This is intentional: the
+report preserves task correctness and independently reports whether protected
+writes were corroborated at the backend boundary.
+
+When `--receipt-out` is also used, the verifier signature binds the complete
+report digest, including action assurance. The verifier receipt's
+`strict_success` field continues to represent the task-contract result; do
+not interpret it as a replacement for `action_receipt_assurance.execution_assured`.
+
 ## What this does not prove
 
 This is a scoped engineering prototype, not production write-control infrastructure.
