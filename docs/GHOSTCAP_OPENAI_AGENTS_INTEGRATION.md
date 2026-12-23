@@ -219,7 +219,7 @@ ghostcap-capture --database "$PWD/private-data/ghostcap-capture.sqlite3"
 
 The HTTP listener defaults to loopback on port 8765. To reach it from a separate host, bind only behind a TLS/mTLS reverse proxy and explicitly pass `--allow-remote-bind`. Do not expose the built-in HTTP listener directly to an untrusted network. Use three distinct credentials: the control-plane token creates runs and reads status; the run-scoped writer token appends events and seals one run; the separate consumer token is reserved for the evaluator to consume sealed evidence. The agent process should not receive the consumer token, and the evaluator should not receive the control-plane or writer token. Each run's writer token is stored only as a SHA-256 hash in SQLite, is scoped to that run, and is rejected after consumption. `CaptureServiceClient` retains the token in memory; use `register_run_token(run_id, capture_token)` only when restoring a token from secure application storage. This is an alpha single-tenant authorization model, not a multi-tenant service.
 
-In the agent application, create the run before starting the model and stream events from the SDK lifecycle hooks. The sink can be asynchronous; this example moves the synchronous HTTP client off the event loop:
+In the agent application, create the run before starting the model and stream events from the SDK lifecycle hooks. A tool which performs a protected write should return the backend's signed receipt in its result, using the action gateway response shape `{"receipt": package, ...}` or the receipt package directly. The hook extracts that package and forwards it over a separate receipt sink; the SDK/model-visible tool output remains part of the normal trace.
 
 ```python
 import asyncio
@@ -235,45 +235,48 @@ run_id = capture.create_run(contract)
 async def capture_sink(event):
     await asyncio.to_thread(capture.append_event, run_id, event)
 
+async def action_receipt_sink(package):
+    await asyncio.to_thread(capture.append_action_receipt, run_id, package)
+
 hooks = OpenAIAgentsHooks(
     state_snapshot=snapshot,
     effect_observer=observe_effects,
     result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
     capture_event_sink=capture_sink,
+    capture_action_receipt_sink=action_receipt_sink,
 )
 
 # Run the agent with hooks=hooks, then capture final_state.
-# Preferred: flush diagnostics and refuse to seal unless the adapter is clean.
+# The contract's required_backend_actions entries are enforced by seal_run().
 await capture.seal_run_after_hooks(run_id, hooks)
 ```
 
-The evaluator uses a separate client that has only the consumer credential; pass the run ID through the evaluator's trusted run-control channel:
+For a contract with `required_backend_actions`, the capture service accepts only receipts whose run/task/action, contract digest, principal/resource/policy fields and exact required tool-call identity match the captured run. It also requires one successful captured result and exactly one receipt for each declared action before sealing. Receipt ingestion checks the package structure and task/run/call linkage; it does **not** validate the backend signature. The offline verifier performs the cryptographic signature check against the independently pinned backend public key and issuer/source mapping.
+
+The evaluator uses a separate client that has only the consumer credential. Prefer `consume_to_bundle()`: it performs the one-time consume and writes a verifier-ready directory containing the five required evidence files plus a manifest-hashed `action_receipts.json` when the task contract declares protected backend actions.
 
 ```python
 consumer = CaptureServiceClient(
     "https://capture.example.com",
     consumer_token=os.environ["GHOSTCAP_CAPTURE_CONSUMER_TOKEN"],
 )
-evidence = consumer.consume_run(trusted_run_id)
+bundle_path = consumer.consume_to_bundle(trusted_run_id, "./evidence-run")
 ```
 
-Evaluate only the evidence returned by the one-time consume operation. Use a public key pinned in evaluator configuration and the run ID allocated by the trusted capture service:
+Run the offline verifier against that bundle. It derives the required actions from the signed contract and trace, reads the embedded receipt packages, and checks their signatures and exact trace correlation. No separate receipt export file is needed:
 
-```python
-from ghostcap_v06 import evaluate
-
-report = evaluate(
-    evidence["contract"],
-    evidence["trace"],
-    initial_state,
-    final_state,
-    trace_signature=evidence["trace_signature"],
-    trusted_public_keys={"capture-prod-1": capture_public_key_pem},
-    expected_run_id=evidence["expected_run_id"],
-)
+```bash
+ghostcap-verify-bundle \\
+  --bundle ./evidence-run \\
+  --expected-run-id "run-id-from-independent-run-control" \\
+  --trusted-public-key "capture-prod-1=./capture-public-key.pem" \\
+  --backend-policy ./backend-policy.json \\
+  --trusted-action-public-key "sandbox-backend=backend-key-1=./backend-public.pem" \\
+  --trusted-action-source "sandbox-backend=ghostcap-sandbox-refund-backend" \\
+  --out ./verification-report.json
 ```
 
-The capture service refuses to seal a run with a missing tool result, duplicate call IDs, invalid sequence/turn ordering, a result exposed before it was captured, or any flushed SDK instrumentation diagnostic. Tool-result visibility is server-derived from the actual IDs forwarded by `on_llm_start`; callers cannot set `visible_before_turn` themselves. Event records are protected against SQL UPDATE/DELETE through SQLite triggers. Each event and contract is strict-JSON validated and bounded in size; per-run event count is capped.
+The capture service refuses to seal a run with a missing tool result, duplicate call IDs, invalid sequence/turn ordering, a result exposed before it was captured, an instrumentation diagnostic, or a missing/mismatched/duplicate receipt for a contract-declared protected write. Tool-result visibility is server-derived from the actual IDs forwarded by `on_llm_start`; callers cannot set `visible_before_turn` themselves. Event records and backend receipt records are append-only under SQLite triggers. Each event and contract is strict-JSON validated and bounded in size; per-run event count is capped.
 
 A successful flush means diagnostic events were delivered; it does not mean the run was clean. The helper `CaptureServiceClient.seal_run_after_hooks(run_id, hooks)` performs the flush, checks `hooks.instrumentation_errors`, and refuses to seal when the flush failed or any diagnostic exists. Prefer it over calling `seal_run()` directly from an SDK integration.
 
