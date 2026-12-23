@@ -303,6 +303,38 @@ Stripe credentials. A live test-mode run against an account you control is
 still required before treating the integration as operationally validated.
 See the [Stage D design and limitations](../docs/GHOSTCAP_INDEPENDENT_EVIDENCE_NETWORK.md#10-stage-d2--stripe-refund-adapter).
 
+### Backend-enforced sandbox actions and verified action receipts (P1 prototype)
+
+The P1 reference implementation adds a resource-owning sandbox refund backend
+in `ghostcap_v06/action_gateway.py`. Unlike the agent-side guard, the backend
+checks its own configured policy at the resource mutation boundary. It binds
+the requested principal to a separately supplied identity from trusted backend
+authentication middleware, enforces resource ownership, action/resource
+allowlists, policy and contract versions, amount/currency limits, and an
+expected resource version.
+
+The sandbox commits the refund-state update and signed
+`ghostcap.backend-action-receipt.v1` evidence in the same SQLite transaction.
+The receipt binds the tool-call ID, exact request digest, policy digest,
+resource version/balance before and after, transaction ID and idempotency-key
+digest. Exact retries return the original receipt without mutating twice;
+conflicting idempotency or tool-call reuse is rejected.
+
+Verify receipts with `verify_backend_action_receipt`, an independently
+pinned issuer key/source, the expected request and the expected backend policy.
+The result can be included in the existing external-corroboration report and
+the existing persisted replay store can consume it once. The added tests cover
+direct backend calls without the agent-side guard, principal spoofing, policy
+denials, stale versions, retries, concurrency, tampering and replay.
+
+This is a local alpha reference backend, not a network service or a live
+payment integration. The authenticated-principal argument must be injected by
+real backend authentication middleware; it must never be copied from the
+agent's payload. The database and signing key must not be accessible to the
+agent. The production service boundary, tenant identity, managed key custody,
+live resource-system integration and automatic capture-service correlation
+remain open. See the [verified action receipt design and limitations](../docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md).
+
 ### Receipt transparency log and independent witnesses
 
 The alpha transparency-log implementation appends authenticated verifier receipts into an append-only SQLite ledger. It uses domain-separated Merkle leaf/node hashes and supports signed tree checkpoints, inclusion proofs for a receipt, and consistency proofs between two tree sizes.
