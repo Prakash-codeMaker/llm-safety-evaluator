@@ -195,9 +195,9 @@ class OpenAIAgentsHooks(_RunHooksBase):
         self._turn_index = 0
         self._pending: dict[str, dict[str, Any]] = {}
         self._completed: set[str] = set()
-        # Keep the normalized result that was actually recorded so visibility
-        # can be checked against the model-input payload, not only its call ID.
-        self._captured_results: dict[str, dict[str, Any]] = {}
+        # Keep the JSON-safe expected model output so visibility can be checked
+        # against payload content, not only the call ID or trace wrapper.
+        self._captured_results: dict[str, Any] = {}
         self._visible: set[str] = set()
         self.instrumentation_errors: list[dict[str, str]] = []
 
