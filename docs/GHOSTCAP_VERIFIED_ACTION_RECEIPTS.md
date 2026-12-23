@@ -82,22 +82,23 @@ backend = SandboxRefundBackend(
     private_key_pem=backend_private_key_pem,
 )
 
+request = {
+    "run_id": "run-refund-001",
+    "task_id": "refund-order-17",
+    "action_id": "refund-order-17",
+    "tool_call_id": "call-refund-001",
+    "principal_id": "account-17",
+    "resource_id": "order-17",
+    "policy_id": policy.policy_id,
+    "policy_version": policy.policy_version,
+    "contract_sha256": policy.contract_sha256,
+    "amount_minor": 2500,
+    "currency": "inr",
+    "expected_resource_version": 1,
+    "idempotency_key": "refund-idempotency-0001",
+}
 result = backend.execute_refund(
-    {
-        "run_id": "run-refund-001",
-        "task_id": "refund-order-17",
-        "action_id": "refund-order-17",
-        "tool_call_id": "call-refund-001",
-        "principal_id": "account-17",
-        "resource_id": "order-17",
-        "policy_id": policy.policy_id,
-        "policy_version": policy.policy_version,
-        "contract_sha256": policy.contract_sha256,
-        "amount_minor": 2500,
-        "currency": "inr",
-        "expected_resource_version": 1,
-        "idempotency_key": "refund-idempotency-0001",
-    },
+    request,
     # This value must come from backend authentication middleware.
     authenticated_principal_id=authenticated_principal_id,
 )
