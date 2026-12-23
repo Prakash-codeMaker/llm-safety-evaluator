@@ -302,6 +302,21 @@ class LocalMCPGuardTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipIf(HostedMCPTool is None, "openai-agents dependency is not installed")
+class AgentHandoffAuditTests(unittest.TestCase):
+    def test_agent_handoffs_fail_closed_until_delegate_graph_is_guarded(self):
+        guard = PreExecutionGuard(_hosted_mcp_contract())
+        agent_without_handoffs = SimpleNamespace(
+            tools=[], mcp_servers=[], handoffs=[]
+        )
+        guard.assert_agent_guarded(agent_without_handoffs)
+
+        agent_with_handoff = SimpleNamespace(
+            tools=[], mcp_servers=[], handoffs=[SimpleNamespace(name="delegate")]
+        )
+        with self.assertRaisesRegex(ValueError, "agent handoffs"):
+            guard.assert_agent_guarded(agent_with_handoff)
+
+
 class HostedMCPGuardTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.guard = PreExecutionGuard(
