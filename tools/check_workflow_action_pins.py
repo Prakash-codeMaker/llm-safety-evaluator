@@ -10,6 +10,9 @@ from pathlib import Path
 USES_LINE = re.compile(
     r"^(?P<indent>\s*)(?:-\s*)?uses:\s*(?P<ref>[^#\s]+)"
 )
+USES_BLOCK_SCALAR = re.compile(
+    r"^(?P<indent>\s*)(?:-\s*)?uses:\s*[|>][+-]?\d?\s*(?:#.*)?$"
+)
 BLOCK_SCALAR = re.compile(
     r"^(?P<indent>\s*)(?:-\s*)?[^#][^:]*:\s*[|>][+-]?\d?\s*(?:#.*)?$"
 )
@@ -33,6 +36,16 @@ def check_workflow_text(text: str, source: str = "<memory>") -> tuple[int, list[
                 continue
             block_scalar_indent = None
 
+        uses_scalar = USES_BLOCK_SCALAR.match(line)
+        if uses_scalar is not None:
+            count += 1
+            violations.append(
+                f"{source}:{line_number}: block-scalar uses values are not allowed; "
+                "write the action reference as a single scalar pinned to a full commit SHA"
+            )
+            block_scalar_indent = len(uses_scalar.group("indent"))
+            continue
+
         scalar_match = BLOCK_SCALAR.match(line)
         if scalar_match is not None:
             block_scalar_indent = len(scalar_match.group("indent"))
@@ -43,6 +56,9 @@ def check_workflow_text(text: str, source: str = "<memory>") -> tuple[int, list[
             continue
 
         reference = match.group("ref")
+        if len(reference) >= 2 and reference[0] == reference[-1] and reference[0] in {"'", '"'}:
+            reference = reference[1:-1]
+
         if reference.startswith("./"):
             continue
 
