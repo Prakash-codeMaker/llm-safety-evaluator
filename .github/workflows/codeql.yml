@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts"]
+    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/denial-capture-pipeline"]
   schedule:
     - cron: "23 4 * * 1"
 
