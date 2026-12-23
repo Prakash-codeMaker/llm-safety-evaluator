@@ -23,7 +23,12 @@ from ghostcap_v06.action_receipt_assurance import (
     build_required_actions_from_contract,
     verify_action_denial_assurance,
 )
-from ghostcap_v06.capture_service import CaptureLedger, CaptureServiceClient, create_app
+from ghostcap_v06.capture_service import (
+    CaptureLedger,
+    CaptureServiceClient,
+    CaptureValidationError,
+    create_app,
+)
 from ghostcap_v06.openai_agents import OpenAIAgentsHooks
 from ghostcap_v06.scorer import contract_sha256
 from ghostcap_v06.verification_bundle import main as verify_bundle_main, verify_bundle
@@ -164,10 +169,12 @@ class SignedActionDenialPipelineTests(unittest.TestCase):
                 tool_arguments=json.dumps(call["arguments"]),
             )
             await hooks.on_tool_start(context, None, None)
-            tool_output = {
+            # Exercise the JSON-text tool-output path as well as the
+            # ordinary structured SDK result path.
+            tool_output = json.dumps({
                 "detail": "action is not authorized",
                 "denial_receipt": denial,
-            }
+            })
             await hooks.on_tool_end(context, None, None, tool_output)
             await hooks.on_llm_start(
                 None,
@@ -312,6 +319,26 @@ class SignedActionDenialPipelineTests(unittest.TestCase):
         run_id, bundle_path, required, evidence, assurance = asyncio.run(run_and_capture())
         self.assertTrue((bundle_path / "action_denials.json").is_file())
         self.assertEqual(assurance["status"], "verified")
+
+    def test_success_and_denial_outcomes_cannot_both_claim_one_action(self):
+        action_id = self.contract["required_backend_actions"][0]["action_id"]
+        fake_success_package = {
+            "attestation": {"action_id": action_id},
+            "evidence": {"tool_call_id": "one-call"},
+        }
+        with self.assertRaisesRegex(
+            CaptureValidationError,
+            "both successful and denied outcomes",
+        ):
+            CaptureLedger._validate_required_action_receipts(
+                self.contract,
+                [],
+                [fake_success_package],
+                run_id="run-outcome-conflict",
+                task_id=self.contract["task_id"],
+                contract_sha256=self.contract_digest,
+                denied_action_ids={action_id},
+            )
 
     def test_http_denial_route_is_run_writer_scoped_and_idempotent(self):
         admin_token = "capture-control-token-" + ("a" * 40)
