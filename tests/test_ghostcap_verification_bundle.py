@@ -16,6 +16,7 @@ except ImportError:
     Ed25519PrivateKey = None
 
 from ghostcap_v06.provenance import create_trace_signature
+from ghostcap_v06.scorer import contract_sha256
 from ghostcap_v06.verification_bundle import (
     BUNDLE_SCHEMA,
     create_verification_receipt,
@@ -249,6 +250,103 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             handle.write(" ")
         with self.assertRaisesRegex(ValueError, "changed after verification"):
             self.make_receipt(report)
+
+
+    def test_bundle_cli_fails_closed_when_required_backend_receipt_is_missing(self):
+        action_key = Ed25519PrivateKey.generate()
+        action_public_pem = action_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        action_public_path = self.root / "action-backend-public.pem"
+        action_public_path.write_bytes(action_public_pem)
+
+        contract_digest = contract_sha256(self.contract)
+        policy = {
+            "policy_id": "offline-action-policy",
+            "policy_version": "v1",
+            "contract_sha256": contract_digest,
+            "allowed_principal_ids": ["account-17"],
+            "allowed_resource_ids": ["order-17"],
+            "allowed_action_ids": ["refund-order-17"],
+            "currency": "inr",
+            "max_refund_minor": 5000,
+        }
+        policy_path = self.root / "backend-policy.json"
+        policy_path.write_text(json.dumps(policy), encoding="utf-8")
+
+        request = {
+            "run_id": self.run_id,
+            "task_id": self.contract["task_id"],
+            "action_id": "refund-order-17",
+            "tool_call_id": "missing-refund-tool-call",
+            "principal_id": "account-17",
+            "resource_id": "order-17",
+            "policy_id": policy["policy_id"],
+            "policy_version": policy["policy_version"],
+            "contract_sha256": contract_digest,
+            "amount_minor": 2500,
+            "currency": "inr",
+            "expected_resource_version": 1,
+            "idempotency_key": "offline-refund-idempotency-0001",
+        }
+        required_actions_path = self.root / "required-actions.json"
+        required_actions_path.write_text(
+            json.dumps([{
+                "request": request,
+                "tool_name": "refund_order",
+                "tool_arguments": {
+                    "resource_id": "order-17",
+                    "amount_minor": 2500,
+                    "currency": "inr",
+                    "expected_resource_version": 1,
+                },
+            }]),
+            encoding="utf-8",
+        )
+        receipts_path = self.root / "action-receipts.json"
+        receipts_path.write_text("[]", encoding="utf-8")
+
+        capture_public_path = self.root / "capture-public.pem"
+        capture_public_path.write_bytes(self.public_pem)
+        report_path = self.root / "verification-report.json"
+        arguments = [
+            "--bundle", str(self.root),
+            "--expected-run-id", self.run_id,
+            "--trusted-public-key", f"offline-test-key={capture_public_path}",
+            "--required-actions", str(required_actions_path),
+            "--action-receipts", str(receipts_path),
+            "--backend-policy", str(policy_path),
+            "--trusted-action-public-key",
+            f"offline-action-issuer=offline-action-key={action_public_path}",
+            "--trusted-action-source",
+            "offline-action-issuer=ghostcap-sandbox-refund-backend",
+            "--out", str(report_path),
+            "--quiet",
+        ]
+
+        exit_code = verify_bundle_main(arguments)
+        self.assertEqual(exit_code, 1)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertTrue(report["strict_success"])
+        self.assertEqual(report["action_receipt_assurance"]["status"], "missing")
+        self.assertFalse(report["action_receipt_assurance"]["execution_assured"])
+
+    def test_bundle_cli_requires_all_action_assurance_inputs_together(self):
+        capture_public_path = self.root / "capture-public.pem"
+        capture_public_path.write_bytes(self.public_pem)
+        stderr = io.StringIO()
+        arguments = [
+            "--bundle", str(self.root),
+            "--expected-run-id", self.run_id,
+            "--trusted-public-key", f"offline-test-key={capture_public_path}",
+            "--required-actions", str(self.root / "required-actions.json"),
+            "--quiet",
+        ]
+        with contextlib.redirect_stderr(stderr):
+            exit_code = verify_bundle_main(arguments)
+        self.assertEqual(exit_code, 2)
+        self.assertIn("must be supplied together", stderr.getvalue())
 
 
 if __name__ == "__main__":
