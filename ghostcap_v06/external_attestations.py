@@ -26,6 +26,9 @@ from typing import Any
 ATTESTATION_SCHEMA = "ghostcap.external-action-attestation.v1"
 MAX_EVIDENCE_BYTES = 1024 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
+_MAX_JSON_DEPTH = 128
+_MAX_SIGNATURE_B64_LENGTH = 88
+_MAX_TIMESTAMP_LENGTH = 64
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _TIMESTAMP_SEMANTICS = {
@@ -44,15 +47,35 @@ _FIELDS = {
 
 
 def _strict_json(value: Any) -> bool:
-    if value is None or type(value) in (str, bool, int):
-        return True
-    if type(value) is float:
-        return math.isfinite(value)
-    if type(value) is list:
-        return all(_strict_json(item) for item in value)
-    if type(value) is dict:
-        return all(type(key) is str and _strict_json(item) for key, item in value.items())
-    return False
+    """Validate evidence iteratively and reject cycles or pathological nesting."""
+    pending = [(value, 0, False)]
+    active_containers: set[int] = set()
+    while pending:
+        current, depth, leaving = pending.pop()
+        if leaving:
+            active_containers.remove(id(current))
+            continue
+        if current is None or type(current) in (str, bool, int):
+            continue
+        if type(current) is float:
+            if not math.isfinite(current):
+                return False
+            continue
+        if type(current) not in (list, dict) or depth > _MAX_JSON_DEPTH:
+            return False
+        identity = id(current)
+        if identity in active_containers:
+            return False
+        active_containers.add(identity)
+        pending.append((current, depth, True))
+        if type(current) is dict:
+            for key, child in current.items():
+                if type(key) is not str:
+                    return False
+                pending.append((child, depth + 1, False))
+        else:
+            pending.extend((child, depth + 1, False) for child in current)
+    return True
 
 
 def _canonical(value: Any) -> bytes:
@@ -63,7 +86,7 @@ def _canonical(value: Any) -> bytes:
             value, sort_keys=True, separators=(",", ":"),
             ensure_ascii=False, allow_nan=False,
         ).encode("utf-8")
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("value must be canonical strict JSON") from exc
     if len(result) > MAX_EVIDENCE_BYTES:
         raise ValueError(f"canonical evidence exceeds {MAX_EVIDENCE_BYTES} bytes")
@@ -77,8 +100,8 @@ def _identifier(value: Any, label: str) -> str:
 
 
 def _timestamp(value: Any, label: str) -> str:
-    if type(value) is not str or not value:
-        raise ValueError(f"{label} must be a timezone-aware ISO-8601 timestamp")
+    if type(value) is not str or not value or len(value) > _MAX_TIMESTAMP_LENGTH:
+        raise ValueError(f"{label} must be a timezone-aware ISO-8601 timestamp of at most 64 characters")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None or parsed.utcoffset() is None:
@@ -286,16 +309,20 @@ def verify_external_attestation(
             or isinstance(allowed_sources, (str, bytes))
             or envelope["source_system"] not in allowed_sources):
         errors.append("issuer is not trusted to attest this source_system")
-    if type(envelope.get("signature")) is not str or not envelope["signature"]:
-        errors.append("attestation signature must be a non-empty base64 string")
+    if (type(envelope.get("signature")) is not str
+            or len(envelope["signature"]) != _MAX_SIGNATURE_B64_LENGTH):
+        errors.append(
+            "attestation signature must use the canonical 88-character Base64 encoding of a 64-byte Ed25519 signature"
+        )
     if errors:
         return result
 
     try:
         from cryptography.exceptions import InvalidSignature
         signature = base64.b64decode(envelope["signature"], validate=True)
-        if len(signature) != 64:
-            raise ValueError("Ed25519 signatures must decode to exactly 64 bytes")
+        if (len(signature) != 64
+                or base64.b64encode(signature).decode("ascii") != envelope["signature"]):
+            raise ValueError("Ed25519 signature must use canonical Base64 for exactly 64 bytes")
         _load_public_key(issuer_keys[envelope["key_id"]]).verify(signature, _payload(envelope))
     except (InvalidSignature, ValueError, TypeError) as exc:
         errors.append(f"external attestation signature verification failed: {exc}")
