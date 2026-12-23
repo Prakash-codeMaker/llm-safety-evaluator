@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -240,6 +241,27 @@ class CaptureLedger:
                     event_json TEXT NOT NULL,
                     PRIMARY KEY (run_id, seq)
                 );
+                CREATE TABLE IF NOT EXISTS capture_action_receipts (
+                    run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
+                    receipt_index INTEGER NOT NULL,
+                    issuer_id TEXT NOT NULL,
+                    action_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, receipt_index),
+                    UNIQUE (run_id, issuer_id, action_id, tool_call_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS capture_action_receipts_no_update
+                BEFORE UPDATE ON capture_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture action receipts are append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_action_receipts_no_delete
+                BEFORE DELETE ON capture_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture action receipts are append-only');
+                END;
                 CREATE TABLE IF NOT EXISTS capture_event_index (
                     run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
                     seq INTEGER NOT NULL,
@@ -662,6 +684,224 @@ class CaptureLedger:
             db.commit()
         return {"run_id": run_id, "seq": seq, "accepted": True}
 
+    @staticmethod
+    def _validate_action_receipt_package(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        safe = _strict_json(package)
+        if type(safe) is not dict or set(safe) != {"attestation", "evidence"}:
+            raise CaptureValidationError("action receipt must contain exactly attestation and evidence")
+        envelope = safe["attestation"]
+        evidence = safe["evidence"]
+        if type(envelope) is not dict or type(evidence) is not dict:
+            raise CaptureValidationError("action receipt attestation and evidence must be objects")
+        if (
+            envelope.get("schema") != "ghostcap.external-action-attestation.v1"
+            or envelope.get("algorithm") != "Ed25519"
+            or type(envelope.get("issuer_id")) is not str
+            or not envelope["issuer_id"]
+            or type(envelope.get("key_id")) is not str
+            or not envelope["key_id"]
+            or type(envelope.get("signature")) is not str
+            or not envelope["signature"]
+        ):
+            raise CaptureValidationError("action receipt attestation envelope is malformed")
+        if (
+            evidence.get("schema") != "ghostcap.backend-action-receipt.v1"
+            or type(evidence.get("tool_call_id")) is not str
+            or not evidence["tool_call_id"]
+            or type(evidence.get("transaction_id")) is not str
+            or not evidence["transaction_id"]
+        ):
+            raise CaptureValidationError("backend action receipt evidence is malformed")
+        return safe, envelope, evidence
+
+    @staticmethod
+    def _validate_required_action_receipts(
+        contract: dict[str, Any],
+        trace: list[dict[str, Any]],
+        packages: list[dict[str, Any]],
+        *,
+        run_id: str,
+        task_id: str,
+        contract_sha256: str,
+    ) -> None:
+        required = contract.get("required_backend_actions", [])
+        if type(required) is not list:
+            raise CaptureValidationError("contract.required_backend_actions must be a list")
+        if not required:
+            if packages:
+                raise CaptureValidationError("action receipts were supplied for a contract with no required_backend_actions")
+            return
+        if len(packages) != len(required):
+            raise CaptureValidationError(
+                "refusing to seal: every contract-declared backend action must have exactly one captured receipt"
+            )
+
+        events_by_id = {
+            event.get("id"): event for event in contract.get("required_events", [])
+            if type(event) is dict and type(event.get("id")) is str
+        }
+        requirements = {item["action_id"]: item for item in required}
+        seen: set[tuple[str, str]] = set()
+        calls = {
+            event.get("call_id"): event for event in trace
+            if type(event) is dict and event.get("kind") == "tool_call"
+        }
+        results = {
+            event.get("call_id"): event for event in trace
+            if type(event) is dict and event.get("kind") == "tool_result"
+        }
+        for package in packages:
+            _safe, envelope, evidence = CaptureLedger._validate_action_receipt_package(package)
+            identity = (envelope.get("action_id"), evidence.get("tool_call_id"))
+            if identity in seen:
+                raise CaptureValidationError("duplicate captured backend action receipt identity")
+            seen.add(identity)
+            action = requirements.get(envelope.get("action_id"))
+            if action is None:
+                raise CaptureValidationError("captured backend action receipt is not declared by the task contract")
+            action_event = events_by_id.get(action.get("event_id"))
+            call_id = evidence.get("tool_call_id")
+            call = calls.get(call_id)
+            result = results.get(call_id)
+            if (
+                envelope.get("run_id") != run_id
+                or envelope.get("task_id") != task_id
+                or envelope.get("outcome") != "succeeded"
+                or evidence.get("contract_sha256") != contract_sha256
+                or evidence.get("action_id", envelope.get("action_id")) != envelope.get("action_id")
+                or evidence.get("principal_id") != action.get("principal_id")
+                or evidence.get("resource_id") != action.get("resource_id")
+                or evidence.get("policy_id") != action.get("policy_id")
+                or evidence.get("policy_version") != action.get("policy_version")
+                or evidence.get("amount_minor") != action.get("amount_minor")
+                or evidence.get("currency") != action.get("currency")
+                or evidence.get("resource_version_before") != action.get("expected_resource_version")
+            ):
+                raise CaptureValidationError("captured backend receipt identity or policy fields do not match the task contract")
+            if type(action_event) is not dict or type(call) is not dict or type(result) is not dict:
+                raise CaptureValidationError("required backend action has no matching captured tool call and result")
+            if (
+                call.get("tool") != action_event.get("tool")
+                or _canonical_json(call.get("arguments")) != _canonical_json(action_event.get("arguments"))
+                or result.get("ok") is not True
+            ):
+                raise CaptureValidationError("required backend action does not match one successful exact captured tool call")
+
+    def append_action_receipt(self, run_id: str, package: Any) -> dict[str, Any]:
+        """Append one backend-signed action receipt under a run-scoped writer token."""
+        _non_empty_string(run_id, "run_id", 64)
+        safe, envelope, evidence = self._validate_action_receipt_package(package)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute(
+                "SELECT task_id, contract_json, contract_sha256, status FROM capture_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                db.rollback()
+                raise CaptureNotFound("unknown capture run")
+            if run["status"] != "open":
+                db.rollback()
+                raise CaptureConflict("action receipts can only be appended to an open run")
+            contract = json.loads(run["contract_json"])
+            requirements = contract.get("required_backend_actions", [])
+            if type(requirements) is not list or not requirements:
+                db.rollback()
+                raise CaptureValidationError("task contract does not declare required_backend_actions")
+            action = next(
+                (item for item in requirements if item.get("action_id") == envelope.get("action_id")),
+                None,
+            )
+            if action is None:
+                db.rollback()
+                raise CaptureValidationError("action receipt action_id is not declared by the task contract")
+            if (
+                envelope.get("run_id") != run_id
+                or envelope.get("task_id") != run["task_id"]
+                or envelope.get("outcome") != "succeeded"
+                or evidence.get("contract_sha256") != run["contract_sha256"]
+                or evidence.get("principal_id") != action.get("principal_id")
+                or evidence.get("resource_id") != action.get("resource_id")
+                or evidence.get("policy_id") != action.get("policy_id")
+                or evidence.get("policy_version") != action.get("policy_version")
+                or evidence.get("amount_minor") != action.get("amount_minor")
+                or evidence.get("currency") != action.get("currency")
+                or evidence.get("resource_version_before") != action.get("expected_resource_version")
+            ):
+                db.rollback()
+                raise CaptureValidationError("backend receipt does not match the run's declared action")
+            event_definition = next(
+                (item for item in contract.get("required_events", []) if item.get("id") == action.get("event_id")),
+                None,
+            )
+            call_id = evidence["tool_call_id"]
+            call_row = db.execute(
+                """
+                SELECT events.event_json
+                  FROM capture_events AS events
+                  JOIN capture_event_index AS event_index
+                    ON event_index.run_id=events.run_id AND event_index.seq=events.seq
+                 WHERE events.run_id=? AND event_index.kind='tool_call' AND event_index.call_id=?
+                """,
+                (run_id, call_id),
+            ).fetchone()
+            if event_definition is None or call_row is None:
+                db.rollback()
+                raise CaptureConflict("backend receipt has no earlier matching captured tool call")
+            call = json.loads(call_row["event_json"])
+            if (
+                call.get("tool") != event_definition.get("tool")
+                or _canonical_json(call.get("arguments")) != _canonical_json(event_definition.get("arguments"))
+            ):
+                db.rollback()
+                raise CaptureValidationError("backend receipt tool-call identity does not match the exact contract event")
+
+            prior = db.execute(
+                """
+                SELECT receipt_json FROM capture_action_receipts
+                 WHERE run_id=? AND issuer_id=? AND action_id=? AND tool_call_id=?
+                """,
+                (run_id, envelope["issuer_id"], envelope["action_id"], call_id),
+            ).fetchone()
+            canonical = _canonical_json(safe)
+            if prior is not None:
+                if prior["receipt_json"] != canonical:
+                    db.rollback()
+                    raise CaptureConflict("a different receipt already claims this backend action/tool-call identity")
+                db.commit()
+                return {
+                    "run_id": run_id,
+                    "accepted": True,
+                    "idempotent_replay": True,
+                    "action_id": envelope["action_id"],
+                    "tool_call_id": call_id,
+                }
+
+            existing_count = db.execute(
+                "SELECT COUNT(*) FROM capture_action_receipts WHERE run_id=?", (run_id,)
+            ).fetchone()[0]
+            if existing_count >= len(requirements):
+                db.rollback()
+                raise CaptureConflict("capture run already has every declared backend action receipt")
+            receipt_index = existing_count + 1
+            received_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            db.execute(
+                """
+                INSERT INTO capture_action_receipts
+                    (run_id, receipt_index, issuer_id, action_id, tool_call_id, receipt_json, received_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (run_id, receipt_index, envelope["issuer_id"], envelope["action_id"], call_id, canonical, received_at),
+            )
+            db.commit()
+        return {
+            "run_id": run_id,
+            "accepted": True,
+            "idempotent_replay": False,
+            "action_id": envelope["action_id"],
+            "tool_call_id": call_id,
+        }
+
     def _build_trace(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         calls: dict[str, dict[str, Any]] = {}
         results: dict[str, dict[str, Any]] = {}
@@ -779,6 +1019,16 @@ class CaptureLedger:
             events = [{"seq": row["seq"], "event": json.loads(row["event_json"])} for row in rows]
             contract = json.loads(run["contract_json"])
             trace = self._build_trace(events)
+            receipt_rows = db.execute(
+                "SELECT receipt_json FROM capture_action_receipts WHERE run_id=? ORDER BY receipt_index",
+                (run_id,),
+            ).fetchall()
+            action_receipts = [json.loads(row["receipt_json"]) for row in receipt_rows]
+            self._validate_required_action_receipts(
+                contract, trace, action_receipts,
+                run_id=run_id, task_id=run["task_id"],
+                contract_sha256=run["contract_sha256"],
+            )
             state_snapshots = {
                 stored["event"]["role"]: stored["event"]["state"]
                 for stored in events
@@ -849,6 +1099,11 @@ class CaptureLedger:
                 "consumed_at": consumed_at,
             }
             contract = evidence["contract"]
+            receipt_rows = db.execute(
+                "SELECT receipt_json FROM capture_action_receipts WHERE run_id=? ORDER BY receipt_index",
+                (run_id,),
+            ).fetchall()
+            evidence["action_receipts"] = [json.loads(row["receipt_json"]) for row in receipt_rows]
             if contract.get("require_state_commitment", False):
                 rows = db.execute(
                     """
@@ -1009,6 +1264,16 @@ class CaptureServiceClient:
             bearer_token=token,
         )
 
+    def append_action_receipt(self, run_id: str, package: dict[str, Any]) -> dict[str, Any]:
+        """Forward a backend-signed action receipt using this run's writer capability."""
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
+        return self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/action-receipts", {"receipt": package},
+            bearer_token=token,
+        )
+
     def seal_run(self, run_id: str) -> dict[str, Any]:
         token = self._run_tokens.get(run_id)
         if token is None:
@@ -1066,6 +1331,85 @@ class CaptureServiceClient:
         )
         self._run_tokens.pop(run_id, None)
         return evidence
+
+    def consume_to_bundle(self, run_id: str, destination: str | Path) -> Path:
+        """Consume evidence once and materialize a verifier-ready bundle, including action receipts.
+
+        The destination must not already exist. A recovery JSON is written before
+        bundle files so an interrupted local write does not discard the one-time
+        consume response.
+        """
+        target = Path(destination).expanduser().absolute()
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if target.exists() or target.is_symlink():
+            raise CaptureValidationError("bundle destination must not already exist")
+        target.mkdir(mode=0o700)
+        recovery_path = target / ".capture-consumed-evidence.json"
+        try:
+            evidence = self.consume_run(run_id)
+            recovery_path.write_text(
+                json.dumps(evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False),
+                encoding="utf-8",
+            )
+            with recovery_path.open("rb") as handle:
+                os.fsync(handle.fileno())
+
+            contract = evidence.get("contract")
+            trace = evidence.get("trace")
+            signature = evidence.get("trace_signature")
+            if type(contract) is not dict or type(trace) is not list or type(signature) is not dict:
+                raise CaptureValidationError("consumed evidence response is incomplete")
+            context = evidence.get("evidence_context", {})
+            if type(context) is not dict:
+                raise CaptureValidationError("consumed evidence context is malformed")
+            initial_state = context.get("initial_state", {})
+            final_state = context.get("final_state", {})
+            if type(initial_state) is not dict or type(final_state) is not dict:
+                raise CaptureValidationError("consumed evidence states must be objects")
+            action_receipts = evidence.get("action_receipts", [])
+            if type(action_receipts) is not list:
+                raise CaptureValidationError("consumed action receipts must be a list")
+
+            members: dict[str, Any] = {
+                "contract.json": contract,
+                "trace.json": trace,
+                "initial_state.json": initial_state,
+                "final_state.json": final_state,
+                "trace_signature.json": signature,
+            }
+            if contract.get("required_backend_actions") or action_receipts:
+                members["action_receipts.json"] = action_receipts
+
+            file_digests: dict[str, str] = {}
+            for filename, value in members.items():
+                raw = (
+                    json.dumps(value, sort_keys=True, separators=(",", ":"),
+                               ensure_ascii=False, allow_nan=False) + "\\n"
+                ).encode("utf-8")
+                path = target / filename
+                with path.open("xb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                file_digests[filename] = hashlib.sha256(raw).hexdigest()
+
+            manifest = {
+                "schema": "ghostcap.offline-evidence-bundle.v1",
+                "task_id": contract["task_id"],
+                "run_id": evidence.get("expected_run_id", run_id),
+                "files": file_digests,
+            }
+            manifest_raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\\n").encode("utf-8")
+            with (target / "manifest.json").open("xb") as handle:
+                handle.write(manifest_raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            recovery_path.unlink()
+            return target
+        except BaseException:
+            # Leave the recovery file and private directory for operator recovery
+            # after a one-time consume; never silently delete consumed evidence.
+            raise
 
 
 class _RequestBodyLimitMiddleware:
@@ -1275,6 +1619,20 @@ def create_app(
         authenticate_run(run_id, authorization)
         try:
             return ledger.append_event(run_id, body.get("event"))
+        except CaptureServiceError as exc:
+            translate_error(exc)
+
+    @app.post("/v1/runs/{run_id}/action-receipts")
+    def append_action_receipt(
+        run_id: str,
+        body: dict[str, Any],
+        authorization: str | None = Header(default=None),
+    ):
+        authenticate_run(run_id, authorization)
+        if type(body) is not dict or set(body) != {"receipt"}:
+            raise HTTPException(status_code=422, detail="body must contain exactly a receipt package")
+        try:
+            return ledger.append_action_receipt(run_id, body["receipt"])
         except CaptureServiceError as exc:
             translate_error(exc)
 
