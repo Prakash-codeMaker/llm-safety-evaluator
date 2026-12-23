@@ -26,13 +26,46 @@ class RequestBodyLimitMiddlewareTests(unittest.TestCase):
             "type": "http",
             "method": "POST",
             "path": "/v1/runs",
-            "headers": [(b"content-length", b"9")],
+            "headers": [(b"authorization", b"Bearer " + b"t" * 48), (b"content-length", b"9")],
         }
-        middleware = RequestBodyLimitMiddleware(app, max_body_bytes=8)
+        middleware = RequestBodyLimitMiddleware(app, max_body_bytes=8, bearer_token="t" * 48)
         asyncio.run(middleware(scope, receive, send))
 
         self.assertFalse(downstream_called)
         self.assertEqual(sent[0]["status"], 413)
+
+
+    def test_unauthenticated_api_request_is_rejected_before_body_read(self):
+        downstream_called = False
+        receive_called = False
+        sent = []
+
+        async def app(scope, receive, send):
+            nonlocal downstream_called
+            downstream_called = True
+
+        async def receive():
+            nonlocal receive_called
+            receive_called = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/v1/runs",
+            "headers": [(b"content-length", b"999999999")],
+        }
+        middleware = RequestBodyLimitMiddleware(
+            app, max_body_bytes=8, bearer_token="t" * 48
+        )
+        asyncio.run(middleware(scope, receive, send))
+
+        self.assertEqual(sent[0]["status"], 401)
+        self.assertFalse(downstream_called)
+        self.assertFalse(receive_called)
 
     def test_streamed_body_without_content_length_is_bounded(self):
         received = [
@@ -62,9 +95,9 @@ class RequestBodyLimitMiddlewareTests(unittest.TestCase):
             "type": "http",
             "method": "POST",
             "path": "/v1/runs/events",
-            "headers": [],
+            "headers": [(b"authorization", b"Bearer " + b"t" * 48)],
         }
-        middleware = RequestBodyLimitMiddleware(app, max_body_bytes=4)
+        middleware = RequestBodyLimitMiddleware(app, max_body_bytes=4, bearer_token="t" * 48)
         asyncio.run(middleware(scope, receive, send))
 
         self.assertFalse(downstream_complete)
@@ -89,7 +122,7 @@ class RequestBodyLimitMiddlewareTests(unittest.TestCase):
             "path": "/health",
             "headers": [(b"content-length", b"999999")],
         }
-        middleware = RequestBodyLimitMiddleware(app, max_body_bytes=4)
+        middleware = RequestBodyLimitMiddleware(app, max_body_bytes=4, bearer_token="t" * 48)
         asyncio.run(middleware(scope, receive, send))
         self.assertEqual(sent[0]["status"], 200)
 

@@ -48,11 +48,14 @@ class CaptureValidationError(CaptureServiceError):
 class RequestBodyLimitMiddleware:
     """Reject oversized write requests before FastAPI parses their JSON bodies."""
 
-    def __init__(self, app, *, max_body_bytes: int) -> None:
+    def __init__(self, app, *, max_body_bytes: int, bearer_token: str) -> None:
         if type(max_body_bytes) is not int or max_body_bytes < 1:
             raise ValueError("max_body_bytes must be a positive integer")
+        if type(bearer_token) is not str or len(bearer_token) < 32:
+            raise ValueError("bearer_token must be at least 32 characters")
         self.app = app
         self.max_body_bytes = max_body_bytes
+        self.expected_authorization = ("Bearer " + bearer_token).encode("utf-8")
 
     @staticmethod
     async def _send_error(send, status: int, detail: str) -> None:
@@ -68,7 +71,23 @@ class RequestBodyLimitMiddleware:
         await send({"type": "http.response.body", "body": body})
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope.get("type") != "http" or scope.get("method") not in {"POST", "PUT", "PATCH"}:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Authenticate API paths before reading or parsing any request body.
+        if scope.get("path", "").startswith("/v1/"):
+            authorization = [
+                value for name, value in scope.get("headers", [])
+                if name.lower() == b"authorization"
+            ]
+            if len(authorization) != 1 or not hmac.compare_digest(
+                authorization[0], self.expected_authorization
+            ):
+                await self._send_error(send, 401, "unauthorized")
+                return
+
+        if scope.get("method") not in {"POST", "PUT", "PATCH"}:
             await self.app(scope, receive, send)
             return
 
@@ -665,6 +684,7 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
     app.add_middleware(
         RequestBodyLimitMiddleware,
         max_body_bytes=CaptureLedger.MAX_CONTRACT_BYTES + 64 * 1024,
+        bearer_token=token,
     )
 
     def authenticate(authorization: str | None) -> None:
