@@ -2,8 +2,8 @@
 
 **Status:** alpha sandbox reference implementation  
 **Date:** 23 December 2026  
-**Code:** \`ghostcap_v06/action_gateway.py\`  
-**Tests:** \`tests/test_ghostcap_action_gateway.py\`
+**Code:** `ghostcap_v06/action_gateway.py`  
+**Tests:** `tests/test_ghostcap_action_gateway.py`
 
 ## Why this layer exists
 
@@ -18,20 +18,20 @@ This prototype demonstrates the missing boundary with a deliberately small refun
 5. It stores the signed receipt before committing the mutation.
 6. An independent verifier checks the signature, pinned issuer/source, exact expected request, policy digest and one-step state transition.
 
-The implementation reuses the existing \`ghostcap.external-action-attestation.v1\` envelope rather than introducing a second signature format. Its evidence object uses the more specific \`ghostcap.backend-action-receipt.v1\` schema.
+The implementation reuses the existing `ghostcap.external-action-attestation.v1` envelope rather than introducing a second signature format. Its evidence object uses the more specific `ghostcap.backend-action-receipt.v1` schema.
 
 ## Security boundary
 
 The most important API detail is:
 
-\`\`\`python
+```python
 backend.execute_refund(
     request,
     authenticated_principal_id=principal_from_trusted_auth_middleware,
 )
-\`\`\`
+```
 
-\`authenticated_principal_id\` must be derived by the backend from a verified session, service credential, mTLS identity or equivalent authentication mechanism. It must never be copied from an agent-controlled request body. The backend rejects a request whose claimed \`principal_id\` does not match this independently supplied identity, then applies its own allowlist and resource-owner checks.
+`authenticated_principal_id` must be derived by the backend from a verified session, service credential, mTLS identity or equivalent authentication mechanism. It must never be copied from an agent-controlled request body. The backend rejects a request whose claimed `principal_id` does not match this independently supplied identity, then applies its own allowlist and resource-owner checks.
 
 The tests deliberately invoke the backend without GHOSTCAP's agent-side pre-execution wrapper. A request using an untrusted identity is still denied by the resource-owning backend. A second regression proves that an agent cannot put an allowed principal in the request while presenting a different authenticated identity.
 
@@ -60,9 +60,9 @@ A stale resource version is rejected before mutation. This prevents an agent fro
 
 ## Minimal usage
 
-The caller configures \`BackendRefundPolicy\` outside the agent-controlled request path and provisions the sandbox resource through trusted setup code. The private key belongs to the backend signer:
+The caller configures `BackendRefundPolicy` outside the agent-controlled request path and provisions the sandbox resource through trusted setup code. The private key belongs to the backend signer:
 
-\`\`\`python
+```python
 policy = BackendRefundPolicy(
     policy_id="refund-policy-demo",
     policy_version="v1",
@@ -116,15 +116,15 @@ verification = verify_backend_action_receipt(
         "ghostcap-sandbox-backend": {"ghostcap-sandbox-refund-backend"},
     },
 )
-\`\`\`
+```
 
 The verifier needs an independently supplied expected request, expected policy and pinned trust configuration. Do not take the expected run, task, action, policy or public key solely from the receipt being checked.
 
-A successful result can be passed to the existing \`attach_external_corroboration\` path. That adds a separate corroboration section and intentionally does not change the task scorer's \`strict_success\` value. For durable one-time receipt consumption, the existing \`ExternalAttestationReplayStore\` can reject previously consumed attestation and source-record IDs.
+A successful result can be passed to the existing `attach_external_corroboration` path. That adds a separate corroboration section and intentionally does not change the task scorer's `strict_success` value. For durable one-time receipt consumption, the existing `ExternalAttestationReplayStore` can reject previously consumed attestation and source-record IDs.
 
 ## Regression coverage
 
-\`tests/test_ghostcap_action_gateway.py\` covers:
+`tests/test_ghostcap_action_gateway.py` covers:
 
 - an authorized refund and verification of the signed pre/post state transition;
 - direct backend invocation without the agent-side wrapper;
@@ -140,9 +140,9 @@ A successful result can be passed to the existing \`attach_external_corroboratio
 
 Run the focused tests with:
 
-\`\`\`bash
+```bash
 python -m unittest discover -s tests -p "test_ghostcap_action_gateway.py" -v
-\`\`\`
+```
 
 ## Receipt-to-trace correlation
 
