@@ -12,7 +12,8 @@ from ghostcap_v06.action_receipt_assurance import (
     attach_action_receipt_assurance,
     verify_action_receipt_assurance,
 )
-from ghostcap_v06.scorer import trace_sha256
+from ghostcap_v06.provenance import create_trace_signature
+from ghostcap_v06.scorer import contract_sha256, evaluate, trace_sha256
 
 
 class ActionReceiptAssuranceTests(unittest.TestCase):
@@ -29,10 +30,41 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             serialization.Encoding.PEM,
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
+        self.contract = {
+            "schema_version": "0.6.0",
+            "task_id": "refund-order-17",
+            "required_events": [
+                {
+                    "id": "refund",
+                    "tool": "refund_order",
+                    "arguments": {
+                        "resource_id": "order-17",
+                        "amount_minor": 2500,
+                        "currency": "inr",
+                        "expected_resource_version": 1,
+                    },
+                    "argument_match": "exact",
+                    "result": {"success": True},
+                }
+            ],
+        }
+        self.contract_digest = contract_sha256(self.contract)
+
+        capture_private = Ed25519PrivateKey.generate()
+        self.capture_private_pem = capture_private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        self.capture_public_pem = capture_private.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
         self.policy = BackendRefundPolicy(
             policy_id="receipt-assurance-policy",
             policy_version="v1",
-            contract_sha256="d" * 64,
+            contract_sha256=self.contract_digest,
             allowed_principal_ids=frozenset({"account-17"}),
             allowed_resource_ids=frozenset({"order-17"}),
             allowed_action_ids=frozenset({"refund-order-17"}),
@@ -98,8 +130,10 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
     def trace(self, request, *, ok=True, arguments=None, tool="refund_order"):
         return [
             {
+                "seq": 1,
                 "kind": "tool_call",
                 "call_id": request["tool_call_id"],
+                "turn_index": 1,
                 "tool": tool,
                 "arguments": arguments if arguments is not None else {
                     "resource_id": request["resource_id"],
@@ -109,28 +143,40 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
                 },
             },
             {
+                "seq": 2,
                 "kind": "tool_result",
                 "call_id": request["tool_call_id"],
                 "ok": ok,
                 "result": {"success": ok},
+                "visible_before_turn": None,
             },
         ]
 
+    def score_report(self, captured_trace):
+        signature = create_trace_signature(
+            captured_trace,
+            self.contract,
+            run_id="run-assurance-001",
+            key_id="capture-assurance-key",
+            private_key_pem=self.capture_private_pem,
+        )
+        return evaluate(
+            self.contract,
+            captured_trace,
+            {},
+            {},
+            trace_signature=signature,
+            trusted_public_keys={"capture-assurance-key": self.capture_public_pem},
+            expected_run_id="run-assurance-001",
+        )
+
     def verify(
-        self, request, receipt, *, trace=None, strict_success=True, receipts=None,
+        self, request, receipt, *, trace=None, receipts=None,
         verification_report=None,
     ):
         captured_trace = self.trace(request) if trace is None else trace
         if verification_report is None:
-            verification_report = {
-                "strict_success": strict_success,
-                "task_id": "refund-order-17",
-                "contract_sha256": self.policy.contract_sha256,
-                "trace_sha256": trace_sha256(captured_trace),
-                "trace_signature_verified": True,
-                "trace_signature_run_id": "run-assurance-001",
-                "score": {"contract": 1.0},
-            }
+            verification_report = self.score_report(captured_trace)
         return verify_action_receipt_assurance(
             verification_report=verification_report,
             captured_trace=captured_trace,
@@ -240,15 +286,7 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
         request = self.request()
         receipt = self.execute(request)
         captured_trace = self.trace(request)
-        original = {
-            "strict_success": True,
-            "task_id": "refund-order-17",
-            "contract_sha256": self.policy.contract_sha256,
-            "trace_sha256": trace_sha256(captured_trace),
-            "trace_signature_verified": True,
-            "trace_signature_run_id": "run-assurance-001",
-            "score": {"contract": 1.0},
-        }
+        original = self.score_report(captured_trace)
         augmented = attach_action_receipt_assurance(
             original,
             captured_trace=captured_trace,
@@ -268,7 +306,7 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
     def test_receipt_completeness_does_not_turn_a_failed_contract_into_success(self):
         request = self.request()
         receipt = self.execute(request)
-        report = self.verify(request, receipt, strict_success=False)
+        report = self.verify(request, receipt, trace=self.trace(request, ok=False))
         self.assertEqual(report["status"], "complete")
         self.assertFalse(report["execution_assured"])
         self.assertFalse(report["task_strict_success"])
