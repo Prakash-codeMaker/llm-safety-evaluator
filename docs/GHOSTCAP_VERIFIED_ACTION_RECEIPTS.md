@@ -202,9 +202,11 @@ augmented = attach_action_receipt_assurance(
 )
 ```
 
-This helper must be invoked by the evaluator after the capture-service evidence
-has been verified and consumed. It is not yet automatically run by the capture
-service or standard scorer CLI. The caller is responsible for deriving
+The helper can be called directly by an evaluator after capture-service
+evidence is verified and consumed, or invoked through the optional action-
+assurance mode of `ghostcap-verify-bundle` for a portable evidence bundle.
+It is not yet automatically run by the capture-service consume endpoint or
+the basic `ghostcap` scorer CLI. The caller is responsible for deriving
 `required_actions` from independently trusted contract/policy context; it
 must not construct the expected action solely from the receipt being checked.
 
