@@ -141,6 +141,64 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
         self.assertEqual(hooks.instrumentation_errors, [])
 
+    async def test_boolean_is_not_matched_by_integer_output(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("approved") is True
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-bool-int",
+            tool_name="check_authorization",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"approved": True})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [{
+                "type": "function_call_output",
+                "call_id": "call-bool-int",
+                "output": '{"approved":1}',
+            }],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+
+    async def test_duplicate_output_call_ids_are_not_visible(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-duplicate-output",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"status": "ok"})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [
+                {
+                    "type": "function_call_output",
+                    "call_id": "call-duplicate-output",
+                    "output": '{"status":"ok"}',
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "call-duplicate-output",
+                    "output": '{"status":"denied"}',
+                },
+            ],
+        )
+
+        self.assertIsNone(hooks.to_trace()[1]["visible_before_turn"])
+
     async def test_exact_string_tool_output_is_visible(self):
         hooks = OpenAIAgentsHooks(result_success=lambda value: value == "ready")
         context = SimpleNamespace(
