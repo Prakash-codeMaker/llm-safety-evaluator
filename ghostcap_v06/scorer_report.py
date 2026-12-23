@@ -22,6 +22,7 @@ SCORER_REPORT_SCHEMA = "ghostcap.signed-scorer-report.v1"
 _SCORER_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}")
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+MAX_SIGNED_REPORT_BYTES = 25 * 1024 * 1024
 _PAYLOAD_FIELDS = {
     "schema",
     "algorithm",
@@ -52,7 +53,7 @@ def _canonical_json_bytes(value: Any) -> bytes:
     if not _strict_json(value):
         raise ValueError("value must contain only strict JSON values")
     try:
-        return json.dumps(
+        encoded = json.dumps(
             value,
             sort_keys=True,
             separators=(",", ":"),
@@ -61,6 +62,9 @@ def _canonical_json_bytes(value: Any) -> bytes:
         ).encode("utf-8")
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("value must be canonical strict JSON") from exc
+    if len(encoded) > MAX_SIGNED_REPORT_BYTES:
+        raise ValueError("canonical scorer report exceeds the 25 MiB input limit")
+    return encoded
 
 
 def _key_bytes(value: str | bytes, label: str) -> bytes:
@@ -77,13 +81,14 @@ def _key_bytes(value: str | bytes, label: str) -> bytes:
 
 def _load_private_key(pem: str | bytes):
     try:
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     except ImportError as exc:
         raise RuntimeError("scorer report signing requires the optional trace-signatures extra") from exc
     try:
         key = serialization.load_pem_private_key(_key_bytes(pem, "scorer private key"), password=None)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
         raise ValueError("scorer private key is not a supported unencrypted PEM key") from exc
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("scorer private key must be Ed25519")
@@ -92,13 +97,14 @@ def _load_private_key(pem: str | bytes):
 
 def _load_public_key(pem: str | bytes):
     try:
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ImportError as exc:
         raise RuntimeError("scorer report verification requires the optional trace-signatures extra") from exc
     try:
         key = serialization.load_pem_public_key(_key_bytes(pem, "trusted scorer public key"))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
         raise ValueError("trusted scorer public key is not a supported PEM key") from exc
     if not isinstance(key, Ed25519PublicKey):
         raise ValueError("trusted scorer public key must be Ed25519")
