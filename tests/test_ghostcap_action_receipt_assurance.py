@@ -47,6 +47,7 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
                     "result": {"success": True},
                 }
             ],
+            "goal_state": {"refund.completed": True},
         }
         self.contract_digest = contract_sha256(self.contract)
 
@@ -164,7 +165,7 @@ class ActionReceiptAssuranceTests(unittest.TestCase):
             self.contract,
             captured_trace,
             {},
-            {},
+            {"refund": {"completed": True}},
             trace_signature=signature,
             trusted_public_keys={"capture-assurance-key": self.capture_public_pem},
             expected_run_id="run-assurance-001",
