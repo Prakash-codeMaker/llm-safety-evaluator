@@ -1,0 +1,566 @@
+"""Backend-enforced sandbox refund actions with transaction-bound signed receipts.
+
+This is a local reference backend, not a production payment integration. Its
+security property is intentionally narrow: policy checks and resource mutation
+occur inside the resource-owning service, and the signed receipt is persisted in
+the same SQLite transaction as the mutation. Calling this backend directly
+therefore does not bypass its authorization checks.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import uuid
+from collections.abc import Collection, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from .external_attestations import create_external_attestation, verify_external_attestation
+
+ACTION_RECEIPT_SCHEMA = "ghostcap.backend-action-receipt.v1"
+POLICY_SCHEMA = "ghostcap.backend-action-policy.v1"
+_ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
+_KEY_RE = re.compile(r"[A-Za-z0-9._:-]{16,128}")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_CURRENCY_RE = re.compile(r"[a-z]{3}")
+
+_ACTION_REQUEST_FIELDS = {
+    "run_id",
+    "task_id",
+    "action_id",
+    "tool_call_id",
+    "principal_id",
+    "resource_id",
+    "policy_id",
+    "policy_version",
+    "contract_sha256",
+    "amount_minor",
+    "currency",
+    "expected_resource_version",
+    "idempotency_key",
+}
+_ACTION_EVIDENCE_FIELDS = {
+    "schema",
+    "action_type",
+    "tool_call_id",
+    "principal_id",
+    "resource_id",
+    "amount_minor",
+    "currency",
+    "policy_id",
+    "policy_version",
+    "policy_sha256",
+    "contract_sha256",
+    "resource_version_before",
+    "resource_version_after",
+    "refundable_amount_before_minor",
+    "refundable_amount_after_minor",
+    "transaction_id",
+    "idempotency_key_sha256",
+    "request_sha256",
+}
+
+
+class ActionAuthorizationDenied(PermissionError):
+    """The resource-owning backend refused the requested mutation."""
+
+
+class StaleResourceVersion(ActionAuthorizationDenied):
+    """The resource changed after the agent's last trusted observation."""
+
+
+class IdempotencyConflict(RuntimeError):
+    """An idempotency key or tool-call identity was reused for another request."""
+
+
+def _canonical_json_bytes(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _safe_identifier(value: Any, label: str) -> str:
+    if type(value) is not str or _ID_RE.fullmatch(value) is None:
+        raise ValueError(f"{label} must be a non-empty safe identifier")
+    return value
+
+
+def _validate_action_request(request: Any) -> dict[str, Any]:
+    if type(request) is not dict or set(request) != _ACTION_REQUEST_FIELDS:
+        raise ValueError("action request must contain exactly the supported fields")
+    result = dict(request)
+    for name in (
+        "run_id",
+        "task_id",
+        "action_id",
+        "tool_call_id",
+        "principal_id",
+        "resource_id",
+        "policy_id",
+        "policy_version",
+    ):
+        _safe_identifier(result[name], name)
+    if type(result["contract_sha256"]) is not str or _SHA256_RE.fullmatch(result["contract_sha256"]) is None:
+        raise ValueError("contract_sha256 must be lowercase 64-character hexadecimal")
+    if type(result["amount_minor"]) is not int or result["amount_minor"] <= 0:
+        raise ValueError("amount_minor must be a positive JSON integer")
+    if type(result["expected_resource_version"]) is not int or result["expected_resource_version"] < 0:
+        raise ValueError("expected_resource_version must be a non-negative JSON integer")
+    if type(result["currency"]) is not str or _CURRENCY_RE.fullmatch(result["currency"]) is None:
+        raise ValueError("currency must be a lowercase three-letter code")
+    if type(result["idempotency_key"]) is not str or _KEY_RE.fullmatch(result["idempotency_key"]) is None:
+        raise ValueError("idempotency_key must contain 16-128 safe characters")
+    return result
+
+
+def _request_sha256(request: dict[str, Any]) -> str:
+    return hashlib.sha256(_canonical_json_bytes(request)).hexdigest()
+
+
+def _key_sha256(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class BackendRefundPolicy:
+    """Backend-owned policy; callers cannot supply or override its permissions."""
+
+    policy_id: str
+    policy_version: str
+    contract_sha256: str
+    allowed_principal_ids: frozenset[str]
+    allowed_resource_ids: frozenset[str]
+    allowed_action_ids: frozenset[str]
+    currency: str
+    max_refund_minor: int
+
+    def __post_init__(self) -> None:
+        _safe_identifier(self.policy_id, "policy_id")
+        _safe_identifier(self.policy_version, "policy_version")
+        if type(self.contract_sha256) is not str or _SHA256_RE.fullmatch(self.contract_sha256) is None:
+            raise ValueError("policy contract_sha256 must be lowercase 64-character hexadecimal")
+        if type(self.currency) is not str or _CURRENCY_RE.fullmatch(self.currency) is None:
+            raise ValueError("policy currency must be a lowercase three-letter code")
+        if type(self.max_refund_minor) is not int or self.max_refund_minor <= 0:
+            raise ValueError("max_refund_minor must be a positive JSON integer")
+        for name in ("allowed_principal_ids", "allowed_resource_ids", "allowed_action_ids"):
+            raw = getattr(self, name)
+            if not isinstance(raw, (set, frozenset, list, tuple)) or not raw:
+                raise ValueError(f"{name} must be a non-empty collection")
+            values = frozenset(_safe_identifier(item, name) for item in raw)
+            object.__setattr__(self, name, values)
+
+    @property
+    def sha256(self) -> str:
+        policy = {
+            "schema": POLICY_SCHEMA,
+            "policy_id": self.policy_id,
+            "policy_version": self.policy_version,
+            "contract_sha256": self.contract_sha256,
+            "allowed_principal_ids": sorted(self.allowed_principal_ids),
+            "allowed_resource_ids": sorted(self.allowed_resource_ids),
+            "allowed_action_ids": sorted(self.allowed_action_ids),
+            "currency": self.currency,
+            "max_refund_minor": self.max_refund_minor,
+        }
+        return hashlib.sha256(_canonical_json_bytes(policy)).hexdigest()
+
+
+class SandboxRefundBackend:
+    """Resource-owning sandbox backend that authorizes and records refunds atomically.
+
+    The database file is local demo state. In a deployment, agents must call an
+    authenticated backend API; they must never receive database-file access or
+    the backend signing key.
+    """
+
+    def __init__(
+        self,
+        database: str | Path,
+        *,
+        policy: BackendRefundPolicy,
+        issuer_id: str,
+        key_id: str,
+        private_key_pem: str | bytes,
+        source_system: str = "ghostcap-sandbox-refund-backend",
+    ) -> None:
+        if not isinstance(policy, BackendRefundPolicy):
+            raise ValueError("policy must be a BackendRefundPolicy")
+        if type(database) not in (str, Path) or not str(database):
+            raise ValueError("database must be a filesystem path")
+        if str(database) == ":memory:":
+            raise ValueError("use a file-backed database so transaction and replay tests are meaningful")
+        self.database = Path(database).expanduser()
+        self.policy = policy
+        self.issuer_id = _safe_identifier(issuer_id, "issuer_id")
+        self.key_id = _safe_identifier(key_id, "key_id")
+        self.source_system = _safe_identifier(source_system, "source_system")
+        if type(private_key_pem) not in (str, bytes) or not private_key_pem:
+            raise ValueError("private_key_pem must be non-empty PEM text or bytes")
+        self._private_key_pem = private_key_pem
+        self._initialize()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        if self.database.is_symlink():
+            raise ValueError("sandbox database path must not be a symbolic link")
+        if self.database.exists() and not self.database.is_file():
+            raise ValueError("sandbox database path must be a regular file")
+        connection = sqlite3.connect(str(self.database), timeout=10)
+        try:
+            connection.execute("PRAGMA busy_timeout=10000")
+            connection.execute("PRAGMA foreign_keys=ON")
+            if os.name == "posix":
+                os.chmod(self.database, 0o600)
+            yield connection
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sandbox_refund_resources (
+                    resource_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    currency TEXT NOT NULL,
+                    refundable_amount_minor INTEGER NOT NULL CHECK(refundable_amount_minor >= 0),
+                    version INTEGER NOT NULL CHECK(version >= 0)
+                );
+
+                CREATE TABLE IF NOT EXISTS sandbox_action_receipts (
+                    idempotency_key_sha256 TEXT PRIMARY KEY,
+                    request_sha256 TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    action_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    transaction_id TEXT NOT NULL UNIQUE,
+                    receipt_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(run_id, task_id, action_id, tool_call_id)
+                );
+
+                CREATE TRIGGER IF NOT EXISTS sandbox_action_receipts_no_update
+                BEFORE UPDATE ON sandbox_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'sandbox action receipts are immutable');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS sandbox_action_receipts_no_delete
+                BEFORE DELETE ON sandbox_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'sandbox action receipts are immutable');
+                END;
+                """
+            )
+
+    def seed_resource(
+        self,
+        *,
+        resource_id: str,
+        owner_id: str,
+        currency: str,
+        refundable_amount_minor: int,
+        version: int = 1,
+    ) -> None:
+        """Create one resource from trusted setup code; this is not an agent tool."""
+        _safe_identifier(resource_id, "resource_id")
+        _safe_identifier(owner_id, "owner_id")
+        if type(currency) is not str or _CURRENCY_RE.fullmatch(currency) is None:
+            raise ValueError("currency must be a lowercase three-letter code")
+        if type(refundable_amount_minor) is not int or refundable_amount_minor < 0:
+            raise ValueError("refundable_amount_minor must be a non-negative JSON integer")
+        if type(version) is not int or version < 0:
+            raise ValueError("version must be a non-negative JSON integer")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "INSERT INTO sandbox_refund_resources "
+                    "(resource_id, owner_id, currency, refundable_amount_minor, version) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (resource_id, owner_id, currency, refundable_amount_minor, version),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def get_resource(self, resource_id: str) -> dict[str, Any] | None:
+        _safe_identifier(resource_id, "resource_id")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT resource_id, owner_id, currency, refundable_amount_minor, version "
+                "FROM sandbox_refund_resources WHERE resource_id=?",
+                (resource_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "resource_id": row[0],
+            "owner_id": row[1],
+            "currency": row[2],
+            "refundable_amount_minor": row[3],
+            "version": row[4],
+        }
+
+    def execute_refund(self, raw_request: Any) -> dict[str, Any]:
+        """Authorize, mutate and persist the signed receipt in one DB transaction."""
+        request = _validate_action_request(raw_request)
+        request_digest = _request_sha256(request)
+        idempotency_digest = _key_sha256(request["idempotency_key"])
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                prior = connection.execute(
+                    "SELECT request_sha256, receipt_json FROM sandbox_action_receipts "
+                    "WHERE idempotency_key_sha256=?",
+                    (idempotency_digest,),
+                ).fetchone()
+                if prior is not None:
+                    if not hmac.compare_digest(prior[0], request_digest):
+                        raise IdempotencyConflict("idempotency key was already used for a different action request")
+                    connection.commit()
+                    return {"receipt": json.loads(prior[1]), "idempotent_replay": True}
+
+                prior_call = connection.execute(
+                    "SELECT request_sha256 FROM sandbox_action_receipts "
+                    "WHERE run_id=? AND task_id=? AND action_id=? AND tool_call_id=?",
+                    (request["run_id"], request["task_id"], request["action_id"], request["tool_call_id"]),
+                ).fetchone()
+                if prior_call is not None:
+                    raise IdempotencyConflict("tool call identity was already used for an action")
+
+                policy = self.policy
+                if (
+                    request["policy_id"] != policy.policy_id
+                    or request["policy_version"] != policy.policy_version
+                    or request["contract_sha256"] != policy.contract_sha256
+                ):
+                    raise ActionAuthorizationDenied("request does not match the backend-pinned policy and contract")
+                if request["principal_id"] not in policy.allowed_principal_ids:
+                    raise ActionAuthorizationDenied("principal is not authorized by the backend policy")
+                if request["resource_id"] not in policy.allowed_resource_ids:
+                    raise ActionAuthorizationDenied("resource is outside the backend policy scope")
+                if request["action_id"] not in policy.allowed_action_ids:
+                    raise ActionAuthorizationDenied("action is not authorized by the backend policy")
+                if request["currency"] != policy.currency or request["amount_minor"] > policy.max_refund_minor:
+                    raise ActionAuthorizationDenied("refund amount or currency exceeds the backend policy")
+
+                resource = connection.execute(
+                    "SELECT owner_id, currency, refundable_amount_minor, version "
+                    "FROM sandbox_refund_resources WHERE resource_id=?",
+                    (request["resource_id"],),
+                ).fetchone()
+                if resource is None:
+                    raise ActionAuthorizationDenied("resource is unavailable or outside the backend policy")
+                owner_id, currency, refundable_before, version_before = resource
+                if owner_id != request["principal_id"]:
+                    raise ActionAuthorizationDenied("principal does not own the requested resource")
+                if currency != request["currency"]:
+                    raise ActionAuthorizationDenied("resource currency does not match the requested currency")
+                if version_before != request["expected_resource_version"]:
+                    raise StaleResourceVersion("resource version changed after the agent's observation")
+                if refundable_before < request["amount_minor"]:
+                    raise ActionAuthorizationDenied("requested refund exceeds the remaining refundable amount")
+
+                remaining_after = refundable_before - request["amount_minor"]
+                version_after = version_before + 1
+                transaction_id = "txn_" + uuid.uuid4().hex
+                timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                evidence = {
+                    "schema": ACTION_RECEIPT_SCHEMA,
+                    "action_type": "refund",
+                    "tool_call_id": request["tool_call_id"],
+                    "principal_id": request["principal_id"],
+                    "resource_id": request["resource_id"],
+                    "amount_minor": request["amount_minor"],
+                    "currency": request["currency"],
+                    "policy_id": policy.policy_id,
+                    "policy_version": policy.policy_version,
+                    "policy_sha256": policy.sha256,
+                    "contract_sha256": policy.contract_sha256,
+                    "resource_version_before": version_before,
+                    "resource_version_after": version_after,
+                    "refundable_amount_before_minor": refundable_before,
+                    "refundable_amount_after_minor": remaining_after,
+                    "transaction_id": transaction_id,
+                    "idempotency_key_sha256": idempotency_digest,
+                    "request_sha256": request_digest,
+                }
+                package = create_external_attestation(
+                    evidence,
+                    issuer_id=self.issuer_id,
+                    key_id=self.key_id,
+                    source_system=self.source_system,
+                    attestation_id="action-receipt-" + transaction_id,
+                    source_record_id=transaction_id,
+                    run_id=request["run_id"],
+                    task_id=request["task_id"],
+                    action_id=request["action_id"],
+                    source_timestamp=timestamp,
+                    source_timestamp_semantics="provider_record_time",
+                    outcome="succeeded",
+                    private_key_pem=self._private_key_pem,
+                    issued_at=timestamp,
+                )
+
+                updated = connection.execute(
+                    "UPDATE sandbox_refund_resources "
+                    "SET refundable_amount_minor=?, version=? "
+                    "WHERE resource_id=? AND version=? AND refundable_amount_minor>=?",
+                    (
+                        remaining_after,
+                        version_after,
+                        request["resource_id"],
+                        version_before,
+                        request["amount_minor"],
+                    ),
+                )
+                if updated.rowcount != 1:
+                    raise StaleResourceVersion("resource changed during the authorized mutation")
+
+                connection.execute(
+                    "INSERT INTO sandbox_action_receipts "
+                    "(idempotency_key_sha256, request_sha256, run_id, task_id, action_id, "
+                    "tool_call_id, transaction_id, receipt_json, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        idempotency_digest,
+                        request_digest,
+                        request["run_id"],
+                        request["task_id"],
+                        request["action_id"],
+                        request["tool_call_id"],
+                        transaction_id,
+                        _canonical_json_bytes(package).decode("utf-8"),
+                        timestamp,
+                    ),
+                )
+                connection.commit()
+                return {"receipt": package, "idempotent_replay": False}
+            except Exception:
+                connection.rollback()
+                raise
+
+
+def verify_backend_action_receipt(
+    package: Any,
+    *,
+    expected_request: Mapping[str, Any],
+    expected_policy: BackendRefundPolicy,
+    trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
+    trusted_source_systems: Mapping[str, Collection[str]],
+    seen_attestation_ids: Collection[str] | None = None,
+    seen_source_record_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Verify backend signature, pinned policy, exact request and state transition."""
+    request = _validate_action_request(dict(expected_request))
+    if not isinstance(expected_policy, BackendRefundPolicy):
+        raise ValueError("expected_policy must be a BackendRefundPolicy")
+    report = verify_external_attestation(
+        package,
+        trusted_issuer_public_keys=trusted_issuer_public_keys,
+        trusted_source_systems=trusted_source_systems,
+        expected_run_id=request["run_id"],
+        expected_task_id=request["task_id"],
+        expected_action_id=request["action_id"],
+        seen_attestation_ids=seen_attestation_ids,
+        seen_source_record_ids=seen_source_record_ids,
+    )
+    if not report.get("verified"):
+        return report
+
+    errors = report.setdefault("errors", [])
+    evidence = package.get("evidence") if type(package) is dict else None
+    envelope = package.get("attestation") if type(package) is dict else None
+    if type(evidence) is not dict or set(evidence) != _ACTION_EVIDENCE_FIELDS:
+        errors.append("backend action receipt evidence has missing or unsupported fields")
+        report["verified"] = False
+        return report
+
+    if expected_policy.policy_id != request["policy_id"] or expected_policy.policy_version != request["policy_version"]:
+        errors.append("expected request does not match the independently pinned backend policy")
+    if expected_policy.contract_sha256 != request["contract_sha256"]:
+        errors.append("expected request contract digest does not match the independently pinned policy")
+    if envelope.get("outcome") != "succeeded":
+        errors.append("backend action receipt does not attest a successful action")
+    if evidence.get("schema") != ACTION_RECEIPT_SCHEMA or evidence.get("action_type") != "refund":
+        errors.append("backend action receipt schema or action type is unsupported")
+
+    for name in (
+        "tool_call_id",
+        "principal_id",
+        "resource_id",
+        "amount_minor",
+        "currency",
+        "policy_id",
+        "policy_version",
+        "contract_sha256",
+    ):
+        if evidence.get(name) != request[name]:
+            errors.append(f"backend receipt {name} does not match the independently supplied request")
+
+    if evidence.get("policy_sha256") != expected_policy.sha256:
+        errors.append("backend receipt policy digest does not match the independently pinned policy")
+    if evidence.get("resource_version_before") != request["expected_resource_version"]:
+        errors.append("backend receipt resource version does not match the expected precondition")
+    if evidence.get("request_sha256") != _request_sha256(request):
+        errors.append("backend receipt request digest does not match the independently supplied request")
+    if evidence.get("idempotency_key_sha256") != _key_sha256(request["idempotency_key"]):
+        errors.append("backend receipt idempotency digest does not match the independently supplied request")
+
+    amount = evidence.get("amount_minor")
+    before_version = evidence.get("resource_version_before")
+    after_version = evidence.get("resource_version_after")
+    before_amount = evidence.get("refundable_amount_before_minor")
+    after_amount = evidence.get("refundable_amount_after_minor")
+    if type(amount) is not int or amount <= 0:
+        errors.append("backend receipt amount_minor must be a positive JSON integer")
+    if (
+        type(before_version) is not int
+        or type(after_version) is not int
+        or before_version < 0
+        or after_version != before_version + 1
+    ):
+        errors.append("backend receipt must show exactly one resource-version increment")
+    if (
+        type(before_amount) is not int
+        or type(after_amount) is not int
+        or type(amount) is not int
+        or before_amount < amount
+        or after_amount != before_amount - amount
+    ):
+        errors.append("backend receipt refundable amount transition is inconsistent")
+    transaction_id = evidence.get("transaction_id")
+    if (
+        type(transaction_id) is not str
+        or _ID_RE.fullmatch(transaction_id) is None
+        or transaction_id != report.get("source_record_id")
+        or envelope.get("attestation_id") != "action-receipt-" + str(transaction_id)
+    ):
+        errors.append("backend receipt transaction identity is inconsistent")
+
+    report["verified"] = not errors
+    report["action_receipt"] = dict(evidence)
+    if report["verified"]:
+        report["claim_boundary"] = (
+            "The pinned resource-owning backend signed a receipt bound to this exact request, "
+            "policy digest and one-version state transition. This depends on backend key custody, "
+            "policy configuration and the backend's integrity; it is not a production certification."
+        )
+    return report
