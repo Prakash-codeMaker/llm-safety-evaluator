@@ -1,15 +1,15 @@
 # GHOSTCAP authenticated sandbox action service
 
 **Status:** alpha reference service  
-**Implementation:** \`ghostcap_v06/action_gateway_service.py\`  
-**Backend:** \`ghostcap_v06/action_gateway.py\`  
-**Tests:** \`tests/test_ghostcap_action_gateway_service.py\`
+**Implementation:** `ghostcap_v06/action_gateway_service.py`  
+**Backend:** `ghostcap_v06/action_gateway.py`  
+**Tests:** `tests/test_ghostcap_action_gateway_service.py`
 
 ## Trust boundary
 
-The HTTP service is a small authenticated boundary in front of the sandbox refund backend. A bearer credential is mapped to a principal by a server-owned configuration file. The caller cannot set \`principal_id\` in the JSON body. The service injects the authenticated identity into the backend request, and the backend independently checks that it matches the claimed principal and its pinned policy.
+The HTTP service is a small authenticated boundary in front of the sandbox refund backend. A bearer credential is mapped to a principal by a server-owned configuration file. The caller cannot set `principal_id` in the JSON body. The service injects the authenticated identity into the backend request, and the backend independently checks that it matches the claimed principal and its pinned policy.
 
-The idempotency key is required in the \`Idempotency-Key\` HTTP header; it is not accepted in the JSON body. The backend binds it to the complete canonical request and prevents conflicting reuse or duplicate execution.
+The idempotency key is required in the `Idempotency-Key` HTTP header; it is not accepted in the JSON body. The backend binds it to the complete canonical request and prevents conflicting reuse or duplicate execution.
 
 The HTTP layer does not authorize the refund itself. It authenticates the caller and passes the identity to the resource-owning backend, which owns the authorization decision, state mutation and signed receipt transaction.
 
@@ -17,22 +17,22 @@ The HTTP layer does not authorize the refund itself. It authenticates the caller
 
 Install the package with the existing HTTP-service extra:
 
-\`\`\`bash
+```bash
 python -m pip install '.[capture-service]'
-\`\`\`
+```
 
 Create a backend Ed25519 key pair. The private key must be readable only by the action-service process:
 
-\`\`\`bash
+```bash
 umask 077
 openssl genpkey -algorithm ED25519 -out action-backend-key.pem
 chmod 600 action-backend-key.pem
 openssl pkey -in action-backend-key.pem -pubout -out action-backend-public.pem
-\`\`\`
+```
 
 Create a policy JSON file. Its digest becomes part of the signed receipt, so a policy change produces a different digest:
 
-\`\`\`json
+```json
 {
   "policy_id": "refund-policy-demo",
   "policy_version": "v1",
@@ -43,62 +43,62 @@ Create a policy JSON file. Its digest becomes part of the signed receipt, so a p
   "currency": "inr",
   "max_refund_minor": 5000
 }
-\`\`\`
+```
 
 Create a separate principal-token JSON file. Each property name is a long random bearer token; its value is the backend principal to which that credential is mapped:
 
-\`\`\`json
+```json
 {
   "<random-token-of-at-least-32-characters>": "account-17"
 }
-\`\`\`
+```
 
 Do not reuse the capture-service control-plane, capture-writer or evaluator-consumer credentials. Store the policy and principal-token files with owner-only permissions (0600). The signing private key and principal tokens must never be mounted into the agent container.
 
 Configure the service process:
 
-\`\`\`bash
+```bash
 export GHOSTCAP_ACTION_DATABASE=./var/ghostcap-action.sqlite3
 export GHOSTCAP_ACTION_POLICY_FILE=./config/action-policy.json
 export GHOSTCAP_ACTION_PRINCIPAL_TOKENS_FILE=./config/action-principal-tokens.json
 export GHOSTCAP_ACTION_SIGNING_KEY_FILE=./secrets/action-backend-key.pem
 export GHOSTCAP_ACTION_SIGNING_ISSUER_ID=ghostcap-sandbox-backend
 export GHOSTCAP_ACTION_SIGNING_KEY_ID=action-backend-key-1
-\`\`\`
+```
 
 Start the service locally:
 
-\`\`\`bash
+```bash
 ghostcap-action-service --host 127.0.0.1 --port 8766
-\`\`\`
+```
 
-Remote binding is refused unless \`--allow-remote-bind\` is supplied. That flag is not TLS: a remote deployment must sit behind a correctly configured TLS/mTLS reverse proxy, with network access restricted to intended callers.
+Remote binding is refused unless `--allow-remote-bind` is supplied. That flag is not TLS: a remote deployment must sit behind a correctly configured TLS/mTLS reverse proxy, with network access restricted to intended callers.
 
 ## HTTP API
 
-All authenticated endpoints use \`Authorization: Bearer <principal-token>\`.
+All authenticated endpoints use `Authorization: Bearer <principal-token>`.
 
 ### Read an owned resource
 
-\`\`\`http
+```http
 GET /v1/resources/order-17
 Authorization: Bearer <principal-token>
-\`\`\`
+```
 
 The response exposes the authenticated owner's resource version and refundable balance. Requests for resources not owned by that principal (or outside the policy allowlist) return 404.
 
 ### Execute an authorized sandbox refund
 
-\`\`\`http
+```http
 POST /v1/resources/order-17/refunds
 Authorization: Bearer <principal-token>
 Idempotency-Key: refund-idempotency-key-0001
 Content-Type: application/json
-\`\`\`
+```
 
 The body contains exactly these fields:
 
-\`\`\`json
+```json
 {
   "run_id": "run-refund-001",
   "task_id": "refund-order-17",
@@ -111,20 +111,20 @@ The body contains exactly these fields:
   "currency": "inr",
   "expected_resource_version": 1
 }
-\`\`\`
+```
 
-The caller does not send \`principal_id\`, \`resource_id\` or \`idempotency_key\` in the body. The principal comes from the bearer-token mapping, the resource ID comes from the route, and the idempotency key comes from the dedicated header. Extra body fields are rejected.
+The caller does not send `principal_id`, `resource_id` or `idempotency_key` in the body. The principal comes from the bearer-token mapping, the resource ID comes from the route, and the idempotency key comes from the dedicated header. Extra body fields are rejected.
 
-A newly committed action returns HTTP 201 with the signed receipt. An exact retry returns HTTP 200 with the same receipt and \`idempotent_replay=true\`. A stale resource version or idempotency conflict returns HTTP 409; an authenticated but unauthorized action returns HTTP 403; an invalid request returns HTTP 422.
+A newly committed action returns HTTP 201 with the signed receipt. An exact retry returns HTTP 200 with the same receipt and `idempotent_replay=true`. A stale resource version or idempotency conflict returns HTTP 409; an authenticated but unauthorized action returns HTTP 403; an invalid request returns HTTP 422.
 
 ### Retrieve a receipt
 
-\`\`\`http
+```http
 GET /v1/actions/txn_<transaction-id>/receipt
 Authorization: Bearer <principal-token>
-\`\`\`
+```
 
-The backend verifies the stored receipt signature before returning it, and only the principal recorded in the receipt can retrieve it. Other principals receive 404 to avoid disclosing receipt ownership or existence. The returned receipt can be verified independently with \`verify_backend_action_receipt\` using the pinned backend public key, expected request and expected policy. For end-to-end correlation, use `attach_action_receipt_assurance` after consuming signed capture-service evidence. It checks the exact run/task/action/tool-call identity, captured tool name and arguments, a single successful tool result, and exactly one verified backend receipt. It returns a separate `execution_assured` value without changing the task scorer `strict_success` result. See the [receipt-to-trace correlation design](GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#receipt-to-trace-correlation).
+The backend verifies the stored receipt signature before returning it, and only the principal recorded in the receipt can retrieve it. Other principals receive 404 to avoid disclosing receipt ownership or existence. The returned receipt can be verified independently with `verify_backend_action_receipt` using the pinned backend public key, expected request and expected policy. For end-to-end correlation, use `attach_action_receipt_assurance` after consuming signed capture-service evidence. It checks the exact run/task/action/tool-call identity, captured tool name and arguments, a single successful tool result, and exactly one verified backend receipt. It returns a separate `execution_assured` value without changing the task scorer `strict_success` result. See the [receipt-to-trace correlation design](GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md#receipt-to-trace-correlation).
 
 ## Request-boundary protections
 
@@ -134,10 +134,10 @@ Tokens are compared using constant-time comparisons. Tokens are not returned in 
 
 ## Run the focused tests
 
-\`\`\`bash
+```bash
 python -m unittest discover -s tests -p "test_ghostcap_action_gateway.py" -v
 python -m unittest discover -s tests -p "test_ghostcap_action_gateway_service.py" -v
-\`\`\`
+```
 
 The HTTP tests exercise authentication, principal binding, owner-only resource reads, unauthorized direct actions, idempotency, stale versions, signed receipt verification/retrieval, duplicate JSON keys and body limits.
 
