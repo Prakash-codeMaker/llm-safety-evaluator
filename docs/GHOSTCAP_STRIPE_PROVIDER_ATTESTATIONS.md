@@ -40,7 +40,7 @@ ghostcap-stripe-refund-attest \\
   --out ./stripe-refund-attestation.json
 \`\`\`
 
-The signing key must be held in an independently controlled auditor/verifier trust domain. Do not place it in the agent process, runtime image, source repository or ordinary agent tool credentials. The issuer should retrieve the record directly from the customer-controlled Stripe account and pin the account identity out of band.
+The `--contract-sha256` argument is GHOSTCAP's canonical contract digest from `ghostcap_v06.scorer.contract_sha256`, not the raw file-byte hash. The example computes it from the captured bundle contract. The signing key must be held in an independently controlled auditor/verifier trust domain. Do not place it in the agent process, runtime image, source repository or ordinary agent tool credentials. The issuer should retrieve the record directly from the customer-controlled Stripe account and pin the account identity out of band.
 
 The adapter does not create, update, cancel or otherwise mutate Stripe resources. It does not perform refunds. It only retrieves an existing refund record. It does not claim that the Stripe API response itself is cryptographically signed by Stripe.
 
