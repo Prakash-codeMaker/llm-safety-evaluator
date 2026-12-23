@@ -40,6 +40,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
 - [GHOSTCAP engineering review, threat model and roadmap](docs/GHOSTCAP_ENGINEERING_REVIEW_AND_ROADMAP.md)
+- [Backend-enforced actions and verified action receipt prototype](docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md)
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
