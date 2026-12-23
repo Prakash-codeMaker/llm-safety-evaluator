@@ -117,6 +117,16 @@ The caller does not send `principal_id`, `resource_id` or `idempotency_key` in t
 
 A newly committed action returns HTTP 201 with the signed receipt. An exact retry returns HTTP 200 with the same receipt and `idempotent_replay=true`. A stale resource version or idempotency conflict returns HTTP 409; an authenticated but unauthorized action returns HTTP 403; an invalid request returns HTTP 422.
 
+### Signed denial evidence
+
+Authenticated, schema-valid requests that reach the resource-owning backend but are rejected by policy, principal binding, resource ownership, stale-version checks or idempotency checks produce a separate signed denial record. The resource transaction is rolled back before the denial record is written in its own append-only ledger transaction. No refund mutation is committed for a denied request.
+
+The 403/409 JSON response preserves its sanitized `detail` field and adds `denial_receipt` containing an Ed25519-signed package with outcome `rejected`. It binds the run/task/action/tool-call IDs, the authenticated principal and claimed principal, resource and requested amount, backend policy digest, expected/observed resource version, stable reason code, and request/idempotency digests. Raw bearer tokens and raw idempotency keys are not included. Exact repeated denials return the same deterministic receipt rather than multiplying identical ledger rows.
+
+Verify a denial separately with `verify_backend_action_denial_receipt`, supplying the exact expected request, the authenticated principal obtained independently from the HTTP credential mapping, the pinned backend policy, and independently trusted issuer/source keys. A verified denial is evidence of a backend-signed rejection statement, not evidence of a successful write. It must never satisfy a `required_backend_actions` success obligation or be passed off as a successful action receipt.
+
+Only authenticated, schema-valid attempts reaching the backend are recorded. Invalid JSON/schema requests and unauthenticated requests are rejected before the backend and do not create signed denial records. Denial records are stored in a separate append-only SQLite table with update/delete guards. The HTTP response exposes the signed package to the caller; automatic ingestion of denial packages into the separate capture-service receipt ledger is not part of this slice.
+
 ### Retrieve a receipt
 
 ```http
