@@ -1,11 +1,12 @@
 """Tests for independently verifiable GHOSTCAP scorer-report envelopes."""
+import base64
 import unittest
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from ghostcap_v06.provenance import create_trace_signature
-from ghostcap_v06.scorer import contract_sha256, evaluate
+from ghostcap_v06.provenance import create_trace_signature, verify_trace_signature
+from ghostcap_v06.scorer import contract_sha256, evaluate, trace_sha256
 from ghostcap_v06.scorer_report import (
     create_signed_scorer_report,
     verify_signed_scorer_report,
@@ -291,6 +292,58 @@ class SignedScorerReportTests(unittest.TestCase):
         verified = self.verify(self.sign(), trace=deep_trace)
         self.assertFalse(verified["verified"])
         self.assertTrue(any("captured_trace" in error for error in verified["errors"]))
+
+
+    def test_capture_signature_encoding_is_bounded_and_canonical(self):
+        signed = create_trace_signature(
+            self.trace,
+            self.contract,
+            run_id=self.run_id,
+            key_id="capture-key-01",
+            private_key_pem=self.capture_private_pem,
+            issued_at="2026-12-23T08:00:00Z",
+        )
+
+        def verify(candidate):
+            return verify_trace_signature(
+                self.trace,
+                self.contract,
+                candidate,
+                trusted_public_keys={"capture-key-01": self.capture_public_pem},
+                expected_run_id=self.run_id,
+            )
+
+        oversized = dict(signed)
+        oversized["signature"] = "A" * 1_000_000
+        oversized_report = verify(oversized)
+        self.assertFalse(oversized_report["verified"])
+        self.assertTrue(any("88-character" in error for error in oversized_report["errors"]))
+
+        signature = signed["signature"]
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        self.assertTrue(signature.endswith("=="))
+        last_data_index = alphabet.index(signature[-3])
+        noncanonical_index = last_data_index ^ 1
+        noncanonical = dict(signed)
+        noncanonical["signature"] = signature[:-3] + alphabet[noncanonical_index] + "=="
+        self.assertEqual(
+            base64.b64decode(noncanonical["signature"], validate=True),
+            base64.b64decode(signature, validate=True),
+        )
+        noncanonical_report = verify(noncanonical)
+        self.assertFalse(noncanonical_report["verified"])
+        self.assertTrue(any("canonical Base64" in error for error in noncanonical_report["errors"]))
+
+    def test_iterative_trace_hashing_allows_shared_values_but_rejects_cycles(self):
+        shared = {"result": [1, True, "ok"]}
+        aliased_trace = [shared, shared]
+        copied_trace = [{"result": [1, True, "ok"]}, {"result": [1, True, "ok"]}]
+        self.assertEqual(trace_sha256(aliased_trace), trace_sha256(copied_trace))
+
+        cyclic = []
+        cyclic.append(cyclic)
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
+            trace_sha256([{"cycle": cyclic}])
 
 
 if __name__ == "__main__":
