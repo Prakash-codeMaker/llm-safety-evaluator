@@ -334,6 +334,8 @@ def verify_provider_attestation_assurance(
         raise ValueError("provider attestations exceed the aggregate size limit")
 
     seen: set[tuple[str, str, str]] = set()
+    seen_actions: set[str] = set()
+    seen_source_records: set[str] = set()
     for index, package in enumerate(packages):
         summary, correlation_errors = _correlate_package(
             package, contract=contract, trace=captured_trace, expected_run_id=expected_run_id,
@@ -366,6 +368,14 @@ def verify_provider_attestation_assurance(
             if identity in seen:
                 item_errors.append("duplicate provider attestation action/call/refund identity")
             seen.add(identity)
+            action_id = str(summary.get("action_id"))
+            refund_id = str(summary.get("refund_id"))
+            if action_id in seen_actions:
+                item_errors.append("multiple provider attestations claim the same contract action")
+            if refund_id in seen_source_records:
+                item_errors.append("provider refund source record is duplicated")
+            seen_actions.add(action_id)
+            seen_source_records.add(refund_id)
         summary.update({"verified": not item_errors, "errors": item_errors})
         items.append(summary)
         if item_errors:
