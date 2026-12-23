@@ -2,6 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -234,6 +235,42 @@ class SandboxRefundBackendTests(unittest.TestCase):
             self.backend.get_resource("order-17")["refundable_amount_minor"], 5500
         )
         self.assertEqual(self.backend.get_resource("order-17")["version"], 2)
+
+    def test_signing_failure_rolls_back_resource_mutation(self):
+        before = self.backend.get_resource("order-17")
+        with patch(
+            "ghostcap_v06.action_gateway.create_external_attestation",
+            side_effect=RuntimeError("simulated signing failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated signing failure"):
+                self.execute(self.request())
+        self.assertEqual(self.backend.get_resource("order-17"), before)
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM sandbox_action_receipts").fetchone()[0],
+                0,
+            )
+
+    def test_receipt_persistence_failure_rolls_back_resource_mutation(self):
+        before = self.backend.get_resource("order-17")
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_action_receipts
+                BEFORE INSERT ON sandbox_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated receipt persistence failure');
+                END
+                """
+            )
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "simulated receipt persistence failure"):
+            self.execute(self.request())
+        self.assertEqual(self.backend.get_resource("order-17"), before)
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM sandbox_action_receipts").fetchone()[0],
+                0,
+            )
 
     def test_receipt_signature_and_evidence_are_checked(self):
         receipt = self.execute(self.request())["receipt"]
