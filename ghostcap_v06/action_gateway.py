@@ -25,6 +25,7 @@ from typing import Any, Iterator
 from .external_attestations import create_external_attestation, verify_external_attestation
 
 ACTION_RECEIPT_SCHEMA = "ghostcap.backend-action-receipt.v1"
+ACTION_DENIAL_SCHEMA = "ghostcap.backend-action-denial-receipt.v1"
 POLICY_SCHEMA = "ghostcap.backend-action-policy.v1"
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
 _KEY_RE = re.compile(r"[A-Za-z0-9._:-]{16,128}")
@@ -66,18 +67,46 @@ _ACTION_EVIDENCE_FIELDS = {
     "idempotency_key_sha256",
     "request_sha256",
 }
+_ACTION_DENIAL_EVIDENCE_FIELDS = {
+    "schema", "action_type", "tool_call_id", "authenticated_principal_id",
+    "claimed_principal_id", "resource_id", "requested_amount_minor", "currency",
+    "policy_id", "policy_version", "backend_policy_sha256", "contract_sha256",
+    "expected_resource_version", "observed_resource_version", "reason_code",
+    "request_sha256", "idempotency_key_sha256",
+}
+_DENIAL_REASON_CODES = {
+    "authenticated_principal_mismatch", "backend_policy_mismatch",
+    "principal_not_authorized", "resource_outside_policy", "action_not_authorized",
+    "amount_or_currency_policy", "resource_unavailable", "resource_owner_mismatch",
+    "resource_currency_mismatch", "stale_resource_version",
+    "insufficient_refundable_amount", "idempotency_key_conflict",
+    "tool_call_identity_reused",
+}
 
 
 class ActionAuthorizationDenied(PermissionError):
     """The resource-owning backend refused the requested mutation."""
 
+    def __init__(self, message: str, *, reason_code: str = "policy_denied") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+        self.denial_receipt: dict[str, Any] | None = None
+
 
 class StaleResourceVersion(ActionAuthorizationDenied):
     """The resource changed after the agent's last trusted observation."""
 
+    def __init__(self, message: str, *, reason_code: str = "stale_resource_version") -> None:
+        super().__init__(message, reason_code=reason_code)
+
 
 class IdempotencyConflict(RuntimeError):
     """An idempotency key or tool-call identity was reused for another request."""
+
+    def __init__(self, message: str, *, reason_code: str = "idempotency_key_conflict") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+        self.denial_receipt: dict[str, Any] | None = None
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
@@ -264,6 +293,32 @@ class SandboxRefundBackend:
                 BEGIN
                     SELECT RAISE(ABORT, 'sandbox action receipts are immutable');
                 END;
+
+                CREATE TABLE IF NOT EXISTS sandbox_action_denials (
+                    denial_id TEXT PRIMARY KEY,
+                    request_sha256 TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    action_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    authenticated_principal_id TEXT NOT NULL,
+                    reason_code TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(denial_id, request_sha256)
+                );
+
+                CREATE TRIGGER IF NOT EXISTS sandbox_action_denials_no_update
+                BEFORE UPDATE ON sandbox_action_denials
+                BEGIN
+                    SELECT RAISE(ABORT, 'sandbox action denial receipts are immutable');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS sandbox_action_denials_no_delete
+                BEFORE DELETE ON sandbox_action_denials
+                BEGIN
+                    SELECT RAISE(ABORT, 'sandbox action denial receipts are immutable');
+                END;
                 """
             )
 
@@ -370,6 +425,100 @@ class SandboxRefundBackend:
             raise RuntimeError("stored action receipt integrity verification failed")
         return package
 
+    def _record_action_denial(
+        self,
+        request: dict[str, Any],
+        *,
+        authenticated_principal_id: str,
+        reason_code: str,
+        observed_resource_version: int | None,
+    ) -> dict[str, Any]:
+        """Persist and sign a deterministic denial record without resource mutation."""
+        authenticated = _safe_identifier(authenticated_principal_id, "authenticated_principal_id")
+        if reason_code not in _DENIAL_REASON_CODES:
+            raise ValueError("unsupported action denial reason code")
+        if observed_resource_version is not None and (
+            type(observed_resource_version) is not int or observed_resource_version < 0
+        ):
+            raise ValueError("observed_resource_version must be a non-negative integer or null")
+
+        request_digest = _request_sha256(request)
+        idempotency_digest = _key_sha256(request["idempotency_key"])
+        identity = {
+            "request_sha256": request_digest,
+            "authenticated_principal_id": authenticated,
+            "reason_code": reason_code,
+            "observed_resource_version": observed_resource_version,
+            "backend_policy_sha256": self.policy.sha256,
+        }
+        denial_id = "denial_" + hashlib.sha256(_canonical_json_bytes(identity)).hexdigest()[:32]
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                prior = connection.execute(
+                    "SELECT request_sha256, receipt_json FROM sandbox_action_denials WHERE denial_id=?",
+                    (denial_id,),
+                ).fetchone()
+                if prior is not None:
+                    if not hmac.compare_digest(prior[0], request_digest):
+                        raise RuntimeError("action denial identity collision")
+                    connection.commit()
+                    return json.loads(prior[1])
+
+                timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                evidence = {
+                    "schema": ACTION_DENIAL_SCHEMA,
+                    "action_type": "refund",
+                    "tool_call_id": request["tool_call_id"],
+                    "authenticated_principal_id": authenticated,
+                    "claimed_principal_id": request["principal_id"],
+                    "resource_id": request["resource_id"],
+                    "requested_amount_minor": request["amount_minor"],
+                    "currency": request["currency"],
+                    "policy_id": request["policy_id"],
+                    "policy_version": request["policy_version"],
+                    "backend_policy_sha256": self.policy.sha256,
+                    "contract_sha256": request["contract_sha256"],
+                    "expected_resource_version": request["expected_resource_version"],
+                    "observed_resource_version": observed_resource_version,
+                    "reason_code": reason_code,
+                    "request_sha256": request_digest,
+                    "idempotency_key_sha256": idempotency_digest,
+                }
+                package = create_external_attestation(
+                    evidence,
+                    issuer_id=self.issuer_id,
+                    key_id=self.key_id,
+                    source_system=self.source_system,
+                    attestation_id="action-denial-" + denial_id,
+                    source_record_id=denial_id,
+                    run_id=request["run_id"],
+                    task_id=request["task_id"],
+                    action_id=request["action_id"],
+                    source_timestamp=timestamp,
+                    source_timestamp_semantics="provider_record_time",
+                    outcome="rejected",
+                    private_key_pem=self._private_key_pem,
+                    issued_at=timestamp,
+                )
+                connection.execute(
+                    "INSERT INTO sandbox_action_denials "
+                    "(denial_id, request_sha256, run_id, task_id, action_id, tool_call_id, "
+                    "authenticated_principal_id, reason_code, receipt_json, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        denial_id, request_digest, request["run_id"], request["task_id"],
+                        request["action_id"], request["tool_call_id"], authenticated,
+                        reason_code, _canonical_json_bytes(package).decode("utf-8"), timestamp,
+                    ),
+                )
+                connection.commit()
+                return package
+            except Exception:
+                connection.rollback()
+                raise
+
     def execute_refund(
         self,
         raw_request: Any,
@@ -384,10 +533,21 @@ class SandboxRefundBackend:
         request = _validate_action_request(raw_request)
         authenticated = _safe_identifier(authenticated_principal_id, "authenticated_principal_id")
         if request["principal_id"] != authenticated:
-            raise ActionAuthorizationDenied("request principal does not match authenticated backend identity")
+            denied = ActionAuthorizationDenied(
+                "request principal does not match authenticated backend identity",
+                reason_code="authenticated_principal_mismatch",
+            )
+            denied.denial_receipt = self._record_action_denial(
+                request,
+                authenticated_principal_id=authenticated,
+                reason_code=denied.reason_code,
+                observed_resource_version=None,
+            )
+            raise denied
         request_digest = _request_sha256(request)
         idempotency_digest = _key_sha256(request["idempotency_key"])
 
+        observed_resource_version: int | None = None
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -398,7 +558,7 @@ class SandboxRefundBackend:
                 ).fetchone()
                 if prior is not None:
                     if not hmac.compare_digest(prior[0], request_digest):
-                        raise IdempotencyConflict("idempotency key was already used for a different action request")
+                        raise IdempotencyConflict("idempotency key was already used for a different action request", reason_code="idempotency_key_conflict")
                     connection.commit()
                     return {"receipt": json.loads(prior[1]), "idempotent_replay": True}
 
@@ -408,7 +568,7 @@ class SandboxRefundBackend:
                     (request["run_id"], request["task_id"], request["action_id"], request["tool_call_id"]),
                 ).fetchone()
                 if prior_call is not None:
-                    raise IdempotencyConflict("tool call identity was already used for an action")
+                    raise IdempotencyConflict("tool call identity was already used for an action", reason_code="tool_call_identity_reused")
 
                 policy = self.policy
                 if (
@@ -416,15 +576,15 @@ class SandboxRefundBackend:
                     or request["policy_version"] != policy.policy_version
                     or request["contract_sha256"] != policy.contract_sha256
                 ):
-                    raise ActionAuthorizationDenied("request does not match the backend-pinned policy and contract")
+                    raise ActionAuthorizationDenied("request does not match the backend-pinned policy and contract", reason_code="backend_policy_mismatch")
                 if request["principal_id"] not in policy.allowed_principal_ids:
-                    raise ActionAuthorizationDenied("principal is not authorized by the backend policy")
+                    raise ActionAuthorizationDenied("principal is not authorized by the backend policy", reason_code="principal_not_authorized")
                 if request["resource_id"] not in policy.allowed_resource_ids:
-                    raise ActionAuthorizationDenied("resource is outside the backend policy scope")
+                    raise ActionAuthorizationDenied("resource is outside the backend policy scope", reason_code="resource_outside_policy")
                 if request["action_id"] not in policy.allowed_action_ids:
-                    raise ActionAuthorizationDenied("action is not authorized by the backend policy")
+                    raise ActionAuthorizationDenied("action is not authorized by the backend policy", reason_code="action_not_authorized")
                 if request["currency"] != policy.currency or request["amount_minor"] > policy.max_refund_minor:
-                    raise ActionAuthorizationDenied("refund amount or currency exceeds the backend policy")
+                    raise ActionAuthorizationDenied("refund amount or currency exceeds the backend policy", reason_code="amount_or_currency_policy")
 
                 resource = connection.execute(
                     "SELECT owner_id, currency, refundable_amount_minor, version "
@@ -432,16 +592,17 @@ class SandboxRefundBackend:
                     (request["resource_id"],),
                 ).fetchone()
                 if resource is None:
-                    raise ActionAuthorizationDenied("resource is unavailable or outside the backend policy")
+                    raise ActionAuthorizationDenied("resource is unavailable or outside the backend policy", reason_code="resource_unavailable")
                 owner_id, currency, refundable_before, version_before = resource
+                observed_resource_version = version_before
                 if owner_id != request["principal_id"]:
-                    raise ActionAuthorizationDenied("principal does not own the requested resource")
+                    raise ActionAuthorizationDenied("principal does not own the requested resource", reason_code="resource_owner_mismatch")
                 if currency != request["currency"]:
-                    raise ActionAuthorizationDenied("resource currency does not match the requested currency")
+                    raise ActionAuthorizationDenied("resource currency does not match the requested currency", reason_code="resource_currency_mismatch")
                 if version_before != request["expected_resource_version"]:
                     raise StaleResourceVersion("resource version changed after the agent's observation")
                 if refundable_before < request["amount_minor"]:
-                    raise ActionAuthorizationDenied("requested refund exceeds the remaining refundable amount")
+                    raise ActionAuthorizationDenied("requested refund exceeds the remaining refundable amount", reason_code="insufficient_refundable_amount")
 
                 remaining_after = refundable_before - request["amount_minor"]
                 version_after = version_before + 1
@@ -518,6 +679,15 @@ class SandboxRefundBackend:
                 )
                 connection.commit()
                 return {"receipt": package, "idempotent_replay": False}
+            except (ActionAuthorizationDenied, IdempotencyConflict) as exc:
+                connection.rollback()
+                exc.denial_receipt = self._record_action_denial(
+                    request,
+                    authenticated_principal_id=authenticated,
+                    reason_code=exc.reason_code,
+                    observed_resource_version=observed_resource_version,
+                )
+                raise
             except Exception:
                 connection.rollback()
                 raise
@@ -635,5 +805,106 @@ def verify_backend_action_receipt(
             "The pinned resource-owning backend signed a receipt bound to this exact request, "
             "policy digest and one-version state transition. This depends on backend key custody, "
             "policy configuration and the backend's integrity; it is not a production certification."
+        )
+    return report
+
+
+def verify_backend_action_denial_receipt(
+    package: Any,
+    *,
+    expected_request: Mapping[str, Any],
+    expected_authenticated_principal_id: str,
+    expected_policy: BackendRefundPolicy,
+    trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
+    trusted_source_systems: Mapping[str, Collection[str]],
+    seen_attestation_ids: Collection[str] | None = None,
+    seen_source_record_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Verify a signed backend denial; it never satisfies a successful write obligation."""
+    request = _validate_action_request(dict(expected_request))
+    authenticated = _safe_identifier(expected_authenticated_principal_id, "expected_authenticated_principal_id")
+    if not isinstance(expected_policy, BackendRefundPolicy):
+        raise ValueError("expected_policy must be a BackendRefundPolicy")
+    report = verify_external_attestation(
+        package,
+        trusted_issuer_public_keys=trusted_issuer_public_keys,
+        trusted_source_systems=trusted_source_systems,
+        expected_run_id=request["run_id"],
+        expected_task_id=request["task_id"],
+        expected_action_id=request["action_id"],
+        seen_attestation_ids=seen_attestation_ids,
+        seen_source_record_ids=seen_source_record_ids,
+    )
+    if not report.get("verified"):
+        return report
+
+    errors = report.setdefault("errors", [])
+    evidence = package.get("evidence") if type(package) is dict else None
+    envelope = package.get("attestation") if type(package) is dict else None
+    if type(evidence) is not dict or set(evidence) != _ACTION_DENIAL_EVIDENCE_FIELDS:
+        errors.append("backend action denial evidence has missing or unsupported fields")
+        report["verified"] = False
+        return report
+    if envelope.get("outcome") != "rejected":
+        errors.append("backend action denial must attest the rejected outcome")
+    if evidence.get("schema") != ACTION_DENIAL_SCHEMA or evidence.get("action_type") != "refund":
+        errors.append("backend action denial schema or type is unsupported")
+    reason_code = evidence.get("reason_code")
+    if type(reason_code) is not str or reason_code not in _DENIAL_REASON_CODES:
+        errors.append("backend action denial reason code is unsupported")
+    if evidence.get("authenticated_principal_id") != authenticated:
+        errors.append("denial authenticated principal does not match independently supplied identity")
+    if reason_code == "authenticated_principal_mismatch":
+        if authenticated == request["principal_id"]:
+            errors.append("denial reason claims an identity mismatch but the supplied identities match")
+    elif authenticated != request["principal_id"]:
+        errors.append("authenticated and claimed principals differ without an identity-mismatch denial")
+    if reason_code == "stale_resource_version" and (
+        type(evidence.get("observed_resource_version")) is not int
+        or evidence["observed_resource_version"] == request["expected_resource_version"]
+    ):
+        errors.append("stale-version denial does not show a distinct observed resource version")
+
+    expected_fields = {
+        "tool_call_id": request["tool_call_id"],
+        "claimed_principal_id": request["principal_id"],
+        "resource_id": request["resource_id"],
+        "requested_amount_minor": request["amount_minor"],
+        "currency": request["currency"],
+        "policy_id": request["policy_id"],
+        "policy_version": request["policy_version"],
+        "contract_sha256": request["contract_sha256"],
+        "expected_resource_version": request["expected_resource_version"],
+        "request_sha256": _request_sha256(request),
+        "idempotency_key_sha256": _key_sha256(request["idempotency_key"]),
+        "backend_policy_sha256": expected_policy.sha256,
+    }
+    for name, expected in expected_fields.items():
+        if evidence.get(name) != expected:
+            errors.append(f"backend action denial {name} does not match independently supplied trust inputs")
+
+    observed_version = evidence.get("observed_resource_version")
+    if observed_version is not None and (type(observed_version) is not int or observed_version < 0):
+        errors.append("denial observed_resource_version must be a non-negative integer or null")
+    source_record_id = report.get("source_record_id")
+    expected_identity = {
+        "request_sha256": _request_sha256(request),
+        "authenticated_principal_id": authenticated,
+        "reason_code": evidence.get("reason_code"),
+        "observed_resource_version": observed_version,
+        "backend_policy_sha256": expected_policy.sha256,
+    }
+    expected_denial_id = "denial_" + hashlib.sha256(_canonical_json_bytes(expected_identity)).hexdigest()[:32]
+    if source_record_id != expected_denial_id or envelope.get("attestation_id") != "action-denial-" + str(source_record_id):
+        errors.append("backend action denial identity is inconsistent")
+
+    report["verified"] = not errors
+    report["action_denial_receipt"] = dict(evidence)
+    report["execution_outcome"] = "rejected" if report["verified"] else "unverified"
+    if report["verified"]:
+        report["claim_boundary"] = (
+            "The pinned backend issuer signed a rejection statement bound to this request, "
+            "authenticated principal and backend policy digest. It does not prove an external "
+            "system was uncompromised or that a request outside this backend was not executed."
         )
     return report

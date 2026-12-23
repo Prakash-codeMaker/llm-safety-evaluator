@@ -15,11 +15,13 @@ from ghostcap_v06.action_gateway import (
     IdempotencyConflict,
     SandboxRefundBackend,
     StaleResourceVersion,
+    verify_backend_action_denial_receipt,
     verify_backend_action_receipt,
 )
 from ghostcap_v06.external_attestations import (
     ExternalAttestationReplayStore,
     attach_external_corroboration,
+    create_external_attestation,
 )
 
 
@@ -113,6 +115,16 @@ class SandboxRefundBackendTests(unittest.TestCase):
             trusted_source_systems=self.trusted_sources,
         )
 
+    def verify_denial(self, package, request, *, authenticated="account-17"):
+        return verify_backend_action_denial_receipt(
+            package,
+            expected_request=request,
+            expected_authenticated_principal_id=authenticated,
+            expected_policy=self.policy,
+            trusted_issuer_public_keys=self.trusted_keys,
+            trusted_source_systems=self.trusted_sources,
+        )
+
     def test_authorized_write_returns_receipt_bound_to_exact_state_transition(self):
         result = self.execute(self.request())
         self.assertFalse(result["idempotent_replay"])
@@ -169,6 +181,164 @@ class SandboxRefundBackendTests(unittest.TestCase):
                 )
             )
         self.assertEqual(self.backend.get_resource("order-17"), before)
+
+    def test_policy_denial_emits_signed_receipt_without_mutating_resource(self):
+        request = self.request(
+            amount_minor=6000,
+            idempotency_key="refund-idempotency-denied-01",
+        )
+        before = self.backend.get_resource("order-17")
+        with self.assertRaises(ActionAuthorizationDenied) as caught:
+            self.execute(request)
+
+        denial = caught.exception.denial_receipt
+        self.assertIsInstance(denial, dict)
+        report = self.verify_denial(denial, request)
+        self.assertTrue(report["verified"], report)
+        self.assertEqual(report["outcome"], "rejected")
+        self.assertEqual(report["execution_outcome"], "rejected")
+        self.assertEqual(
+            report["action_denial_receipt"]["reason_code"],
+            "amount_or_currency_policy",
+        )
+        self.assertEqual(self.backend.get_resource("order-17"), before)
+
+        # A denial is never interchangeable with a success receipt.
+        success_report = self.verify(denial, request=request)
+        self.assertFalse(success_report["verified"])
+
+    def test_stale_version_denial_binds_expected_and_observed_versions(self):
+        request = self.request(
+            expected_resource_version=0,
+            idempotency_key="refund-idempotency-denied-02",
+        )
+        before = self.backend.get_resource("order-17")
+        with self.assertRaises(StaleResourceVersion) as caught:
+            self.execute(request)
+
+        report = self.verify_denial(caught.exception.denial_receipt, request)
+        self.assertTrue(report["verified"], report)
+        self.assertEqual(
+            report["action_denial_receipt"]["reason_code"],
+            "stale_resource_version",
+        )
+        self.assertEqual(report["action_denial_receipt"]["expected_resource_version"], 0)
+        self.assertEqual(report["action_denial_receipt"]["observed_resource_version"], 1)
+        self.assertEqual(self.backend.get_resource("order-17"), before)
+
+    def test_authenticated_principal_mismatch_is_signed_and_bound_to_real_identity(self):
+        request = self.request(
+            idempotency_key="refund-idempotency-denied-03",
+        )
+        before = self.backend.get_resource("order-17")
+        with self.assertRaises(ActionAuthorizationDenied) as caught:
+            self.backend.execute_refund(
+                request,
+                authenticated_principal_id="attacker-99",
+            )
+
+        report = self.verify_denial(
+            caught.exception.denial_receipt,
+            request,
+            authenticated="attacker-99",
+        )
+        self.assertTrue(report["verified"], report)
+        self.assertEqual(
+            report["action_denial_receipt"]["reason_code"],
+            "authenticated_principal_mismatch",
+        )
+        self.assertEqual(
+            report["action_denial_receipt"]["claimed_principal_id"],
+            "account-17",
+        )
+        self.assertEqual(
+            report["action_denial_receipt"]["authenticated_principal_id"],
+            "attacker-99",
+        )
+        self.assertEqual(self.backend.get_resource("order-17"), before)
+
+        wrong_identity = self.verify_denial(
+            caught.exception.denial_receipt,
+            request,
+            authenticated="account-17",
+        )
+        self.assertFalse(wrong_identity["verified"])
+        self.assertTrue(
+            any("authenticated principal" in error for error in wrong_identity["errors"]),
+            wrong_identity,
+        )
+
+        tampered = {
+            "attestation": dict(caught.exception.denial_receipt["attestation"]),
+            "evidence": dict(caught.exception.denial_receipt["evidence"]),
+        }
+        tampered["evidence"]["reason_code"] = "stale_resource_version"
+        tampered_report = self.verify_denial(
+            tampered,
+            request,
+            authenticated="attacker-99",
+        )
+        self.assertFalse(tampered_report["verified"])
+
+    def test_signed_denial_with_non_string_reason_code_fails_closed(self):
+        request = self.request(
+            amount_minor=6000,
+            idempotency_key="refund-idempotency-denied-invalid-reason",
+        )
+        with self.assertRaises(ActionAuthorizationDenied) as caught:
+            self.execute(request)
+        original = caught.exception.denial_receipt
+        evidence = dict(original["evidence"])
+        evidence["reason_code"] = {"unexpected": "mapping"}
+        envelope = original["attestation"]
+        malformed_signed = create_external_attestation(
+            evidence,
+            issuer_id=envelope["issuer_id"],
+            key_id=envelope["key_id"],
+            source_system=envelope["source_system"],
+            attestation_id=envelope["attestation_id"],
+            source_record_id=envelope["source_record_id"],
+            run_id=envelope["run_id"],
+            task_id=envelope["task_id"],
+            action_id=envelope["action_id"],
+            source_timestamp=envelope["source_timestamp"],
+            source_timestamp_semantics=envelope["source_timestamp_semantics"],
+            outcome="rejected",
+            private_key_pem=self.private_pem,
+            issued_at=envelope["issued_at"],
+        )
+
+        report = self.verify_denial(malformed_signed, request)
+        self.assertFalse(report["verified"])
+        self.assertTrue(
+            any("reason code is unsupported" in error for error in report["errors"]),
+            report,
+        )
+
+    def test_repeated_denial_returns_same_immutable_signed_record(self):
+        request = self.request(
+            amount_minor=6000,
+            idempotency_key="refund-idempotency-denied-04",
+        )
+        receipts = []
+        for _ in range(2):
+            with self.assertRaises(ActionAuthorizationDenied) as caught:
+                self.execute(request)
+            receipts.append(caught.exception.denial_receipt)
+
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertTrue(self.verify_denial(receipts[0], request)["verified"])
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM sandbox_action_denials").fetchone()[0],
+                1,
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "UPDATE sandbox_action_denials SET receipt_json='{}'"
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute("DELETE FROM sandbox_action_denials")
 
     def test_backend_rejects_stale_resource_version_without_mutation(self):
         before = self.backend.get_resource("order-17")
