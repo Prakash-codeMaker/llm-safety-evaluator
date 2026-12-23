@@ -198,6 +198,7 @@ class OpenAIAgentsHooks(_RunHooksBase):
         # Keep the JSON-safe expected model output so visibility can be checked
         # against payload content, not only the call ID or trace wrapper.
         self._captured_results: dict[str, Any] = {}
+        self._captured_sdk_text_outputs: dict[str, str] = {}
         self._visible: set[str] = set()
         self.instrumentation_errors: list[dict[str, str]] = []
 
@@ -346,6 +347,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
         structured outputs are conservatively not treated as observed evidence.
         """
         if type(output) is str:
+            # Without an output schema, OpenAI Agents 0.28.0 converts an
+            # ordinary function-tool value with str(output). This is the
+            # actual model-input representation for plain dict/list results.
+            # Structured/schema-bound paths may instead expose JSON text.
             if type(expected) is str and output == expected:
                 return True
             try:
@@ -397,7 +402,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 continue
             if call_id in self._captured_results:
                 captured = self._captured_results[call_id]
-                if self._function_output_matches_captured_result(outputs[0], captured):
+                output = outputs[0]
+                if (
+                    (type(output) is str and output == self._captured_sdk_text_outputs.get(call_id))
+                    or self._function_output_matches_captured_result(output, captured)
+                ):
                     found.append(call_id)
         return found
 
@@ -624,6 +633,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
             )
             try:
                 self._captured_results[call_id] = self._model_output_value(result)
+                # The pinned SDK's default FunctionTool output converter uses
+                # str(result) when no explicit output schema/structured content
+                # converter applies. Keep that exact representation as a
+                # separate accepted form; never infer it from the trace wrapper.
+                self._captured_sdk_text_outputs[call_id] = str(result)
             except Exception as exc:
                 self._error("model_output_serializer", exc, call_id)
             capture_result_event = {
