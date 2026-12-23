@@ -370,18 +370,24 @@ class OpenAIAgentsHooks(_RunHooksBase):
         """Extract IDs only when the model-input payload matches recorded output."""
         if not isinstance(input_items, (list, tuple)):
             return []
-        found: list[str] = []
+        outputs_by_call_id: dict[str, list[Any]] = {}
         for item in input_items:
             if _field(item, "type") != "function_call_output":
                 continue
             call_id = _field(item, "call_id") or _field(item, "tool_call_id")
-            if not isinstance(call_id, str) or not call_id or call_id in found:
+            if isinstance(call_id, str) and call_id:
+                outputs_by_call_id.setdefault(call_id, []).append(_field(item, "output"))
+
+        found: list[str] = []
+        for call_id, outputs in outputs_by_call_id.items():
+            # Repeated IDs make the visible value ambiguous even if one copy
+            # happens to match the captured result.
+            if len(outputs) != 1 or call_id not in self._completed:
                 continue
             captured = self._captured_results.get(call_id)
             if (
-                call_id in self._completed
-                and captured is not None
-                and self._function_output_matches_captured_result(_field(item, "output"), captured)
+                captured is not None
+                and self._function_output_matches_captured_result(outputs[0], captured)
             ):
                 found.append(call_id)
         return found
