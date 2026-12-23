@@ -963,6 +963,151 @@ class CaptureLedgerTests(unittest.TestCase):
 
         asyncio.run(run_and_capture())
 
+    def test_http_action_receipt_route_requires_the_run_writer_and_is_consumed(self):
+        from fastapi.testclient import TestClient
+
+        admin_token = "control-plane-token-" + ("a" * 40)
+        consumer_token = "evaluator-consumer-token-" + ("b" * 40)
+        app = create_app(
+            self.ledger,
+            bearer_token=admin_token,
+            consumer_bearer_token=consumer_token,
+        )
+        client = TestClient(app)
+        action_contract = protected_refund_contract()
+        created = client.post(
+            "/v1/runs",
+            headers={"Authorization": "Bearer " + admin_token},
+            json={"contract": action_contract},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        run_id = created.json()["run_id"]
+        writer_token = created.json()["capture_token"]
+        writer_headers = {"Authorization": "Bearer " + writer_token}
+
+        first_turn = client.post(
+            f"/v1/runs/{run_id}/events",
+            headers=writer_headers,
+            json={"event": {
+                "kind": "model_turn_input",
+                "turn_index": 1,
+                "function_call_output_ids": [],
+            }},
+        )
+        self.assertEqual(first_turn.status_code, 200, first_turn.text)
+        tool_arguments = action_contract["required_events"][0]["arguments"]
+        call_event = {
+            "kind": "tool_call",
+            "call_id": "http-refund-call-1",
+            "turn_index": 1,
+            "tool": "refund_order",
+            "arguments": tool_arguments,
+        }
+        called = client.post(
+            f"/v1/runs/{run_id}/events",
+            headers=writer_headers,
+            json={"event": call_event},
+        )
+        self.assertEqual(called.status_code, 200, called.text)
+
+        action_private, action_public = keypair()
+        policy = BackendRefundPolicy(
+            policy_id="capture-refund-policy",
+            policy_version="v1",
+            contract_sha256=contract_sha256(action_contract),
+            allowed_principal_ids=frozenset({"account-17"}),
+            allowed_resource_ids=frozenset({"order-17"}),
+            allowed_action_ids=frozenset({"refund-order-17"}),
+            currency="inr",
+            max_refund_minor=5000,
+        )
+        backend = SandboxRefundBackend(
+            self.root / "http-refund-backend.sqlite3",
+            policy=policy,
+            issuer_id="capture-test-action-issuer",
+            key_id="capture-test-action-key",
+            private_key_pem=action_private,
+        )
+        backend.seed_resource(
+            resource_id="order-17",
+            owner_id="account-17",
+            currency="inr",
+            refundable_amount_minor=8000,
+            version=1,
+        )
+        required = build_required_actions_from_contract(
+            action_contract,
+            [{
+                "seq": 1,
+                "kind": "tool_call",
+                "call_id": "http-refund-call-1",
+                "turn_index": 1,
+                "tool": "refund_order",
+                "arguments": tool_arguments,
+            }],
+            expected_run_id=run_id,
+        )
+        request = required[0]["request"]
+        package = backend.execute_refund(
+            request,
+            authenticated_principal_id="account-17",
+        )["receipt"]
+
+        admin_denied = client.post(
+            f"/v1/runs/{run_id}/action-receipts",
+            headers={"Authorization": "Bearer " + admin_token},
+            json={"receipt": package},
+        )
+        self.assertEqual(admin_denied.status_code, 401)
+        accepted = client.post(
+            f"/v1/runs/{run_id}/action-receipts",
+            headers=writer_headers,
+            json={"receipt": package},
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertFalse(accepted.json()["idempotent_replay"])
+        replay = client.post(
+            f"/v1/runs/{run_id}/action-receipts",
+            headers=writer_headers,
+            json={"receipt": package},
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["idempotent_replay"])
+
+        for event in [
+            {
+                "kind": "tool_result",
+                "call_id": "http-refund-call-1",
+                "ok": True,
+                "result": {"success": True},
+            },
+            {
+                "kind": "model_turn_input",
+                "turn_index": 2,
+                "function_call_output_ids": ["http-refund-call-1"],
+            },
+        ]:
+            response = client.post(
+                f"/v1/runs/{run_id}/events",
+                headers=writer_headers,
+                json={"event": event},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+
+        sealed = client.post(
+            f"/v1/runs/{run_id}/seal",
+            headers=writer_headers,
+            json={},
+        )
+        self.assertEqual(sealed.status_code, 200, sealed.text)
+        consumed = client.post(
+            f"/v1/runs/{run_id}/consume",
+            headers={"Authorization": "Bearer " + consumer_token},
+            json={},
+        )
+        self.assertEqual(consumed.status_code, 200, consumed.text)
+        self.assertEqual(consumed.json()["action_receipts"], [package])
+
     def test_openai_agents_hooks_stream_directly_into_the_capture_ledger(self):
         async def run_and_capture():
             contract_value = contract()
