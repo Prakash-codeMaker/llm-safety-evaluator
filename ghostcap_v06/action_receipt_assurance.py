@@ -81,16 +81,28 @@ def build_required_actions_from_contract(
     digest = contract_sha256(contract)
     derived: list[dict[str, Any]] = []
 
+    required_action_fields = {
+        "id", "event_id", "action_id", "principal_id", "resource_id",
+        "policy_id", "policy_version", "amount_minor", "currency",
+        "expected_resource_version",
+    }
     for index, action in enumerate(actions):
-        if type(action) is not dict:
-            raise ValueError(f"contract.required_backend_actions[{index}] must be an object")
+        if type(action) is not dict or set(action) != required_action_fields:
+            raise ValueError(f"contract.required_backend_actions[{index}] has missing or unsupported fields")
         event = events_by_id.get(action.get("event_id"))
         if type(event) is not dict:
             raise ValueError(f"contract.required_backend_actions[{index}] references an unknown event")
+        if event.get("argument_match", "subset") != "exact" or event.get("alternatives", []):
+            raise ValueError(f"contract.required_backend_actions[{index}] must reference an exact, non-alternative event")
         expected_tool = event.get("tool")
         expected_arguments = event.get("arguments")
         if type(expected_tool) is not str or not expected_tool or type(expected_arguments) is not dict:
             raise ValueError(f"contract.required_backend_actions[{index}] references an invalid event")
+        for argument_name in ("resource_id", "amount_minor", "currency", "expected_resource_version"):
+            if argument_name not in expected_arguments or expected_arguments[argument_name] != action.get(argument_name):
+                raise ValueError(
+                    f"contract.required_backend_actions[{index}].{argument_name} does not match its exact event arguments"
+                )
 
         matching_calls = [
             item for item in captured_trace
