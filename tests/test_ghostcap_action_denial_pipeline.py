@@ -243,6 +243,32 @@ class SignedActionDenialPipelineTests(unittest.TestCase):
             self.assertEqual(denial_assurance["verified_denial_count"], 1)
             self.assertEqual(denial_assurance["denials"][0]["status"], "verified_denied")
 
+            tampered_denial = {
+                "attestation": dict(denial["attestation"]),
+                "evidence": dict(denial["evidence"]),
+            }
+            tampered_denial["evidence"]["reason_code"] = "resource_owner_mismatch"
+            tampered_assurance = verify_action_denial_assurance(
+                verification_report=report,
+                captured_trace=evidence["trace"],
+                required_actions=required,
+                denial_packages=[tampered_denial],
+                expected_run_id=run_id,
+                expected_task_id=self.contract["task_id"],
+                expected_contract_sha256=self.contract_digest,
+                expected_policy=self.policy,
+                trusted_issuer_public_keys={
+                    "capture-denial-issuer": {
+                        "capture-denial-key": self.action_public,
+                    },
+                },
+                trusted_source_systems={
+                    "capture-denial-issuer": {"ghostcap-sandbox-refund-backend"},
+                },
+            )
+            self.assertFalse(tampered_assurance["verified"])
+            self.assertEqual(tampered_assurance["status"], "invalid")
+
             # The same evidence remains insufficient for a successful write.
             success_assurance = attach_action_receipt_assurance(
                 report,
