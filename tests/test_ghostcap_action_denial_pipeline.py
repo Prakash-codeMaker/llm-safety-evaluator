@@ -262,6 +262,51 @@ class SignedActionDenialPipelineTests(unittest.TestCase):
                 success_assurance["strict_success"],
                 report["strict_success"],
             )
+
+            # Exercise the actual CLI path: embedded denials are discovered
+            # through the verified manifest and checked with independently
+            # pinned backend policy, public key and source trust.
+            capture_public_path = self.root / "capture-public.pem"
+            action_public_path = self.root / "action-public.pem"
+            policy_path = self.root / "backend-policy.json"
+            cli_report_path = self.root / "offline-report.json"
+            capture_public_path.write_bytes(self.capture_public)
+            action_public_path.write_bytes(self.action_public)
+            policy_path.write_text(json.dumps({
+                "policy_id": self.policy.policy_id,
+                "policy_version": self.policy.policy_version,
+                "contract_sha256": self.policy.contract_sha256,
+                "allowed_principal_ids": sorted(self.policy.allowed_principal_ids),
+                "allowed_resource_ids": sorted(self.policy.allowed_resource_ids),
+                "allowed_action_ids": sorted(self.policy.allowed_action_ids),
+                "currency": self.policy.currency,
+                "max_refund_minor": self.policy.max_refund_minor,
+            }), encoding="utf-8")
+            cli_status = verify_bundle_main([
+                "--bundle", str(bundle_path),
+                "--expected-run-id", run_id,
+                "--trusted-public-key", f"capture-denial-capture-key={capture_public_path}",
+                "--backend-policy", str(policy_path),
+                "--trusted-action-public-key",
+                f"capture-denial-issuer=capture-denial-key={action_public_path}",
+                "--trusted-action-source",
+                "capture-denial-issuer=ghostcap-sandbox-refund-backend",
+                "--out", str(cli_report_path),
+                "--quiet",
+            ])
+            self.assertEqual(cli_status, 1)
+            cli_report = json.loads(cli_report_path.read_text(encoding="utf-8"))
+            self.assertTrue(
+                cli_report["action_denial_assurance"]["verified"],
+                cli_report["action_denial_assurance"],
+            )
+            self.assertFalse(
+                cli_report["action_receipt_assurance"]["execution_assured"]
+            )
+            self.assertEqual(
+                cli_report["strict_success"],
+                report["strict_success"],
+            )
             return run_id, bundle_path, required, evidence, denial_assurance
 
         run_id, bundle_path, required, evidence, assurance = asyncio.run(run_and_capture())
