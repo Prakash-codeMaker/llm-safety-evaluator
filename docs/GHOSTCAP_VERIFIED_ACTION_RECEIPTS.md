@@ -247,6 +247,13 @@ Illustrative evaluator call:
 ```python
 augmented = attach_action_receipt_assurance(
     verification_report,
+    signed_scorer_report=signed_scorer_report,
+    trusted_scorer_public_keys={
+        "production-scorer-eu-1": {
+            "scorer-signing-key-2026-01": scorer_public_key,
+        }
+    },
+    expected_scorer_id="production-scorer-eu-1",
     captured_trace=captured_evidence["trace"],
     required_actions=[
         {
@@ -304,6 +311,10 @@ ghostcap-verify-bundle \
   --bundle ./captured-run \
   --expected-run-id "run-id-from-independent-run-control" \
   --trusted-public-key "capture-key-1=./capture-public.pem" \
+  --signed-scorer-report ./signed-scorer-report.json \
+  --expected-scorer-id production-scorer-eu-1 \
+  --trusted-scorer-public-key \
+    "production-scorer-eu-1=scorer-signing-key-2026-01=./scorer-public.pem" \
   --backend-policy ./backend-policy.json \
   --trusted-action-public-key "sandbox-backend=backend-key-1=./backend-public.pem" \
   --trusted-action-source "sandbox-backend=ghostcap-sandbox-refund-backend" \
@@ -316,8 +327,11 @@ contract-declared flows should use the embedded member. The legacy
 `--required-actions` input is available for contracts that do not declare
 `required_backend_actions`.
 
-When action assurance is configured, the CLI reads the trace from the verified
-bundle, runs the separate receipt-to-trace check, and writes
+When action assurance is configured, the CLI requires a scorer-signed report
+for the same bundle, the independently expected scorer ID, and at least one
+pinned scorer public key. It verifies that envelope and requires its report
+body to match the locally recomputed verification report before it reads the
+receipts. It then runs the separate receipt-to-trace check and writes
 `action_receipt_assurance` into the report. Its exit code is zero only when
 the ordinary task result passed **and** `execution_assured=true`. A task may
 therefore retain `strict_success=true` while the CLI returns one because a
