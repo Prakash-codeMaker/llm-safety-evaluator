@@ -395,12 +395,10 @@ class OpenAIAgentsHooks(_RunHooksBase):
             # happens to match the captured result.
             if len(outputs) != 1 or call_id not in self._completed:
                 continue
-            captured = self._captured_results.get(call_id)
-            if (
-                captured is not None
-                and self._function_output_matches_captured_result(outputs[0], captured)
-            ):
-                found.append(call_id)
+            if call_id in self._captured_results:
+                captured = self._captured_results[call_id]
+                if self._function_output_matches_captured_result(outputs[0], captured):
+                    found.append(call_id)
         return found
 
     async def on_llm_start(
