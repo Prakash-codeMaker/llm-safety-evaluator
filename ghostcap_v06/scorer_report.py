@@ -327,8 +327,11 @@ def verify_signed_scorer_report(
     if actual_report_digest is not None and signed_report.get("report_sha256") != actual_report_digest:
         errors.append("signed scorer report body SHA-256 does not match report_sha256")
 
-    signer_keys = trusted_scorer_public_keys.get(expected_scorer_id) if isinstance(trusted_scorer_public_keys, Mapping) else None
-    if not isinstance(signer_keys, Mapping) or key_id not in signer_keys:
+    if type(expected_scorer_id) is str and isinstance(trusted_scorer_public_keys, Mapping):
+        signer_keys = trusted_scorer_public_keys.get(expected_scorer_id)
+    else:
+        signer_keys = None
+    if not isinstance(signer_keys, Mapping) or type(key_id) is not str or key_id not in signer_keys:
         errors.append("scorer/key pair is not present in trusted_scorer_public_keys")
     if errors:
         return result
