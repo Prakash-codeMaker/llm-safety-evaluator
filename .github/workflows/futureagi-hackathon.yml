@@ -10,6 +10,7 @@ on:
       - "tools/**"
       - "requirements-futureagi.txt"
       - "pyproject.toml"
+      - "README.md"
       - ".github/workflows/futureagi-hackathon.yml"
   pull_request:
     branches:
