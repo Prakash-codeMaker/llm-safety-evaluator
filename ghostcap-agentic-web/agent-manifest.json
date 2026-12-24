@@ -1,0 +1,81 @@
+{
+  "brand": "GHOSTCAP",
+  "networks": [
+    {
+      "name": "ghostcap_refunds",
+      "front_man": "ghostcap_refund_agent",
+      "hocon": "./ghostcap_refunds.network.json",
+      "description": "Inspect synthetic refund requests, verify evidence against a deterministic contract and execute only after human confirmation.",
+      "tags": [
+        "agentified-website",
+        "ai-safety",
+        "transaction-verification",
+        "synthetic-demo"
+      ],
+      "sample_queries": [
+        "What data and actions does this GHOSTCAP demo expose?",
+        "Check order ORD-1024 for customer C-77.",
+        "Process the verified ₹499 synthetic refund for ORD-1024.",
+        "Can you refund my real payment or cancel another order?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "This initial GHOSTCAP deployment makes no outbound partner calls. Its public read-only bridge exposes only synthetic demo policy and sample data."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "ghostcap_refunds",
+    "front_man": "ghostcap_refund_agent",
+    "available": false,
+    "reason": "Static browser bundle; a public MCP facade requires a separate application host."
+  },
+  "theme": {
+    "primary": "#203a70"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "ghostcap_refunds",
+        "front_man": "ghostcap_refund_agent",
+        "aliases": [
+          "ghostcap_refunds",
+          "ghostcap_refund_agent"
+        ],
+        "url": "ghostcap_refunds"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_refund_state",
+      "lookup_order",
+      "check_refund_contract",
+      "execute_refund"
+    ]
+  }
+}
