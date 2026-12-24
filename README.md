@@ -212,3 +212,54 @@ For the 13 December 2026 Pune showcase, see:
 - [Asset provenance and licence scope](docs/ASSET_PROVENANCE.md)
 
 The event's official agenda currently lists the date and venue but says detailed session timings are still being finalised. Check the organiser's site on the day; this repository does not claim a speaking slot.
+
+
+## Future AGI Hacks 2027 — Open Innovation
+
+This branch contains the hackathon integration for **GHOSTCAP — Evidence-Checked Execution for Tool-Using AI Agents**.
+
+The demonstration combines:
+- a model-driven refund-support agent;
+- a synthetic, in-memory order/refund sandbox (no real payment API or customer database);
+- Future AGI Observe tracing via `traceAI-openai`; and
+- GHOSTCAP v0.6 deterministic task-contract evaluation of the captured tool trace.
+
+### Install
+
+Python 3.10 or newer is required for this branch.
+
+    python -m pip install -e ".[capture-service,test]"
+    python -m pip install -r requirements-futureagi.txt
+
+### Run the offline synthetic refund scenarios
+
+    python tools/run_ghostcap_v06_order_refund_demo.py --output-dir artifacts/ghostcap_refund_synthetic
+
+The deterministic demo contains six predeclared synthetic cases: valid refund, wrong customer, over-refund, lookup result not exposed before the dependent action, duplicate refund and forbidden cancellation of an unrelated order.
+
+### Run tests
+
+    python -m unittest discover -s tests -p 'test_ghostcap_v06_*.py' -v
+    python -m unittest discover -s tests -p 'test_futureagi_hackathon_agent.py' -v
+
+### Connect Future AGI and run the model-driven agent
+
+Create Future AGI API keys under Dashboard → Build → Keys and set these environment variables locally:
+
+- `FI_API_KEY`
+- `FI_SECRET_KEY`
+- `OPENAI_API_KEY`
+
+Never commit credentials. Preview the run plan without making provider calls:
+
+    python tools/run_futureagi_ghostcap_agent.py
+
+After configuring credentials and reviewing provider spend limits, execute one synthetic live-model run:
+
+    python tools/run_futureagi_ghostcap_agent.py --run-live --model gpt-4o-mini --max-turns 4 --max-model-calls 4
+
+The live runner has a hard cap of six model requests and defaults to four. All tools execute against local synthetic state; no funds move and no external order system is contacted. Future AGI Observe records model and custom spans; GHOSTCAP separately evaluates the captured trace.
+
+See [the full hackathon submission and evaluation plan](docs/FUTURE_AGI_HACKS_2027_SUBMISSION.md).
+
+**Evidence boundary:** the live hackathon runner is prepared but requires Future AGI and OpenAI credentials and a successful live run before any live results can be claimed. The six-scenario offline demo is deterministic synthetic execution, not live model inference. GHOSTCAP is alpha-stage and does not prevent external side effects or verify effects outside captured instrumentation.
