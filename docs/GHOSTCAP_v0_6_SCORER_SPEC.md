@@ -41,6 +41,8 @@ A bindings entry can enforce equality between a predecessor's returned value and
 
 ## 5. Preconditions, state and effects
 
+JSON comparisons are type-aware: a boolean does not satisfy a numeric predicate (for example, `true` is not the number `1`). Integer and floating-point JSON numbers remain numerically comparable. This prevents Python's native `True == 1` / `False == 0` behaviour from creating false-positive argument, result, binding, precondition, and state matches.
+
 A required call can include preconditions. These are evaluated against the call event's state_before snapshot. Supported operators: equals, not_equals, exists, not_exists, one_of, gt, gte, lt, lte.
 
 goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes.

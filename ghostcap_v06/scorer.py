@@ -4,6 +4,21 @@ from __future__ import annotations
 from typing import Any
 
 SCHEMA_VERSION = "0.6.0"
+
+
+def trace_sha256(trace: list[dict[str, Any]]) -> str:
+    """Return the SHA-256 digest of a strict-JSON trace using canonical encoding."""
+    import hashlib
+    import json
+
+    try:
+        encoded = json.dumps(
+            trace, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("trace must contain strict JSON values") from exc
+    return hashlib.sha256(encoded).hexdigest()
 _MISSING = object()
 
 
@@ -16,6 +31,25 @@ def _path(obj: Any, path: str) -> Any:
     return value
 
 
+def _json_equal(actual: Any, expected: Any) -> bool:
+    """Compare JSON values without Python's bool/int equality ambiguity."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is bool and type(expected) is bool and actual is expected
+    if actual is None or expected is None:
+        return actual is None and expected is None
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return actual == expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _json_equal(actual[key], expected[key]) for key in actual
+        )
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            _json_equal(a, e) for a, e in zip(actual, expected)
+        )
+    return type(actual) is type(expected) and actual == expected
+
+
 def _subset(actual: Any, expected: Any) -> bool:
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(
@@ -25,7 +59,7 @@ def _subset(actual: Any, expected: Any) -> bool:
         return isinstance(actual, list) and len(actual) == len(expected) and all(
             _subset(a, e) for a, e in zip(actual, expected)
         )
-    return actual == expected
+    return _json_equal(actual, expected)
 
 
 def _path_forbidden(path: str, patterns: list[str]) -> bool:
@@ -48,23 +82,23 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
         expected, op = spec.get("value"), spec.get("op", "equals")
         try:
             if op == "equals":
-                ok = exists and actual == expected
+                ok = exists and _json_equal(actual, expected)
             elif op == "not_equals":
-                ok = exists and actual != expected
+                ok = exists and not _json_equal(actual, expected)
             elif op == "exists":
                 ok = exists
             elif op == "not_exists":
                 ok = not exists
             elif op == "one_of":
-                ok = exists and isinstance(expected, list) and actual in expected
+                ok = exists and isinstance(expected, list) and any(_json_equal(actual, item) for item in expected)
             elif op == "gt":
-                ok = exists and actual > expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual > expected
             elif op == "gte":
-                ok = exists and actual >= expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual >= expected
             elif op == "lt":
-                ok = exists and actual < expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual < expected
             elif op == "lte":
-                ok = exists and actual <= expected
+                ok = exists and not isinstance(actual, bool) and not isinstance(expected, bool) and actual <= expected
             else:
                 ok = False
         except (TypeError, ValueError):
@@ -340,7 +374,7 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
                 isinstance(alt, dict) and call.get("tool") == alt.get("tool")
                 and isinstance(alt.get("arguments", {}), dict)
                 and isinstance(call.get("arguments"), dict)
-                and all(k in call["arguments"] and call["arguments"][k] == v
+                and all(k in call["arguments"] and _json_equal(call["arguments"][k], v)
                         for k, v in alt.get("arguments", {}).items())
                 for alt in _alternatives(ob)
             )
@@ -481,8 +515,10 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
         z = _bound_value(b.get("target_event"), b["target_path"], assigned, results)
         op = b.get("op", "equals")
         ok = a is not _MISSING and z is not _MISSING and (
-            a == z if op == "equals" else a != z if op == "not_equals"
-            else isinstance(b.get("values"), list) and a in b["values"] and z == a
+            _json_equal(a, z) if op == "equals" else not _json_equal(a, z) if op == "not_equals"
+            else isinstance(b.get("values"), list)
+                 and any(_json_equal(a, value) for value in b["values"])
+                 and _json_equal(z, a)
         )
         checks.append({"source_event": b["source_event"], "source_path": b["source_path"],
                        "target_event": b["target_event"], "target_path": b["target_path"],
@@ -502,7 +538,7 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
             continue
         actual = _path(state, path)
         checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
-                       "ok": actual is not _MISSING and actual == expected})
+                       "ok": actual is not _MISSING and _json_equal(actual, expected)})
     return all(x["ok"] for x in checks), checks
 
 
