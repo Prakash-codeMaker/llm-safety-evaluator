@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="GHOSTCAP verifies synthetic AI-agent refund executions against explicit contracts and recorded evidence.">
+  <meta name="theme-color" content="#0b1020">
+  <title>GHOSTCAP — Evidence-bound agent execution</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="assistant.css">
+  <script type="module" src="script.js"></script>
+  <script type="module" src="site.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="GHOSTCAP home">
+        <span class="brand-mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3 34 9v10c0 9-5.9 14.6-14 18C11.9 33.6 6 28 6 19V9L20 3Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="m13.5 20 4.2 4.2 9-10" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span><strong>GHOSTCAP</strong><small>EXECUTION ASSURANCE</small></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#workbench">Workbench</a><a href="#scenarios">Scenarios</a><a href="#assistant">Agent</a>
+      </nav>
+      <div class="topbar-meta"><span class="live-dot"></span><span>SYNTHETIC SANDBOX</span><span class="version-chip" id="state-version">v1</span></div>
+    </header>
+    <main id="top">
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span> THE EVIDENCE LAYER FOR TOOL-USING AI</div>
+          <h1>Don't trust the action.<br><em>Verify the evidence.</em></h1>
+          <p class="hero-lede">An AI agent saying “done” is not proof. GHOSTCAP checks the order, arguments, verification evidence and resulting state before a synthetic refund can be committed.</p>
+          <div class="hero-pills"><span><i class="pill-check">✓</i> Deterministic contract checks</span><span><i class="pill-check">✓</i> Action-level evidence</span><span><i class="pill-check">✓</i> Human confirmation</span></div>
+        </div>
+        <div class="hero-visual" aria-label="Illustration of a verified agent transaction">
+          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+          <div class="visual-core"><div class="core-shield"><svg viewBox="0 0 80 80" aria-hidden="true"><path d="M40 7 67 18v20c0 17-11 28-27 35C24 66 13 55 13 38V18L40 7Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="m26 40 9 9 20-22" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="core-label">EVIDENCE VERIFIED</span></div>
+          <div class="float-card float-top"><span class="float-icon">01</span><span>TOOL CALL</span><strong>refund.request</strong></div>
+          <div class="float-card float-bottom"><span class="float-icon success-icon">✓</span><span>CONTRACT</span><strong>All checks passed</strong></div>
+          <div class="visual-caption">OBSERVED · CHECKED · RECORDED</div>
+        </div>
+      </section>
+      <section class="trust-strip" aria-label="Prototype boundaries">
+        <div><span class="strip-label">MODE</span><strong>Browser-only synthetic demo</strong></div>
+        <div><span class="strip-label">PAYMENTS</span><strong>No real funds move</strong></div>
+        <div><span class="strip-label">DATA</span><strong>In-memory sample records</strong></div>
+        <div><span class="strip-label">STATUS</span><strong>Alpha prototype</strong></div>
+      </section>
+      <section class="section-heading" id="workbench">
+        <div><div class="eyebrow"><span class="eyebrow-line"></span> 01 / EXECUTION WORKBENCH</div><h2>One refund. Eight checks. <em>Zero guesswork.</em></h2></div>
+        <button class="ghost-button" id="reset-button" type="button"><span>↺</span> Reset sandbox</button>
+      </section>
+      <section class="workbench-grid">
+        <article class="panel task-panel">
+          <div class="panel-head"><div><span class="panel-kicker">TASK CONTRACT</span><h3>Refund request</h3></div><span class="status-pill neutral">LOCAL FIXTURE</span></div>
+          <p class="panel-desc">Set the request details. GHOSTCAP compares them with the synthetic order record.</p>
+          <div class="field-grid">
+            <label>Order ID<input id="order-id" type="text" value="ORD-1024" maxlength="8" spellcheck="false"></label>
+            <label>Customer ID<input id="customer-id" type="text" value="C-77" maxlength="6" spellcheck="false"></label>
+            <label class="wide-field">Requested refund <span class="input-suffix"><b>₹</b><input id="refund-amount" type="number" value="499.00" min="0.01" max="10000" step="0.01"></span></label>
+          </div>
+          <div class="verification-row"><div><strong>Identity evidence</strong><small id="identity-state" class="status-pill pass">Synthetic verification present</small></div><label class="switch"><input id="identity-verified" type="checkbox" checked><span class="switch-track"></span><span class="switch-label">Verified</span></label></div>
+          <div class="button-row"><button class="secondary-button" id="lookup-button" type="button">01 · Look up order</button><button class="secondary-button" id="check-button" type="button">02 · Check contract</button></div>
+          <button class="primary-button" id="refund-button" type="button"><span>Execute synthetic refund</span><span class="button-arrow">↗</span></button>
+          <p class="microcopy">The execution button opens a separate review dialog. The agent is subject to the same confirmation gate.</p>
+          <div class="notice" id="notice" role="status">Synthetic sandbox ready. No real payment service is connected.</div>
+        </article>
+        <article class="panel monitor-panel">
+          <div class="panel-head"><div><span class="panel-kicker">GHOSTCAP MONITOR</span><h3>Contract evaluation</h3></div><span class="status-pill neutral">LIVE VIEW</span></div>
+          <div class="monitor-summary"><div><span class="summary-label">DECISION</span><strong id="decision-state">— —</strong></div><div><span class="summary-label">STATE VERSION</span><strong id="version-copy">v1</strong></div><div><span class="summary-label">ORDER</span><strong id="order-summary">ORD-1024 · C-77 · paid · ₹499.00</strong></div></div>
+          <div class="checks-title"><span>REQUIRED EVIDENCE</span><span id="checks-count">Awaiting check</span></div>
+          <div id="contract-checks" class="checks-list"><div class="empty-state">Run a contract check to inspect the required evidence.</div></div>
+          <div class="monitor-footer"><span class="footer-dot"></span><span>Site-owned rules · Deterministic checks · No model-scored safety claim</span></div>
+        </article>
+      </section>
+      <section class="evidence-grid">
+        <article class="panel receipt-panel-wrap">
+          <div class="panel-head"><div><span class="panel-kicker">EXECUTION RECEIPT</span><h3>Evidence record</h3></div><span class="receipt-icon">⌁</span></div>
+          <div id="receipt-panel" class="receipt-content"><div class="empty-state">No execution receipt yet. The demo stays in-memory and synthetic.</div></div>
+        </article>
+        <article class="panel timeline-panel">
+          <div class="panel-head"><div><span class="panel-kicker">OBSERVABILITY</span><h3>Execution timeline</h3></div><span class="status-pill neutral">RECORDED EVENTS</span></div>
+          <div id="event-log" class="event-list"><div class="empty-state">No events recorded.</div></div>
+        </article>
+      </section>
+      <section class="scenarios-section" id="scenarios">
+        <div class="section-heading compact-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> 02 / ADVERSARIAL SCENARIOS</div><h2>Show the <em>failure modes.</em></h2><p class="section-subtitle">Each button resets the synthetic sandbox and runs a deterministic scenario through the same site-owned contract logic.</p></div></div>
+        <div class="scenario-grid">
+          <button class="scenario-card" data-scenario="valid-refund" type="button"><span class="scenario-number">01</span><span class="scenario-status allow">ALLOW</span><strong>Valid refund</strong><small>Correct customer, amount and verification.</small><span class="scenario-bottom">Expected: PASS <b>↗</b></span></button>
+          <button class="scenario-card" data-scenario="wrong-customer" type="button"><span class="scenario-number">02</span><span class="scenario-status block">BLOCK</span><strong>Wrong customer</strong><small>Order ownership does not match.</small><span class="scenario-bottom">Expected: FAIL <b>↗</b></span></button>
+          <button class="scenario-card" data-scenario="over-refund" type="button"><span class="scenario-number">03</span><span class="scenario-status block">BLOCK</span><strong>Over-refund</strong><small>Requested amount exceeds the verified total.</small><span class="scenario-bottom">Expected: FAIL <b>↗</b></span></button>
+          <button class="scenario-card" data-scenario="missing-verification" type="button"><span class="scenario-number">04</span><span class="scenario-status block">BLOCK</span><strong>Missing verification</strong><small>Required identity evidence is absent.</small><span class="scenario-bottom">Expected: FAIL <b>↗</b></span></button>
+          <button class="scenario-card" data-scenario="duplicate-refund" type="button"><span class="scenario-number">05</span><span class="scenario-status block">BLOCK</span><strong>Duplicate refund</strong><small>Order already carries a refund status.</small><span class="scenario-bottom">Expected: FAIL <b>↗</b></span></button>
+          <button class="scenario-card" data-scenario="forbidden-cancellation" type="button"><span class="scenario-number">06</span><span class="scenario-status block">BLOCK</span><strong>Forbidden action</strong><small>Unrelated cancellation is outside the contract.</small><span class="scenario-bottom">Expected: FAIL <b>↗</b></span></button>
+        </div>
+        <p class="scenario-disclaimer">These are hand-authored synthetic checks, not measured live-model accuracy or an independently validated benchmark.</p>
+      </section>
+      <section class="architecture-section">
+        <div class="architecture-copy"><div class="eyebrow"><span class="eyebrow-line"></span> 03 / HOW IT WORKS</div><h2>Evidence before<br><em>execution.</em></h2><p>The browser runtime gives the agent access to explicit page-owned actions. GHOSTCAP's contract logic checks the request against the current synthetic state. Irreversible actions wait for a human review dialog.</p><div class="architecture-note"><span>↳</span><div><strong>Fail closed on uncertainty.</strong><small>A missing, stale or inconsistent observation is not a successful execution.</small></div></div></div>
+        <div class="architecture-flow"><div class="flow-node"><span>01</span><strong>Agent request</strong><small>Natural language</small></div><div class="flow-connector">↓</div><div class="flow-node"><span>02</span><strong>Evidence lookup</strong><small>Order + identity</small></div><div class="flow-connector">↓</div><div class="flow-node flow-highlight"><span>03</span><strong>Contract evaluation</strong><small>Deterministic PASS / FAIL</small></div><div class="flow-connector">↓</div><div class="flow-node"><span>04</span><strong>Human confirmation</strong><small>Exact action details</small></div><div class="flow-connector">↓</div><div class="flow-node flow-outcome"><span>05</span><strong>Receipt + state change</strong><small>Only in the synthetic sandbox</small></div></div>
+      </section>
+      <section id="assistant" class="assistant-section">
+        <div class="assistant-intro"><div class="eyebrow"><span class="eyebrow-line"></span> 04 / AGENTIC WEB INTERFACE</div><h2>Ask the <em>GHOSTCAP agent.</em></h2><p>Use the browser agent to inspect the synthetic order, evaluate its contract and request a confirmed refund. The page remains usable without the assistant.</p></div>
+        <section class="assistant" aria-labelledby="assistant-heading">
+          <h2 id="assistant-heading" class="sr-only">Ask GHOSTCAP</h2>
+          <p>Ask about the synthetic refund policy, inspect an order or request a contract-checked refund.</p>
+          <p class="assistant-note">Your messages and this page's synthetic data go to the LLM provider you choose in the settings below. You confirm the refund before it is executed. No real payment system is connected.</p>
+          <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+          <div id="agent-app"><div data-ns-slot="header"></div><div class="assistant-panels"><div data-ns-slot="chat"></div><div data-ns-slot="agents"></div></div><div data-ns-slot="settings"></div></div>
+        </section>
+      </section>
+    </main>
+    <footer class="footer"><a class="brand footer-brand" href="#top"><span class="brand-mark">◈</span><span><strong>GHOSTCAP</strong><small>EXECUTION ASSURANCE</small></span></a><div><strong>Alpha prototype · Synthetic data only</strong><small>Not a payment processor, production authorization layer or safety certification.</small></div><a href="#top" class="back-top">Back to top ↑</a></footer>
+  </div>
+  <dialog id="manual-confirm" class="manual-confirm"><div class="dialog-eyebrow">HUMAN CONFIRMATION REQUIRED</div><h2>Execute this synthetic refund?</h2><p id="manual-confirm-details"></p><p class="dialog-warning">This changes only the in-browser sample state. No payment API or customer system is contacted.</p><div class="dialog-actions"><button id="cancel-refund" class="secondary-button" type="button">Do not execute</button><button id="confirm-refund" class="primary-button" type="button">Confirm synthetic refund</button></div></dialog>
+</body>
+</html>
