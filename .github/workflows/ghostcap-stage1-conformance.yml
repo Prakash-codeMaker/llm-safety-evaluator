@@ -1,0 +1,43 @@
+name: GHOSTCAP Official Stage 1 Conformance
+
+on:
+  push:
+    branches:
+      - hackathons/open-agentic-web-2027
+    paths:
+      - "ghostcap-agentic-web/**"
+      - ".github/workflows/ghostcap-stage1-conformance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stage1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the official Open Agentic Web checker
+        uses: actions/checkout@v4
+        with:
+          repository: cognizant-ai-labs/agentic-web
+          path: agentic-web-spec
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run the official Stage 1 checker against the public GHOSTCAP site
+        run: |
+          set -o pipefail
+          node agentic-web-spec/conformance/check_site.mjs https://ghostcap-agentic-web-2027.vercel.app/ --json 2>&1 | tee stage1-report.json
+
+      - name: Save the Stage 1 report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-stage1-report
+          path: stage1-report.json
+          if-no-files-found: ignore
+          retention-days: 14
