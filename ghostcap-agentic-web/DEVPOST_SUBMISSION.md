@@ -97,3 +97,15 @@ The final video must be under two minutes, publicly visible on YouTube, show the
 ## Captured browser evidence
 
 The companion GitHub Actions workflow uses headless Chrome to capture genuine browser screenshots of the full public site, the execution workbench and a blocked wrong-customer scenario. It uploads them with the Stage 1 JSON report as the `ghostcap-stage1-evidence` artifact. Download the screenshots from the latest successful [official conformance workflow run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/ghostcap-stage1-conformance.yml). Review the captures and upload the PNGs directly to this Devpost entry.
+
+
+## Recommended recording sequence (keep the final video under 2 minutes)
+
+- **0:00–0:12 — Problem and product:** show the landing page and explain that an agent's “done” message is not proof.
+- **0:12–0:28 — Evidence lookup:** in the workbench, keep the default synthetic order `ORD-1024`, customer `C-77`, amount `₹499`; click **Look up order**.
+- **0:28–0:48 — Contract check:** click **Check contract** and show the evidence checks and PASS/FAIL decision.
+- **0:48–1:06 — Human gate and receipt:** click **Execute synthetic refund**, show the separate confirmation dialog, confirm the synthetic action, then show the receipt and timeline.
+- **1:06–1:24 — Failure case:** reset the sandbox, choose **Wrong customer**, and show that the request is blocked.
+- **1:24–1:35 — Boundaries and close:** say plainly that this is a browser-only synthetic prototype and no real money or customer records are involved.
+
+Record your own explanation (voice or on-camera) while capturing the browser. Do not use copyrighted background music or third-party footage. The rules require the entrant to explain the project and the public YouTube upload to be shorter than two minutes.
