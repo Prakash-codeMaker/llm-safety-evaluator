@@ -92,3 +92,8 @@ The final video must be under two minutes, publicly visible on YouTube, show the
 2. Contract evaluation showing the evidence checks.
 3. Human confirmation dialog before the synthetic refund.
 4. One blocked adversarial scenario and its receipt/timeline.
+
+
+## Captured browser evidence
+
+The companion GitHub Actions workflow captures genuine browser screenshots of the public site (home/workbench and adversarial-scenarios section) and uploads them with the Stage 1 JSON report as the `ghostcap-stage1-evidence` artifact. Download the screenshots from the latest successful [official conformance workflow run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/ghostcap-stage1-conformance.yml). Review the captures and upload the PNGs directly to this Devpost entry.
