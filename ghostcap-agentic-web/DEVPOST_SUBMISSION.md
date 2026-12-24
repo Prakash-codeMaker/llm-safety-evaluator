@@ -96,4 +96,4 @@ The final video must be under two minutes, publicly visible on YouTube, show the
 
 ## Captured browser evidence
 
-The companion GitHub Actions workflow captures genuine browser screenshots of the public site (home/workbench and adversarial-scenarios section) and uploads them with the Stage 1 JSON report as the `ghostcap-stage1-evidence` artifact. Download the screenshots from the latest successful [official conformance workflow run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/ghostcap-stage1-conformance.yml). Review the captures and upload the PNGs directly to this Devpost entry.
+The companion GitHub Actions workflow uses headless Chrome to capture genuine browser screenshots of the full public site, the execution workbench and a blocked wrong-customer scenario. It uploads them with the Stage 1 JSON report as the `ghostcap-stage1-evidence` artifact. Download the screenshots from the latest successful [official conformance workflow run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/ghostcap-stage1-conformance.yml). Review the captures and upload the PNGs directly to this Devpost entry.
