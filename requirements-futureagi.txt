@@ -1,0 +1,5 @@
+# Optional dependencies for the Future AGI Hacks integration.
+# Install in a dedicated virtual environment; do not add API keys to this file.
+fi-instrumentation-otel
+traceAI-openai
+openai
