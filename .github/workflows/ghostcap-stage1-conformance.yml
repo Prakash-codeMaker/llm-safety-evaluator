@@ -33,11 +33,26 @@ jobs:
           set -o pipefail
           node agentic-web-spec/conformance/check_site.mjs https://ghostcap-agentic-web-2027.vercel.app/ --json 2>&1 | tee stage1-report.json
 
-      - name: Save the Stage 1 report
+      - name: Capture public-site screenshots
+        if: always()
+        run: |
+          mkdir -p evidence/screenshots
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_BIN" ]; then
+            echo "No Chrome/Chromium binary found; screenshots were not captured."
+            exit 0
+          fi
+          SITE="https://ghostcap-agentic-web-2027.vercel.app/"
+          "$CHROME_BIN" --headless --no-sandbox --disable-dev-shm-usage --disable-gpu --hide-scrollbars --run-all-compositor-stages-before-draw --virtual-time-budget=7000 --window-size=1440,1100 --screenshot=evidence/screenshots/ghostcap-home.png "$SITE"
+          "$CHROME_BIN" --headless --no-sandbox --disable-dev-shm-usage --disable-gpu --hide-scrollbars --run-all-compositor-stages-before-draw --virtual-time-budget=7000 --window-size=1440,1100 --screenshot=evidence/screenshots/ghostcap-scenarios.png "${SITE}#scenarios"
+
+      - name: Save conformance report and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ghostcap-stage1-report
-          path: stage1-report.json
+          name: ghostcap-stage1-evidence
+          path: |
+            stage1-report.json
+            evidence/screenshots/*.png
           if-no-files-found: ignore
           retention-days: 14
