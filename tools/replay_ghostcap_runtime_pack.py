@@ -46,6 +46,36 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cli_result(
+    pack_report: dict[str, Any],
+    pack_directory: Path,
+    report_path: Path,
+    runtime_report_path: Path,
+) -> dict[str, Any]:
+    """Return non-sensitive replay metrics for stdout.
+
+    Trusted public-key material and key identifiers stay in the evidence pack;
+    the console summary reports verification outcomes without echoing key metadata.
+    """
+    summary = pack_report["summary"]
+    return {
+        "pack_id": pack_report["pack_id"],
+        "outcome": pack_report["outcome"],
+        "pack_passed": pack_report["pack_passed"],
+        "total_cases": summary["total_cases"],
+        "scored_cases": summary["scored_cases"],
+        "unscored_cases": summary["unscored_cases"],
+        "true_passes": summary["true_passes"],
+        "false_rejects": summary["false_rejects"],
+        "true_rejects": summary["true_rejects"],
+        "false_accepts": summary["false_accepts"],
+        "classification_accuracy": summary["classification_accuracy"],
+        "pack_directory": str(pack_directory),
+        "pack_report": str(report_path),
+        "runtime_report": str(runtime_report_path),
+    }
+
+
 def _summary_lines(report: dict[str, Any]) -> list[str]:
     summary = report["summary"]
     return [
@@ -87,24 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         pack_report = run_scenario_pack(pack_directory, trusted_public_keys=trusted_keys)
         _write_report(report_path, pack_report)
 
-        summary = pack_report["summary"]
-        result = {
-            "pack_id": pack_report["pack_id"],
-            "outcome": pack_report["outcome"],
-            "pack_passed": pack_report["pack_passed"],
-            "total_cases": summary["total_cases"],
-            "scored_cases": summary["scored_cases"],
-            "unscored_cases": summary["unscored_cases"],
-            "true_passes": summary["true_passes"],
-            "false_rejects": summary["false_rejects"],
-            "true_rejects": summary["true_rejects"],
-            "false_accepts": summary["false_accepts"],
-            "classification_accuracy": summary["classification_accuracy"],
-            "trusted_key_ids": sorted(trusted_keys),
-            "pack_directory": str(pack_directory),
-            "pack_report": str(report_path),
-            "runtime_report": str(runtime_resolved),
-        }
+        result = _cli_result(pack_report, pack_directory, report_path, runtime_resolved)
         print(json.dumps(result, indent=2, sort_keys=True))
 
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
