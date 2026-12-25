@@ -6,14 +6,16 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
 from .scorer import contract_sha256, evaluate
-from .strict_json import read_strict_json
+from .strict_json import load_strict_json_bytes, read_strict_json
 
 BUNDLE_SCHEMA = "ghostcap.offline-evidence-bundle.v1"
 BUNDLE_FILES = {
@@ -62,14 +64,89 @@ def _canonical_json_bytes(value: Any) -> bytes:
     ).encode("utf-8")
 
 
-def _sha256(path: Path) -> str:
-    if path.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"{path.name}: exceeds the {MAX_FILE_BYTES}-byte input limit")
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+_SUPPORTED_BUNDLE_MEMBER_NAMES = {
+    "manifest.json",
+    *BUNDLE_FILES.values(),
+    *BUNDLE_OPTIONAL_FILES.values(),
+}
+
+
+def _open_bundle_directory(root: Path) -> int:
+    """Open one stable directory handle for all reads in a bundle operation."""
+    if not hasattr(os, "O_NOFOLLOW") or os.open not in getattr(os, "supports_dir_fd", set()):
+        raise RuntimeError(
+            "secure bundle verification requires descriptor-relative, no-follow file opens"
+        )
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        directory_fd = os.open(str(root), flags)
+    except OSError as exc:
+        raise ValueError("bundle path must be an accessible directory") from exc
+    try:
+        if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
+            raise ValueError("bundle path must be a directory")
+    except Exception:
+        os.close(directory_fd)
+        raise
+    return directory_fd
+
+
+def _read_bundle_member_at(directory_fd: int, filename: str) -> bytes:
+    """Read one regular bundle member through a no-follow descriptor.
+
+    The digest and strict-JSON parser consume the returned byte snapshot. File
+    metadata is checked before and after the read to reject concurrent mutation.
+    """
+    if type(filename) is not str or filename not in _SUPPORTED_BUNDLE_MEMBER_NAMES:
+        raise ValueError("unsupported evidence bundle member name")
+    flags = (
+        os.O_RDONLY
+        | os.O_NOFOLLOW
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        file_fd = os.open(filename, flags, dir_fd=directory_fd)
+    except OSError as exc:
+        raise ValueError(
+            f"bundle member {filename} must be a regular non-symlink file"
+        ) from exc
+    try:
+        before = os.fstat(file_fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"bundle member {filename} must be a regular non-symlink file")
+        if before.st_size > MAX_FILE_BYTES:
+            raise ValueError(f"{filename}: exceeds the {MAX_FILE_BYTES}-byte input limit")
+
+        raw = bytearray()
+        while True:
+            chunk = os.read(file_fd, min(1024 * 1024, MAX_FILE_BYTES + 1 - len(raw)))
+            if not chunk:
+                break
+            raw.extend(chunk)
+            if len(raw) > MAX_FILE_BYTES:
+                raise ValueError(f"{filename}: exceeds the {MAX_FILE_BYTES}-byte input limit")
+
+        after = os.fstat(file_fd)
+        before_identity = (
+            before.st_dev, before.st_ino, before.st_mode, before.st_size,
+            before.st_mtime_ns, before.st_ctime_ns,
+        )
+        after_identity = (
+            after.st_dev, after.st_ino, after.st_mode, after.st_size,
+            after.st_mtime_ns, after.st_ctime_ns,
+        )
+        if before_identity != after_identity or len(raw) != before.st_size:
+            raise ValueError(f"bundle member {filename} changed while being read")
+        return bytes(raw)
+    finally:
+        os.close(file_fd)
+
+
+def _bundle_json(raw: bytes, *, filename: str) -> Any:
+    return load_strict_json_bytes(
+        raw, max_bytes=MAX_FILE_BYTES, source=f"bundle member {filename}"
+    )
 
 
 def _load_private_key(pem: str | bytes):
@@ -134,99 +211,117 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _verify_bundle_snapshot(
+    bundle_dir: Path,
+    *,
+    expected_run_id: str,
+    trusted_public_keys: dict[str, bytes],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Verify a bundle and return the exact parsed objects used for scoring."""
+    if type(expected_run_id) is not str or not expected_run_id:
+        raise ValueError("expected_run_id must be a non-empty trusted value")
+    root = bundle_dir.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("bundle path must be a directory")
+    directory_fd = _open_bundle_directory(root)
+    try:
+        manifest_raw = _read_bundle_member_at(directory_fd, "manifest.json")
+        manifest_sha256 = hashlib.sha256(manifest_raw).hexdigest()
+        manifest = _bundle_json(manifest_raw, filename="manifest.json")
+        if type(manifest) is not dict or set(manifest) != {"schema", "task_id", "run_id", "files"}:
+            raise ValueError("manifest has missing or unsupported fields")
+        if manifest.get("schema") != BUNDLE_SCHEMA:
+            raise ValueError("unsupported evidence bundle schema")
+        if type(manifest.get("task_id")) is not str or not manifest["task_id"]:
+            raise ValueError("manifest task_id must be a non-empty string")
+        if type(manifest.get("run_id")) is not str or not manifest["run_id"]:
+            raise ValueError("manifest run_id must be a non-empty string")
+        if manifest["run_id"] != expected_run_id:
+            raise ValueError("manifest run_id does not match independently supplied expected_run_id")
+        files = manifest.get("files")
+        required_filenames = set(BUNDLE_FILES.values())
+        optional_filenames = set(BUNDLE_OPTIONAL_FILES.values())
+        if (
+            type(files) is not dict
+            or not required_filenames.issubset(set(files))
+            or not set(files).issubset(required_filenames | optional_filenames)
+        ):
+            raise ValueError(
+                "manifest files must list the five required evidence files and only supported optional members"
+            )
+
+        bundle_data: dict[str, Any] = {}
+        verified_file_digests: dict[str, str] = {}
+        manifest_members = {
+            **BUNDLE_FILES,
+            **{key: value for key, value in BUNDLE_OPTIONAL_FILES.items() if value in files},
+        }
+        for logical_name, filename in manifest_members.items():
+            expected = files.get(filename)
+            if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+                raise ValueError(f"manifest digest for {filename} must be lowercase SHA-256")
+            raw = _read_bundle_member_at(directory_fd, filename)
+            actual_digest = hashlib.sha256(raw).hexdigest()
+            if actual_digest != expected:
+                raise ValueError(f"bundle member digest mismatch: {filename}")
+            verified_file_digests[filename] = actual_digest
+            bundle_data[logical_name] = _bundle_json(raw, filename=filename)
+
+        contract = bundle_data["contract"]
+        trace = bundle_data["trace"]
+        initial_state = bundle_data["initial_state"]
+        final_state = bundle_data["final_state"]
+        signature = bundle_data["trace_signature"]
+        action_receipts = bundle_data.get("action_receipts")
+        if action_receipts is not None and type(action_receipts) is not list:
+            raise ValueError("action_receipts.json must contain a JSON list")
+        if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]:
+            raise ValueError("manifest task_id does not match the evidence contract")
+        if type(signature) is not dict:
+            raise ValueError("trace signature must be a JSON object")
+
+        report = evaluate(
+            contract, trace, initial_state, final_state,
+            trace_signature=signature,
+            trusted_public_keys=trusted_public_keys,
+            expected_run_id=expected_run_id,
+        )
+        report["offline_bundle"] = {
+            "schema": BUNDLE_SCHEMA,
+            "manifest_file_digests_verified": True,
+            "manifest_file_sha256": manifest_sha256,
+            "manifest_run_id_matches_trusted_run_id": True,
+            "task_id": manifest["task_id"],
+            "run_id": expected_run_id,
+            "file_sha256": verified_file_digests,
+            "action_receipts_file_present": action_receipts is not None,
+            "action_receipt_count": 0 if action_receipts is None else len(action_receipts),
+            "trust_note": (
+                "Manifest digests detect bundle member changes but do not authenticate "
+                "the manifest. Signature trust comes from the independently pinned "
+                "capture public key and expected run ID supplied to this verifier."
+            ),
+        }
+        report["strict_success"] = bool(
+            report.get("strict_success") and report.get("trace_signature_verified")
+        )
+        return report, bundle_data
+    finally:
+        os.close(directory_fd)
+
+
 def verify_bundle(
     bundle_dir: Path,
     *,
     expected_run_id: str,
     trusted_public_keys: dict[str, bytes],
 ) -> dict[str, Any]:
-    if type(expected_run_id) is not str or not expected_run_id:
-        raise ValueError("expected_run_id must be a non-empty trusted value")
-    root = bundle_dir.resolve(strict=True)
-    if not root.is_dir():
-        raise ValueError("bundle path must be a directory")
-    manifest_path = root / "manifest.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise ValueError("manifest.json must be a regular non-symlink file")
-    manifest_sha256 = _sha256(manifest_path)
-    manifest = _read_json(manifest_path)
-    if type(manifest) is not dict or set(manifest) != {"schema", "task_id", "run_id", "files"}:
-        raise ValueError("manifest has missing or unsupported fields")
-    if manifest.get("schema") != BUNDLE_SCHEMA:
-        raise ValueError("unsupported evidence bundle schema")
-    if type(manifest.get("task_id")) is not str or not manifest["task_id"]:
-        raise ValueError("manifest task_id must be a non-empty string")
-    if type(manifest.get("run_id")) is not str or not manifest["run_id"]:
-        raise ValueError("manifest run_id must be a non-empty string")
-    if manifest["run_id"] != expected_run_id:
-        raise ValueError("manifest run_id does not match independently supplied expected_run_id")
-    files = manifest.get("files")
-    required_filenames = set(BUNDLE_FILES.values())
-    optional_filenames = set(BUNDLE_OPTIONAL_FILES.values())
-    if (
-        type(files) is not dict
-        or not required_filenames.issubset(set(files))
-        or not set(files).issubset(required_filenames | optional_filenames)
-    ):
-        raise ValueError("manifest files must list the five required evidence files and only supported optional members")
-
-    paths: dict[str, Path] = {}
-    verified_file_digests: dict[str, str] = {}
-    manifest_members = {
-        **BUNDLE_FILES,
-        **{key: value for key, value in BUNDLE_OPTIONAL_FILES.items() if value in files},
-    }
-    for logical_name, filename in manifest_members.items():
-        expected = files.get(filename)
-        if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
-            raise ValueError(f"manifest digest for {filename} must be lowercase SHA-256")
-        path = root / filename
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"bundle member {filename} must be a regular non-symlink file")
-        actual_digest = _sha256(path)
-        if actual_digest != expected:
-            raise ValueError(f"bundle member digest mismatch: {filename}")
-        verified_file_digests[filename] = actual_digest
-        paths[logical_name] = path
-
-    contract = _read_json(paths["contract"])
-    trace = _read_json(paths["trace"])
-    initial_state = _read_json(paths["initial_state"])
-    final_state = _read_json(paths["final_state"])
-    signature = _read_json(paths["trace_signature"])
-    action_receipts = None
-    if "action_receipts" in paths:
-        action_receipts = _read_json(paths["action_receipts"])
-        if type(action_receipts) is not list:
-            raise ValueError("action_receipts.json must contain a JSON list")
-    if type(contract) is not dict or contract.get("task_id") != manifest["task_id"]:
-        raise ValueError("manifest task_id does not match the evidence contract")
-    if type(signature) is not dict:
-        raise ValueError("trace signature must be a JSON object")
-
-    report = evaluate(
-        contract, trace, initial_state, final_state,
-        trace_signature=signature,
-        trusted_public_keys=trusted_public_keys,
+    """Verify a portable offline evidence bundle."""
+    report, _ = _verify_bundle_snapshot(
+        bundle_dir,
         expected_run_id=expected_run_id,
+        trusted_public_keys=trusted_public_keys,
     )
-    report["offline_bundle"] = {
-        "schema": BUNDLE_SCHEMA,
-        "manifest_file_digests_verified": True,
-        "manifest_file_sha256": manifest_sha256,
-        "manifest_run_id_matches_trusted_run_id": True,
-        "task_id": manifest["task_id"],
-        "run_id": expected_run_id,
-        "file_sha256": verified_file_digests,
-        "action_receipts_file_present": action_receipts is not None,
-        "action_receipt_count": 0 if action_receipts is None else len(action_receipts),
-        "trust_note": (
-            "Manifest digests detect bundle member changes but do not authenticate "
-            "the manifest. Signature trust comes from the independently pinned "
-            "capture public key and expected run ID supplied to this verifier."
-        ),
-    }
-    report["strict_success"] = bool(report.get("strict_success") and report.get("trace_signature_verified"))
     return report
 
 
