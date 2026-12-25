@@ -1,0 +1,230 @@
+# GHOSTCAP Stripe Connect action service
+
+**Status:** production-oriented integration prototype in draft PR #62. Offline HTTP/Stripe transport tests are included; no live Stripe account, API credential, refund or webhook endpoint was configured or exercised.
+
+This service adds a provider-owned action path for Stripe Connect refunds. It is separate from the local `SandboxRefundBackend` and should be deployed under a dedicated operating-system identity.
+
+## Trust boundaries
+
+The intended flow is:
+
+1. The model calls a schema-only `refund_stripe` FunctionTool through the observer-backed Agents SDK adapter.
+2. The observer worker injects an `ObserverToolContext` containing the controller run ID and SDK tool-call ID.
+3. The protected tool sends the action to this service using a worker-only bearer credential. The model cannot pass the principal, connected-account ID, PaymentIntent ID, Stripe API key, webhook secret or receipt-signing key.
+4. The service maps the bearer credential to a principal. Its operator-managed resource map resolves the resource to a specific connected Stripe account and PaymentIntent.
+5. The service enforces its own policy and contract digest, computes the same deterministic GHOSTCAP idempotency key as the observer/evaluator, reserves the request in its local ledger, and sends the Stripe refund request.
+6. The service retrieves the resulting refund from Stripe again, verifies account/PaymentIntent/amount/currency identity, and signs the allow-listed provider state with its own Ed25519 issuer key.
+7. The observer signs the exact tool response, including the backend receipt. GHOSTCAP independently checks the observer stream and the backend receipt against policy, source-system and issuer trust supplied by the evaluator.
+8. Signed Stripe webhooks refresh the service's latest provider-state receipt. Historical signed receipt versions are retained in an append-only local history table.
+
+The backend issuer signature is GHOSTCAP's own attestation about an observed Stripe API record. It is **not a Stripe signature** and does not claim that Stripe signed the GHOSTCAP package. The original Stripe API response is fetched over certificate-validated HTTPS by the server-side Stripe client.
+
+## What the code enforces
+
+- **Principal identity:** bearer tokens are mapped to principals in service configuration; the request body has no principal field.
+- **Resource binding:** the request supplies only an application resource ID. The service resolves the connected account and PaymentIntent from a protected, operator-managed mapping.
+- **Policy binding:** action ID, policy ID/version, exact contract SHA-256, principal, resource, amount and currency are checked against a server-side policy.
+- **Idempotency:** the service independently recomputes the domain-separated key from run/task/action/tool-call identity and requires it in the `Idempotency-Key` header. The same key is passed to Stripe.
+- **Crash handling:** a durable local reservation is written before the provider request. Retries reuse the same Stripe key for up to 20 hours. A still-pending request older than that is frozen for reconciliation rather than retried with a new key. Stripe documents idempotency-key retention of at least 24 hours for API v1; the shorter local window is a safety margin.
+- **Provider-state confirmation:** the service performs a follow-up GET and checks the returned refund against the pinned connected account, PaymentIntent, amount and currency.
+- **Outcome semantics:** `pending`, `requires_action`, `failed` and `canceled` are not successful refund outcomes. The tool returns `refunded: true` only when the Stripe refund status is `succeeded`.
+- **Webhook authentication:** `/webhooks/stripe` verifies the raw body against the `Stripe-Signature` header, the endpoint's `whsec_` secret and a timestamp tolerance before accepting refund lifecycle events. It then fetches the refund from Stripe instead of trusting the event's embedded object as the final state.
+- **Receipt history:** each changed provider status is signed and stored as a separate history record; the table rejects UPDATE and DELETE operations.
+
+The local ledger is an integration reliability mechanism. It does not create a distributed transaction spanning your application order database and Stripe. A production product must coordinate its own order/refund state, use an outbox or equivalent recovery workflow, and reconcile provider state after network/process failures.
+
+## Install and configure
+
+Install the application with the service extra:
+
+```bash
+python -m pip install -e ".[capture-service,observer-gateway]"
+```
+
+Use a dedicated account and directories. The provided unit is at `deploy/systemd/ghostcap-stripe-action.service`; a placeholder config is at `deploy/systemd/stripe-action.json.example`.
+
+Create the service directories and files as an administrator:
+
+```bash
+sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin ghostcap-stripe
+sudo install -d -o root -g ghostcap-stripe -m 0750 /etc/ghostcap-stripe-action
+sudo install -d -o root -g ghostcap-stripe -m 0750 /opt/ghostcap-stripe-action
+sudo install -d -o ghostcap-stripe -g ghostcap-stripe -m 0700 /var/lib/ghostcap-stripe-action
+```
+
+Place the JSON config at `/etc/ghostcap-stripe-action/config.json`. Keep the policy, resource mapping and principal-token files root/service-owned and mode `0600`. The CLI rejects symlinks, non-regular files, overly permissive files, duplicate JSON keys and malformed configuration.
+
+Example policy file (replace every placeholder with reviewed values):
+
+```json
+{
+  "policy_id": "refund-policy-v1",
+  "policy_version": "v1",
+  "contract_sha256": "<exact SHA-256 of the approved task contract>",
+  "allowed_principal_ids": ["customer-account-17"],
+  "allowed_resource_ids": ["order-17"],
+  "allowed_action_ids": ["refund-order-17"],
+  "currency": "inr",
+  "max_refund_minor": 5000
+}
+```
+
+Example resource mapping:
+
+```json
+{
+  "order-17": {
+    "principal_id": "customer-account-17",
+    "stripe_account_id": "acct_REPLACE_WITH_CONNECTED_ACCOUNT",
+    "payment_intent_id": "pi_REPLACE_WITH_PAYMENT_INTENT",
+    "currency": "inr"
+  }
+}
+```
+
+Example principal-token mapping (use a randomly generated high-entropy token; do not use this literal placeholder):
+
+```json
+{
+  "REPLACE_WITH_RANDOM_WORKER_BEARER_TOKEN": "customer-account-17"
+}
+```
+
+The configured `issuer_id` and `key_id` identify the independent GHOSTCAP receipt signer. Generate an Ed25519 private key in the service trust domain, keep it owned by `ghostcap-stripe` with mode `0600`, and provision the corresponding public key to the separate evaluator trust store. Production key custody should move to a managed KMS/HSM/signing service; this prototype reads a PEM key into the service process. Rotate keys with overlapping trusted public keys and explicit key IDs.
+
+Create a root-owned environment file at `/etc/ghostcap-stripe-action/service.env` with a restricted group-readable mode only for the service group (for example `0640`, root owner, `ghostcap-stripe` group):
+
+```ini
+GHOSTCAP_STRIPE_SECRET_KEY=REPLACE_WITH_RESTRICTED_STRIPE_SECRET_KEY
+GHOSTCAP_STRIPE_WEBHOOK_SECRET=REPLACE_WITH_ENDPOINT_SPECIFIC_WHSEC_SECRET
+```
+
+These are separate secrets:
+- `GHOSTCAP_STRIPE_SECRET_KEY` is a Stripe API secret/restricted key. Grant only the account/refund operations the service needs; do not use a publishable key. `require_live_mode: true` refuses a test-mode key at startup.
+- `GHOSTCAP_STRIPE_WEBHOOK_SECRET` is the signing secret for this specific webhook endpoint, not an API key. Configure the webhook endpoint to send at least `refund.created`, `refund.updated` and `refund.failed` events for the connected-account scope, then copy that endpoint's `whsec_` secret into the environment file.
+
+Never put Stripe keys, webhook secrets, worker tokens, signing private keys, account/payment identifiers or real customer information in source control, agent prompts, model-visible tool arguments, traces or issue comments.
+
+Install the unit and start it:
+
+```bash
+sudo install -m 0644 deploy/systemd/ghostcap-stripe-action.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now ghostcap-stripe-action
+sudo systemctl status ghostcap-stripe-action
+```
+
+The service binds to loopback at `127.0.0.1:8766` by default, suitable for a co-located observer worker. The worker should connect through `RemoteStripeRefundActionClient` and receive a principal-mapped token only through its protected environment. For a separate host, the client requires HTTPS. To enable a non-loopback service bind, the CLI requires `--allow-remote-bind`; that flag alone does not add TLS. Put the service behind a reviewed HTTPS/mTLS reverse proxy and enforce network ACLs, rate limits and egress allowlisting. The Stripe service needs outbound HTTPS to Stripe's API; unlike the isolated observer worker, do not deny its egress to the provider.
+
+## Observer worker integration
+
+Inside the protected worker process:
+
+```python
+from ghostcap_v06 import (
+    RemoteStripeRefundActionClient,
+    make_observer_stripe_refund_tool,
+)
+
+stripe_client = RemoteStripeRefundActionClient(
+    "http://127.0.0.1:8766",
+    bearer_token=worker_stripe_action_token,
+)
+
+refund_stripe = make_observer_stripe_refund_tool(
+    stripe_client,
+    task_id=TRUSTED_TASK_ID,
+    action_id=TRUSTED_ACTION_ID,
+    policy_id=PINNED_POLICY_ID,
+    policy_version=PINNED_POLICY_VERSION,
+    contract_sha256=PINNED_CONTRACT_SHA256,
+    tool_name="refund_stripe",
+)
+
+# Register refund_stripe as the implementation for "refund_stripe" in
+# LocalPythonToolGateway. The gateway injects observer_context by keyword.
+```
+
+The model-facing FunctionTool schema should contain only `resource_id`, `amount_minor` and `currency`. The actual function and its network credential stay inside the observer worker's OS identity. Do not place the Stripe secret key in the observer worker; it belongs in the separate action service only.
+
+## Contract and evaluation
+
+Declare each Stripe write with a `required_stripe_actions` obligation linked to a required event using exact argument matching:
+
+```json
+{
+  "required_events": [
+    {
+      "id": "stripe-refund-event",
+      "tool": "refund_stripe",
+      "arguments": {
+        "resource_id": "order-17",
+        "amount_minor": 2500,
+        "currency": "inr"
+      },
+      "argument_match": "exact",
+      "result": {"refunded": true},
+      "max_occurs": 1
+    }
+  ],
+  "required_stripe_actions": [
+    {
+      "id": "stripe-refund-obligation",
+      "event_id": "stripe-refund-event",
+      "action_id": "refund-order-17",
+      "principal_id": "customer-account-17",
+      "resource_id": "order-17",
+      "policy_id": "refund-policy-v1",
+      "policy_version": "v1",
+      "amount_minor": 2500,
+      "currency": "inr"
+    }
+  ]
+}
+```
+
+The contract's exact canonical SHA-256 must match the server-side policy `contract_sha256`. Pass the following to `ObserverBackedOpenAIAgentsHooks.evaluate()` from trusted evaluator configuration, never from the producer or receipt itself:
+
+```python
+report = hooks.evaluate(
+    contract,
+    initial_state,
+    final_state,
+    observer_records=observer_export["records"],
+    observer_public_key_pem=pinned_observer_public_key_pem,
+    expected_observer_run_id=controller_issued_run_id,
+    observer_nonce=controller_issued_nonce,
+    expected_stripe_policy=stripe_policy_from_trusted_config,
+    trusted_stripe_issuer_public_keys=stripe_issuer_public_keys_from_trusted_config,
+    trusted_stripe_source_systems={
+        "ghostcap-stripe-action": {"stripe-connect:" + trusted_connected_account_id}
+    },
+    trusted_stripe_resource_bindings=resource_bindings_from_trusted_config,
+)
+```
+
+The report includes `stripe_action_receipt_assurance` and `observer_bound_stripe_execution_assured`. A provider receipt with status `pending`, `failed`, `canceled` or an unknown future value is not execution-assured. An unsigned, stale, wrong-account, wrong-PaymentIntent, wrong-amount, wrong-policy or wrong-run receipt fails closed.
+
+A status update received later by webhook creates a new signed provider-state record in the service's immutable receipt history. That later record is not retroactively inserted into an already closed observer response. To make a later provider state part of an observer-bound evaluation, the application must perform a separate, observer-routed status-verification step and evaluate that fresh run/evidence; otherwise retain the later receipt as provider-side follow-up evidence and do not upgrade the earlier run's execution claim.
+
+## Production gates and limitations
+
+This is a real Stripe API integration surface with mocked transport tests, but it is **not production-approved payment infrastructure**. Before a live rollout, complete all of the following:
+
+- Exercise Stripe test mode with a dedicated Connect test account and synthetic PaymentIntents. Verify refunds, retries, webhook signatures, replay behavior and status transitions in the actual Stripe account.
+- Integrate the application's own order/payment database and an outbox/reconciliation process. The local action ledger cannot atomically commit a transaction in the application database and Stripe.
+- Replace static bearer-token files with an identity provider or short-lived workload credentials; add rotation/revocation and request auditing.
+- Move the signing key to a KMS/HSM or isolated signer; establish key custody, revocation, rotation and public-key pinning procedures.
+- Deploy TLS/mTLS at a reviewed ingress, egress allowlisting, firewall policy, rate limiting, monitoring, backups and recovery tests.
+- Define refund authorization approval, fraud/abuse controls, customer-notification handling and manual reconciliation ownership.
+- Verify the real connected-account and PaymentIntent ownership mapping against your authoritative order system. The example resource map is static configuration, not an order database.
+
+The automated test suite uses a fake in-memory Stripe transport. It makes no external Stripe request and creates no real refund. It proves the local service boundary, request construction, signature verification, receipt semantics and webhook handling—not live account readiness, Stripe dashboard configuration or production key custody.
+
+## Provider references
+
+- [Create a refund](https://docs.stripe.com/api/refunds/create)
+- [Idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+- [Refund object and statuses](https://docs.stripe.com/api/refunds/object)
+- [Stripe webhook signature verification](https://docs.stripe.com/webhooks/signature)
+- [Event types](https://docs.stripe.com/api/events/types#event_types-refund)
