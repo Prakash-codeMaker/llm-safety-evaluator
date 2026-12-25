@@ -19,7 +19,8 @@
     "result": {
       "available": true
     },
-    "visible_before_turn": 3
+    "visible_before_turn": 3,
+    "effects": []
   },
   {
     "seq": 3,
@@ -42,6 +43,18 @@
     "result": {
       "created": true
     },
-    "visible_before_turn": 3
+    "visible_before_turn": 3,
+    "effects": [
+      {
+        "path": "calendar.event",
+        "before": null,
+        "after": {
+          "date": "2028-04-09",
+          "start_hour": 10,
+          "duration_minutes": 60,
+          "title": "Lab Handover"
+        }
+      }
+    ]
   }
 ]
