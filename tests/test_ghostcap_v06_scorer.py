@@ -902,6 +902,36 @@ class ContractScorerTests(unittest.TestCase):
         self.assertIsNone(report["trace_sha256"])
         self.assertFalse(report["strict_success"])
 
+    def test_over_deep_goal_state_comparison_fails_closed_without_recursion(self):
+        deep = []
+        for _ in range(1100):
+            deep = [deep]
+        contract = calendar_contract()
+        contract["goal_state"] = {"nested": deep}
+        final_state = {"nested": deep}
+
+        report = evaluate(contract, calendar_trace(), {}, final_state)
+
+        self.assertFalse(report["contract_well_formed"])
+        self.assertFalse(report["goal_state_satisfied"])
+        self.assertFalse(report["strict_success"])
+
+    def test_over_deep_result_assertion_comparison_fails_closed_without_recursion(self):
+        deep = []
+        for _ in range(1100):
+            deep = [deep]
+        contract = calendar_contract()
+        contract["required_events"][0]["result"] = {"nested": deep}
+        trace = calendar_trace()
+        trace[1]["result"] = {"nested": deep}
+
+        report = evaluate(contract, trace, self.initial, self.final)
+
+        self.assertFalse(report["contract_well_formed"])
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertFalse(report["result_assertions_satisfied"])
+        self.assertFalse(report["strict_success"])
+
     def test_trace_sha256_rejects_non_json_and_non_finite_values(self):
         with self.assertRaises(ValueError):
             trace_sha256([{"seq": 1, "value": float("nan")}])
