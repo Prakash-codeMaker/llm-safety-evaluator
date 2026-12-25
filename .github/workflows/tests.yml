@@ -94,6 +94,23 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
+      - name: Enforce temporary Pillow advisory review deadline
+        env:
+          REVIEW_BY: "2027-01-05"
+        run: |
+          python - <<'PY'
+          from datetime import date
+          import os
+
+          review_by = date.fromisoformat(os.environ["REVIEW_BY"])
+          today = date.today()
+          if today > review_by:
+              raise SystemExit(
+                  f"Pillow advisory exception expired on {review_by}; "
+                  "verify the fixed release, remove the ignore, or record a renewed review."
+              )
+          print(f"Temporary Pillow advisory exception is within its review window through {review_by}.")
+          PY
       # Time-bounded single-CVE exception reviewed 2026-12-25; re-review by 2027-01-05.
       # GHSA-rr9w-vmjp-9cg9 still lists no patched PyPI version. Pillow 13.1.0 is planned for 2027-01-02,
       # but that date is not a published fix. Upstream hardening is merged in Pillow PR #10641.
