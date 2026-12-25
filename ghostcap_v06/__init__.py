@@ -21,6 +21,11 @@ from .observer_gateway_http import (
     create_observer_gateway_server,
 )
 from .openai_agents import OpenAIAgentsHooks
+from .observer_agents import (
+    ObserverBackedOpenAIAgentsHooks,
+    ObserverRuntimeConfigurationError,
+    wrap_openai_agents_agent,
+)
 from .pre_execution_guard import GuardedMCPServer, PreExecutionDenied, PreExecutionGuard
 from .verification_bundle import create_verification_receipt, verify_bundle, verify_verification_receipt
 from .federation_service import create_federation_app, FederationConfigurationError
@@ -63,6 +68,9 @@ __all__ = [
     "InstrumentedToolExecutor",
     "AsyncInstrumentedToolExecutor",
     "OpenAIAgentsHooks",
+    "ObserverBackedOpenAIAgentsHooks",
+    "ObserverRuntimeConfigurationError",
+    "wrap_openai_agents_agent",
     "PreExecutionGuard",
     "GuardedMCPServer",
     "PreExecutionDenied",
