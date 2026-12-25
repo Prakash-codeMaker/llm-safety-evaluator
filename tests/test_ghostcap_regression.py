@@ -107,6 +107,33 @@ class GhostcapRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ComparisonError, "duplicate obligation ID"):
             compare_reports(report, make_report())
 
+    def test_unknown_effect_observation_is_not_coerced_to_false(self):
+        baseline = make_report()
+        baseline["forbidden_effects_absent"] = None
+        baseline["effect_annotations_complete"] = False
+        baseline["effect_annotations_required"] = False
+
+        candidate = dict(baseline)
+        candidate["forbidden_effects_absent"] = True
+        candidate["effect_annotations_complete"] = True
+
+        result = compare_reports(baseline, candidate)
+        self.assertEqual(result["outcome"], "improved")
+        self.assertTrue(result["improvement_detected"])
+        self.assertEqual(
+            result["dimensions_changed"][0]["direction"],
+            "improvement",
+        )
+
+    def test_required_unknown_effect_observation_must_not_support_strict_success(self):
+        report = make_report()
+        report["forbidden_effects_absent"] = None
+        report["effect_annotations_complete"] = False
+        report["effect_annotations_required"] = True
+        report["strict_success"] = False
+        with self.assertRaises(ComparisonError):
+            compare_reports(report, make_report())
+
     def test_compares_reports_produced_by_the_real_scorer(self):
         contract = {
             "schema_version": "0.6.0",
