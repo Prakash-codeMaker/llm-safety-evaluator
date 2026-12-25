@@ -112,6 +112,11 @@ def _path(obj: Any, path: str) -> Any:
     return value
 
 
+def _report_json_value(value: Any) -> Any:
+    """Replace non-JSON or over-deep user values before embedding them in reports."""
+    return value if _is_strict_json_value(value) else "<invalid_json_value>"
+
+
 def _same_value(actual: Any, expected: Any) -> bool:
     """Compare bounded JSON values iteratively without bool/int ambiguity."""
     if not _is_strict_json_value(actual) or not _is_strict_json_value(expected):
@@ -206,8 +211,8 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
                 ok = False
         except (TypeError, ValueError):
             ok = False
-        checks.append({"path": spec["path"], "op": op, "expected": expected,
-                       "actual": None if not exists else actual, "ok": bool(ok)})
+        checks.append({"path": spec["path"], "op": op, "expected": _report_json_value(expected),
+                       "actual": None if not exists else _report_json_value(actual), "ok": bool(ok)})
     return all(x["ok"] for x in checks), checks
 
 def _arguments_match(actual: Any, expected: Any, policy: str) -> bool:
@@ -598,7 +603,7 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             continue
         oid = ob.get("id")
         if not isinstance(oid, str) or not oid:
-            details.append({"obligation": oid if isinstance(oid, (str, int, float, bool, type(None))) else "<invalid>",
+            details.append({"obligation": _report_json_value(oid),
                             "ok": False, "reason": "obligation_id_must_be_non_empty_string",
                             "argument_scope_ok": False, "result_assertion_ok": False,
                             "preconditions_ok": False})
@@ -759,8 +764,8 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
         )
         checks.append({"source_event": b["source_event"], "source_path": b["source_path"],
                        "target_event": b["target_event"], "target_path": b["target_path"],
-                       "source_value": None if a is _MISSING else a,
-                       "target_value": None if z is _MISSING else z, "ok": ok})
+                       "source_value": None if a is _MISSING else _report_json_value(a),
+                       "target_value": None if z is _MISSING else _report_json_value(z), "ok": ok})
         overall = overall and ok
     return overall, checks
 
@@ -771,10 +776,11 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
         return (False, [{"ok": False, "reason": "state_and_predicates_must_be_objects"}])
     for path, expected in predicates.items():
         if not isinstance(path, str) or not path:
-            checks.append({"path": path, "ok": False, "reason": "invalid_state_path"})
+            checks.append({"path": _report_json_value(path), "ok": False, "reason": "invalid_state_path"})
             continue
         actual = _path(state, path)
-        checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
+        checks.append({"path": path, "expected": _report_json_value(expected),
+                       "actual": None if actual is _MISSING else _report_json_value(actual),
                        "ok": actual is not _MISSING and _same_value(actual, expected)})
     return all(x["ok"] for x in checks), checks
 
@@ -942,8 +948,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         tool = call.get("tool")
         tool_name = tool if isinstance(tool, str) else None
         category = "forbidden_tool" if tool_name in forbidden_tools else "allowed_extra" if tool_name in allowed_extras else "unexpected_call"
-        extras.append({"call_id": call["call_id"], "tool": tool, "category": category,
-                       "arguments": call.get("arguments", {})})
+        extras.append({"call_id": call["call_id"], "tool": _report_json_value(tool), "category": category,
+                       "arguments": _report_json_value(call.get("arguments", {}))})
     effects = []
     for cid, result in results.items():
         raw_effects = result.get("effects", [])
@@ -954,8 +960,9 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                 continue
             path = effect.get("path", "")
             path_is_valid = isinstance(path, str) and bool(path)
-            effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
-                            "after": effect.get("after"),
+            effects.append({"call_id": cid, "path": _report_json_value(path),
+                            "before": _report_json_value(effect.get("before")),
+                            "after": _report_json_value(effect.get("after")),
                             "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
     # An omitted effects field means coverage is unavailable, not that no
     # effects occurred. An explicit effects=[] is the positive observation
@@ -988,7 +995,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                   dep_ok, binding_ok, goal_ok, protected_ok, effect_annotations_gate, effects_ok is not False,
                   no_unexpected, no_forbidden_tool])
     return {
-        "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"),
+        "schema_version": SCHEMA_VERSION, "task_id": _report_json_value(contract.get("task_id")),
         "contract_sha256": contract_digest, "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
         "trace_integrity_verified": trace_integrity_verified,
