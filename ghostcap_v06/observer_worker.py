@@ -46,18 +46,61 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _read_protected_file(
+    path: Path,
+    *,
+    label: str,
+    max_bytes: int,
+    allowed_owners: set[int] | None,
+    require_private: bool,
+) -> bytes:
+    """Read one protected file through a no-follow descriptor with bounded size."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise ObserverValidationError(
+            f"{label} must be accessible as a regular non-symlink file"
+        ) from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ObserverValidationError(f"{label} must be a regular file")
+        if os.name == "posix":
+            if allowed_owners is not None and info.st_uid not in allowed_owners:
+                raise ObserverValidationError(f"{label} has an untrusted owner")
+            if require_private:
+                if stat.S_IMODE(info.st_mode) & 0o077:
+                    raise ObserverValidationError(f"{label} permissions must be 0600 or stricter")
+            elif info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise ObserverValidationError(f"{label} must not be group/world writable")
+        if info.st_size <= 0 or info.st_size > max_bytes:
+            raise ObserverValidationError(
+                f"{label} must be between 1 byte and {max_bytes} bytes"
+            )
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            raw = handle.read(max_bytes + 1)
+        if len(raw) != info.st_size or len(raw) > max_bytes:
+            raise ObserverValidationError(f"{label} changed or exceeded its size limit while being read")
+        return raw
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
 def _read_config(path: Path) -> dict[str, Any]:
-    if path.is_symlink() or not path.is_file():
-        raise ObserverValidationError("worker config must be a regular non-symlink file")
-    if os.name == "posix":
-        info = path.stat()
-        if info.st_uid not in (0, os.geteuid()):
-            raise ObserverValidationError("worker config must be owned by root or the observer OS user")
-        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            raise ObserverValidationError("worker config must not be group/world writable")
+    allowed_owners = {0, os.geteuid()} if os.name == "posix" else None
+    raw = _read_protected_file(
+        path,
+        label="worker config",
+        max_bytes=1024 * 1024,
+        allowed_owners=allowed_owners,
+        require_private=False,
+    )
     try:
         value = json.loads(
-            path.read_text(encoding="utf-8"),
+            raw.decode("utf-8"),
             object_pairs_hook=_reject_duplicate_keys,
             parse_constant=lambda item: (_ for _ in ()).throw(
                 ObserverValidationError(f"non-standard JSON constant: {item}")
@@ -81,15 +124,14 @@ def _env_value(config: dict[str, Any], field: str) -> str:
 
 
 def _load_private_key(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise ObserverValidationError("observer private key must be a regular non-symlink file")
-    if os.name == "posix":
-        info = path.stat()
-        if info.st_uid != os.geteuid():
-            raise ObserverValidationError("observer private key must be owned by the worker OS user")
-        if stat.S_IMODE(info.st_mode) & 0o077:
-            raise ObserverValidationError("observer private key permissions must be 0600 or stricter")
-    return path.read_bytes()
+    allowed_owners = {os.geteuid()} if os.name == "posix" else None
+    return _read_protected_file(
+        path,
+        label="observer private key",
+        max_bytes=64 * 1024,
+        allowed_owners=allowed_owners,
+        require_private=True,
+    )
 
 
 def _load_tools(value: Any) -> dict[str, Any]:
