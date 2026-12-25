@@ -310,6 +310,32 @@ async function main() {
     'utf8'
   );
 
+  // Keep the offline reviewer UI synchronized with the exact receipts and pin from this build.
+  const demoDataPath = path.join(packRoot, 'demo', 'demo-data.js');
+  let demoDataSource = await readFile(demoDataPath, 'utf8');
+  demoDataSource = demoDataSource
+    .replace(/imageSha256:\\s*"[^"]+"/, `imageSha256: "${pin.sha256}"`)
+    .replace(/stateRoot:\\s*"[^"]+"/, `stateRoot: "${pin.stateRoot}"`);
+  const proofCommit = process.env.GITHUB_SHA;
+  if (proofCommit) {
+    demoDataSource = demoDataSource.replace(
+      /proofCommit:\\s*"[^"]+"/,
+      `proofCommit: "${proofCommit}"`
+    );
+  }
+  const receiptIdsBlock = [
+    'receiptIds: {',
+    `  canary: "${searchProofs[0].receiptId}",`,
+    `  denominators: "${searchProofs[1].receiptId}",`,
+    `  annotation: "${searchProofs[2].receiptId}"`,
+    '}',
+  ].join('\\n');
+  demoDataSource = demoDataSource.replace(
+    /receiptIds:\\s*\\{[\\s\\S]*?\\n\\s*\\}/,
+    receiptIdsBlock
+  );
+  await writeFile(demoDataPath, demoDataSource, 'utf8');
+
   console.log(JSON.stringify({
     ok: true,
     pin: pin.sha256,
