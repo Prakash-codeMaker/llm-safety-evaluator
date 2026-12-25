@@ -501,7 +501,7 @@ def verify_stripe_refund_action_receipt(
         expected["run_id"], expected["task_id"], expected["action_id"], expected["tool_call_id"]
     )
     expected_identity = {
-        **expected,
+        **{key: value for key, value in expected.items() if key != "principal_id"},
         "authenticated_principal_id": expected["principal_id"],
         "resource_binding": binding,
         "stripe_api_key_mode": "live" if (
