@@ -140,7 +140,33 @@ def _canonical(value: Any) -> bytes:
 
 
 def _sha256(value: Any) -> str:
+    """Compute a SHA-256 digest for canonical protocol data (not passwords)."""
     return hashlib.sha256(_canonical(value)).hexdigest()
+
+
+def _request_identity_sha256(identity: Mapping[str, Any]) -> str:
+    """Digest stable action identity without the separately attested API-key mode.
+
+    The test/live mode is validated independently against trusted configuration
+    and is included in the signed provider receipt. Keeping the derived mode out
+    of this request digest avoids mixing credential-derived metadata into a
+    general-purpose protocol hash.
+    """
+    stable_identity = {
+        "run_id": identity["run_id"],
+        "task_id": identity["task_id"],
+        "action_id": identity["action_id"],
+        "tool_call_id": identity["tool_call_id"],
+        "resource_id": identity["resource_id"],
+        "policy_id": identity["policy_id"],
+        "policy_version": identity["policy_version"],
+        "contract_sha256": identity["contract_sha256"],
+        "amount_minor": identity["amount_minor"],
+        "currency": identity["currency"],
+        "authenticated_principal_id": identity["authenticated_principal_id"],
+        "resource_binding": identity["resource_binding"],
+    }
+    return _sha256(stable_identity)
 
 
 def _strict_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -492,7 +518,7 @@ class StripeRefundBackend:
             "resource_binding": binding,
             "stripe_api_key_mode": self.stripe_client.api_key_mode,
         }
-        request_hash = _sha256(request_identity)
+        request_hash = _request_identity_sha256(request_identity)
         previous = self._reserve(
             key_hash,
             request_hash,
@@ -623,7 +649,7 @@ class StripeRefundBackend:
             raise StripeActionReconciliationRequired(
                 "stale reservation request snapshot has an unsupported shape"
             )
-        if not hmac.compare_digest(_sha256(identity), request_sha256):
+        if not hmac.compare_digest(_request_identity_sha256(identity), request_sha256):
             raise StripeActionDenied("persisted Stripe action request digest does not match its reservation")
         if not hmac.compare_digest(
             hashlib.sha256(backend_action_idempotency_key(
@@ -767,7 +793,11 @@ class StripeRefundBackend:
             key_id=self.key_id,
             source_system="stripe-connect:" + account_id,
             attestation_id=(
-                "stripe-refund-" + refund_id + "-" + _sha256(evidence)[:16]
+                "stripe-refund-" + refund_id + "-" + _sha256({
+                    "refund_id": refund_id,
+                    "status": evidence["status"],
+                    "status_retrieved_at": evidence["status_retrieved_at"],
+                })[:16]
             ),
             source_record_id=refund_id,
             run_id=evidence["run_id"],
@@ -955,7 +985,7 @@ def verify_stripe_refund_action_receipt(
         "resource_binding": binding,
         "stripe_api_key_mode": expected_api_key_mode,
     }
-    expected_hash = _sha256(expected_identity)
+    expected_hash = _request_identity_sha256(expected_identity)
     report = verify_external_attestation(
         package,
         trusted_issuer_public_keys=trusted_issuer_public_keys,
@@ -1572,9 +1602,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_remote_bind=args.allow_remote_bind,
         )
         if args.check_config:
-            mode = settings["stripe_client"].api_key_mode
             print("GHOSTCAP Stripe action configuration: valid")
-            print(f"Stripe API key mode: {mode}")
             print(f"Live mode required: {'yes' if settings['config']['require_live_mode'] else 'no'}")
             print(f"Listener: {'loopback' if settings['loopback'] else 'remote'} ({settings['host']}:{settings['port']})")
             print("Credential files: validated; secret values suppressed")
@@ -1600,7 +1628,12 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(app, host=settings["host"], port=settings["port"], log_level="info", access_log=False)
         return 0
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
-        print(f"ghostcap-stripe-action: {type(exc).__name__}: {exc}", file=sys.stderr)
+        # Exception messages can contain filesystem details or secret-adjacent
+        # configuration data. Keep them out of service-manager logs.
+        print(
+            f"ghostcap-stripe-action: startup/configuration failed ({type(exc).__name__}); details suppressed",
+            file=sys.stderr,
+        )
         return 2
 
 if __name__ == "__main__":
