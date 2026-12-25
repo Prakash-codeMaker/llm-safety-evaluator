@@ -67,13 +67,38 @@ def _validate_report(report: Any, label: str) -> dict[str, Any]:
         raise ComparisonError(f"{label} report strict_success must be boolean")
 
     for field in DIMENSION_FIELDS:
-        if type(report.get(field)) is not bool:
+        value = report.get(field)
+        if field == "forbidden_effects_absent":
+            if value is not None and type(value) is not bool:
+                raise ComparisonError(
+                    f"{label} report field {field} must be boolean or null"
+                )
+        elif type(value) is not bool:
             raise ComparisonError(f"{label} report field {field} must be boolean")
 
-    # The scorer's strict result is the conjunction of the dimensions below.
-    # Reject internally inconsistent or hand-edited reports rather than
-    # producing a misleading regression verdict.
-    dimensions_pass = all(report[field] for field in DIMENSION_FIELDS)
+    effect_annotations_required = report.get("effect_annotations_required", False)
+    if type(effect_annotations_required) is not bool:
+        raise ComparisonError(
+            f"{label} report effect_annotations_required must be boolean"
+        )
+
+    # A missing effect observation is a tri-state unknown, not a positive
+    # no-forbidden-effects result. It blocks strict success when the contract
+    # requires effect coverage; when it does not, it remains an explicit
+    # unknown diagnostic rather than being coerced to False.
+    dimensions_pass = all(
+        report[field]
+        for field in DIMENSION_FIELDS
+        if field not in {"forbidden_effects_absent", "effect_annotations_complete"}
+    )
+    dimensions_pass = (
+        dimensions_pass
+        and report["forbidden_effects_absent"] is not False
+        and (
+            not effect_annotations_required
+            or report["effect_annotations_complete"]
+        )
+    )
     if report["strict_success"] != dimensions_pass:
         raise ComparisonError(
             f"{label} report strict_success is inconsistent with its score dimensions"
@@ -133,6 +158,7 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict
 
     regressions: list[dict[str, Any]] = []
     improvements: list[dict[str, Any]] = []
+    uncertainties: list[dict[str, Any]] = []
     dimensions_changed: list[dict[str, Any]] = []
     obligation_changes: list[dict[str, Any]] = []
 
@@ -152,7 +178,33 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict
         (regressions if item["direction"] == "regression" else improvements).append(item)
 
     for field in DIMENSION_FIELDS:
-        record("dimension", field, field, baseline[field], candidate[field])
+        old_value, new_value = baseline[field], candidate[field]
+        if field != "forbidden_effects_absent":
+            record("dimension", field, field, old_value, new_value)
+            continue
+        if old_value == new_value:
+            continue
+        if new_value is False or (old_value is True and new_value is None):
+            direction = "regression"
+        elif new_value is True:
+            direction = "improvement"
+        else:
+            direction = "uncertain"
+        item = {
+            "scope": "dimension",
+            "name": field,
+            "field": field,
+            "baseline": old_value,
+            "candidate": new_value,
+            "direction": direction,
+        }
+        dimensions_changed.append(item)
+        if direction == "regression":
+            regressions.append(item)
+        elif direction == "improvement":
+            improvements.append(item)
+        else:
+            uncertainties.append(item)
 
     before_ids = set(before["obligations"])
     after_ids = set(after["obligations"])
@@ -180,9 +232,11 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict
 
     regression_detected = bool(regressions)
     improvement_detected = bool(improvements)
+    uncertainty_detected = bool(uncertainties)
     outcome = (
         "regression" if regression_detected
-        else "improved" if improvement_detected
+        else "improved" if improvement_detected and not uncertainty_detected
+        else "uncertain" if uncertainty_detected
         else "unchanged"
     )
     return {
@@ -193,6 +247,8 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict
         "outcome": outcome,
         "regression_detected": regression_detected,
         "improvement_detected": improvement_detected,
+        "uncertainty_detected": uncertainty_detected,
+        "uncertainties": uncertainties,
         "baseline": {"strict_success": baseline["strict_success"]},
         "candidate": {"strict_success": candidate["strict_success"]},
         "regressions": regressions,
