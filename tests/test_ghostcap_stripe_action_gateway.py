@@ -230,6 +230,7 @@ class StripeActionGatewayTests(unittest.TestCase):
             package,
             expected_request=expected,
             expected_policy=self.policy,
+            expected_api_key_mode=self.stripe.api_key_mode,
             expected_resource_binding=self.bindings["order-17"],
             trusted_issuer_public_keys={
                 "ghostcap-stripe-action": {"stripe-action-test-key-1": self.public_pem}
@@ -359,6 +360,7 @@ class StripeActionGatewayTests(unittest.TestCase):
                 expected_observer_run_id="stripe-observer-run-001",
                 observer_nonce="stripe-observer-nonce-" + "n" * 48,
                 expected_stripe_policy=self.policy,
+                expected_stripe_api_key_mode="test",
                 trusted_stripe_issuer_public_keys={
                     "ghostcap-stripe-action": {
                         "stripe-action-test-key-1": self.public_pem,
