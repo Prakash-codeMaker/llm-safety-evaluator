@@ -759,7 +759,7 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.assertEqual(headers["Stripe-Account"], ACCOUNT_ID)
         self.assertEqual(headers["Idempotency-Key"], "ghostcap-smoke-pi-" + "a" * 32)
         fields = parse_qs(body.decode())
-        self.assertEqual(fields["payment_method"], ["pm_card_visa"])
+        self.assertEqual(fields["payment_method"], ["pm_card_in"])
         self.assertEqual(fields["confirm"], ["true"])
         self.assertEqual(fields["metadata[ghostcap_smoke_test]"], ["a" * 32])
 
