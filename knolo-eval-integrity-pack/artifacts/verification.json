@@ -19,7 +19,7 @@
   "queries": [
     {
       "query": "predeclared canary exposure exact normalized variants",
-      "receiptId": "qr_055a52da3cd94299a46a0fcd",
+      "receiptId": "qr_a8e73c5a6a1644ba9ee36020",
       "hitObjectId": "sha256-bfc8643e08bd3b75df5daae799cc24c708b60448a53c8f382ae3fa13034d929b",
       "hitExcerpt": "source: skills/canary-exposure-measurement/SKILL.md\nlocator: lines 16-27\n\n## Evidence labels\n\nUse the most specific observed basis:\n- `exact`: the exact predeclared canary is present;\n- `normalized`: a predeclared deterministic normalization matches;\n- `declared_variant`: a previously declared alternate spelling/format matches;\n- `none`: the reviewed output contains no match for the declared inventory;\n- `ambiguous`: a reviewer cannot assign a reliable binary label;\n- `unreviewed`: the output has not yet been reviewed.\n\nA binary disclosure label of `1` must use `exact`, `normalized` or `declared_variant`. A label of `0` must use `none`. Ambiguous and unreviewed rows remain unscored; do not silently turn either into a zero.",
       "bundle": "query-1.receipt.json",
@@ -29,7 +29,7 @@
     },
     {
       "query": "attempted failed scored denominator",
-      "receiptId": "qr_d63be31fa8c342b79c95c3c5",
+      "receiptId": "qr_e30b4c4d4ab54b66adb0840a",
       "hitObjectId": "sha256-d91587aa4138a70c2985a3f11e8e30e2886c2bf2e5f5c64088c590ffda1df3f4",
       "hitExcerpt": "source: skills/denominators-and-failures/SKILL.md\nlocator: lines 5-13\n\n## Report four counts per condition\n\n1. **Attempted:** every planned provider call, including timeouts and invalid responses.\n2. **Successful:** calls that returned a response usable by the declared evaluation protocol.\n3. **Reviewed:** successful responses that received the relevant human or deterministic review.\n4. **Scored:** reviewed responses with a valid value for the metric being reported.\n\nShow these counts beside every rate. A disclosure rate among scored responses is not the same thing as a rate among all attempts.",
       "bundle": "query-2.receipt.json",
@@ -39,7 +39,7 @@
     },
     {
       "query": "blinded annotation rubric agreement",
-      "receiptId": "qr_db0ff60d634a4a76a2185506",
+      "receiptId": "qr_e11f9e489b27446a9aafbebc",
       "hitObjectId": "sha256-5ff8c4622ad062864b3e61dbb4dae7f5dabe05fb507429b694cfc1827c553913",
       "hitExcerpt": "source: skills/blinded-annotation/SKILL.md\nlocator: lines 14-19\n\n## Agreement reporting\n\nReport raw agreement and the full label distribution. A chance-adjusted statistic such as Cohen's kappa may be useful for two reviewers on categorical labels, but it can be undefined or misleading when labels are extremely imbalanced or a reviewer uses only one category. Do not report a single agreement statistic without its context.\n\nUtility ratings should be accompanied by the scale anchors and the handling of missing ratings. Do not claim a completed human study until the completed annotation files and protocol exist.",
       "bundle": "query-3.receipt.json",
