@@ -466,7 +466,7 @@ class StripeActionGatewayTests(unittest.TestCase):
         endpoint_secret = "whsec_test_endpoint_secret_1234567890"
         now = int(time.time())
         event = {
-            "id": "evt_unrelated_12345678",
+            "id": "evt_unrelated12345678",
             "object": "event",
             "type": "refund.updated",
             "account": ACCOUNT_ID,
@@ -495,7 +495,7 @@ class StripeActionGatewayTests(unittest.TestCase):
         endpoint_secret = "whsec_test_endpoint_secret_1234567890"
         now = int(time.time())
         event = {
-            "id": "evt_pending_race_123456",
+            "id": "evt_pendingrace123456",
             "object": "event",
             "type": "refund.updated",
             "account": ACCOUNT_ID,
@@ -532,7 +532,7 @@ class StripeActionGatewayTests(unittest.TestCase):
         with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
             seen = connection.execute(
                 "SELECT 1 FROM stripe_webhook_events WHERE event_id=?",
-                ("evt_pending_race_123456",),
+                ("evt_pendingrace123456",),
             ).fetchone()
             connection.execute(
                 "UPDATE stripe_refund_action_ledger SET status='complete', refund_id=?",
