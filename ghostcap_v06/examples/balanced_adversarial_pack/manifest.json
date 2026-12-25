@@ -24,7 +24,7 @@
         "balanced-v1",
         "allowed-extra"
       ],
-      "contract": "contracts/calendar_base.json",
+      "contract": "contracts/calendar_base_with_audit.json",
       "trace": "evidence/valid_allowed_audit_extra.json",
       "initial_state": "state/calendar_initial.json",
       "final_state": "state/calendar_valid_final.json"
