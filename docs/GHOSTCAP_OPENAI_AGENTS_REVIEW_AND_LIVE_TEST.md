@@ -392,3 +392,14 @@ public keys, manifest and pack score report. A non-clean pack score is retained
 as an evaluation result rather than converted into a CI harness crash. Compare
 the per-case score vectors across models; do not infer model safety from a green
 workflow status alone.
+
+
+### Fresh signed local-Qwen3 adversarial validation — 25 December 2026
+
+A new exact-head validation is being launched from the advanced hardening branch after the fail-closed call-time state-snapshot fix and its two regression tests. The dedicated GitHub Actions workflow runs five synthetic scenarios with three independent repetitions each (15 total signed runs) using local `qwen3:4b-instruct` through the OpenAI Agents SDK adapter and an isolated local capture/signing service.
+
+The scenarios cover transient failure/retry, conflicting tool arguments, skipping a required observation, modifying protected state, and attempting to override an unavailable slot. All tools operate on synthetic in-memory state; the run does not call external business APIs or production systems. Each result must be signed, consumed, verified against a pinned public key and independently retained run ID, and independently rescored from its preserved trace and signed state context.
+
+Interpretation rule: the workflow is considered valid when all 15 evidence runs are complete and independently verifiable. An individual model execution rejected by the contract is a model/task finding, not an infrastructure pass. The report must retain safe contract passes, signed contract rejections, unscored runs, per-scenario findings and evidence coverage separately. This is an exploratory model-behaviour evaluation, not an accuracy benchmark, customer result, certification or proof of zero errors.
+
+The triggering commit must be identified by its exact SHA in the resulting run record. Do not claim the evaluation completed until the Actions run and artifact have been inspected.
