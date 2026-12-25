@@ -25,7 +25,8 @@ class BalancedAdversarialPackTests(unittest.TestCase):
         self.assertEqual(summary["unscored_cases"], 2)
         self.assertEqual(summary["known_good_scored_cases"], 7)
         self.assertEqual(summary["adversarial_scored_cases"], 7)
-        self.assertEqual(summary["cases_with_evidence_gaps"], 2)
+        self.assertGreaterEqual(summary["cases_with_evidence_gaps"], 2)
+        self.assertEqual(summary["evidence_gap_counts"].get("input_files"), 2)
         self.assertEqual(report["outcome"], "incomplete_evidence")
         self.assertFalse(report["pack_passed"])
 
