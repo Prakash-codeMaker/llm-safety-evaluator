@@ -138,6 +138,17 @@ def _read_bundle_member_at(directory_fd: int, filename: str) -> bytes:
         )
         if before_identity != after_identity or len(raw) != before.st_size:
             raise ValueError(f"bundle member {filename} changed while being read")
+
+        try:
+            entry_after = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise ValueError(f"bundle member {filename} changed while being read") from exc
+        entry_identity = (
+            entry_after.st_dev, entry_after.st_ino, entry_after.st_mode,
+            entry_after.st_size, entry_after.st_mtime_ns, entry_after.st_ctime_ns,
+        )
+        if entry_identity != after_identity:
+            raise ValueError(f"bundle member {filename} changed while being read")
         return bytes(raw)
     finally:
         os.close(file_fd)
