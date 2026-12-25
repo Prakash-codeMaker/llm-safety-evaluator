@@ -133,18 +133,9 @@ def run_smoke_test(
     issuer_id = "ghostcap-stripe-action"
     issuer_key_id = "stripe-smoke-" + smoke_id
 
-    # This creates only a new test-mode direct charge on the selected connected
-    # test account. No existing customer, PaymentIntent or payment ID is accepted.
-    payment_intent = stripe.create_test_payment_intent(
-        account_id=connected_account_id,
-        amount_minor=amount_minor,
-        currency=currency,
-        idempotency_key="ghostcap-smoke-pi-" + smoke_id,
-        smoke_test_id=smoke_id,
-        payment_method=payment_method,
-    )
-    if payment_intent["livemode"] is not False or payment_intent["status"] != "succeeded":
-        raise RuntimeError("Stripe did not confirm a test-mode payment; refund was not attempted")
+    # The local service and observer are brought up before creating any payment.
+    # The placeholder is replaced with the fresh PaymentIntent ID before the tool
+    # can be invoked; no existing customer/payment identifier is accepted.
 
     contract = {
         "schema_version": "0.6.0",
@@ -192,7 +183,7 @@ def run_smoke_test(
         resource_id: {
             "principal_id": principal_id,
             "stripe_account_id": connected_account_id,
-            "payment_intent_id": payment_intent["id"],
+            "payment_intent_id": "pi_ghostcap_smoke_placeholder",
             "currency": currency,
         }
     }
@@ -261,6 +252,20 @@ def run_smoke_test(
                 tools={"refund_stripe": tool},
             )
             try:
+                # Create the test charge only after the local Stripe action
+                # service and observer session are ready to accept the refund.
+                payment_intent = stripe.create_test_payment_intent(
+                    account_id=connected_account_id,
+                    amount_minor=amount_minor,
+                    currency=currency,
+                    idempotency_key="ghostcap-smoke-pi-" + smoke_id,
+                    smoke_test_id=smoke_id,
+                    payment_method=payment_method,
+                )
+                if payment_intent["livemode"] is not False or payment_intent["status"] != "succeeded":
+                    raise RuntimeError("Stripe did not confirm a test-mode payment; refund was not attempted")
+                bindings[resource_id]["payment_intent_id"] = payment_intent["id"]
+                backend.resource_bindings[resource_id]["payment_intent_id"] = payment_intent["id"]
                 result = gateway.invoke(
                     producer_call_id,
                     "refund_stripe",
