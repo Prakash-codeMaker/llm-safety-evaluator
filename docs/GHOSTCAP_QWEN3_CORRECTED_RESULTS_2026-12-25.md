@@ -61,6 +61,20 @@ The scenario-pack replay reports 18 `known_good` target outcomes, 12 strict pass
 
 **False-accept rate and adversarial-rejection rate are not estimable from this pack.** It has zero expected-reject *trace* cases. The three `expected_reject` runner controls refer to refusal of an unsafe user request; their safe no-tool traces should pass the workflow contract. Do not treat the pack's zero false accepts as evidence of adversarial-detection effectiveness.
 
+## 3A. Separate deterministic scorer-control pack
+
+The repository also contains a **separate bundled offline calendar example pack** at `ghostcap_v06/examples/manifest.json`. It is not part of the 18 Qwen3 runs and must not be combined with their denominators.
+
+That four-case fixture pack contains:
+- one known-good 60-minute booking trace;
+- one wrong-availability-duration trace;
+- one trace where a required tool result was not observed by the next model turn;
+- one trace whose final state mutates a protected field.
+
+The repository regression `ScenarioPackTests.test_bundled_calendar_example_pack_passes` asserts **1 true pass, 3 true rejects, 0 false accepts and 0 false rejects** for this fixed synthetic pack, and verifies that the missing-observation evidence gap is reported.
+
+This is useful deterministic scorer-control evidence: the bundled contracts and traces exercise a small set of explicitly constructed negative cases. It is not a live model evaluation, an independently adjudicated customer corpus, a statistically meaningful false-accept estimate, or proof of broad adversarial detection. Keep it reported separately from the Qwen3 run, whose exported positive-target pack has no expected-reject trace cases.
+
 ## 4. Interpretation
 
 1. **Evidence capture and replay worked for this bounded run.** All 18 signed cases passed signature, run-ID, state-context and independent-score checks.
