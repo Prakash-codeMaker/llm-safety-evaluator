@@ -130,3 +130,76 @@ regexTarget = "line"
 regexes = [
   '''Idempotency-Key: refund-idempotency-key-0001'''
 ]
+
+# Targeted global allowlists are used here because Gitleaks' default generic-api-key
+# rule is inherited from the embedded config. Each one still requires the exact
+# commit, repository path, and fixture line; targetRules limits each exception
+# to generic-api-key only.
+[[allowlists]]
+description = "Synthetic refund idempotency key example in receipt documentation"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["c67a90390450143c3a7fdf2d7a22eafe4fe8b478"]
+paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\.md$''']
+regexTarget = "line"
+regexes = ['''"idempotency_key": "refund-idempotency-0001",''']
+
+[[allowlists]]
+description = "Synthetic refund and adversarial idempotency keys in gateway unit tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["dc1a565e6bcbc6c51f6edb494db3e96d27d166c0"]
+paths = ['''^tests/test_ghostcap_action_gateway\.py$''']
+regexTarget = "line"
+regexes = [
+  '''"idempotency_key": "refund-idempotency-0001",''',
+  '''idempotency_key="attacker-idempotency-0001",''',
+  '''idempotency_key="refund-idempotency-0002",''',
+  '''idempotency_key="refund-idempotency-0003",''',
+  '''idempotency_key="refund-idempotency-0004",''',
+  '''self\.request\(idempotency_key="refund-idempotency-0005"\)'''
+]
+
+[[allowlists]]
+description = "Synthetic assurance idempotency keys in receipt-assurance unit tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["49aa7af84f98569bef24ed9246d1af73b4876c15"]
+paths = ['''^tests/test_ghostcap_action_receipt_assurance\.py$''']
+regexTarget = "line"
+regexes = [
+  '''def request\(self, \*, call_id="call-assurance-001", amount=2500, version=1, key="assurance-idempotency-0001"\):''',
+  '''key="assurance-idempotency-0002",'''
+]
+
+[[allowlists]]
+description = "Synthetic refund idempotency key example in receipt documentation follow-up"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["fb122861b539e2293a72a1940890e75aafe13c7c"]
+paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\.md$''']
+regexTarget = "line"
+regexes = ['''"idempotency_key": "refund-idempotency-0001",''']
+
+[[allowlists]]
+description = "Synthetic denial-path idempotency keys in gateway unit tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["88f1148d99e2ff2cdda9bbebfa3b5b346a3a8ae8"]
+paths = ['''^tests/test_ghostcap_action_gateway\.py$''']
+regexTarget = "line"
+regexes = [
+  '''idempotency_key="refund-idempotency-denied-01",''',
+  '''idempotency_key="refund-idempotency-denied-02",''',
+  '''idempotency_key="refund-idempotency-denied-03",''',
+  '''idempotency_key="refund-idempotency-denied-04",'''
+]
+
+[[allowlists]]
+description = "Synthetic Idempotency-Key HTTP example in action-service documentation"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["ff4bfa538da0d54c9e258919264b9f6fcb52db62"]
+paths = ['''^docs/GHOSTCAP_ACTION_SERVICE\.md$''']
+regexTarget = "line"
+regexes = ['''Idempotency-Key: refund-idempotency-key-0001''']
