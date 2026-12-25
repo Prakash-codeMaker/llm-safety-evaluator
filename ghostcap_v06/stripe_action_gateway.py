@@ -973,3 +973,242 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
+def build_required_stripe_actions_from_contract(
+    contract: Any,
+    captured_trace: Any,
+    *,
+    expected_run_id: str,
+) -> list[dict[str, Any]]:
+    """Derive Stripe receipt obligations from exact contract events and captured calls."""
+    if type(contract) is not dict or type(captured_trace) is not list:
+        raise ValueError("contract must be an object and captured_trace a list")
+    _safe_id(expected_run_id, "expected_run_id")
+    actions = contract.get("required_stripe_actions", [])
+    if type(actions) is not list:
+        raise ValueError("contract.required_stripe_actions must be a list")
+    if not actions:
+        return []
+    task_id = _safe_id(contract.get("task_id"), "contract.task_id")
+    digest = contract_sha256(contract)
+    events = {
+        event.get("id"): event
+        for event in contract.get("required_events", [])
+        if type(event) is dict and type(event.get("id")) is str
+    }
+    required_fields = {
+        "id", "event_id", "action_id", "principal_id", "resource_id",
+        "policy_id", "policy_version", "amount_minor", "currency",
+    }
+    derived: list[dict[str, Any]] = []
+    for index, action in enumerate(actions):
+        if type(action) is not dict or set(action) != required_fields:
+            raise ValueError(f"required_stripe_actions[{index}] has missing or unsupported fields")
+        event = events.get(action["event_id"])
+        if type(event) is not dict or event.get("argument_match", "subset") != "exact" or event.get("alternatives", []):
+            raise ValueError(f"required_stripe_actions[{index}] must reference an exact, non-alternative event")
+        tool_name = event.get("tool")
+        arguments = event.get("arguments")
+        if type(tool_name) is not str or not tool_name or type(arguments) is not dict:
+            raise ValueError(f"required_stripe_actions[{index}] references an invalid event")
+        expected_arguments = {
+            "resource_id": action["resource_id"],
+            "amount_minor": action["amount_minor"],
+            "currency": action["currency"],
+        }
+        if arguments != expected_arguments:
+            raise ValueError(f"required_stripe_actions[{index}] does not match exact tool arguments")
+        matches = [
+            item for item in captured_trace
+            if type(item) is dict and item.get("kind") == "tool_call"
+            and item.get("tool") == tool_name
+            and item.get("arguments") == expected_arguments
+        ]
+        if len(matches) == 1 and type(matches[0].get("call_id")) is str:
+            call_id = _safe_id(matches[0]["call_id"], "captured call_id")
+        else:
+            call_id = "ghostcap-missing-" + _sha256({
+                "run_id": expected_run_id,
+                "task_id": task_id,
+                "action_id": action["action_id"],
+                "event_id": action["event_id"],
+            })[:24]
+        derived.append({
+            "request": {
+                "run_id": expected_run_id,
+                "task_id": task_id,
+                "action_id": _safe_id(action["action_id"], "action_id"),
+                "tool_call_id": call_id,
+                "resource_id": _safe_id(action["resource_id"], "resource_id"),
+                "principal_id": _safe_id(action["principal_id"], "principal_id"),
+                "policy_id": _safe_id(action["policy_id"], "policy_id"),
+                "policy_version": _safe_id(action["policy_version"], "policy_version"),
+                "contract_sha256": digest,
+                "amount_minor": action["amount_minor"],
+                "currency": action["currency"],
+            },
+            "tool_name": tool_name,
+            "tool_arguments": expected_arguments,
+        })
+    return derived
+
+
+def verify_stripe_action_receipt_assurance(
+    *,
+    verification_report: Mapping[str, Any],
+    captured_trace: Any,
+    required_actions: Any,
+    receipt_packages: Any,
+    expected_run_id: str,
+    expected_task_id: str,
+    expected_contract_sha256: str,
+    expected_policy: StripeRefundPolicy,
+    trusted_resource_bindings: Mapping[str, Mapping[str, str]],
+    trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
+    trusted_source_systems: Mapping[str, Collection[str]],
+) -> dict[str, Any]:
+    """Check exactly one Stripe receipt for each contract-declared provider write."""
+    if not isinstance(verification_report, Mapping):
+        raise ValueError("verification_report must be a mapping")
+    if type(captured_trace) is not list or type(required_actions) is not list or type(receipt_packages) is not list:
+        raise ValueError("captured_trace, required_actions and receipt_packages must be lists")
+    if not isinstance(expected_policy, StripeRefundPolicy):
+        raise ValueError("expected_policy must be a StripeRefundPolicy")
+    if expected_policy.contract_sha256 != expected_contract_sha256:
+        raise ValueError("Stripe policy contract digest does not match the verified contract")
+    if type(expected_run_id) is not str or not expected_run_id or type(expected_task_id) is not str or not expected_task_id:
+        raise ValueError("expected run/task identity is invalid")
+    strict_success = verification_report.get("strict_success")
+    if type(strict_success) is not bool:
+        raise ValueError("verification_report must contain an explicit boolean strict_success")
+
+    calls: dict[str, list[dict[str, Any]]] = {}
+    results: dict[str, list[dict[str, Any]]] = {}
+    for event in captured_trace:
+        if type(event) is not dict or type(event.get("call_id")) is not str:
+            continue
+        target = calls if event.get("kind") == "tool_call" else results if event.get("kind") == "tool_result" else None
+        if target is not None:
+            target.setdefault(event["call_id"], []).append(event)
+
+    expected_ids = {
+        (expected_run_id, expected_task_id, item["request"]["action_id"], item["request"]["tool_call_id"])
+        for item in required_actions
+    }
+    by_identity: dict[tuple[Any, Any, Any, Any], list[dict[str, Any]]] = {}
+    unclaimed = 0
+    for package in receipt_packages:
+        envelope = package.get("attestation") if type(package) is dict else None
+        evidence = package.get("evidence") if type(package) is dict else None
+        identity = (
+            envelope.get("run_id"), envelope.get("task_id"),
+            envelope.get("action_id"), evidence.get("tool_call_id"),
+        ) if type(envelope) is dict and type(evidence) is dict else None
+        if identity not in expected_ids:
+            unclaimed += 1
+        else:
+            by_identity.setdefault(identity, []).append(package)
+
+    action_results = []
+    missing = []
+    invalid = []
+    verified_count = 0
+    succeeded_count = 0
+    for item in required_actions:
+        request = item["request"]
+        identity = (
+            expected_run_id, expected_task_id,
+            request["action_id"], request["tool_call_id"],
+        )
+        call_events = calls.get(request["tool_call_id"], [])
+        result_events = results.get(request["tool_call_id"], [])
+        errors = []
+        if len(call_events) != 1:
+            errors.append("captured trace must contain exactly one Stripe tool_call")
+        else:
+            call = call_events[0]
+            if call.get("tool") != item["tool_name"] or call.get("arguments") != item["tool_arguments"]:
+                errors.append("captured Stripe tool name/arguments do not match the contract")
+        if len(result_events) != 1 or result_events[0].get("ok") is not True:
+            errors.append("captured Stripe tool result must occur exactly once and be successful")
+        candidates = by_identity.get(identity, [])
+        if not candidates:
+            missing.append({"action_id": request["action_id"], "tool_call_id": request["tool_call_id"]})
+            action_results.append({
+                "action_id": request["action_id"], "tool_call_id": request["tool_call_id"],
+                "status": "missing_receipt", "verified": False,
+                "errors": errors + ["required Stripe refund receipt is missing"],
+            })
+            continue
+        if len(candidates) != 1:
+            errors.append("multiple Stripe receipts claim the same run/task/action/call identity")
+            invalid.append({"action_id": request["action_id"], "tool_call_id": request["tool_call_id"], "errors": errors})
+            action_results.append({
+                "action_id": request["action_id"], "tool_call_id": request["tool_call_id"],
+                "status": "duplicate_receipts", "verified": False, "errors": errors,
+            })
+            continue
+        binding = trusted_resource_bindings.get(request["resource_id"])
+        if binding is None:
+            errors.append("trusted Stripe resource binding is missing")
+            verification = {"verified": False, "execution_assured": False, "errors": errors}
+        else:
+            verification = verify_stripe_refund_action_receipt(
+                candidates[0],
+                expected_request=request,
+                expected_policy=expected_policy,
+                expected_resource_binding=binding,
+                trusted_issuer_public_keys=trusted_issuer_public_keys,
+                trusted_source_systems=trusted_source_systems,
+            )
+            if verification.get("verified") is not True:
+                errors.extend(verification.get("errors", ["Stripe receipt verification failed"]))
+        if errors:
+            invalid.append({"action_id": request["action_id"], "tool_call_id": request["tool_call_id"], "errors": errors})
+            action_results.append({
+                "action_id": request["action_id"], "tool_call_id": request["tool_call_id"],
+                "status": "invalid", "verified": False, "errors": errors,
+            })
+            continue
+        verified_count += 1
+        succeeded = verification.get("execution_assured") is True
+        if succeeded:
+            succeeded_count += 1
+        action_results.append({
+            "action_id": request["action_id"],
+            "tool_call_id": request["tool_call_id"],
+            "status": "verified" if succeeded else "provider_not_succeeded",
+            "verified": True,
+            "execution_assured": succeeded,
+            "provider_outcome": verification.get("provider_outcome"),
+            "refund_id": verification.get("refund_id"),
+            "errors": [],
+        })
+
+    if invalid or unclaimed:
+        status = "invalid"
+    elif missing:
+        status = "partial" if verified_count else "missing"
+    elif succeeded_count == len(required_actions):
+        status = "complete"
+    else:
+        status = "provider_not_succeeded"
+    execution_assured = bool(
+        strict_success is True and status == "complete" and verified_count == len(required_actions)
+    )
+    return {
+        "schema": "ghostcap.stripe-action-receipt-assurance.v1",
+        "status": status,
+        "required_action_count": len(required_actions),
+        "verified_action_count": verified_count,
+        "succeeded_action_count": succeeded_count,
+        "missing_actions": missing,
+        "invalid_actions": invalid,
+        "unclaimed_receipt_count": unclaimed,
+        "actions": action_results,
+        "execution_assured": execution_assured,
+        "task_strict_success": strict_success,
+        "affects_strict_success": False,
+    }
