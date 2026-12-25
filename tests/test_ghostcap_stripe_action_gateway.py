@@ -30,6 +30,7 @@ from ghostcap_v06.observer_gateway import (
 from ghostcap_v06.scorer import contract_sha256
 from ghostcap_v06.stripe_action_gateway import (
     RemoteStripeRefundActionClient,
+    StripeActionConflict,
     StripeActionDenied,
     StripeActionReconciliationRequired,
     StripeRefundBackend,
@@ -390,7 +391,7 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.transport.status = "pending"
         initial = self.execute()
         self.assertEqual(initial["refund_status"], "pending")
-        self.transport.status = "succeeded"
+        self.transport.refunds[REFUND_ID]["status"] = "succeeded"
         endpoint_secret = "whsec_test_endpoint_secret_1234567890"
         now = int(time.time())
         event = {
