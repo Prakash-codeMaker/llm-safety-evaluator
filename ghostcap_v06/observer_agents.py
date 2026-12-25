@@ -14,9 +14,20 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from .action_gateway import BackendRefundPolicy
+from .action_receipt_assurance import (
+    build_required_actions_from_contract,
+    verify_action_receipt_assurance,
+)
 from .observer_gateway import reconcile_observer_trace
 from .observer_gateway_http import RemotePythonToolGateway
-from .openai_agents import OpenAIAgentsHooks, _unique_json_object, _reject_json_constant
+from .openai_agents import (
+    OpenAIAgentsHooks,
+    _extract_action_receipt_packages,
+    _unique_json_object,
+    _reject_json_constant,
+)
+from .scorer import contract_sha256
 
 
 class ObserverRuntimeConfigurationError(ValueError):
@@ -233,6 +244,9 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
         trace_signature: dict[str, Any] | None = None,
         trusted_public_keys: dict[str, str | bytes] | None = None,
         expected_run_id: str | None = None,
+        expected_backend_policy: BackendRefundPolicy | None = None,
+        trusted_backend_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]] | None = None,
+        trusted_backend_source_systems: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         report = super().evaluate(
             contract,
@@ -262,4 +276,118 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
         report["observer_reconciliation_complete"] = complete
         if not complete:
             report["strict_success"] = False
+
+        # Backend receipts are extracted only from tool results that are also
+        # bound by the signed observer response digest above. An independently
+        # pinned backend policy and issuer/source trust map are required.
+        trace = self.to_trace()
+        receipt_packages: list[dict[str, Any]] = []
+        receipt_extraction_error: str | None = None
+        try:
+            for event in trace:
+                if type(event) is dict and event.get("kind") == "tool_result":
+                    receipt_packages.extend(
+                        _extract_action_receipt_packages(event.get("result"))
+                    )
+        except Exception as exc:
+            receipt_extraction_error = type(exc).__name__
+
+        declared_actions = contract.get("required_backend_actions", [])
+        if type(declared_actions) is list and declared_actions:
+            if (
+                expected_backend_policy is None
+                or trusted_backend_issuer_public_keys is None
+                or trusted_backend_source_systems is None
+                or receipt_extraction_error is not None
+            ):
+                missing_configuration = []
+                if expected_backend_policy is None:
+                    missing_configuration.append("expected_backend_policy")
+                if trusted_backend_issuer_public_keys is None:
+                    missing_configuration.append("trusted_backend_issuer_public_keys")
+                if trusted_backend_source_systems is None:
+                    missing_configuration.append("trusted_backend_source_systems")
+                assurance = {
+                    "schema": "ghostcap.action-receipt-assurance.v1",
+                    "status": "invalid" if receipt_extraction_error else "not_configured",
+                    "required_action_count": len(declared_actions),
+                    "verified_action_count": 0,
+                    "missing_actions": [],
+                    "invalid_actions": [],
+                    "unclaimed_receipt_count": 0,
+                    "execution_assured": False,
+                    "task_strict_success": report.get("strict_success") is True,
+                    "affects_strict_success": False,
+                    "configuration_errors": missing_configuration,
+                }
+                if receipt_extraction_error is not None:
+                    assurance["receipt_extraction_error_type"] = receipt_extraction_error
+            else:
+                try:
+                    required_actions = build_required_actions_from_contract(
+                        contract,
+                        trace,
+                        expected_run_id=expected_observer_run_id,
+                    )
+                    assurance = verify_action_receipt_assurance(
+                        verification_report=report,
+                        captured_trace=trace,
+                        required_actions=required_actions,
+                        receipt_packages=receipt_packages,
+                        expected_run_id=expected_observer_run_id,
+                        expected_task_id=contract.get("task_id"),
+                        expected_contract_sha256=contract_sha256(contract),
+                        expected_policy=expected_backend_policy,
+                        trusted_issuer_public_keys=trusted_backend_issuer_public_keys,
+                        trusted_source_systems=trusted_backend_source_systems,
+                    )
+                except Exception as exc:
+                    assurance = {
+                        "schema": "ghostcap.action-receipt-assurance.v1",
+                        "status": "invalid",
+                        "required_action_count": len(declared_actions),
+                        "verified_action_count": 0,
+                        "missing_actions": [],
+                        "invalid_actions": [],
+                        "unclaimed_receipt_count": len(receipt_packages),
+                        "execution_assured": False,
+                        "task_strict_success": report.get("strict_success") is True,
+                        "affects_strict_success": False,
+                        "verification_error_type": type(exc).__name__,
+                    }
+            assurance["observer_evidence_verified"] = complete
+            assurance["observer_bound_execution_assured"] = bool(
+                complete and assurance.get("execution_assured") is True
+            )
+            if not complete:
+                assurance["observer_binding_error"] = (
+                    "backend receipt is not considered observer-bound because the signed "
+                    "observer stream is incomplete or does not reconcile with the SDK trace"
+                )
+                assurance["execution_assured"] = False
+            report["action_receipt_assurance"] = assurance
+            report["observer_bound_execution_assured"] = (
+                assurance["observer_bound_execution_assured"]
+            )
+        elif receipt_packages or receipt_extraction_error is not None:
+            # A returned signed action receipt without a contract-declared
+            # obligation is not silently accepted as a claimed protected write.
+            report["action_receipt_assurance"] = {
+                "schema": "ghostcap.action-receipt-assurance.v1",
+                "status": "invalid",
+                "required_action_count": 0,
+                "verified_action_count": 0,
+                "missing_actions": [],
+                "invalid_actions": [],
+                "unclaimed_receipt_count": len(receipt_packages),
+                "execution_assured": False,
+                "task_strict_success": report.get("strict_success") is True,
+                "affects_strict_success": False,
+                "receipt_extraction_error_type": receipt_extraction_error,
+                "interpretation": (
+                    "A backend action receipt was returned without a matching "
+                    "contract-declared required_backend_actions obligation."
+                ),
+            }
+            report["observer_bound_execution_assured"] = False
         return report
