@@ -230,7 +230,7 @@ class SandboxRefundBackendTests(unittest.TestCase):
             results = list(pool.map(lambda _: self.execute(request), range(5)))
 
         self.assertEqual(sum(not item["idempotent_replay"] for item in results), 1)
-        self.assertEqual(len({str(item["receipt"]) for item in results}), 1)
+        self.assertTrue(all(item["receipt"] == results[0]["receipt"] for item in results))
         self.assertEqual(
             self.backend.get_resource("order-17")["refundable_amount_minor"], 5500
         )
