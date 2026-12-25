@@ -171,11 +171,14 @@ sudo systemctl status ghostcap-observer-worker.service
 
 The worker process runs as `ghostcap-observer`, with a private state directory,
 restricted capabilities, no-new-privileges, a read-only system view, and
-loopback-only IP access. The worker starts one observer session from the
-controller-issued environment values. On controller `POST /close`, the
-session is signed and the worker HTTP server shuts down. A forced crash or
-ungraceful kill leaves no signed complete close; verifiers must treat the
-session as incomplete.
+loopback-only IP access. The worker starts one observer session from fresh
+controller-issued run ID and nonce values. On controller `POST /close`, the
+session is signed and the worker HTTP server shuts down. Automatic restart is
+disabled deliberately: a closed or crashed run ID cannot be reopened. After a
+crash, retain the incomplete evidence, investigate it, and provision a new run
+ID and nonce before starting a new session. A forced crash or ungraceful kill
+leaves no signed complete close; verifiers must treat the session as
+incomplete.
 
 The producer uses only:
 
