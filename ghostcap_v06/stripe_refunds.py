@@ -1,8 +1,9 @@
-"""Read-only Stripe refund retrieval and signed GHOSTCAP corroboration.
+"""Stripe API client and signed GHOSTCAP corroboration for refund operations.
 
-This adapter performs GET requests only. It retrieves the account and refund
-from Stripe over certificate-validated HTTPS, then issues a separate auditor
-attestation. It never creates, updates, cancels, or otherwise mutates a payment.
+Read methods retrieve account/refund state over certificate-validated HTTPS.
+The explicit create_refund method is the only write operation and is used by
+the separate Stripe action service with a pinned Connect account, a server-side
+PaymentIntent mapping, and an idempotency key.
 """
 from __future__ import annotations
 
@@ -137,7 +138,7 @@ def _iso_utc(unix_seconds: int) -> str:
 
 
 class StripeAPIClient:
-    """Minimal read-only Stripe API client with bounded, strict responses."""
+    """Minimal Stripe API client with bounded strict reads and one explicit refund-create operation."""
 
     def __init__(
         self,
