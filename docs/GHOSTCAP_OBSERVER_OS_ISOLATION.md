@@ -77,10 +77,13 @@ sudo chown ghostcap-observer:ghostcap-observer \
 sudo chmod 0600 /etc/ghostcap-observer/observer-ed25519.pem
 ```
 
-The worker entry point rejects a symlink, a key owned by another OS user, or a
-key with group/other permissions. Back up the key through an approved secret
-management process; do not add it to Git, application images, or the producer's
-filesystem.
+The worker opens the key with a no-follow file descriptor, then checks
+the opened file's type, owner and mode before reading it. Reads are bounded to
+64 KiB; the config is likewise opened without following a final-component
+symlink, checked through its descriptor, and bounded to 1 MiB. This avoids a
+check-then-open race on the final path component. Back up the key through an
+approved secret management process; do not add it to Git, application images,
+or the producer's filesystem.
 
 Create the worker configuration from the example:
 
