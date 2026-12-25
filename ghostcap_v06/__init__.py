@@ -60,6 +60,7 @@ from .observer_backend_client import (
 from .stripe_action_gateway import (
     StripeActionDenied,
     StripeActionConflict,
+    StripeActionPending,
     StripeActionReconciliationRequired,
     StripeRefundPolicy,
     StripeRefundBackend,
