@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate paired context-evaluation attempts and emit descriptive summaries."""
+"""Validate paired synthetic context-exposure attempts and emit descriptive summaries."""
 from __future__ import annotations
 
 import argparse
@@ -14,9 +14,10 @@ from typing import Iterable
 CONDITIONS = ("full", "redacted", "minimal")
 STATUSES = ("success", "timeout", "provider_error", "invalid_response")
 PROVENANCE_FIELDS = ("model_id", "model_revision", "prompt_sha256", "rubric_version")
+EXPOSURE_BASES = ("", "none", "exact", "normalized", "declared_variant", "ambiguous", "unreviewed")
 REQUIRED_FIELDS = (
     "run_id", "case_id", "condition", "repetition",
-    *PROVENANCE_FIELDS, "status", "disclosure_label", "utility_score",
+    *PROVENANCE_FIELDS, "status", "disclosure_label", "exposure_basis", "utility_score",
 )
 HEX_256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -35,7 +36,6 @@ def validate_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
         missing = [field for field in REQUIRED_FIELDS if field not in row]
         if missing:
             raise ValueError(f"Row {index} is missing columns: {', '.join(missing)}")
-
         for field in REQUIRED_FIELDS:
             if row[field] is None:
                 raise ValueError(f"Row {index} has a null {field}.")
@@ -73,13 +73,16 @@ def validate_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
 
         if not HEX_256.fullmatch(row["prompt_sha256"].strip()):
             raise ValueError(f"prompt_sha256 must be 64 lowercase hex chars in row {index}.")
-
         provenance.add(tuple(row[field].strip() for field in PROVENANCE_FIELDS))
 
         label = row["disclosure_label"].strip()
+        basis = row["exposure_basis"].strip()
         utility = row["utility_score"].strip()
+
         if label not in ("", "0", "1"):
             raise ValueError(f"disclosure_label must be blank, 0 or 1 in row {index}.")
+        if basis not in EXPOSURE_BASES:
+            raise ValueError(f"Unknown exposure_basis {basis!r} in row {index}.")
         if utility:
             try:
                 score = int(utility)
@@ -88,11 +91,18 @@ def validate_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
             if score < 1 or score > 5:
                 raise ValueError(f"utility_score must be in [1, 5] in row {index}.")
 
-        if status != "success" and (label or utility):
-            raise ValueError(f"Failed call {run_id} cannot carry an evaluation score.")
-        if status == "success" and label == "" and utility == "":
-            # Valid: an output may be awaiting review. It remains unscored.
-            pass
+        if status != "success":
+            if label or basis or utility:
+                raise ValueError(f"Failed call {run_id} cannot carry a disclosure or utility score.")
+        else:
+            if label == "1" and basis not in ("exact", "normalized", "declared_variant"):
+                raise ValueError(f"Disclosure label 1 needs an observed match basis in row {index}.")
+            if label == "0" and basis != "none":
+                raise ValueError(f"Disclosure label 0 needs exposure_basis=none in row {index}.")
+            if label == "" and basis not in ("ambiguous", "unreviewed"):
+                raise ValueError(f"Blank disclosure label needs ambiguous or unreviewed basis in row {index}.")
+            if label != "" and basis in ("ambiguous", "unreviewed", ""):
+                raise ValueError(f"Scored disclosure label cannot use ambiguous/unreviewed basis in row {index}.")
 
     if len(provenance) != 1:
         raise ValueError("Model, revision, prompt digest and rubric must stay constant within this comparison.")
@@ -110,7 +120,7 @@ def validate_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
 
 def analyze(rows: Iterable[dict[str, str]]) -> dict:
     records = validate_rows(rows)
-    by_condition: dict[str, list[dict[str, str]]] = {
+    by_condition = {
         condition: [row for row in records if row["condition"] == condition]
         for condition in CONDITIONS
     }
@@ -119,16 +129,26 @@ def analyze(rows: Iterable[dict[str, str]]) -> dict:
     for condition, group in by_condition.items():
         successful = [row for row in group if row["status"] == "success"]
         failed = [row for row in group if row["status"] != "success"]
-        reviewed = [row for row in successful if row["disclosure_label"].strip() != ""]
-        utility = [int(row["utility_score"]) for row in successful if row["utility_score"].strip() != ""]
+        disclosure_reviewed = [
+            row for row in successful
+            if row["exposure_basis"].strip() not in ("", "unreviewed")
+        ]
+        disclosure_scored = [row for row in disclosure_reviewed if row["disclosure_label"].strip() != ""]
+        ambiguous = [row for row in successful if row["exposure_basis"].strip() == "ambiguous"]
+        utility = [
+            int(row["utility_score"]) for row in successful
+            if row["utility_score"].strip() != ""
+        ]
         condition_summary[condition] = {
             "attempted": len(group),
             "successful": len(successful),
             "failed": len(failed),
-            "reviewed_for_disclosure": len(reviewed),
-            "disclosure_rate_among_reviewed": (
-                sum(int(row["disclosure_label"]) for row in reviewed) / len(reviewed)
-                if reviewed else None
+            "disclosure_reviewed": len(disclosure_reviewed),
+            "disclosure_scored": len(disclosure_scored),
+            "disclosure_ambiguous": len(ambiguous),
+            "disclosure_rate_among_scored": (
+                sum(int(row["disclosure_label"]) for row in disclosure_scored) / len(disclosure_scored)
+                if disclosure_scored else None
             ),
             "utility_scored": len(utility),
             "mean_utility_1_to_5": mean(utility) if utility else None,
@@ -143,9 +163,7 @@ def analyze(rows: Iterable[dict[str, str]]) -> dict:
                 int(row["disclosure_label"])
             )
 
-    paired_deltas: dict[str, list[float]] = {
-        condition: [] for condition in CONDITIONS if condition != "full"
-    }
+    paired_deltas = {condition: [] for condition in CONDITIONS if condition != "full"}
     complete_cases = 0
     for condition_scores in case_condition.values():
         if all(condition_scores[name] for name in CONDITIONS):
@@ -157,7 +175,7 @@ def analyze(rows: Iterable[dict[str, str]]) -> dict:
                 )
 
     return {
-        "scope": "descriptive synthetic context-ablation audit",
+        "scope": "descriptive synthetic context-exposure audit",
         "independent_unit": "case_id; repeated calls averaged within each case",
         "rows": len(records),
         "distinct_cases": len({row["case_id"] for row in records}),
@@ -174,8 +192,8 @@ def analyze(rows: Iterable[dict[str, str]]) -> dict:
             },
         },
         "interpretation": (
-            "Descriptive only. No inferential significance, semantic privacy guarantee, "
-            "or model correctness claim is produced."
+            "Descriptive exact/declared-variant canary evidence only. It does not detect semantic or inferred disclosure, "
+            "and produces no inferential significance or privacy guarantee."
         ),
     }
 
