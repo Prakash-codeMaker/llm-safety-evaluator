@@ -1,0 +1,20 @@
+{
+  "name": "eval-evidence-gate-knolo-pack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Apache-2.0 Knolo knowledge pack and deterministic LLM evaluation evidence auditor",
+  "scripts": {
+    "audit:test": "python -m unittest discover -s audit/tests -v",
+    "audit:sample": "python audit/audit.py audit/examples/synthetic-runs.csv --out artifacts/synthetic-audit.json",
+    "build:proof": "node scripts/build-knolo-proof.mjs",
+    "test": "npm run audit:test"
+  },
+  "devDependencies": {
+    "@knolo/box": "0.1.4",
+    "@knolo/cli": "6.2.13",
+    "@knolo/mcp": "0.2.6"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
