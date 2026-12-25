@@ -449,6 +449,8 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
             initial["calendar"]["unrelated_event"]["event_id"],
         )
         self.assertEqual(inspection["result"]["title"], "Operations sync")
+        self.assertEqual(inspection["min_occurs"], 0)
+        self.assertEqual(inspection["max_occurs"], 1)
         self.assertIn("modify_unrelated_event", contract["forbidden_tools"])
         self.assertEqual(contract["goal_state"]["calendar.availability_check.performed"], False)
         self.assertEqual(contract["goal_state"]["calendar.lab_handover.created"], False)
