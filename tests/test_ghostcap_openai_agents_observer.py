@@ -266,8 +266,10 @@ class ObserverBackedAgentsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(missing_observer["observer_reconciliation_complete"])
 
     async def test_unknown_tool_type_is_rejected_before_agent_is_wrapped(self):
-        agent, _ = self.build_agent()
-        agent.tools = [SimpleNamespace(name="unsupported_web_search")]
+        agent = SimpleNamespace(
+            tools=[SimpleNamespace(name="unsupported_web_search")],
+            handoffs=[],
+        )
         with self.assertRaises(ObserverRuntimeConfigurationError):
             wrap_openai_agents_agent(agent, self.remote_gateway)
 
