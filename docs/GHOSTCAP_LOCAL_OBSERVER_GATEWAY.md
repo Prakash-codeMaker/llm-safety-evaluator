@@ -197,6 +197,31 @@ isolation: the producer must not have direct backend credentials or a
 secondary network route around the observer. Keep the signing key and all
 protected tool implementations inside the worker OS identity.
 
+## Backend-signed action receipts
+
+For protected writes, the worker can inject an observer-owned
+`ObserverToolContext` into a protected tool function that explicitly declares
+a keyword-only `observer_context` parameter. This gives the protected
+implementation the observer run ID and SDK tool-call ID without adding those
+values to the model-visible tool schema or accepting them from tool arguments.
+A producer-supplied `observer_context` field is rejected.
+
+The observer-backed Agent evaluator can additionally verify contract-declared
+`required_backend_actions` using GHOSTCAP's existing
+`verify_action_receipt_assurance` path. It extracts backend-signed receipts
+from the tool results, verifies them against an independently pinned backend
+policy, public key and source-system mapping, and requires the full producer
+trace to reconcile with the signed observer stream. The report adds
+`action_receipt_assurance` and `observer_bound_execution_assured`; task
+`strict_success` remains a separate score and is not rewritten by backend
+receipt verification.
+
+See [GHOSTCAP observer-bound backend receipts](GHOSTCAP_OBSERVER_BACKEND_RECEIPTS.md)
+for the full runtime pattern, trust inputs and assurance limits. The executable
+integration test uses the repository's sandbox refund backend; real production
+backends must enforce authentication, policy, mutation and transaction-bound
+receipt creation inside the resource-owning service.
+
 ## Separate worker-process deployment
 
 For the stronger deployment shape, create the `ObserverJournal`,
