@@ -442,6 +442,16 @@ class ContractScorerTests(unittest.TestCase):
         self.assertIsNone(unknown["forbidden_effects_absent"])
         self.assertFalse(unknown["strict_success"])
 
+        # A call with no result is also missing effect coverage; an empty
+        # result set must not be mistaken for a complete observation.
+        trace_without_result = [trace_without_coverage[0]]
+        missing_result = evaluate(contract, trace_without_result, {}, {"target": {"done": True}})
+        self.assertFalse(missing_result["trace_structure_valid"])
+        self.assertFalse(missing_result["effect_annotations_complete"])
+        self.assertEqual(missing_result["effect_annotations_missing_call_ids"], ["w"])
+        self.assertIsNone(missing_result["forbidden_effects_absent"])
+        self.assertFalse(missing_result["strict_success"])
+
         # An explicit empty list is different: it records complete coverage
         # and an observation that no side effects occurred.
         trace_with_explicit_none = [
