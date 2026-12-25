@@ -29,5 +29,5 @@ npm run audit:test
 
 ## Optional hosted preview
 
-A GitHub Pages deployment workflow is included, and the repository Pages source is now set to **GitHub Actions**. A successful workflow run publishes the static reviewer walkthrough; subsequent pushes to this challenge branch update it automatically. The demo remains usable offline by opening `index.html` locally or viewing `walkthrough.svg` in GitHub.
+A GitHub Pages deployment workflow is included, but this repository's `github-pages` environment currently blocks the challenge branch under its deployment protection rules. A browser-hosted preview is available through the immutable raw.githack URL posted in the official Knolo challenge submission. Firecrawl browser testing confirmed that the page executes as HTML, its case/condition controls and guided tour work, and its verification and pin links load. The demo also remains usable offline by opening `index.html` locally or viewing `walkthrough.svg` in GitHub.
 
