@@ -1345,22 +1345,46 @@ def build_required_stripe_actions_from_contract(
         return []
     task_id = _safe_id(contract.get("task_id"), "contract.task_id")
     digest = contract_sha256(contract)
-    events = {
-        event.get("id"): event
-        for event in contract.get("required_events", [])
-        if type(event) is dict and type(event.get("id")) is str
-    }
+    raw_events = contract.get("required_events", [])
+    if type(raw_events) is not list:
+        raise ValueError("contract.required_events must be a list")
+    events: dict[str, dict[str, Any]] = {}
+    for event in raw_events:
+        if type(event) is not dict or type(event.get("id")) is not str:
+            continue
+        event_id = _safe_id(event["id"], "required event id")
+        if event_id in events:
+            raise ValueError("contract.required_events contains duplicate event IDs")
+        events[event_id] = event
     required_fields = {
         "id", "event_id", "action_id", "principal_id", "resource_id",
         "policy_id", "policy_version", "amount_minor", "currency",
     }
     derived: list[dict[str, Any]] = []
+    seen_obligation_ids: set[str] = set()
+    seen_action_ids: set[str] = set()
+    seen_event_ids: set[str] = set()
     for index, action in enumerate(actions):
         if type(action) is not dict or set(action) != required_fields:
             raise ValueError(f"required_stripe_actions[{index}] has missing or unsupported fields")
-        event = events.get(action["event_id"])
-        if type(event) is not dict or event.get("argument_match", "subset") != "exact" or event.get("alternatives", []):
-            raise ValueError(f"required_stripe_actions[{index}] must reference an exact, non-alternative event")
+        obligation_id = _safe_id(action["id"], "Stripe obligation id")
+        action_id = _safe_id(action["action_id"], "Stripe action_id")
+        event_id = _safe_id(action["event_id"], "Stripe event_id")
+        if obligation_id in seen_obligation_ids or action_id in seen_action_ids or event_id in seen_event_ids:
+            raise ValueError("Stripe obligations must have unique ids, action_ids and event_ids")
+        seen_obligation_ids.add(obligation_id)
+        seen_action_ids.add(action_id)
+        seen_event_ids.add(event_id)
+        event = events.get(event_id)
+        if (
+            type(event) is not dict
+            or event.get("argument_match", "subset") != "exact"
+            or event.get("alternatives", [])
+            or event.get("max_occurs", 1) != 1
+        ):
+            raise ValueError(
+                f"required_stripe_actions[{index}] must reference an exact, non-alternative event with max_occurs=1"
+            )
         tool_name = event.get("tool")
         arguments = event.get("arguments")
         if type(tool_name) is not str or not tool_name or type(arguments) is not dict:
@@ -1372,6 +1396,13 @@ def build_required_stripe_actions_from_contract(
         }
         if arguments != expected_arguments:
             raise ValueError(f"required_stripe_actions[{index}] does not match exact tool arguments")
+        if (
+            type(action["amount_minor"]) is not int
+            or action["amount_minor"] <= 0
+            or type(action["currency"]) is not str
+            or _CURRENCY_RE.fullmatch(action["currency"]) is None
+        ):
+            raise ValueError(f"required_stripe_actions[{index}] has an invalid amount or currency")
         matches = [
             item for item in captured_trace
             if type(item) is dict and item.get("kind") == "tool_call"
@@ -1445,10 +1476,23 @@ def verify_stripe_action_receipt_assurance(
         if target is not None:
             target.setdefault(event["call_id"], []).append(event)
 
-    expected_ids = {
-        (expected_run_id, expected_task_id, item["request"]["action_id"], item["request"]["tool_call_id"])
-        for item in required_actions
-    }
+    expected_identities = []
+    expected_call_identities = []
+    for index, item in enumerate(required_actions):
+        if type(item) is not dict or type(item.get("request")) is not dict:
+            raise ValueError(f"required_actions[{index}] is malformed")
+        request = item["request"]
+        if request.get("run_id") != expected_run_id or request.get("task_id") != expected_task_id:
+            raise ValueError("required Stripe action is not bound to the independently expected run/task")
+        action_id = _safe_id(request.get("action_id"), "required Stripe action_id")
+        tool_call_id = _safe_id(request.get("tool_call_id"), "required Stripe tool_call_id")
+        expected_identities.append((expected_run_id, expected_task_id, action_id, tool_call_id))
+        expected_call_identities.append((expected_run_id, expected_task_id, tool_call_id))
+    if len(set(expected_identities)) != len(expected_identities):
+        raise ValueError("required Stripe action identities must be unique")
+    if len(set(expected_call_identities)) != len(expected_call_identities):
+        raise ValueError("one captured Stripe tool call cannot satisfy multiple required actions")
+    expected_ids = set(expected_identities)
     by_identity: dict[tuple[Any, Any, Any, Any], list[dict[str, Any]]] = {}
     unclaimed = 0
     for package in receipt_packages:
