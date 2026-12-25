@@ -669,20 +669,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if any(path in protected_inputs for path in output_paths):
             raise ValueError("output paths must not overwrite evidence inputs or signing/trusted keys")
 
-        report = verify_bundle(
+        report, bundle_data = _verify_bundle_snapshot(
             args.bundle, expected_run_id=args.expected_run_id, trusted_public_keys=keys,
         )
 
-        bundle_contract_path = bundle_root / BUNDLE_FILES["contract"]
-        bundle_trace_path = bundle_root / BUNDLE_FILES["trace"]
-        expected_contract_file_sha256 = report["offline_bundle"]["file_sha256"]["contract.json"]
-        expected_trace_file_sha256 = report["offline_bundle"]["file_sha256"]["trace.json"]
-        if _sha256(bundle_contract_path) != expected_contract_file_sha256:
-            raise ValueError("bundle contract changed after task verification")
-        if _sha256(bundle_trace_path) != expected_trace_file_sha256:
-            raise ValueError("bundle trace changed after task verification")
-        bundle_contract = _read_json(bundle_contract_path)
-        captured_trace = _read_json(bundle_trace_path)
+        # Reuse the exact parsed objects whose source bytes were hashed and
+        # scored; do not reopen contract or trace paths after verification.
+        bundle_contract = bundle_data["contract"]
+        captured_trace = bundle_data["trace"]
         contract_actions = bundle_contract.get("required_backend_actions", [])
         if contract_actions and not action_assurance_configured:
             raise ValueError(
@@ -710,11 +704,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.action_receipts is not None:
                 action_receipts = _read_json(args.action_receipts)
                 action_input_paths.add(args.action_receipts.resolve())
-            elif report["offline_bundle"]["file_sha256"].get("action_receipts.json"):
-                action_receipts_path = bundle_root / "action_receipts.json"
-                if _sha256(action_receipts_path) != report["offline_bundle"]["file_sha256"]["action_receipts.json"]:
-                    raise ValueError("bundle action receipts changed after task verification")
-                action_receipts = _read_json(action_receipts_path)
+            elif "action_receipts" in bundle_data:
+                action_receipts = bundle_data["action_receipts"]
             else:
                 raise ValueError(
                     "action receipt assurance requires receipts embedded in the capture bundle "
