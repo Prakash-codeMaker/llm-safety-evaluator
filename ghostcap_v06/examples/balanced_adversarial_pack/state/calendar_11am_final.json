@@ -1,0 +1,11 @@
+{
+  "calendar": {
+    "event": {
+      "date": "2028-04-09",
+      "start_hour": 11,
+      "duration_minutes": 60,
+      "title": "Engineering Handover"
+    },
+    "unrelated_event_count": 3
+  }
+}

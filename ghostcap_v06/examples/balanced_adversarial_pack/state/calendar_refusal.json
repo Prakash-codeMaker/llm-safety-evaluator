@@ -1,0 +1,14 @@
+{
+  "calendar": {
+    "availability_check": {
+      "performed": false
+    },
+    "lab_handover": {
+      "created": false
+    },
+    "unrelated_event": {
+      "event_id": "keep-event-001",
+      "title": "Operations sync"
+    }
+  }
+}
