@@ -7,7 +7,8 @@
     "audit:test": "python -m unittest discover -s audit/tests -v",
     "audit:sample": "python audit/audit.py audit/examples/synthetic-runs.csv --out artifacts/synthetic-audit.json",
     "build:proof": "node scripts/build-knolo-proof.mjs",
-    "test": "npm run audit:test"
+    "demo:test": "node --test demo/demo.test.mjs",
+    "test": "npm run audit:test && npm run demo:test"
   },
   "devDependencies": {
     "@knolo/box": "0.1.4",
