@@ -188,7 +188,9 @@ The `/close` endpoint returns the signed stream only in its
 controller-authenticated response. The producer credential still has no
 close authority and no evidence read endpoint. The final export is bounded to
 16 MiB; larger runs require a separately administered local evidence export
-rather than increasing the producer's permissions.
+rather than increasing the producer's permissions. The remote HTTP client
+does not follow redirects, so its producer/controller bearer credential is
+never intentionally forwarded to a redirect destination.
 
 This adapter covers only local `FunctionTool` execution. It does not wrap
 MCP servers, hosted MCP, web/computer tools, handoffs or nested agents; these
