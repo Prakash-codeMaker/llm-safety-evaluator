@@ -241,7 +241,6 @@ class ObserverOSIsolationTests(unittest.TestCase):
     def test_producer_can_only_reach_tools_through_separate_observer_identity(self):
         base = Path(tempfile.mkdtemp(prefix="gco-"))
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
-        os.chmod(base, 0o711)
         active_children: set[int] = set()
 
         def stop_children() -> None:
@@ -262,6 +261,10 @@ class ObserverOSIsolationTests(unittest.TestCase):
         observer_gid = 62001
         producer_uid = 62002
         producer_gid = 62002
+        # The observer group can traverse the test root, but the producer
+        # cannot. Keep the parent directory private rather than world-traversable.
+        os.chown(base, 0, observer_gid)
+        os.chmod(base, 0o710)
         private_dir = base / "observer"
         private_dir.mkdir(mode=0o700)
         os.chown(private_dir, observer_uid, observer_gid)
@@ -348,6 +351,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
                 gid=producer_gid,
             )
             os._exit(1)
+        active_children.add(producer_pid)
         os.close(result_write)
 
         try:
@@ -355,6 +359,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
         finally:
             os.close(result_read)
         _, producer_status = os.waitpid(producer_pid, 0)
+        active_children.discard(producer_pid)
         self.assertTrue(os.WIFEXITED(producer_status))
         self.assertEqual(os.WEXITSTATUS(producer_status), 0)
         report = json.loads(producer_result.decode("utf-8"))
