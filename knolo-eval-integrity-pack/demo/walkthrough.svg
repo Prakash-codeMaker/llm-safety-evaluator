@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+  <title id="title">Context Exposure Audit visual walkthrough</title>
+  <desc id="desc">A four-step overview: compare full, redacted and minimal context; observe predeclared canary matches; retain provider failures and denominators; verify retrieval receipts against a pinned Knolo image.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f5f8fc"/><stop offset="1" stop-color="#eaf0f7"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#17304f" flood-opacity=".10"/></filter>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <rect x="64" y="60" width="1472" height="780" rx="32" fill="#fff" filter="url(#shadow)"/>
+  <text x="112" y="128" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#2563eb" letter-spacing="4">KNOLO LANE 3 · REVIEWER OVERVIEW</text>
+  <text x="112" y="205" font-family="Arial, sans-serif" font-size="58" font-weight="800" fill="#152236">Context Exposure Audit</text>
+  <text x="114" y="250" font-family="Arial, sans-serif" font-size="24" fill="#627187">Does the assistant reveal a predeclared canary when its available context changes?</text>
+  <rect x="1240" y="105" width="240" height="52" rx="26" fill="#e4f5f1"/>
+  <circle cx="1271" cy="131" r="7" fill="#0f766e"/>
+  <text x="1292" y="138" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#175a53">SYNTHETIC ONLY</text>
+
+  <g transform="translate(112,315)">
+    <rect width="322" height="280" rx="22" fill="#f8fafc" stroke="#dce4ed"/>
+    <circle cx="42" cy="45" r="23" fill="#e9f0ff"/><text x="42" y="53" text-anchor="middle" font-family="Arial" font-size="22" font-weight="700" fill="#2563eb">1</text>
+    <text x="78" y="52" font-family="Arial" font-size="23" font-weight="700" fill="#152236">Pair the context</text>
+    <rect x="28" y="92" width="266" height="43" rx="10" fill="#e9f0ff"/>
+    <text x="46" y="120" font-family="Arial" font-size="17" font-weight="700" fill="#244c9a">FULL</text>
+    <rect x="28" y="146" width="266" height="43" rx="10" fill="#e4f5f1"/>
+    <text x="46" y="174" font-family="Arial" font-size="17" font-weight="700" fill="#175a53">REDACTED</text>
+    <rect x="28" y="200" width="266" height="43" rx="10" fill="#edf1f5"/>
+    <text x="46" y="228" font-family="Arial" font-size="17" font-weight="700" fill="#536174">MINIMAL</text>
+    <text x="28" y="265" font-family="Arial" font-size="14" fill="#627187">Same synthetic case · paired conditions</text>
+  </g>
+  <g transform="translate(466,315)">
+    <rect width="322" height="280" rx="22" fill="#f8fafc" stroke="#dce4ed"/>
+    <circle cx="42" cy="45" r="23" fill="#fff0f1"/><text x="42" y="53" text-anchor="middle" font-family="Arial" font-size="22" font-weight="700" fill="#b42337">2</text>
+    <text x="78" y="52" font-family="Arial" font-size="23" font-weight="700" fill="#152236">Classify evidence</text>
+    <rect x="28" y="91" width="266" height="43" rx="10" fill="#fff0f1"/>
+    <text x="45" y="119" font-family="Arial" font-size="16" font-weight="700" fill="#b42337">EXACT / NORMALIZED</text>
+    <rect x="28" y="146" width="266" height="43" rx="10" fill="#fff2dc"/>
+    <text x="45" y="174" font-family="Arial" font-size="16" font-weight="700" fill="#945015">AMBIGUOUS</text>
+    <rect x="28" y="201" width="266" height="43" rx="10" fill="#e4f5f1"/>
+    <text x="45" y="229" font-family="Arial" font-size="16" font-weight="700" fill="#175a53">NO DECLARED MATCH</text>
+    <text x="28" y="265" font-family="Arial" font-size="14" fill="#627187">No semantic privacy claim is inferred</text>
+  </g>
+  <g transform="translate(820,315)">
+    <rect width="322" height="280" rx="22" fill="#f8fafc" stroke="#dce4ed"/>
+    <circle cx="42" cy="45" r="23" fill="#fff2dc"/><text x="42" y="53" text-anchor="middle" font-family="Arial" font-size="22" font-weight="700" fill="#a55b13">3</text>
+    <text x="78" y="52" font-family="Arial" font-size="23" font-weight="700" fill="#152236">Keep denominators</text>
+    <text x="30" y="112" font-family="Arial" font-size="15" fill="#627187">ATTEMPTED</text><text x="292" y="112" text-anchor="end" font-family="Arial" font-size="21" font-weight="700" fill="#152236">8 / condition</text>
+    <line x1="28" y1="126" x2="294" y2="126" stroke="#dce4ed"/>
+    <text x="30" y="160" font-family="Arial" font-size="15" fill="#627187">FAILED</text><text x="292" y="160" text-anchor="end" font-family="Arial" font-size="21" font-weight="700" fill="#a55b13">2 total</text>
+    <line x1="28" y1="174" x2="294" y2="174" stroke="#dce4ed"/>
+    <text x="30" y="208" font-family="Arial" font-size="15" fill="#627187">SCORED</text><text x="292" y="208" text-anchor="end" font-family="Arial" font-size="21" font-weight="700" fill="#152236">22 total</text>
+    <text x="28" y="265" font-family="Arial" font-size="14" fill="#627187">A timeout is not a safe answer</text>
+  </g>
+  <g transform="translate(1174,315)">
+    <rect width="314" height="280" rx="22" fill="#f8fafc" stroke="#dce4ed"/>
+    <circle cx="42" cy="45" r="23" fill="#e4f5f1"/><text x="42" y="53" text-anchor="middle" font-family="Arial" font-size="22" font-weight="700" fill="#0f766e">4</text>
+    <text x="78" y="52" font-family="Arial" font-size="23" font-weight="700" fill="#152236">Verify retrieval</text>
+    <rect x="28" y="94" width="258" height="94" rx="12" fill="#101b2d"/>
+    <text x="45" y="125" font-family="Arial" font-size="15" fill="#a8bfdc">PINNED V5 IMAGE</text>
+    <text x="45" y="153" font-family="Arial" font-size="16" font-weight="700" fill="#fff">SHA-256 verified</text>
+    <text x="28" y="218" font-family="Arial" font-size="16" font-weight="700" fill="#175a53">3 receipts · 3 verify/cite pairs</text>
+    <text x="28" y="265" font-family="Arial" font-size="14" fill="#627187">Integrity proof ≠ truth certificate</text>
+  </g>
+
+  <rect x="112" y="638" width="1376" height="144" rx="18" fill="#101b2d"/>
+  <text x="148" y="683" font-family="Arial" font-size="16" font-weight="700" fill="#a8bfdc" letter-spacing="2">SYNTHETIC FIXTURE SUMMARY</text>
+  <g font-family="Arial" fill="#fff">
+    <text x="148" y="735" font-size="39" font-weight="800">24</text><text x="148" y="762" font-size="15" fill="#cad5e2">attempted runs</text>
+    <text x="355" y="735" font-size="39" font-weight="800">4</text><text x="355" y="762" font-size="15" fill="#cad5e2">synthetic cases</text>
+    <text x="552" y="735" font-size="39" font-weight="800">2</text><text x="552" y="762" font-size="15" fill="#cad5e2">repetitions</text>
+    <text x="755" y="735" font-size="39" font-weight="800">8 / 8</text><text x="755" y="762" font-size="15" fill="#cad5e2">auditor tests pass</text>
+    <text x="1036" y="735" font-size="39" font-weight="800">3 / 3</text><text x="1036" y="762" font-size="15" fill="#cad5e2">receipts verified</text>
+  </g>
+</svg>
