@@ -1,6 +1,6 @@
 # GHOSTCAP local observer gateway prototype
 
-Status: implemented prototype with a Linux separate-UID integration test and a systemd deployment profile. Production assurance still depends on applying equivalent ACLs to the real protected backends and host.
+Status: signed gateway, Linux separate-UID integration test, systemd worker profile, and a restricted OpenAI Agents SDK runtime adapter are implemented on this branch. Production assurance still depends on applying equivalent ACLs to the real protected backends and host.
 
 ## What is implemented
 
@@ -114,6 +114,88 @@ The verifier should receive the public key from a separately pinned trust
 store, not from a public key supplied by the same producer whose evidence is
 being verified. The nonce must come from a trusted run controller, not from
 the agent or producer.
+
+## OpenAI Agents SDK runtime enforcement
+
+Install both optional integrations:
+
+```bash
+python -m pip install ".[openai-agents,observer-gateway]"
+```
+
+In the producer process, construct the ordinary Agent with local
+`FunctionTool` definitions for their names and JSON schemas, then replace
+their invocation callbacks before running it:
+
+```python
+from agents import Agent, Runner, function_tool
+from ghostcap_v06 import (
+    ObserverBackedOpenAIAgentsHooks,
+    RemotePythonToolGateway,
+    wrap_openai_agents_agent,
+)
+
+# These local functions are schema placeholders only. They must not contain
+# backend credentials or a direct path to protected systems.
+@function_tool
+def lookup_record(record_id: str) -> dict:
+    """Look up a record through the protected observer worker."""
+    raise RuntimeError("producer-side placeholder must not execute")
+
+agent = Agent(
+    name="Record assistant",
+    instructions="Use the registered lookup tool.",
+    tools=[lookup_record],
+)
+producer_gateway = RemotePythonToolGateway(
+    "http://127.0.0.1:8765",
+    producer_token=producer_token,
+)
+agent = wrap_openai_agents_agent(agent, producer_gateway)
+
+hooks = ObserverBackedOpenAIAgentsHooks(
+    result_success=lambda value: (
+        isinstance(value, dict) and value.get("found") is True
+    )
+)
+result = await Runner.run(agent, input="Look up R-17.", hooks=hooks)
+```
+
+The trusted run controller, in a separate trust domain, closes the worker and
+receives the signed evidence stream:
+
+```python
+from ghostcap_v06 import ObserverGatewayController
+
+controller = ObserverGatewayController(
+    "http://127.0.0.1:8765",
+    controller_token=controller_token,
+)
+observer_export = controller.close_and_export()
+
+report = hooks.evaluate(
+    contract,
+    initial_state,
+    final_state,
+    observer_records=observer_export["records"],
+    observer_public_key_pem=pinned_observer_public_key_pem,
+    expected_observer_run_id=expected_run_id,
+    observer_nonce=controller_issued_nonce,
+)
+```
+
+The `/close` endpoint returns the signed stream only in its
+controller-authenticated response. The producer credential still has no
+close authority and no evidence read endpoint. The final export is bounded to
+16 MiB; larger runs require a separately administered local evidence export
+rather than increasing the producer's permissions.
+
+This adapter covers only local `FunctionTool` execution. It does not wrap
+MCP servers, hosted MCP, web/computer tools, handoffs or nested agents; these
+are rejected at configuration time. It is not a substitute for process
+isolation: the producer must not have direct backend credentials or a
+secondary network route around the observer. Keep the signing key and all
+protected tool implementations inside the worker OS identity.
 
 ## Separate worker-process deployment
 
