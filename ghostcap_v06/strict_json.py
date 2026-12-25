@@ -78,7 +78,7 @@ def load_strict_json_bytes(
             f"{MAX_JSON_NESTING_DEPTH}"
         )
     try:
-        return json.loads(
+        value = json.loads(
             raw.decode("utf-8"),
             object_pairs_hook=_unique_object,
             parse_constant=_reject_constant,
@@ -87,6 +87,26 @@ def load_strict_json_bytes(
         # Preserve the bounded input-error contract even if an embedding
         # application configures an unusually low interpreter recursion limit.
         raise ValueError(f"{source}: JSON decoder recursion limit exceeded") from exc
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if type(current) is str:
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError(f"{source}: JSON strings must contain valid Unicode scalar values") from exc
+        elif type(current) is list:
+            stack.extend(current)
+        elif type(current) is dict:
+            for key, item in current.items():
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(
+                        f"{source}: JSON object keys must contain valid Unicode scalar values"
+                    ) from exc
+                stack.append(item)
+    return value
 
 
 def read_strict_json(path: Path, *, max_bytes: int) -> Any:
