@@ -5,8 +5,10 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 try:
@@ -15,6 +17,7 @@ try:
 except ImportError:
     Ed25519PrivateKey = None
 
+from ghostcap_v06 import verification_bundle
 from ghostcap_v06.provenance import create_trace_signature
 from ghostcap_v06.scorer import contract_sha256
 from ghostcap_v06.action_gateway import BackendRefundPolicy, SandboxRefundBackend
@@ -155,6 +158,90 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             handle.write(" ")
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             self.verify()
+
+    def test_bundle_member_mutation_during_descriptor_read_is_rejected(self):
+        directory_fd = verification_bundle._open_bundle_directory(self.root.resolve())
+        trace_path = self.root / "trace.json"
+        real_read = os.read
+        mutated = False
+
+        def mutate_after_read(file_fd, size):
+            nonlocal mutated
+            chunk = real_read(file_fd, size)
+            if chunk and not mutated:
+                mutated = True
+                with trace_path.open("ab") as handle:
+                    handle.write(b" ")
+            return chunk
+
+        try:
+            with mock.patch(
+                "ghostcap_v06.verification_bundle.os.read",
+                side_effect=mutate_after_read,
+            ):
+                with self.assertRaisesRegex(ValueError, "changed while being read"):
+                    verification_bundle._read_bundle_member_at(directory_fd, "trace.json")
+        finally:
+            os.close(directory_fd)
+
+    def test_bundle_member_replacement_during_descriptor_read_is_rejected(self):
+        directory_fd = verification_bundle._open_bundle_directory(self.root.resolve())
+        trace_path = self.root / "trace.json"
+        replacement_path = self.root / "trace-replacement.json"
+        real_read = os.read
+        replaced = False
+
+        def replace_after_read(file_fd, size):
+            nonlocal replaced
+            chunk = real_read(file_fd, size)
+            if chunk and not replaced:
+                replaced = True
+                replacement_path.write_text("[]", encoding="utf-8")
+                os.replace(replacement_path, trace_path)
+            return chunk
+
+        try:
+            with mock.patch(
+                "ghostcap_v06.verification_bundle.os.read",
+                side_effect=replace_after_read,
+            ):
+                with self.assertRaisesRegex(ValueError, "changed while being read"):
+                    verification_bundle._read_bundle_member_at(directory_fd, "trace.json")
+        finally:
+            os.close(directory_fd)
+
+    def test_cli_reuses_the_exact_snapshot_scored_before_bundle_paths_change(self):
+        public_path = self.root / "capture-public.pem"
+        public_path.write_bytes(self.public_pem)
+        report_path = self.root / "verification-report.json"
+        original_verify = verification_bundle._verify_bundle_snapshot
+
+        def verify_then_mutate(*args, **kwargs):
+            report, bundle_data = original_verify(*args, **kwargs)
+            (self.root / "contract.json").write_text("{}", encoding="utf-8")
+            (self.root / "trace.json").write_text("[]", encoding="utf-8")
+            return report, bundle_data
+
+        arguments = [
+            "--bundle", str(self.root),
+            "--expected-run-id", self.run_id,
+            "--trusted-public-key", f"offline-test-key={public_path}",
+            "--out", str(report_path),
+            "--quiet",
+        ]
+        with mock.patch(
+            "ghostcap_v06.verification_bundle._verify_bundle_snapshot",
+            side_effect=verify_then_mutate,
+        ):
+            exit_code = verify_bundle_main(arguments)
+
+        self.assertEqual(exit_code, 0)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertTrue(report["strict_success"])
+        self.assertNotEqual(
+            report["offline_bundle"]["file_sha256"]["contract.json"],
+            hashlib.sha256((self.root / "contract.json").read_bytes()).hexdigest(),
+        )
 
     def test_manifest_rejects_excessive_json_nesting_before_decode(self):
         manifest_path = self.root / "manifest.json"
