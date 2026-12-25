@@ -141,6 +141,47 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["argument_bindings_satisfied"])
 
+    def test_not_exists_precondition_rejects_missing_state_snapshot(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "missing-state-snapshot",
+            "required_events": [{
+                "id": "create", "tool": "create_record", "arguments": {"record_id": "R-1"},
+                "result": {"created": True},
+                "preconditions": [{"path": "records.R-1", "op": "not_exists"}],
+            }],
+            "dependencies": [], "goal_state": {"created": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "c", turn_index=1, tool="create_record", arguments={"record_id": "R-1"}),
+            ev(2, "tool_result", "c", ok=True, result={"created": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"created": True})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["call_time_preconditions_satisfied"])
+        self.assertEqual(
+            result["obligation_results"][0]["precondition_failures"][0]["checks"][0]["reason"],
+            "state_before_snapshot_missing",
+        )
+
+    def test_not_exists_precondition_passes_only_with_explicit_snapshot(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "observed-absent-record",
+            "required_events": [{
+                "id": "create", "tool": "create_record", "arguments": {"record_id": "R-1"},
+                "result": {"created": True},
+                "preconditions": [{"path": "records.R-1", "op": "not_exists"}],
+            }],
+            "dependencies": [], "goal_state": {"created": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "c", turn_index=1, tool="create_record",
+               arguments={"record_id": "R-1"}, state_before={"records": {}}),
+            ev(2, "tool_result", "c", ok=True, result={"created": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {"records": {}}, {"created": True})
+        self.assertTrue(result["strict_success"], result)
+        self.assertTrue(result["call_time_preconditions_satisfied"])
+
     def test_call_time_precondition_is_enforced(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "balance-precondition",
