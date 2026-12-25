@@ -60,6 +60,13 @@ def _loopback_host(host: str) -> bool:
         return False
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Do not forward observer bearer credentials to a redirect destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _validate_client_config(base_url: str, token: str, timeout: float, label: str) -> str:
     parts = urlsplit(base_url)
     if (
@@ -254,7 +261,8 @@ class _LoopbackHTTPClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=self._timeout) as response:
                 raw = response.read(_MAX_HTTP_RESPONSE + 1)
                 if len(raw) > _MAX_HTTP_RESPONSE:
                     raise ObserverGatewayRemoteError(response.status, "ResponseTooLarge", "response exceeds size limit")
