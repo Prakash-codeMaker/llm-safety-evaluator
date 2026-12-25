@@ -1,0 +1,47 @@
+name: Knolo evaluation pack proof
+
+on:
+  push:
+    branches:
+      - challenge/knolo-eval-integrity
+
+permissions:
+  contents: write
+
+concurrency:
+  group: knolo-eval-pack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test deterministic evaluation auditor
+        working-directory: knolo-eval-integrity-pack
+        run: |
+          npm run audit:test
+          npm run audit:sample
+      - name: Install pinned Knolo packages
+        working-directory: knolo-eval-integrity-pack
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Build V5 image, query through MCP, and verify receipts
+        working-directory: knolo-eval-integrity-pack
+        run: npm run build:proof
+      - name: Commit generated image and receipt proof
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add knolo-eval-integrity-pack/artifacts
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: add reproducible Knolo image and receipt proof [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
