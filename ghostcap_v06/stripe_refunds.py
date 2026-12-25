@@ -331,7 +331,7 @@ class StripeAPIClient:
         """Create a confirmed, card-based direct charge only with a Stripe test key.
 
         This narrow helper exists for the opt-in Connect integration smoke test.
-        It uses Stripe's built-in pm_card_visa test PaymentMethod and never accepts
+        It uses a fixed Stripe test PaymentMethod fixture and never accepts
         customer, card, account or payment identifiers from an untrusted model.
         """
         if self._mode != "test":
@@ -344,7 +344,7 @@ class StripeAPIClient:
             raise ValueError("smoke-test currency must be a lowercase three-letter code")
         if type(smoke_test_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", smoke_test_id):
             raise ValueError("smoke_test_id must be a 32-character lowercase hexadecimal identifier")
-        if payment_method not in {"pm_card_in", "pm_card_visa"}:
+        if type(payment_method) is not str or payment_method not in {"pm_card_in", "pm_card_visa"}:
             raise ValueError("smoke-test payment method must be pm_card_in or pm_card_visa")
         if type(idempotency_key) is not str or not re.fullmatch(r"ghostcap-smoke-pi-[a-f0-9]{32}", idempotency_key):
             raise ValueError("smoke-test PaymentIntent idempotency key is malformed")
