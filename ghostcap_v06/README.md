@@ -8,7 +8,7 @@ The scorer is deterministic and has no runtime dependencies. It does not call a 
 
 ## Offline CLI input handling
 
-The `ghostcap` command accepts strict UTF-8 JSON files. Each input is capped at 25 MiB; duplicate object keys and non-standard constants (`NaN`, `Infinity`) are rejected; and object/array nesting is capped at 100 containers before JSON decoding. This keeps deeply nested untrusted input on the normal validation-error path instead of relying on Python's parser recursion limit.
+The `ghostcap` command accepts strict UTF-8 JSON files. Each input is capped at 25 MiB; duplicate object keys and non-standard constants (`NaN`, `Infinity`) are rejected; and object/array nesting is capped at 100 containers before JSON decoding. The same shared reader is used by the offline evidence-bundle verifier, external-attestation CLI and federation configuration loader, so these file-based trust boundaries reject deep nesting consistently rather than relying on Python's parser recursion limit.
 
 Exit codes are stable for automation: `0` means strict task success, `1` means the input was structurally valid but the evaluation did not pass, and `2` means invalid input, malformed evidence or another CLI validation error. Use `--out` to write the full report atomically; the CLI refuses to overwrite any input file.
 
