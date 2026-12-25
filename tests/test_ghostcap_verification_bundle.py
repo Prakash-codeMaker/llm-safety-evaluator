@@ -156,6 +156,12 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             self.verify()
 
+    def test_manifest_rejects_excessive_json_nesting_before_decode(self):
+        manifest_path = self.root / "manifest.json"
+        manifest_path.write_text("[" * 101 + "0" + "]" * 101, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "maximum JSON container nesting depth"):
+            self.verify()
+
     def test_wrong_independent_run_id_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "expected_run_id"):
             self.verify("attacker-selected-run")
