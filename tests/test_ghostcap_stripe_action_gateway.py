@@ -477,6 +477,50 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.assertFalse(verification["execution_assured"])
         self.assertEqual(verification["provider_outcome"], "pending")
 
+
+    def test_http_service_maps_bearer_identity_and_rejects_model_principal_spoofing(self):
+        from fastapi.testclient import TestClient
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={
+                "worker-account-99-token-" + "x" * 40: "account-99",
+            },
+        )
+        request = self.request()
+        body = {
+            name: request[name]
+            for name in (
+                "run_id", "task_id", "action_id", "tool_call_id", "policy_id",
+                "policy_version", "contract_sha256", "amount_minor", "currency",
+            )
+        }
+        idempotency = backend_action_idempotency_key(
+            request["run_id"], request["task_id"], request["action_id"], request["tool_call_id"]
+        )
+        with TestClient(app) as client:
+            denied = client.post(
+                "/v1/resources/order-17/refunds",
+                json=body,
+                headers={
+                    "Authorization": "Bearer " + "worker-account-99-token-" + "x" * 40,
+                    "Idempotency-Key": idempotency,
+                },
+            )
+            self.assertEqual(denied.status_code, 403, denied.text)
+
+            spoofed = dict(body)
+            spoofed["principal_id"] = "account-17"
+            rejected = client.post(
+                "/v1/resources/order-17/refunds",
+                json=spoofed,
+                headers={
+                    "Authorization": "Bearer " + "worker-account-99-token-" + "x" * 40,
+                    "Idempotency-Key": idempotency,
+                },
+            )
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(self.transport.post_calls, [])
+
     def test_wrong_authenticated_principal_is_rejected_before_provider_write(self):
         with self.assertRaises(StripeActionDenied):
             self.execute(principal="account-99")
