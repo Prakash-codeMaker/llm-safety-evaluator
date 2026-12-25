@@ -26,8 +26,10 @@ from ghostcap_v06.observer_backend_client import (
 from ghostcap_v06.observer_gateway import (
     LocalPythonToolGateway,
     ObserverJournal,
+    ObserverToolContext,
     verify_observer_stream,
 )
+from ghostcap_v06.action_receipt_assurance import backend_action_idempotency_key
 from ghostcap_v06.scorer import contract_sha256
 
 
@@ -161,8 +163,8 @@ class ObserverRemoteActionServiceTests(unittest.TestCase):
                 "expected_resource_version": 7,
             },
         )
-        records = gateway.evidence_records()
         gateway.close()
+        records = gateway.evidence_records()
         self.assertTrue(result["refunded"])
         self.assertIn("receipt", result)
         self.assertEqual(
@@ -193,10 +195,7 @@ class ObserverRemoteActionServiceTests(unittest.TestCase):
                 "amount_minor": 3200,
                 "currency": "inr",
                 "expected_resource_version": 7,
-                "idempotency_key": __import__(
-                    "ghostcap_v06.action_receipt_assurance",
-                    fromlist=["backend_action_idempotency_key"],
-                ).backend_action_idempotency_key(
+                "idempotency_key": backend_action_idempotency_key(
                     self.run_id,
                     self.contract["task_id"],
                     "refund-action-remote-01",
@@ -228,7 +227,6 @@ class ObserverRemoteActionServiceTests(unittest.TestCase):
             policy_version=self.policy.policy_version,
             contract_sha256=self.policy.contract_sha256,
         )
-        from ghostcap_v06.observer_gateway import ObserverToolContext
         context = ObserverToolContext(
             run_id=self.run_id,
             producer_call_id="sdk-attacker-call-001",
