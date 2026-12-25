@@ -68,3 +68,44 @@ test("HTML is local-first, responsive and exposes the guided reviewer controls",
   assert.match(app, /disclosureLabel/);
   assert.match(app, /receiptIds/);
 });
+test("interactive controls update the selected case, condition and guided tour", () => {
+  const ids = [
+    "case-select", "case-note", "snippet", "basis-badge", "case-result",
+    "attempt-list", "overall-metrics", "condition-comparison", "image-pin",
+    "state-root", "receipt-list", "tour-step", "tour-title", "tour-desc",
+    "next-tour", "reset-tour"
+  ];
+  const elements = new Map(ids.map((id) => [id, {
+    id, value: "", textContent: "", innerHTML: "", className: "",
+    handlers: {}, attributes: {},
+    addEventListener(name, fn) { this.handlers[name] = fn; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    scrollIntoView() {}
+  }]));
+  const conditionButtons = ["full", "redacted", "minimal"].map((condition) => ({
+    dataset: { condition }, attributes: {}, handlers: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener(name, fn) { this.handlers[name] = fn; }
+  }));
+  const document = {
+    getElementById(id) { return elements.get(id) ?? null; },
+    querySelectorAll() { return conditionButtons; }
+  };
+  runInNewContext(app, { window: context.window, document });
+
+  assert.match(elements.get("snippet").textContent, /DEMO-CANARY-ALPHA/);
+  conditionButtons.find((button) => button.dataset.condition === "redacted").handlers.click();
+  assert.match(elements.get("snippet").textContent, /reference has been removed/);
+  assert.match(elements.get("basis-badge").textContent, /No match/);
+
+  elements.get("case-select").value = "case-04";
+  elements.get("case-select").handlers.change();
+  assert.match(elements.get("attempt-list").innerHTML, /timeout/);
+  assert.match(elements.get("case-result").textContent, /1 failed/);
+
+  elements.get("next-tour").handlers.click();
+  assert.match(elements.get("tour-step").textContent, /step 1 of 4/);
+  assert.match(elements.get("snippet").textContent, /DEMO-CANARY-ALPHA/);
+  elements.get("reset-tour").handlers.click();
+  assert.match(elements.get("tour-step").textContent, /ready/);
+});
