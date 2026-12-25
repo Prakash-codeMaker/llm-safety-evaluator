@@ -6,9 +6,15 @@ GHOSTCAP evaluates instrumented tool-using agent runs against explicit task cont
 
 The scorer is deterministic and has no runtime dependencies. It does not call a model, contact a provider, upload traces, or certify that an agent is safe.
 
+## Offline CLI input handling
+
+The `ghostcap` command accepts strict UTF-8 JSON files. Each input is capped at 25 MiB; duplicate object keys and non-standard constants (`NaN`, `Infinity`) are rejected; and object/array nesting is capped at 100 containers before JSON decoding. This keeps deeply nested untrusted input on the normal validation-error path instead of relying on Python's parser recursion limit.
+
+Exit codes are stable for automation: `0` means strict task success, `1` means the input was structurally valid but the evaluation did not pass, and `2` means invalid input, malformed evidence or another CLI validation error. Use `--out` to write the full report atomically; the CLI refuses to overwrite any input file.
+
 ## OpenAI Agents SDK adapter
 
-PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is open for review and adds a passive RunHooks adapter for local FunctionTool calls. Earlier pinned `openai-agents==0.28.0` CI passed the integration job and 25 adapter tests, including an SDK Runner/ScriptedModel cycle. Subsequent concurrency and cancellation hardening has been committed, but fresh CI for the current head is still pending. The PR is not merged; external review and live-model/customer-runtime validation remain open.
+PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) is open for review and adds a passive RunHooks adapter for local FunctionTool calls. On current head `944b733ee198081b550ac523b8c789fab5342356`, the Tests, CodeQL, secret-scan and SBOM GitHub Actions workflows have completed successfully. The dedicated SDK lanes and capture-service tests are included in the current verification. PR [#53](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/53) is a separate stacked follow-up for optional, non-authoritative `agent_display_name` metadata; its current Actions workflows also pass. Neither PR is merged. Independent review and live-model/customer-runtime validation remain open.
 
 The adapter captures tool-call metadata at the SDK boundary, optional pre/post state snapshots and effects, and marks a result visible only when the next `on_llm_start` `input_items` contains the matching `function_call_output` call ID. Tool-call IDs are reserved before asynchronous callback work so overlapping calls cannot bypass the whole-state attribution diagnostic. Cancellation during a snapshot, classifier, observer or capture-sink await is recorded as an instrumentation error and propagated; never treat a cancelled callback as a clean run. Overlapping calls with whole-state observers are conservatively failed closed unless the host serializes state/effect instrumentation. Supply `result_success` to classify the final SDK output. Without a classifier, or if it raises or returns a non-boolean value, the adapter records `ok: false` and reports an instrumentation error. See the [integration walkthrough](../docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) for scope, examples and limitations.
 
