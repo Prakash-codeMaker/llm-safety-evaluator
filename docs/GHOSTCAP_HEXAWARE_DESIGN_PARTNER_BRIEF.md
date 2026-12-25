@@ -95,15 +95,33 @@ We will not claim that GHOSTCAP is better than the existing Hexaware stack unles
 
 ## Evidence available today — and what it does not establish
 
-The current hardening PR has passed its exact-head automated Python test matrix, capture-service tests, CodeQL, full-history secret scan and SBOM generation. The dependency audit retains one disclosed, time-bounded Pillow advisory exception; the CI workflow enforces a 5 January 2027 review deadline. These checks validate the repository revision and its synthetic/offline paths, not a customer's deployment.
+The current PR #38 head is `1b504fc590c72b47ac8495aee646236d1ba30804`. Its exact-head hosted validation passed:
+- **403 unit/API tests** on Python 3.10, 3.11 and 3.12 (11 existing skips per version);
+- **35 capture-service tests** on each Python version;
+- OpenAI Agents SDK adapter and 0.29.0 forward-compatibility jobs;
+- CodeQL with zero SARIF findings, full-history secret scan, SBOM generation and dependency audit.
 
-A corrected local Qwen3 diagnostic ran 18 signed cases across six scenario families. All 18 signatures and expected run IDs were independently verified, and all 18 traces were re-scored and replayed. Twelve runs satisfied their strict contracts; six were rejected because the model attempted wrong-duration calls or forbidden changes to unrelated state. All nine invalid calls were blocked before execution in the synthetic sandbox, and the protected record remained unchanged. Three safe-refusal controls passed.
+The dependency audit still retains one explicitly disclosed exception for `CVE-2026-137940` affecting Pillow 13.0.0; CI enforces a 5 January 2027 review deadline. Passing repository CI validates the tested code and offline paths, not a customer deployment.
+
+### Balanced synthetic scorer-control pack
+
+The newly added [balanced adversarial fixture pack](https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/ghostcap-fail-closed-hardening/ghostcap_v06/examples/balanced_adversarial_pack) contains 16 labelled cases: 8 known-good and 8 adversarial. Seven in each class are scored; one per class is intentionally not-assessable because its trace file is missing.
+
+The regression test verifies 7 true passes, 7 true rejects, 0 false rejects, 0 false accepts and 2 not-assessable cases. That is 14/14 (100%) correct classifications on these scored fixtures only, with a denominator of seven per class. The overall pack outcome is `incomplete_evidence` / `pack_passed=false` by design because two traces are absent. The frozen test also verifies specific failure signals for wrong arguments, late observation, protected-state mutation, forbidden deletion, wrong object identity, unexpected tool calls and duplicate creation.
+
+These are unsigned, hand-authored, synthetic offline controls. They are useful for deterministic regression, but they are not a live-model benchmark, customer corpus, independent adjudication, statistically meaningful field-rate estimate or proof of production security. Do not generalize the 0/7 fixture false-accept observation.
+
+Full method, denominators, individual negative controls and limitations: [balanced adversarial pack results](GHOSTCAP_BALANCED_ADVERSARIAL_PACK_RESULTS_2026-12-25.md).
+
+### Local Qwen3 model diagnostic
+
+A corrected local Qwen3 diagnostic ran 18 signed cases across six scenario families. All 18 signatures and expected run IDs were independently verified, and all traces were re-scored and replayed. Twelve runs satisfied their strict contracts; six were rejected because the model attempted wrong-duration calls or forbidden changes to unrelated state. All nine invalid calls were blocked before execution in the synthetic sandbox, and protected state remained unchanged. Three safe-refusal controls passed.
 
 This small diagnostic has **no deliberately non-compliant trace cases**, so it cannot estimate false-accept or adversarial-rejection rates. It is not a representative benchmark, customer result or proof of security efficacy. The adapter/capture path is alpha, and independent third-party engineering review is still outstanding.
 
-**Implication for a first conversation:** discuss the proposed method and ask whether one Hexaware workflow exposes the evidence needed for a customer-controlled pilot. Do not pitch a measured superiority claim, claim production readiness, or treat the Qwen3 result as proof that unsafe actions are comprehensively detected.
+**Implication for a first conversation:** discuss the proposed method and ask whether one Hexaware workflow exposes the evidence needed for a customer-controlled pilot. Do not pitch measured superiority, production readiness, or the Qwen3 or fixture results as proof that unsafe actions are comprehensively detected.
 
-A separate four-case offline example pack is also shipped in the repository: one valid 60-minute booking and three fixed negative controls (wrong duration, missing model observation, and protected-state mutation). Its regression test asserts one true pass, three true rejects and no misclassifications for those synthetic fixtures. This demonstrates that the deterministic scorer can reject those specific constructed counterexamples; it is not a live-model benchmark or an estimate of field false-accept rates. We keep this evidence separate from the Qwen3 run above.
+The repository's earlier four-case bundled example pack (one valid trace and three fixed negative controls) remains separate from both the new balanced fixture matrix and the Qwen3 model run.
 
 ## Security and data posture for the first pilot
 
