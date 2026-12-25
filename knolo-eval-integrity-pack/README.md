@@ -8,6 +8,15 @@ Context Exposure Audit focuses on a narrow privacy question: **does an assistant
 
 This is deliberately not a generic model-ranking benchmark, an incomplete-pair coverage estimator, a dataset-cleaning tool, or a claim that a model is private.
 
+## Start here: interactive reviewer demo
+
+Open the [offline interactive walkthrough](demo/index.html) or its [visual overview](demo/walkthrough.svg). The page needs no API key, model access, server, telemetry or external JavaScript libraries; open `demo/index.html` in a browser. Use the guided tour to compare one synthetic case, inspect a failed attempt and follow the receipt links.
+
+- [45-second reviewer walkthrough script](demo/walkthrough-script.md)
+- [Demo implementation and reproduction notes](demo/README.md)
+
+![Context Exposure Audit visual walkthrough](demo/walkthrough.svg)
+
 ## What the pack teaches
 
 Seven independently retrievable skills cover:
@@ -22,14 +31,7 @@ Seven independently retrievable skills cover:
 
 ## Deterministic audit example
 
-The `audit/` folder contains a dependency-free Python auditor and a small synthetic CSV. It checks:
-
-- duplicate or missing case/condition/repetition cells;
-- model, revision, prompt-digest and rubric drift within a comparison;
-- invalid disclosure labels and exposure bases;
-- scores attached to failed calls;
-- per-condition attempted, successful, failed, reviewed, ambiguous and scored denominators;
-- case-level paired disclosure differences, averaging repetitions within each case.
+The `audit/` folder contains a dependency-free Python auditor and a small synthetic CSV. It checks duplicate or missing case/condition/repetition cells, model/revision/prompt/rubric drift, invalid disclosure labels and exposure bases, scores attached to failed calls, condition denominators and case-level paired disclosure differences.
 
 The sample uses **synthetic labels only**. An exposure label of 1 must identify whether the observed match was exact, normalized or a declared variant. The auditor does not infer semantic leakage from meaning. The output is descriptive: it does not calculate p-values, claim statistical significance, establish a privacy guarantee, or validate the truth of a model response.
 
