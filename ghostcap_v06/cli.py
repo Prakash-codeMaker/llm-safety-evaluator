@@ -13,71 +13,13 @@ from . import SCHEMA_VERSION, evaluate
 
 PACKAGE_VERSION = "0.6.0a1"
 MAX_INPUT_BYTES = 25 * 1024 * 1024
-MAX_JSON_NESTING_DEPTH = 100
 
-
-class DuplicateJSONKeyError(ValueError):
-    """Raised when an input JSON object repeats a key."""
-
-
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    value: dict[str, Any] = {}
-    for key, item in pairs:
-        if key in value:
-            raise DuplicateJSONKeyError(f"duplicate JSON object key: {key}")
-        value[key] = item
-    return value
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
-
-
-def _has_excessive_json_nesting(raw: bytes, *, max_depth: int = MAX_JSON_NESTING_DEPTH) -> bool:
-    """Bound JSON container nesting before parsing, consistently across Python versions."""
-    depth = 0
-    in_string = False
-    escaped = False
-    for byte in raw:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif byte == 92:
-                escaped = True
-            elif byte == ord('"'):
-                in_string = False
-            continue
-        if byte == ord('"'):
-            in_string = True
-        elif byte in (ord("{"), ord("[")):
-            depth += 1
-            if depth > max_depth:
-                return True
-        elif byte in (ord("}"), ord("]")) and depth:
-            depth -= 1
-    return False
+from .strict_json import DuplicateJSONKeyError, read_strict_json
 
 
 def read_json(path: Path) -> Any:
-    """Read bounded, strict UTF-8 JSON and reject duplicate keys and excessive nesting."""
-    # Read at most one byte beyond the limit. This also avoids a stat/read race
-    # where a file grows after its size was checked.
-    with path.open("rb") as handle:
-        raw = handle.read(MAX_INPUT_BYTES + 1)
-    if len(raw) > MAX_INPUT_BYTES:
-        raise ValueError(f"{path}: exceeds the {MAX_INPUT_BYTES}-byte input limit")
-    if _has_excessive_json_nesting(raw):
-        raise ValueError(
-            f"{path}: exceeds the maximum JSON container nesting depth of "
-            f"{MAX_JSON_NESTING_DEPTH}"
-        )
-    text = raw.decode("utf-8")
-    return json.loads(
-        text,
-        object_pairs_hook=_unique_object,
-        parse_constant=_reject_constant,
-    )
-
+    """Read bounded, strict UTF-8 JSON with duplicate-key and nesting checks."""
+    return read_strict_json(path, max_bytes=MAX_INPUT_BYTES)
 
 def atomic_write(path: Path, content: str) -> None:
     """Write a report through a private temporary file and atomic rename."""
