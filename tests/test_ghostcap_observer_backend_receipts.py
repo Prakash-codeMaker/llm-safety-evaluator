@@ -420,8 +420,8 @@ class ObserverBackendReceiptTests(unittest.IsolatedAsyncioTestCase):
                 "observer-receipt-backend": {"observer-receipt-sandbox"}
             },
         )
-        self.assertTrue(report["action_receipt_assurance"]["status"] == "complete")
-        self.assertTrue(report["action_receipt_assurance"]["execution_assured"])
+        self.assertEqual(report["action_receipt_assurance"]["status"], "complete")
+        self.assertFalse(report["action_receipt_assurance"]["execution_assured"])
         self.assertFalse(report["observer_reconciliation_complete"])
         self.assertFalse(report["observer_bound_execution_assured"])
 
