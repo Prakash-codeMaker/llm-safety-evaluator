@@ -8,6 +8,7 @@ Stripe CLI Connect webhook to be forwarded to the local service.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import secrets
@@ -18,13 +19,14 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import uvicorn
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from .action_receipt_assurance import backend_action_idempotency_key
+from .observer_agents import ObserverBackedOpenAIAgentsHooks
 from .observer_gateway import LocalPythonToolGateway, ObserverJournal, verify_observer_stream
 from .stripe_action_gateway import (
     RemoteStripeRefundActionClient,
@@ -311,6 +313,67 @@ def run_smoke_test(
                 or receipt_report.get("execution_assured") is not True
             ):
                 raise RuntimeError("GHOSTCAP Stripe refund receipt did not verify as execution-assured")
+
+            # Reconcile the exact tool output (including its receipt) against the
+            # signed observer stream and independently pinned Stripe trust inputs.
+            hooks = ObserverBackedOpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("refunded") is True
+                )
+            )
+            context = SimpleNamespace(
+                tool_call_id=producer_call_id,
+                tool_name="refund_stripe",
+                tool_arguments=json.dumps({
+                    "resource_id": resource_id,
+                    "amount_minor": amount_minor,
+                    "currency": currency,
+                }),
+            )
+            sdk_tool = SimpleNamespace(name="refund_stripe")
+            agent = SimpleNamespace(name="GHOSTCAP Stripe Connect smoke test")
+
+            async def record_sdk_trace() -> None:
+                await hooks.on_llm_start(None, None, None, [])
+                await hooks.on_tool_start(context, agent, sdk_tool)
+                await hooks.on_tool_end(context, agent, sdk_tool, result)
+                await hooks.on_llm_start(
+                    None,
+                    None,
+                    None,
+                    [{
+                        "type": "function_call_output",
+                        "call_id": producer_call_id,
+                        "output": json.dumps(result, sort_keys=True),
+                    }],
+                )
+
+            asyncio.run(record_sdk_trace())
+            evaluation = hooks.evaluate(
+                contract,
+                {"smoke": {"refund": {"status": "not_refunded"}}},
+                {"smoke": {"refund": {"status": "succeeded"}}},
+                observer_records=records,
+                observer_public_key_pem=observer_public,
+                expected_observer_run_id=run_id,
+                observer_nonce=observer_nonce,
+                expected_stripe_policy=policy,
+                expected_stripe_api_key_mode="test",
+                trusted_stripe_issuer_public_keys={
+                    issuer_id: {issuer_key_id: issuer_public},
+                },
+                trusted_stripe_source_systems={
+                    issuer_id: {"stripe-connect:" + connected_account_id},
+                },
+                trusted_stripe_resource_bindings=bindings,
+            )
+            if (
+                evaluation.get("strict_success") is not True
+                or evaluation.get("observer_reconciliation_complete") is not True
+                or evaluation.get("stripe_action_receipt_assurance", {}).get("status") != "complete"
+                or evaluation.get("observer_bound_stripe_execution_assured") is not True
+            ):
+                raise RuntimeError("observer-bound Stripe action evaluation did not pass")
 
             # The test is not complete until the real Stripe CLI Connect listener
             # forwards a signed refund lifecycle event to this local service.
