@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import unittest
 import urllib.error
@@ -207,6 +208,56 @@ class ObserverGatewayHTTPTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as raised:
                 urllib.request.urlopen(request, timeout=5)
             self.assertEqual(raised.exception.code, 404)
+
+    def test_client_does_not_forward_bearer_token_to_redirect_target(self):
+        leaked_authorization = []
+
+        class RedirectHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", target_url + "/capture")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, _format, *args):
+                return
+
+        class CaptureHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                leaked_authorization.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, _format, *args):
+                return
+
+        target = ThreadingHTTPServer(("127.0.0.1", 0), CaptureHandler)
+        target_host, target_port = target.server_address[:2]
+        target_url = f"http://{target_host}:{target_port}"
+        source = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+        source_host, source_port = source.server_address[:2]
+        target_thread = threading.Thread(target=target.serve_forever, daemon=True)
+        source_thread = threading.Thread(target=source.serve_forever, daemon=True)
+        target_thread.start()
+        source_thread.start()
+        try:
+            client = RemotePythonToolGateway(
+                f"http://{source_host}:{source_port}",
+                producer_token=self.producer_token,
+            )
+            with self.assertRaises(ObserverGatewayRemoteError) as raised:
+                _ = client.tool_names
+            self.assertEqual(raised.exception.status, 302)
+            self.assertEqual(leaked_authorization, [])
+        finally:
+            source.shutdown()
+            target.shutdown()
+            source.server_close()
+            target.server_close()
+            source_thread.join(timeout=5)
+            target_thread.join(timeout=5)
 
     def test_server_and_client_reject_non_loopback_hosts(self):
         with self.assertRaises(ValueError):
