@@ -121,6 +121,19 @@ async function main() {
   await mkdir(managedSkills, { recursive: true });
   await mkdir(receiverImage, { recursive: true });
   await mkdir(proofDir, { recursive: true });
+  for (const name of [
+    'skills.v5',
+    'policy.json',
+    'pins.json',
+    'verification.json',
+    ...[1, 2, 3].flatMap((index) => [
+      `query-${index}.receipt.json`,
+      `query-${index}.verify.json`,
+      `query-${index}.cite.json`,
+    ]),
+  ]) {
+    await rm(path.join(proofDir, name), { force: true });
+  }
   await cp(path.join(packRoot, 'skills'), publisherSkills, { recursive: true });
 
   const publisherEnv = {
