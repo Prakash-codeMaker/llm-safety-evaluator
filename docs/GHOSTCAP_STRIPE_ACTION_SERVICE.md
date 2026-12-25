@@ -35,24 +35,35 @@ The local ledger is an integration reliability mechanism. It does not create a d
 
 ## Install and configure
 
-Install the application with the service extra:
+Use a reviewed source checkout or release artifact and install it into the dedicated service virtual environment. The provided unit is at `deploy/systemd/ghostcap-stripe-action.service`; a placeholder config is at `deploy/systemd/stripe-action.json.example`.
 
 ```bash
-python -m pip install -e ".[capture-service,observer-gateway]"
+sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin ghostcap-stripe
+sudo install -d -o ghostcap-stripe -g ghostcap-stripe -m 0750 /opt/ghostcap-stripe-action
+sudo -u ghostcap-stripe python3 -m venv /opt/ghostcap-stripe-action/venv
+# Place the reviewed source checkout at /opt/ghostcap-stripe-action/source.
+sudo -u ghostcap-stripe /opt/ghostcap-stripe-action/venv/bin/pip install \
+  "/opt/ghostcap-stripe-action/source[capture-service,observer-gateway]"
 ```
-
-Use a dedicated account and directories. The provided unit is at `deploy/systemd/ghostcap-stripe-action.service`; a placeholder config is at `deploy/systemd/stripe-action.json.example`.
 
 Create the service directories and files as an administrator:
 
 ```bash
-sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin ghostcap-stripe
 sudo install -d -o root -g ghostcap-stripe -m 0750 /etc/ghostcap-stripe-action
-sudo install -d -o root -g ghostcap-stripe -m 0750 /opt/ghostcap-stripe-action
 sudo install -d -o ghostcap-stripe -g ghostcap-stripe -m 0700 /var/lib/ghostcap-stripe-action
 ```
 
-Place the JSON config at `/etc/ghostcap-stripe-action/config.json`. Keep the policy, resource mapping and principal-token files root/service-owned and mode `0600`. The CLI rejects symlinks, non-regular files, overly permissive files, duplicate JSON keys and malformed configuration.
+Place the JSON config, policy, resource mapping and principal-token files under `/etc/ghostcap-stripe-action/`. Because the service reads these files as the unprivileged `ghostcap-stripe` user and the CLI requires mode `0600` or stricter, make each file owned by that service user (not root-owned mode 0600):
+ 
+```bash
+sudo chown ghostcap-stripe:ghostcap-stripe /etc/ghostcap-stripe-action/config.json \
+  /etc/ghostcap-stripe-action/policy.json \
+  /etc/ghostcap-stripe-action/resource-bindings.json \
+  /etc/ghostcap-stripe-action/principal-tokens.json
+sudo chmod 0600 /etc/ghostcap-stripe-action/*.json
+```
+
+The CLI rejects symlinks, non-regular files, files owned by another UID, overly permissive files, duplicate JSON keys and malformed configuration. The PEM receipt-signing key must also be owned by `ghostcap-stripe` and mode `0600`. The separate systemd environment file is read by systemd and may be root-owned mode `0640` with group `ghostcap-stripe`.
 
 Example policy file (replace every placeholder with reviewed values):
 
@@ -100,7 +111,7 @@ GHOSTCAP_STRIPE_WEBHOOK_SECRET=REPLACE_WITH_ENDPOINT_SPECIFIC_WHSEC_SECRET
 ```
 
 These are separate secrets:
-- `GHOSTCAP_STRIPE_SECRET_KEY` is a Stripe API secret/restricted key. Grant only the account/refund operations the service needs; do not use a publishable key. `require_live_mode: true` refuses a test-mode key at startup.
+- `GHOSTCAP_STRIPE_SECRET_KEY` is a Stripe API secret/restricted key. Grant only the account/refund operations the service needs; do not use a publishable key. `require_live_mode: true` refuses a test-mode key at startup. For a dedicated Stripe sandbox/test deployment, set `require_live_mode: false` and supply a restricted `sk_test_` or `rk_test_` key. Keep test and live service configurations, databases, secrets and webhook endpoints separate.
 - `GHOSTCAP_STRIPE_WEBHOOK_SECRET` is the signing secret for this specific webhook endpoint, not an API key. Configure the webhook endpoint to send at least `refund.created`, `refund.updated` and `refund.failed` events for the connected-account scope, then copy that endpoint's `whsec_` secret into the environment file.
 
 Never put Stripe keys, webhook secrets, worker tokens, signing private keys, account/payment identifiers or real customer information in source control, agent prompts, model-visible tool arguments, traces or issue comments.
