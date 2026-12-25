@@ -247,6 +247,39 @@ class ObserverRemoteActionServiceTests(unittest.TestCase):
             9000,
         )
 
+
+    def test_backend_idempotency_prevents_a_retried_worker_call_from_repeating_the_write(self):
+        tool = make_observer_refund_tool(
+            self.client,
+            task_id=self.contract["task_id"],
+            action_id="refund-action-remote-01",
+            policy_id=self.policy.policy_id,
+            policy_version=self.policy.policy_version,
+            contract_sha256=self.policy.contract_sha256,
+        )
+        context = ObserverToolContext(
+            run_id=self.run_id,
+            producer_call_id="sdk-refund-retry-call-001",
+            observer_call_id="observer-refund-retry-call-001",
+            tool_name="refund_order",
+        )
+        args = ("order-remote-01", 1800, "inr", 7)
+        with self.assertRaises(TypeError):
+            tool(
+                *args,
+                principal_id="account-17",
+                observer_context=context,
+            )
+
+        first = tool(*args, observer_context=context)
+        second = tool(*args, observer_context=context)
+        self.assertEqual(first["receipt"], second["receipt"])
+        self.assertEqual(
+            self.backend.get_resource("order-remote-01")["refundable_amount_minor"],
+            7200,
+        )
+        self.assertEqual(self.backend.get_resource("order-remote-01")["version"], 8)
+
     def test_non_loopback_http_is_rejected_and_remote_endpoints_require_tls(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             RemoteRefundActionClient(
