@@ -1,0 +1,53 @@
+name: Deploy Context Exposure Audit reviewer demo
+
+on:
+  push:
+    branches:
+      - challenge/knolo-eval-integrity
+    paths:
+      - "knolo-eval-integrity-pack/demo/**"
+      - "knolo-eval-integrity-pack/artifacts/**"
+      - ".github/workflows/deploy-reviewer-demo.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: context-exposure-reviewer-demo
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out submission
+        uses: actions/checkout@v4
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Assemble minimal static reviewer site
+        run: |
+          mkdir -p _site/knolo-eval-integrity-pack/artifacts
+          cp -R knolo-eval-integrity-pack/demo _site/knolo-eval-integrity-pack/
+          cp knolo-eval-integrity-pack/README.md _site/knolo-eval-integrity-pack/README.md
+          cp knolo-eval-integrity-pack/artifacts/* _site/knolo-eval-integrity-pack/artifacts/
+          cat > _site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Context Exposure Audit</title>
+          <style>body{font:16px/1.6 system-ui,sans-serif;margin:0;background:#f4f7fa;color:#152236;display:grid;min-height:100vh;place-items:center}.card{max-width:680px;margin:24px;padding:36px;border:1px solid #dce4ed;border-radius:20px;background:#fff}a{display:inline-block;background:#101b2d;color:#fff;padding:12px 17px;border-radius:10px;text-decoration:none;font-weight:700}</style></head>
+          <body><main class="card"><h1>Context Exposure Audit</h1><p>An offline-style interactive walkthrough of a synthetic privacy-evaluation fixture, with linked Knolo image and receipt evidence.</p><a href="./knolo-eval-integrity-pack/demo/">Open reviewer walkthrough →</a></main></body>
+          </html>
+          HTML
+      - name: Upload reviewer site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - name: Deploy reviewer site
+        id: deployment
+        uses: actions/deploy-pages@v4
