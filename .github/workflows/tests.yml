@@ -138,12 +138,14 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies and GHOSTCAP without SDK pin
         run: |
-          python -m pip install -r requirements-test.txt .
+          python -m pip install -r requirements-test.txt ".[observer-gateway]"
           python -m pip install "openai-agents==${{ matrix.sdk-version }}"
       - name: Verify SDK hook subclass compatibility
         run: python -c "from agents.lifecycle import RunHooksBase; from ghostcap_v06 import OpenAIAgentsHooks; assert RunHooksBase in OpenAIAgentsHooks.__mro__; print('OpenAI Agents SDK forward-compatibility passed')"
       - name: Test OpenAI Agents SDK adapter evidence semantics
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+      - name: Test observer-backed OpenAI Agents worker boundary
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
       - name: Test local and hosted MCP pre-execution guard boundaries
@@ -161,11 +163,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies and pinned SDK integration
-        run: python -m pip install -r requirements-test.txt ".[openai-agents]"
+        run: python -m pip install -r requirements-test.txt ".[openai-agents,observer-gateway]"
       - name: Verify SDK hook subclass compatibility
         run: python -c "from agents.lifecycle import RunHooksBase; from ghostcap_v06 import OpenAIAgentsHooks; assert RunHooksBase in OpenAIAgentsHooks.__mro__; print('OpenAI Agents SDK RunHooksBase compatibility passed')"
       - name: Test OpenAI Agents SDK adapter evidence semantics
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+      - name: Test observer-backed OpenAI Agents worker boundary
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
       - name: Test local and hosted MCP pre-execution guard boundaries
