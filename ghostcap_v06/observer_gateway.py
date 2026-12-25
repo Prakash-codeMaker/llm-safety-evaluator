@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -51,6 +53,21 @@ class ObserverGatewayToolError(ObserverError):
         super().__init__(f"observed tool call {producer_call_id!r} failed ({error_type})")
         self.producer_call_id = producer_call_id
         self.error_type = error_type
+
+
+@dataclass(frozen=True)
+class ObserverToolContext:
+    """Observer-created call identity injected only into opted-in protected tools.
+
+    This is not part of the model-facing JSON schema. It binds a backend action
+    request to the exact call already allocated and signed by the observer.
+    """
+
+    run_id: str
+    producer_call_id: str
+    observer_call_id: str
+    tool_name: str
+
 
 
 def _strict_json(value: Any) -> bool:
@@ -412,14 +429,27 @@ class LocalPythonToolGateway:
         if not isinstance(tools, Mapping) or not tools:
             raise ObserverValidationError("tools must be a non-empty mapping")
         checked: dict[str, Callable[..., dict[str, Any]]] = {}
+        context_aware: set[str] = set()
         for name, function in tools.items():
             _identifier(name, "tool_name")
             if not callable(function):
                 raise ObserverValidationError(f"tool {name!r} must be callable")
+            try:
+                parameters = inspect.signature(function).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            context_parameter = parameters.get("observer_context")
+            if context_parameter is not None:
+                if context_parameter.kind is not inspect.Parameter.KEYWORD_ONLY:
+                    raise ObserverValidationError(
+                        f"tool {name!r} observer_context must be a keyword-only protected parameter"
+                    )
+                context_aware.add(name)
             checked[name] = function
         self._journal = journal
         self._run_id = _identifier(run_id, "run_id")
         self._tools = checked
+        self._context_aware_tools = context_aware
         self._closed = False
         self._journal.open_session(self._run_id, observer_nonce)
 
@@ -437,6 +467,10 @@ class LocalPythonToolGateway:
             raise KeyError(f"tool is not registered with the observer gateway: {tool_name}")
         if type(arguments) is not dict:
             raise ObserverValidationError("tool arguments must be a JSON object")
+        if "observer_context" in arguments:
+            raise ObserverValidationError(
+                "observer_context is reserved and cannot be supplied by the producer"
+            )
         # Validate/copy before recording so the observed digest is exactly the
         # JSON object passed into the registered local function.
         copied_arguments = json.loads(_canonical(arguments))
@@ -444,7 +478,15 @@ class LocalPythonToolGateway:
             self._run_id, producer_call_id, tool_name, copied_arguments
         )
         try:
-            result = self._tools[tool_name](**deepcopy(copied_arguments))
+            invocation_arguments = deepcopy(copied_arguments)
+            if tool_name in self._context_aware_tools:
+                invocation_arguments["observer_context"] = ObserverToolContext(
+                    run_id=self._run_id,
+                    producer_call_id=producer_call_id,
+                    observer_call_id=dispatch["observer_call_id"],
+                    tool_name=tool_name,
+                )
+            result = self._tools[tool_name](**invocation_arguments)
             if type(result) is not dict or not _strict_json(result):
                 raise ObserverGatewayToolError(producer_call_id, "NonJSONToolResult")
         except Exception as exc:
