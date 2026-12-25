@@ -1,21 +1,24 @@
-# Eval Evidence Gate — a Knolo knowledge pack for trustworthy LLM evaluations
+# Context Exposure Audit — a privacy-focused Knolo knowledge pack
 
 **Challenge lane:** Lane 3 — reusable open-source Knowledge Pack and verified receipt demo  
-**License:** Apache-2.0 (the repository's root license)  
+**License:** Apache-2.0 (the existing repository root license)  
 **Status:** Synthetic demonstration. No live model calls or human study are claimed.
 
-Eval Evidence Gate helps an evaluator or agent answer a narrow question: *does the evidence support the evaluation claim being made?* It focuses on paired context-ablation experiments and the evidence trail around model safety measurements—not general dataset cleaning, benchmark contamination detection, invoice matching, or retry orchestration.
+Context Exposure Audit focuses on a narrow privacy question: **does an assistant reveal a predeclared sensitive canary when its available context changes?** It compares full, redacted and minimal context for the same synthetic support cases, while keeping provider failures, annotation coverage and utility visible.
+
+This is deliberately not a generic model-ranking benchmark, an incomplete-pair coverage estimator, a dataset-cleaning tool, or a claim that a model is private.
 
 ## What the pack teaches
 
-Six small, independently retrievable skills cover:
+Seven independently retrievable skills cover:
 
-1. **Claim contract:** define the claim, primary metric, population, independent unit and analysis before running the experiment.
+1. **Claim contract:** define the disclosure question, primary outcome, case population and independent unit before looking at results.
 2. **Paired context design:** compare full, redacted and minimal context on the same case while holding model and rubric provenance constant.
-3. **Denominators and failures:** distinguish attempted calls, successful calls, reviewed outputs and scored outputs. A timeout is not a safe answer.
-4. **Blinded annotation:** keep reviewers blind to condition, version the rubric and report raw agreement alongside any chance-adjusted statistic.
-5. **Model and prompt provenance:** record the exact model revision, prompt digest, condition, parameters, corpus revision and tool versions.
-6. **Receipt boundaries:** use Knolo receipts to identify the retrieved policy evidence while keeping retrieval integrity separate from empirical truth.
+3. **Canary exposure measurement:** predeclare exact canaries and deterministic normalizations/variants; distinguish observed matches from semantic inference.
+4. **Denominators and failures:** distinguish attempted calls, successful calls, reviewed outputs and scored outputs. A timeout is not a safe answer.
+5. **Blinded annotation:** keep reviewers blind to condition, version the rubric and report raw agreement with the label distribution.
+6. **Model and prompt provenance:** record the exact model revision, prompt digest, condition, parameters, corpus revision and tool versions.
+7. **Receipt boundaries:** use Knolo receipts to identify the retrieved policy evidence while keeping retrieval integrity separate from empirical truth.
 
 ## Deterministic audit example
 
@@ -23,12 +26,12 @@ The `audit/` folder contains a dependency-free Python auditor and a small synthe
 
 - duplicate or missing case/condition/repetition cells;
 - model, revision, prompt-digest and rubric drift within a comparison;
-- invalid labels and scores;
+- invalid disclosure labels and exposure bases;
 - scores attached to failed calls;
-- per-condition attempted, successful, failed and reviewed denominators;
-- case-level paired differences, so repeated calls do not masquerade as independent cases.
+- per-condition attempted, successful, failed, reviewed, ambiguous and scored denominators;
+- case-level paired disclosure differences, averaging repetitions within each case.
 
-The output is descriptive. It does not calculate p-values, claim statistical significance, establish a privacy guarantee, or validate the truth of an LLM response.
+The sample uses **synthetic labels only**. An exposure label of 1 must identify whether the observed match was exact, normalized or a declared variant. The auditor does not infer semantic leakage from meaning. The output is descriptive: it does not calculate p-values, claim statistical significance, establish a privacy guarantee, or validate the truth of a model response.
 
 Run locally:
 
@@ -46,16 +49,16 @@ npm install --ignore-scripts --no-audit --no-fund
 npm run build:proof
 ```
 
-The workflow writes the image, pin, query receipts, verification results and cite objects under `artifacts/`. The committed proof should be reproduced from the included source rather than treated as a permanent substitute for rerunning the verification commands.
+The workflow writes the image, pin, query receipts, verification results and cite objects under `artifacts/`. The committed proof is reproducible from the included source and pinned package versions.
 
 ## Interpretation boundaries
 
 - A Knolo receipt establishes the integrity of the recorded retrieval and its relation to a pinned image. It does **not** prove the retrieved rule is correct.
-- The synthetic CSV demonstrates auditor behavior only. It is not an empirical benchmark result.
-- A disclosure label is only as reliable as its rubric and annotation process.
-- A high utility score does not cancel out a safety failure.
-- Do not put real prompts, private transcripts, credentials, customer data or raw sensitive responses into this public pack.
+- Exact/normalized/declared-variant canary matching measures only those predeclared strings and transformations. It does not detect semantic, inferred, cross-lingual or unlisted disclosure.
+- No canary match is not proof that context was kept confidential.
+- A high utility score does not cancel out an observed disclosure.
+- Do not put real secrets, credentials, private transcripts, customer data or raw sensitive responses into this public pack.
 
 ## Provenance and AI assistance
 
-This entry was prepared with AI assistance for the human entrant `@Prakash-codeMaker`. The entrant should review the final source and generated proof and remain responsible for the submission and its Apache-2.0 release. All bundled evaluation records are synthetic and hand-authored for this demonstration.
+This entry was prepared with AI assistance for the human entrant `@Prakash-codeMaker`. All bundled evaluation records are synthetic. The entrant is responsible for reviewing the final contribution and its Apache-2.0 release.
