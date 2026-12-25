@@ -3,8 +3,20 @@
 **Purpose:** internal release and sales-readiness control for enterprise design-partner conversations.  
 **Applies to:** GHOSTCAP v0.6 scorer, OpenAI Agents SDK adapter, signed capture/evidence path and any customer-specific adapter.  
 **Current product status:** alpha; engineering evaluation only.  
-**Current hardening baseline:** `ghostcap-fail-closed-hardening` at `75cc8a0f36255bad5159814d6d0c9506b62878b6` (25 December 2026).  
+**Current PR #38 head:** `ghostcap-fail-closed-hardening` at `6a090da95fc9aeb3c70f188c7a651a1aff79f22a` (25 December 2026). The application/test code exercised by Qwen3 is at `75cc8a0f36255bad5159814d6d0c9506b62878b6`; commits after that point only update CI advisory documentation and the enforced review deadline.  
 **Decision:** do not describe GHOSTCAP as production-ready, independently validated or error-free.
+
+## 0. Latest exact-head CI status — 25 December 2026
+
+All four hosted checks completed successfully on current PR #38 head `6a090da95fc9aeb3c70f188c7a651a1aff79f22a`:
+
+- [Tests #51820415650](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415650): 402 unit/API tests passed on each Python 3.10, 3.11 and 3.12 (11 existing skips per version); 35 capture-service tests passed on each version; OpenAI Agents SDK adapter and 0.29.0 forward-compatibility jobs passed.
+- [CodeQL #51820415634](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415634): passed; retained SARIF artifact `codeql-sarif-97c2885766df73336df48762edd0bbdbae4b4218` contains one SARIF run and zero findings.
+- [Full-history secret scan #51820415645](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415645): passed.
+- [CycloneDX SBOM #51820415654](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415654): passed.
+- Dependency-audit job completed successfully with one explicitly disclosed ignored advisory, `CVE-2026-137940`. Its deadline check passed on 25 December 2026; the workflow is configured to fail after 5 January 2027 if the exception remains.
+
+The current head differs from the Qwen-tested application/test baseline only in CI workflow documentation and the Pillow exception expiry guard. The Qwen results apply to the same application/test code, but are not themselves a balanced adversarial-detection benchmark. Green CI does not establish independent security review, production readiness or customer-runtime effectiveness.
 
 ## 1. Non-negotiable claims policy
 
@@ -222,4 +234,4 @@ Do not collapse this into one accuracy percentage. Show the confusion matrix, un
 - Describing synthetic scripted runs as live-model results, customer outcomes or a representative benchmark.
 - Claiming independent approval when none has been completed.
 
-**Go/no-go rule:** send a technical cold pitch only after Gate A has passed on the exact head, Gate B has no unresolved known false-accept defect or material false-reject pattern in the declared scope, Gate C has been completed for the exact adapter being described with expected labels independently adjudicated before the run, and the email accurately discloses the remaining alpha and integration boundaries. The current 15-run Qwen3 result does not meet this bar. Gate D remains mandatory before security/certification/production claims or deployment recommendations.
+**Go/no-go rule:** send a technical cold pitch only after Gate A has passed on the exact head, Gate B has no unresolved known false-accept defect or material false-reject pattern in the declared scope, Gate C has been completed for the exact adapter being described with expected labels independently adjudicated before the run, and the email accurately discloses the remaining alpha and integration boundaries. The corrected 18-run Qwen3 diagnostic also does not meet this bar: it has no deliberately non-compliant trace cases, so false-accept / adversarial-rejection rates are not estimable, and it has not received independent label adjudication or third-party engineering review. Gate D remains mandatory before security/certification/production claims or deployment recommendations.
