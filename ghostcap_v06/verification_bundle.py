@@ -343,20 +343,40 @@ def create_verification_receipt(
     bundle = report.get("offline_bundle") if type(report) is dict else None
     if type(bundle) is not dict or bundle.get("schema") != BUNDLE_SCHEMA:
         raise ValueError("report must come from verify_bundle")
-    manifest_path = bundle_dir.resolve(strict=True) / "manifest.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise ValueError("manifest.json must be a regular non-symlink file")
-    manifest = _read_json(manifest_path)
-    if type(manifest) is not dict or manifest.get("run_id") != bundle.get("run_id") or manifest.get("task_id") != bundle.get("task_id"):
-        raise ValueError("bundle identity changed after verification")
-    if _sha256(manifest_path) != bundle.get("manifest_file_sha256"):
-        raise ValueError("bundle manifest changed after verification")
-    if type(bundle.get("file_sha256")) is not dict:
-        raise ValueError("verified file digest set is unavailable")
-    for filename, expected in bundle["file_sha256"].items():
-        path = manifest_path.parent / filename
-        if path.is_symlink() or not path.is_file() or _sha256(path) != expected:
-            raise ValueError(f"bundle member changed after verification: {filename}")
+    root = bundle_dir.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("bundle path must be a directory")
+    directory_fd = _open_bundle_directory(root)
+    try:
+        manifest_raw = _read_bundle_member_at(directory_fd, "manifest.json")
+        if hashlib.sha256(manifest_raw).hexdigest() != bundle.get("manifest_file_sha256"):
+            raise ValueError("bundle manifest changed after verification")
+        manifest = _bundle_json(manifest_raw, filename="manifest.json")
+        if (
+            type(manifest) is not dict
+            or manifest.get("run_id") != bundle.get("run_id")
+            or manifest.get("task_id") != bundle.get("task_id")
+        ):
+            raise ValueError("bundle identity changed after verification")
+
+        file_digests = bundle.get("file_sha256")
+        required_filenames = set(BUNDLE_FILES.values())
+        supported_filenames = required_filenames | set(BUNDLE_OPTIONAL_FILES.values())
+        if (
+            type(file_digests) is not dict
+            or not required_filenames.issubset(set(file_digests))
+            or not set(file_digests).issubset(supported_filenames)
+            or manifest.get("files") != file_digests
+        ):
+            raise ValueError("verified file digest set does not match the bundle manifest")
+        for filename, expected in file_digests.items():
+            if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+                raise ValueError(f"verified digest for {filename} is malformed")
+            raw = _read_bundle_member_at(directory_fd, filename)
+            if hashlib.sha256(raw).hexdigest() != expected:
+                raise ValueError(f"bundle member changed after verification: {filename}")
+    finally:
+        os.close(directory_fd)
 
     timestamp = issued_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
     if type(timestamp) is not str:
