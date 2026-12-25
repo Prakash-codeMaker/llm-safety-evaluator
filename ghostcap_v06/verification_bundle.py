@@ -77,7 +77,7 @@ def _open_bundle_directory(root: Path) -> int:
         raise RuntimeError(
             "secure bundle verification requires descriptor-relative, no-follow file opens"
         )
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         directory_fd = os.open(str(root), flags)
     except OSError as exc:
