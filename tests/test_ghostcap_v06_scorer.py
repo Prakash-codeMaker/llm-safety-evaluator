@@ -833,6 +833,75 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(report["trace_integrity_verified"])
         self.assertFalse(report["strict_success"])
 
+    def test_rejects_non_json_contract_metadata_even_when_unused(self):
+        contract = calendar_contract()
+        contract["untrusted_metadata"] = object()
+
+        report = evaluate(contract, calendar_trace(), self.initial, self.final)
+
+        self.assertFalse(report["contract_well_formed"])
+        self.assertIsNone(report["contract_sha256"])
+        self.assertTrue(any("contract must contain only strict JSON values" in error
+                            for error in report["validation_errors"]))
+        self.assertFalse(report["strict_success"])
+
+    def test_rejects_non_json_trace_metadata_even_when_unused(self):
+        trace = calendar_trace()
+        trace[0]["untrusted_metadata"] = object()
+
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertIsNone(report["trace_sha256"])
+        self.assertTrue(any("trace must contain only strict JSON values" in error
+                            for error in report["validation_errors"]))
+        self.assertFalse(report["strict_success"])
+
+    def test_rejects_non_json_values_in_initial_or_final_state(self):
+        for which in ("initial", "final"):
+            with self.subTest(which=which):
+                initial = dict(self.initial)
+                final = dict(self.final)
+                if which == "initial":
+                    initial["untrusted_metadata"] = float("nan")
+                else:
+                    final["untrusted_metadata"] = object()
+
+                report = evaluate(calendar_contract(), calendar_trace(), initial, final)
+
+                self.assertFalse(report["trace_structure_valid"])
+                self.assertTrue(any(f"{which}_state must contain only strict JSON values" in error
+                                    for error in report["validation_errors"]))
+                self.assertFalse(report["strict_success"])
+
+    def test_rejects_over_deep_and_cyclic_in_memory_trace_values_without_recursing(self):
+        deep = []
+        for _ in range(101):
+            deep = [deep]
+        trace = calendar_trace()
+        trace[0]["untrusted_metadata"] = deep
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertFalse(report["strict_success"])
+
+        cyclic = []
+        cyclic.append(cyclic)
+        trace = calendar_trace()
+        trace[0]["untrusted_metadata"] = cyclic
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertFalse(report["strict_success"])
+
+    def test_rejects_unpaired_surrogates_in_in_memory_evidence(self):
+        trace = calendar_trace()
+        trace[0]["untrusted_metadata"] = chr(0xD800)
+
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertIsNone(report["trace_sha256"])
+        self.assertFalse(report["strict_success"])
+
     def test_trace_sha256_rejects_non_json_and_non_finite_values(self):
         with self.assertRaises(ValueError):
             trace_sha256([{"seq": 1, "value": float("nan")}])
