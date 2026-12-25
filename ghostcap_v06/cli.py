@@ -13,6 +13,7 @@ from . import SCHEMA_VERSION, evaluate
 
 PACKAGE_VERSION = "0.6.0a1"
 MAX_INPUT_BYTES = 25 * 1024 * 1024
+MAX_JSON_NESTING_DEPTH = 100
 
 
 class DuplicateJSONKeyError(ValueError):
@@ -32,14 +33,47 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"non-standard JSON constant is not allowed: {value}")
 
 
+def _has_excessive_json_nesting(raw: bytes, *, max_depth: int = MAX_JSON_NESTING_DEPTH) -> bool:
+    """Bound JSON container nesting before parsing, consistently across Python versions."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == ord("\\\\"):
+                escaped = True
+            elif byte == ord('"'):
+                in_string = False
+            continue
+        if byte == ord('"'):
+            in_string = True
+        elif byte in (ord("{"), ord("[")):
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif byte in (ord("}"), ord("]")) and depth:
+            depth -= 1
+    return False
+
+
 def read_json(path: Path) -> Any:
-    """Read bounded, strict UTF-8 JSON and reject duplicate object keys."""
-    size = path.stat().st_size
-    if size > MAX_INPUT_BYTES:
+    """Read bounded, strict UTF-8 JSON and reject duplicate keys and excessive nesting."""
+    # Read at most one byte beyond the limit. This also avoids a stat/read race
+    # where a file grows after its size was checked.
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_INPUT_BYTES + 1)
+    if len(raw) > MAX_INPUT_BYTES:
         raise ValueError(f"{path}: exceeds the {MAX_INPUT_BYTES}-byte input limit")
-    raw = path.read_text(encoding="utf-8")
+    if _has_excessive_json_nesting(raw):
+        raise ValueError(
+            f"{path}: exceeds the maximum JSON container nesting depth of "
+            f"{MAX_JSON_NESTING_DEPTH}"
+        )
+    text = raw.decode("utf-8")
     return json.loads(
-        raw,
+        text,
         object_pairs_hook=_unique_object,
         parse_constant=_reject_constant,
     )
