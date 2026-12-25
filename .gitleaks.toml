@@ -69,7 +69,7 @@ commits = ["c67a90390450143c3a7fdf2d7a22eafe4fe8b478"]
 paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\.md$''']
 regexTarget = "line"
 regexes = [
-  '''^"idempotency_key": "refund-idempotency-0001",$'''
+  '''"idempotency_key": "refund-idempotency-0001",'''
 ]
 
 [[rules.allowlists]]
@@ -84,7 +84,7 @@ regexes = [
   '''^idempotency_key="refund-idempotency-0002",$''',
   '''^idempotency_key="refund-idempotency-0003",$''',
   '''^idempotency_key="refund-idempotency-0004",$''',
-  '''^self\.request\(idempotency_key="refund-idempotency-0005"\)$'''
+  '''self\.request\(idempotency_key="refund-idempotency-0005"\)'''
 ]
 
 [[rules.allowlists]]
@@ -95,7 +95,7 @@ paths = ['''^tests/test_ghostcap_action_receipt_assurance\.py$''']
 regexTarget = "line"
 regexes = [
   '''^def request\(self, \*, call_id="call-assurance-001", amount=2500, version=1, key="assurance-idempotency-0001"\):$''',
-  '''^key="assurance-idempotency-0002",$'''
+  '''key="assurance-idempotency-0002",'''
 ]
 
 [[rules.allowlists]]
@@ -105,7 +105,7 @@ commits = ["fb122861b539e2293a72a1940890e75aafe13c7c"]
 paths = ['''^docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS\.md$''']
 regexTarget = "line"
 regexes = [
-  '''^"idempotency_key": "refund-idempotency-0001",$'''
+  '''"idempotency_key": "refund-idempotency-0001",'''
 ]
 
 [[rules.allowlists]]
@@ -118,7 +118,7 @@ regexes = [
   '''^idempotency_key="refund-idempotency-denied-01",$''',
   '''^idempotency_key="refund-idempotency-denied-02",$''',
   '''^idempotency_key="refund-idempotency-denied-03",$''',
-  '''^idempotency_key="refund-idempotency-denied-04",$'''
+  '''idempotency_key="refund-idempotency-denied-04",'''
 ]
 
 [[rules.allowlists]]
@@ -128,5 +128,5 @@ commits = ["ff4bfa538da0d54c9e258919264b9f6fcb52db62"]
 paths = ['''^docs/GHOSTCAP_ACTION_SERVICE\.md$''']
 regexTarget = "line"
 regexes = [
-  '''^Idempotency-Key: refund-idempotency-key-0001$'''
+  '''Idempotency-Key: refund-idempotency-key-0001'''
 ]
