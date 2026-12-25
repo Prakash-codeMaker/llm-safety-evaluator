@@ -140,3 +140,73 @@ The automated end-to-end test uses the repository's `SandboxRefundBackend`. In t
 This is still a local sandbox/reference integration. It does not establish that an arbitrary production payment, banking, CRM or cloud backend is correctly implemented. A real backend must authenticate the principal independently, enforce its own policy and resource ownership/version checks, commit the mutation and receipt atomically (or provide an equivalent transaction-bound source record), protect its private signing key, and expose no secondary producer-accessible route around the observer.
 
 A backend signature is only as trustworthy as backend key custody, policy administration and the integrity of the resource-owning service. The receipt attests the backend's claim about the specific write and state transition; it is not a universal proof of business correctness or a production security certification.
+
+
+## Authenticated HTTP action-service integration
+
+The repository also includes an HTTP boundary for the resource-owning sandbox
+backend (ghostcap_v06.action_gateway_service) and a worker-side client
+(ghostcap_v06.observer_backend_client). The client is intended to be loaded
+inside the isolated observer worker, not in the model/producer process.
+
+```python
+from ghostcap_v06 import (
+    RemoteRefundActionClient,
+    make_observer_refund_tool,
+)
+
+# Read this secret from the worker's protected environment/secret store.
+# The backend maps it to an authenticated principal; the model never sees it.
+action_client = RemoteRefundActionClient(
+    "http://127.0.0.1:8766",  # loopback development only
+    bearer_token=worker_backend_token,
+)
+
+refund_tool = make_observer_refund_tool(
+    action_client,
+    task_id=TRUSTED_TASK_ID,
+    action_id=TRUSTED_ACTION_ID,
+    policy_id=PINNED_POLICY_ID,
+    policy_version=PINNED_POLICY_VERSION,
+    contract_sha256=PINNED_CONTRACT_SHA256,
+    tool_name="refund_order",
+)
+
+# Register this callable as the worker's protected implementation. The
+# observer injects observer_context; it is not part of the model schema.
+gateway = LocalPythonToolGateway(
+    journal,
+    run_id=controller_run_id,
+    observer_nonce=controller_nonce,
+    tools={"refund_order": refund_tool},
+)
+```
+
+RemoteRefundActionClient sends only the run/task/action/tool-call identity,
+pinned policy metadata and requested business arguments. It derives the
+idempotency key from the observer-provided run ID and SDK call ID, and sends it
+in the Idempotency-Key header. It deliberately does not send a principal ID:
+the action service maps its bearer credential to a principal, enforces its
+own authorization/resource/version policy, and commits the mutation and
+backend-signed receipt before returning the receipt package. The observer
+then signs the exact package in its tool response record.
+
+The client refuses non-loopback plain HTTP, disallows URL credentials and
+redirects, bounds responses, and parses strict JSON. Use HTTPS for a remote
+service; if using mTLS, terminate it at a separately reviewed reverse proxy
+or implement certificate-aware transport in the deployment. Keep the token
+only in the observer worker's protected secret store. Never put it in agent
+instructions, tool arguments, traces, source control or producer environment.
+
+The integration test runs a real local HTTP server around the action-service
+API and verifies that the observer worker receives a valid backend-signed
+receipt after the resource version advances. It also verifies that a token
+mapped to a different principal is denied without mutating the resource.
+
+**Scope limit:** the HTTP service still hosts the reference SandboxRefundBackend.
+This proves the client/server integration and service-side identity/policy
+boundary in the tested sandbox. It does not turn the sample refund backend into
+a payment processor. A production deployment needs a real resource-owning
+service, production identity issuance/rotation, hardened TLS/mTLS, key custody,
+audited policy administration, rate limits, and network ACLs that prevent
+producer access around the observer worker.
