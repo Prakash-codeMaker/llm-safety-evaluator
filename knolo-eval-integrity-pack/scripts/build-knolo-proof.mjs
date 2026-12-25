@@ -194,7 +194,7 @@ async function main() {
     }
 
     const queries = [
-      'paired context ablation design',
+      'predeclared canary exposure exact normalized variants',
       'attempted failed scored denominator',
       'blinded annotation rubric agreement',
     ];
