@@ -11,6 +11,8 @@ on:
       - "ghostcap_v06/observer_worker.py"
       - "tests/test_ghostcap_observer_os_isolation.py"
       - "deploy/systemd/**"
+      - "pyproject.toml"
+      - "requirements-test.txt"
 
 permissions:
   contents: read
