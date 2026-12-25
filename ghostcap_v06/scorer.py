@@ -880,8 +880,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     # effects occurred. An explicit effects=[] is the positive observation
     # that effect coverage completed and found no effects.
     effect_annotations_missing = [
-        cid for cid, result in results.items()
-        if "effects" not in result
+        cid for cid in calls
+        if cid not in results or "effects" not in results[cid]
     ]
     effect_annotations_required = (
         bool(contract.get("require_effect_annotations", False)) or bool(forbidden_paths)
@@ -889,7 +889,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     effect_annotations_complete = not effect_annotations_missing
     effects_ok: bool | None = (
         not any(e["forbidden"] for e in effects)
-        if effect_annotations_complete
+        if effect_annotations_complete and not trace_errors
         else None
     )
     effect_annotations_gate = (
