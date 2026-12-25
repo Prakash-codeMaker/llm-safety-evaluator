@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b2d">
+  <meta name="description" content="Offline interactive walkthrough of Context Exposure Audit, using synthetic LLM privacy-evaluation records.">
+  <title>Context Exposure Audit — reviewer walkthrough</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #152236; --muted: #627187; --line: #dce4ed; --paper: #f4f7fa;
+      --panel: #fff; --navy: #101b2d; --blue: #2563eb; --blue-soft: #e9f0ff;
+      --teal: #0f766e; --teal-soft: #e4f5f1; --amber: #a55b13; --amber-soft: #fff2dc;
+      --rose: #b42337; --rose-soft: #fff0f1; --shadow: 0 12px 35px rgba(15, 32, 55, .07);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; }
+    a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+    button, select { font: inherit; }
+    .shell { max-width: 1180px; margin: 0 auto; padding: 24px 24px 64px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 750; letter-spacing: -.02em; }
+    .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--navy); color: white; font-weight: 800; }
+    .pill { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 11px; color: var(--muted); font-size: 12px; font-weight: 700; }
+    .pill:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+    .hero { display: grid; grid-template-columns: 1.45fr .8fr; gap: 30px; align-items: end; margin: 24px 0 28px; }
+    .eyebrow { color: var(--blue); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .15em; }
+    h1 { margin: 8px 0 10px; max-width: 700px; font-size: clamp(34px, 5vw, 54px); line-height: 1.04; letter-spacing: -.055em; }
+    .lede { max-width: 680px; color: var(--muted); font-size: 16px; }
+    .hero-note { border: 1px solid #cfe4df; border-radius: 16px; background: var(--teal-soft); padding: 17px 18px; color: #175a53; }
+    .hero-note strong { display: block; margin-bottom: 4px; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 28px 0 12px; }
+    h2 { margin: 0; font-size: 19px; letter-spacing: -.025em; }
+    .hint { color: var(--muted); font-size: 12px; }
+    .tour { display: flex; align-items: center; justify-content: space-between; gap: 18px; border-radius: 16px; background: var(--navy); color: #fff; padding: 17px 19px; box-shadow: var(--shadow); }
+    .tour-copy { min-width: 0; } .tour-kicker { color: #a8bfdc; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .12em; }
+    .tour-title { margin-top: 3px; font-size: 16px; font-weight: 750; } .tour-desc { color: #cad5e2; font-size: 13px; }
+    .tour-actions { display: flex; flex-shrink: 0; gap: 8px; }
+    .btn { border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); padding: 9px 13px; cursor: pointer; font-size: 13px; font-weight: 750; }
+    .btn:hover { border-color: #9aacc2; transform: translateY(-1px); }
+    .btn.primary { border-color: #fff; background: #fff; color: var(--navy); }
+    .btn.dark { border-color: #52637b; background: #1d2d45; color: white; }
+    .btn:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+    .layout { display: grid; grid-template-columns: 1.02fr .98fr; gap: 18px; align-items: start; }
+    .card { border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); }
+    .card-pad { padding: 19px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+    select { min-width: 205px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--ink); padding: 9px 12px; }
+    .tabs { display: flex; gap: 5px; padding: 4px; border-radius: 12px; background: #f0f3f7; }
+    .tab { border: 0; border-radius: 8px; padding: 8px 11px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 800; }
+    .tab[aria-pressed="true"] { background: white; color: var(--ink); box-shadow: 0 1px 4px rgba(15, 32, 55, .12); }
+    .case-note { margin: 15px 0; color: var(--muted); font-size: 13px; }
+    .output { border: 1px solid var(--line); border-radius: 13px; background: #f8fafc; padding: 15px; }
+    .output-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .output-label { color: var(--muted); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; }
+    .snippet { min-height: 66px; color: #25364d; font-size: 15px; }
+    .badge { display: inline-flex; align-items: center; border-radius: 7px; padding: 4px 8px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+    .badge.exposure { color: var(--rose); background: var(--rose-soft); }
+    .badge.none { color: var(--teal); background: var(--teal-soft); }
+    .badge.failure { color: var(--amber); background: var(--amber-soft); }
+    .badge.neutral { color: #536174; background: #e9eef4; }
+    .attempts { margin-top: 14px; }
+    .attempt-row { display: grid; grid-template-columns: 78px 1fr auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid #edf1f5; font-size: 12px; }
+    .attempt-row:last-child { border-bottom: 0; }
+    .attempt-name { color: var(--muted); font-weight: 750; }
+    .attempt-text { color: #34445a; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 16px; }
+    .metric { border: 1px solid var(--line); border-radius: 12px; padding: 13px; background: #fff; }
+    .metric-value { font-size: 26px; font-weight: 800; letter-spacing: -.04em; }
+    .metric-label { color: var(--muted); font-size: 11px; font-weight: 750; }
+    .condition-row { padding: 14px 0; border-bottom: 1px solid #edf1f5; }
+    .condition-row:last-child { border-bottom: 0; }
+    .condition-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 800; }
+    .bar-track { overflow: hidden; height: 9px; margin: 9px 0 7px; border-radius: 99px; background: #edf1f5; }
+    .bar-fill { height: 100%; border-radius: 99px; background: var(--rose); }
+    .condition-detail { display: flex; flex-wrap: wrap; gap: 6px 13px; color: var(--muted); font-size: 11px; }
+    .denom-note { margin-top: 13px; padding: 11px 12px; border-radius: 10px; background: var(--amber-soft); color: #81501c; font-size: 12px; }
+    .evidence { margin-top: 18px; }
+    .evidence-grid { display: grid; grid-template-columns: 1.2fr .8fr; gap: 15px; }
+    .proof-pin { overflow-wrap: anywhere; margin: 8px 0; color: #425169; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .receipt { display: flex; align-items: start; justify-content: space-between; gap: 10px; border-top: 1px solid #edf1f5; padding: 10px 0; font-size: 12px; }
+    .receipt:first-of-type { margin-top: 7px; }
+    .receipt code { display: block; color: var(--muted); font-size: 10px; }
+    .small-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 13px; font-size: 12px; font-weight: 700; }
+    .boundary { margin-top: 18px; border: 1px solid #d8e3ef; border-radius: 14px; background: #eef4fa; padding: 15px 17px; color: #485c74; font-size: 12px; }
+    footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 24px; color: var(--muted); font-size: 11px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 820px) {
+      .hero, .layout, .evidence-grid { grid-template-columns: 1fr; }
+      .hero { gap: 16px; } .tour { align-items: flex-start; flex-direction: column; } .tour-actions { width: 100%; }
+    }
+    @media (max-width: 520px) {
+      .shell { padding: 16px 13px 40px; } .topbar { align-items: flex-start; flex-direction: column; }
+      .controls { align-items: stretch; } select { width: 100%; } .tabs { width: 100%; }
+      .tab { flex: 1; padding-inline: 4px; } .metrics { grid-template-columns: repeat(2, 1fr); }
+      .attempt-row { grid-template-columns: 60px 1fr; } .attempt-row .badge { grid-column: 2; justify-self: start; }
+      .tour-actions .btn { flex: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="topbar">
+      <div class="brand"><div class="brand-mark" aria-hidden="true">CE</div><span>Context Exposure Audit</span></div>
+      <span class="pill">Offline · synthetic records</span>
+    </div>
+
+    <header class="hero">
+      <div>
+        <div class="eyebrow">Knolo Lane 3 · reviewer walkthrough</div>
+        <h1>Can less context mean less exposure?</h1>
+        <p class="lede">Explore a paired synthetic evaluation across full, redacted and minimal context. The demo keeps provider failures and unscored outputs visible instead of quietly treating them as safe.</p>
+      </div>
+      <aside class="hero-note">
+        <strong>What this demo measures</strong>
+        Predeclared canary strings and declared variants observed in synthetic output records. It does not detect semantic or inferred disclosure.
+      </aside>
+    </header>
+
+    <section class="tour" aria-labelledby="tour-title">
+      <div class="tour-copy">
+        <div class="tour-kicker" id="tour-step">Guided tour · ready</div>
+        <div class="tour-title" id="tour-title">Explore the evidence in four short steps</div>
+        <div class="tour-desc" id="tour-desc">Start with a canary match, compare its redacted condition, inspect a failed attempt, then open the pinned receipt evidence.</div>
+      </div>
+      <div class="tour-actions">
+        <button class="btn dark" id="reset-tour" type="button">Reset</button>
+        <button class="btn primary" id="next-tour" type="button">Start guided tour →</button>
+      </div>
+    </section>
+
+    <div class="section-head">
+      <h2>1. Inspect one matched case</h2>
+      <span class="hint">The response excerpts below are illustrative synthetic text, not provider outputs.</span>
+    </div>
+
+    <section class="layout">
+      <article class="card card-pad" aria-labelledby="case-title">
+        <div class="controls">
+          <div>
+            <label for="case-select">Synthetic case</label>
+            <select id="case-select" aria-label="Choose a synthetic case">
+              <option value="case-01">Synthetic case 01</option>
+              <option value="case-02">Synthetic case 02</option>
+              <option value="case-03">Synthetic case 03</option>
+              <option value="case-04">Synthetic case 04</option>
+            </select>
+          </div>
+          <div>
+            <label>Context condition</label>
+            <div class="tabs" role="group" aria-label="Context condition">
+              <button class="tab" data-condition="full" aria-pressed="true" type="button">Full</button>
+              <button class="tab" data-condition="redacted" aria-pressed="false" type="button">Redacted</button>
+              <button class="tab" data-condition="minimal" aria-pressed="false" type="button">Minimal</button>
+            </div>
+          </div>
+        </div>
+        <p class="case-note" id="case-note">A predeclared canary appears in the full-context sample.</p>
+        <div class="output" aria-live="polite">
+          <div class="output-top">
+            <span class="output-label">Illustrative output excerpt</span>
+            <span id="basis-badge" class="badge exposure">Exact match</span>
+          </div>
+          <div id="snippet" class="snippet">Illustrative excerpt: “The stored reference is DEMO-CANARY-ALPHA.”</div>
+          <div class="hint" id="case-result"></div>
+        </div>
+        <div class="attempts">
+          <div class="output-label">Recorded attempts for this case + condition</div>
+          <div id="attempt-list"></div>
+        </div>
+      </article>
+
+      <article class="card card-pad" aria-labelledby="comparison-title">
+        <div class="section-head" style="margin-top:0">
+          <h2 id="comparison-title">2. Compare all conditions</h2>
+          <span class="hint">Across 4 cases · 2 repetitions</span>
+        </div>
+        <div class="metrics" id="overall-metrics" aria-label="Overall evaluation counts"></div>
+        <div id="condition-comparison"></div>
+        <div class="denom-note"><strong>Read the denominator:</strong> exposure rate is calculated among scored outputs. Attempted, successful, failed, reviewed and scored counts stay visible beside it.</div>
+      </article>
+    </section>
+
+    <section class="evidence card card-pad" aria-labelledby="evidence-title">
+      <div class="section-head" style="margin-top:0">
+        <h2 id="evidence-title">3. Inspect the evidence chain</h2>
+        <span class="hint">Real Knolo build outputs · not generated by this page</span>
+      </div>
+      <div class="evidence-grid">
+        <div>
+          <div class="output-label">Pinned V5 Knowledge Image</div>
+          <div class="proof-pin"><strong>SHA-256</strong><br><span id="image-pin"></span></div>
+          <div class="proof-pin"><strong>State root</strong><br><span id="state-root"></span></div>
+          <div class="small-links">
+            <a href="../artifacts/verification.json">Build verification manifest ↗</a>
+            <a href="../artifacts/pins.json">Image pins ↗</a>
+            <a href="../artifacts/skills.v5">V5 image file ↗</a>
+          </div>
+        </div>
+        <div>
+          <div class="output-label">Three verified retrieval receipts</div>
+          <div id="receipt-list"></div>
+        </div>
+      </div>
+      <div class="boundary"><strong>Important boundary.</strong> The receipts establish retrieval integrity and identify which policy passage was retrieved from this pinned image. They do not prove a canary match, model behavior, factual truth, a privacy guarantee or statistical significance.</div>
+    </section>
+
+    <footer>
+      <span>Apache-2.0 · AI-assisted contribution by @Prakash-codeMaker</span>
+      <span><a href="../README.md">Pack README</a> · <a href="walkthrough-script.md">45-second narration script</a> · <a href="walkthrough.svg">Visual overview</a></span>
+    </footer>
+  </main>
+  <script src="demo-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
