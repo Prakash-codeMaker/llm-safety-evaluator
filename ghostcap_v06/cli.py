@@ -42,7 +42,7 @@ def _has_excessive_json_nesting(raw: bytes, *, max_depth: int = MAX_JSON_NESTING
         if in_string:
             if escaped:
                 escaped = False
-            elif byte == ord("\\\\"):
+            elif byte == 92:
                 escaped = True
             elif byte == ord('"'):
                 in_string = False
