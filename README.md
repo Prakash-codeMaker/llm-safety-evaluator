@@ -30,6 +30,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
+- [Commercial paid-pilot package](docs/GHOSTCAP_COMMERCIAL_PILOT_PACKAGE.md) — scoped customer engagement, deliverables, acceptance criteria and open-source/IP boundaries.
 - [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
 - [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
