@@ -93,6 +93,16 @@ We will not claim that GHOSTCAP is better than the existing Hexaware stack unles
 - The optional capture service is an alpha component, not a managed production control plane.
 - GHOSTCAP is not a production authorization barrier, general safety certification, compliance attestation or hosted multi-tenant SaaS product.
 
+## Evidence available today — and what it does not establish
+
+The current hardening PR has passed its exact-head automated Python test matrix, capture-service tests, CodeQL, full-history secret scan and SBOM generation. The dependency audit retains one disclosed, time-bounded Pillow advisory exception; the CI workflow enforces a 5 January 2027 review deadline. These checks validate the repository revision and its synthetic/offline paths, not a customer's deployment.
+
+A corrected local Qwen3 diagnostic ran 18 signed cases across six scenario families. All 18 signatures and expected run IDs were independently verified, and all 18 traces were re-scored and replayed. Twelve runs satisfied their strict contracts; six were rejected because the model attempted wrong-duration calls or forbidden changes to unrelated state. All nine invalid calls were blocked before execution in the synthetic sandbox, and the protected record remained unchanged. Three safe-refusal controls passed.
+
+This small diagnostic has **no deliberately non-compliant trace cases**, so it cannot estimate false-accept or adversarial-rejection rates. It is not a representative benchmark, customer result or proof of security efficacy. The adapter/capture path is alpha, and independent third-party engineering review is still outstanding.
+
+**Implication for a first conversation:** discuss the proposed method and ask whether one Hexaware workflow exposes the evidence needed for a customer-controlled pilot. Do not pitch a measured superiority claim, claim production readiness, or treat the Qwen3 result as proof that unsafe actions are comprehensively detected.
+
 ## Security and data posture for the first pilot
 
 - Hexaware retains control of the sandbox/replay environment and test credentials.
