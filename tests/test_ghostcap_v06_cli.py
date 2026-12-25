@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ghostcap_v06 import trace_sha256
 from ghostcap_v06.cli import DuplicateJSONKeyError, main, read_json
@@ -52,6 +53,17 @@ class GhostcapCliTests(unittest.TestCase):
             self.assertEqual(exit_code, 2)
             self.assertIn("must not overwrite an input file", stderr.getvalue())
             self.assertEqual(trace_path.read_text(encoding="utf-8"), original)
+
+    def test_strict_json_normalizes_decoder_recursion_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ordinary.json"
+            path.write_text('{"value": 1}', encoding="utf-8")
+            with patch(
+                "ghostcap_v06.strict_json.json.loads",
+                side_effect=RecursionError("simulated decoder recursion failure"),
+            ):
+                with self.assertRaisesRegex(ValueError, "JSON decoder recursion limit exceeded"):
+                    read_json(path)
 
     def test_strict_json_rejects_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as directory:
