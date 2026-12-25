@@ -1420,6 +1420,7 @@ def build_required_stripe_actions_from_contract(
             type(event) is not dict
             or event.get("argument_match", "subset") != "exact"
             or event.get("alternatives", [])
+            or type(event.get("max_occurs", 1)) is not int
             or event.get("max_occurs", 1) != 1
         ):
             raise ValueError(
