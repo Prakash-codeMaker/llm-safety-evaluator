@@ -46,9 +46,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
 - [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
-- [Release and commercial readiness register](docs/GHOSTCAP_RELEASE_AND_COMMERCIAL_READINESS.md)
 - [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
-- [Design-partner target list and tailored outreach pack](docs/GHOSTCAP_DESIGN_PARTNER_TARGETS_AND_OUTREACH.md)
 - [Competitive positioning and design-partner selection](docs/GHOSTCAP_POSITIONING_AND_PILOT_SELECTION.md) — dated landscape review, differentiation guardrails, prospect qualification and pilot metrics.
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 - [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
