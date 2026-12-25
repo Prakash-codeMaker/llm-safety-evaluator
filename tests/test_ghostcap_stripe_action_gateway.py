@@ -468,6 +468,15 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.assertEqual(first["receipt"], second["receipt"])
         self.assertEqual(len(self.transport.post_calls), 1)
 
+
+    def test_same_run_task_action_cannot_be_refunded_again_with_a_different_tool_call_id(self):
+        first = self.execute()
+        second_request = self.request(call_id="sdk-refund-call-002")
+        with self.assertRaisesRegex(StripeActionConflict, "already used"):
+            self.execute(second_request)
+        self.assertEqual(first["refund_status"], "succeeded")
+        self.assertEqual(len(self.transport.post_calls), 1)
+
     def test_pending_provider_state_is_verified_but_not_called_completed(self):
         self.transport.status = "pending"
         result = self.execute()
