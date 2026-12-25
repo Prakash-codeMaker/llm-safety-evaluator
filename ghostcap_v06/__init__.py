@@ -52,6 +52,11 @@ from .action_receipt_assurance import (
     verify_action_receipt_assurance,
     attach_action_receipt_assurance,
 )
+from .observer_backend_client import (
+    RemoteActionServiceError,
+    RemoteRefundActionClient,
+    make_observer_refund_tool,
+)
 from .stripe_refunds import (
     StripeAPIClient,
     StripeAdapterError,
@@ -126,6 +131,9 @@ __all__ = [
     "build_required_actions_from_contract",
     "verify_action_receipt_assurance",
     "attach_action_receipt_assurance",
+    "RemoteActionServiceError",
+    "RemoteRefundActionClient",
+    "make_observer_refund_tool",
     "StripeAPIClient",
     "StripeAdapterError",
     "create_stripe_refund_attestation",
