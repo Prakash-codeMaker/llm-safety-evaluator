@@ -40,9 +40,43 @@ This opt-in test creates a **new test-mode direct-charge PaymentIntent** on the 
 Prerequisites:
 - A Stripe platform **test-mode** secret key with Connect access to the selected connected test account.
 - A connected test account in the same sandbox as the platform key, with the `card_payments` capability active and an account configuration that supports direct charges. Stripe documents direct charges as requiring the connected account's active `card_payments` capability; confirm the chosen account type is eligible before running. The platform key needs account read access and the required PaymentIntent/refund read-write permissions for connected accounts.
-- Stripe CLI logged into that same platform account and able to forward connected-account events.
-- Python dependencies from the `capture-service` extra installed.
+- Stripe CLI installed and available on `PATH`. See the [official Stripe CLI installation instructions](https://docs.stripe.com/stripe-cli).
+- Python dependencies from the `capture-service`, `observer-gateway` and `trace-signatures` extras installed.
 
+### Preferred one-command local run
+
+Install the project extras from the repository root:
+
+```bash
+python -m pip install -e ".[capture-service,observer-gateway,trace-signatures]"
+```
+
+Set only the test platform key and connected test account ID. The local runner asks Stripe CLI for its current webhook signing secret, starts Connect-event forwarding, waits for the listener to become ready, runs the smoke test, and stops the listener. It passes credentials through child-process environments; it does not put the Stripe API key on a command line or print/store the webhook secret.
+
+PowerShell:
+
+```powershell
+$env:GHOSTCAP_STRIPE_TEST_SECRET_KEY = "sk_test_..."
+$env:GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID = "acct_..."
+ghostcap-stripe-connect-smoke-local --port 8766 --currency inr --amount-minor 5000 --payment-method pm_card_in
+```
+
+macOS/Linux:
+
+```bash
+export GHOSTCAP_STRIPE_TEST_SECRET_KEY='sk_test_...'
+export GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID='acct_...'
+ghostcap-stripe-connect-smoke-local --port 8766 --currency inr --amount-minor 5000 --payment-method pm_card_in
+```
+
+The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener log is held in a temporary directory and removed when the process exits. If the listener or smoke test fails after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
+
+### Manual two-terminal fallback
+
+Terminal 1 — start the Stripe CLI Connect listener. Keep it running:
+
+- A Stripe platform **test-mode** secret key with Connect access to the selected connected test account.
+- A connected test account in the same sandbox as the platform key, with the `card_payments` capability active and an account configuration that supports direct charges. Stripe documents direct charges as requiring the connected account's active `card_payments` capability; confirm the chosen account type is eligible before running. The platform key needs account read access and the required PaymentIntent/refund read-write permissions for connected accounts.
 Terminal 1 — start the Stripe CLI Connect listener. Keep it running:
 
 ```bash

@@ -382,8 +382,9 @@ def run_smoke_test(
             ):
                 raise RuntimeError("observer-bound Stripe action evaluation did not pass")
 
-            # The test is not complete until the real Stripe CLI Connect listener
-            # forwards a signed refund lifecycle event to this local service.
+            # A webhook row is inserted only after signature verification,
+            # GHOSTCAP metadata/reservation correlation, and a fresh provider GET.
+            # Wait for that correlated event rather than accepting any network traffic.
             deadline = time.monotonic() + webhook_timeout
             received = False
             while time.monotonic() < deadline:
@@ -399,10 +400,28 @@ def run_smoke_test(
                     "was recorded before timeout; inspect the test Dashboard before running another test"
                 )
             history = _receipt_history(ledger_path, result["refund_id"])
-            if len(history) < 2:
-                raise RuntimeError("Connect webhook was recorded but did not append refreshed receipt history")
+            if not history:
+                raise RuntimeError("correlated Connect webhook was recorded without signed receipt history")
             if history[-1]["outcome"] != "succeeded":
-                raise RuntimeError("latest webhook-refreshed provider receipt is not succeeded")
+                raise RuntimeError("latest provider receipt is not succeeded")
+            latest_receipt_report = verify_stripe_refund_action_receipt(
+                history[-1]["receipt"],
+                expected_request=expected_request,
+                expected_policy=policy,
+                expected_api_key_mode="test",
+                expected_resource_binding=bindings[resource_id],
+                trusted_issuer_public_keys={
+                    issuer_id: {issuer_key_id: issuer_public},
+                },
+                trusted_source_systems={
+                    issuer_id: {"stripe-connect:" + connected_account_id},
+                },
+            )
+            if (
+                latest_receipt_report.get("verified") is not True
+                or latest_receipt_report.get("execution_assured") is not True
+            ):
+                raise RuntimeError("latest webhook-associated Stripe receipt did not verify as execution-assured")
 
             return {
                 "status": "passed",

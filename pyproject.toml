@@ -47,6 +47,7 @@ ghostcap-verify-attestation = "ghostcap_v06.external_attestations:main"
 ghostcap-stripe-refund-attest = "ghostcap_v06.stripe_refunds:main"
 ghostcap-stripe-action = "ghostcap_v06.stripe_action_gateway:main"
 ghostcap-stripe-connect-smoke = "ghostcap_v06.stripe_connect_smoke:main"
+ghostcap-stripe-connect-smoke-local = "ghostcap_v06.stripe_connect_smoke_local:main"
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"

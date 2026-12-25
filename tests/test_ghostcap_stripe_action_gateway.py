@@ -475,6 +475,56 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.assertEqual({row[0] for row in history}, {"pending", "succeeded"})
         self.assertEqual(len(history), 2)
 
+    def test_signed_webhook_is_recorded_when_provider_status_is_already_succeeded(self):
+        initial = self.execute()
+        self.assertEqual(initial["refund_status"], "succeeded")
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_unchanged12345678",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {
+                "object": {
+                    "id": REFUND_ID,
+                    "object": "refund",
+                    "status": "succeeded",
+                    "metadata": self.transport.refunds[REFUND_ID]["metadata"],
+                }
+            },
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signed_payload = str(now).encode("ascii") + b"." + raw_body
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            signed_payload,
+            hashlib.sha256,
+        ).hexdigest()
+
+        result = self.backend.process_webhook(
+            raw_body,
+            f"t={now},v1={signature}",
+            endpoint_secret=endpoint_secret,
+            now_unix=now,
+        )
+        self.assertTrue(result["received"])
+        self.assertEqual(result["refund_status"], "succeeded")
+        self.assertEqual(result["receipt"], initial["receipt"])
+
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            receipt_count = connection.execute(
+                "SELECT COUNT(*) FROM stripe_refund_receipt_history WHERE refund_id=?",
+                (REFUND_ID,),
+            ).fetchone()[0]
+            webhook_count = connection.execute(
+                "SELECT COUNT(*) FROM stripe_webhook_events"
+            ).fetchone()[0]
+        # No duplicate receipt is needed for an unchanged provider state, but
+        # the correlated, signature-verified webhook must still be consumed.
+        self.assertEqual(receipt_count, 1)
+        self.assertEqual(webhook_count, 1)
+
     def test_webhook_for_unrelated_stripe_refund_is_ignored(self):
         endpoint_secret = "whsec_test_endpoint_secret_1234567890"
         now = int(time.time())
