@@ -6,6 +6,7 @@ import test from "node:test";
 const dataSource = await readFile(new URL("./demo-data.js", import.meta.url), "utf8");
 const html = await readFile(new URL("./index.html", import.meta.url), "utf8");
 const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+const verification = JSON.parse(await readFile(new URL("../artifacts/verification.json", import.meta.url), "utf8"));
 const context = { window: {} };
 runInNewContext(dataSource, context);
 const data = context.window.CONTEXT_EXPOSURE_DEMO;
@@ -53,6 +54,10 @@ test("demo carries the exact pinned image and three receipt references", () => {
   assert.match(data.meta.stateRoot, /^sha256-[0-9a-f]{64}$/);
   assert.equal(Object.keys(data.meta.receiptIds).length, 3);
   for (const id of Object.values(data.meta.receiptIds)) assert.match(id, /^qr_/);
+  assert.equal(data.meta.imageSha256, verification.image.sha256);
+  assert.equal(data.meta.stateRoot, verification.image.stateRoot);
+  assert.deepEqual(Object.values(data.meta.receiptIds), verification.queries.map((item) => item.receiptId));
+  assert.ok(verification.queries.every((item) => item.verified));
 });
 
 test("HTML is local-first, responsive and exposes the guided reviewer controls", () => {
