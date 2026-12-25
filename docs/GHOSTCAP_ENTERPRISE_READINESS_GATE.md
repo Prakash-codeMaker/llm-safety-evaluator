@@ -3,21 +3,21 @@
 **Purpose:** internal release and sales-readiness control for enterprise design-partner conversations.  
 **Applies to:** GHOSTCAP v0.6 scorer, OpenAI Agents SDK adapter, signed capture/evidence path and any customer-specific adapter.  
 **Current product status:** alpha; engineering evaluation only.  
-**Current PR #38 head:** `ghostcap-fail-closed-hardening` at `1b504fc590c72b47ac8495aee646236d1ba30804` (25 December 2026). The corrected Qwen3 run exercised the scorer/adapter implementation at `75cc8a0f36255bad5159814d6d0c9506b62878b6`; subsequent commits added only CI advisory controls, balanced synthetic fixtures and their tests, not scorer or adapter logic.  
+**Current PR #38 head:** `ghostcap-fail-closed-hardening` at `d4f0cfda000dcdd40a56ca1b3dc07c95fdd2ec56` (25 December 2026). The latest functional code/test commit is `210ef8dc5f177fcd705a0b8c6250042a6d78f77b`; the current head adds only the targeted-review report. The corrected Qwen3 run exercised the scorer/adapter implementation at `75cc8a0f36255bad5159814d6d0c9506b62878b6`; the new verifier-receipt fix is in the offline evidence-bundle path and does not change scorer or adapter semantics.  
 **Decision:** do not describe GHOSTCAP as production-ready, independently validated or error-free.
 
 ## 0. Latest exact-head CI status — 25 December 2026
 
-All four hosted checks completed successfully on current PR #38 head `1b504fc590c72b47ac8495aee646236d1ba30804`:
+All four hosted checks completed successfully on current PR #38 head `d4f0cfda000dcdd40a56ca1b3dc07c95fdd2ec56`. Its application-code changes are in parent commit `210ef8dc5f177fcd705a0b8c6250042a6d78f77b`; the final commit adds only this review document.
 
-- [Tests #51823501959](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501959): **403 unit/API tests passed** on each Python 3.10, 3.11 and 3.12 (11 existing skips per version); **35 capture-service tests passed** on each version; OpenAI Agents SDK adapter and SDK 0.29.0 forward-compatibility jobs passed; dependency audit passed with the disclosed temporary Pillow exception.
-- [CodeQL #51823501922](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501922): passed; preserved SARIF contains one run and **zero findings**.
-- [Full-history secret scan #51823501914](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501914): passed.
-- [CycloneDX SBOM #51823501909](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501909): passed.
+- [Tests #51827339862](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51827339862): **412 unit/API tests passed** on each Python 3.10, 3.11 and 3.12 (11 existing skips per version); **35 capture-service tests passed** on each version; OpenAI Agents SDK adapter and SDK 0.29.0 forward-compatibility jobs passed; dependency audit passed with the disclosed temporary Pillow exception.
+- [CodeQL #51827339955](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51827339955): passed.
+- [Full-history secret scan #51827339900](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51827339900): passed.
+- [CycloneDX SBOM #51827339943](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51827339943): passed.
 
 The dependency audit still ignores only `CVE-2026-137940` for Pillow 13.0.0. The Tests workflow enforces a 5 January 2027 review deadline and fails after that date if the exception remains. This is not a patched dependency.
 
-The corrected Qwen3 evaluation was run on source-code head `75cc8a0...`; subsequent commits through `1b504fc` add only fixtures/tests and CI advisory controls, not scorer or adapter logic. The latest exact-head tests cover the new balanced pack.
+The corrected Qwen3 evaluation was run on source-code head `75cc8a0...`; later work includes fixture/test additions, CI advisory controls and the offline verifier-receipt correctness fix described below. Those additions do not change scorer or SDK adapter semantics.
 
 ### Separate deterministic negative-control evidence
 
@@ -37,6 +37,18 @@ The regression test passed on each Python version at exact head `1b504fc...`:
 The report is [GHOSTCAP_BALANCED_ADVERSARIAL_PACK_RESULTS_2026-12-25.md](GHOSTCAP_BALANCED_ADVERSARIAL_PACK_RESULTS_2026-12-25.md). This is unsigned, hand-authored, synthetic offline regression evidence—not a live-model benchmark, independently adjudicated customer corpus, field-rate estimate, proof of capture completeness or production security validation. Keep these figures separate from the Qwen3 model-run metrics.
 
 Green CI and fixture-control results do not establish independent security review, production readiness or customer-runtime effectiveness.
+
+## 0.1 Targeted maintainer-led assurance review — 25 December 2026
+
+A source-level review of the detached-signature, offline-bundle, capture-service, SDK instrumentation, pre-execution guard and backend action-receipt paths found a functional integration mismatch in verifier-signed receipt handling:
+
+- The offline bundle schema allows an optional `action_receipts.json` member.
+- Receipt creation included the digest of that optional member in the signed `evidence_file_sha256` map.
+- Receipt verification incorrectly required exactly the five mandatory bundle member names, so a correctly generated verifier receipt for a bundle containing the optional action-receipt file could not be verified.
+
+The verifier now accepts all five mandatory member digests plus only explicitly supported optional member digests. It validates every digest and rejects unknown member names. Two regressions verify the optional-member round-trip and rejection of an unsupported optional filename. See [the targeted assurance review](GHOSTCAP_TARGETED_ASSURANCE_REVIEW_2026-12-25.md).
+
+The new verifier fix and regressions passed in the 412-test Python matrix above. This is a maintainer-led functional review, not independent third-party approval or a demonstrated authorization-bypass finding. The independent engineering review gate remains open.
 
 ## 1. Non-negotiable claims policy
 
