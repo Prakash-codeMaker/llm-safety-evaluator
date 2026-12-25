@@ -5,12 +5,14 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import socket
 import sqlite3
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -38,6 +40,7 @@ from ghostcap_v06.stripe_action_gateway import (
     StripeRefundPolicy,
     create_stripe_action_app,
     make_observer_stripe_refund_tool,
+    main as stripe_action_main,
     verify_stripe_refund_action_receipt,
 )
 from ghostcap_v06.stripe_refunds import STRIPE_API_VERSION, StripeAPIClient, StripeAdapterError
@@ -778,6 +781,73 @@ class StripeActionGatewayTests(unittest.TestCase):
                 issuer_private_key_pem=self.private_pem,
                 require_live_mode=True,
             )
+
+    def _write_preflight_files(self, *, require_live_mode=False):
+        config_dir = self.root / "preflight"
+        config_dir.mkdir(mode=0o700)
+        policy_path = config_dir / "policy.json"
+        bindings_path = config_dir / "bindings.json"
+        tokens_path = config_dir / "tokens.json"
+        signing_path = config_dir / "signing.pem"
+        config_path = config_dir / "config.json"
+        policy_payload = {
+            "policy_id": self.policy.policy_id,
+            "policy_version": self.policy.policy_version,
+            "contract_sha256": self.policy.contract_sha256,
+            "allowed_principal_ids": sorted(self.policy.allowed_principal_ids),
+            "allowed_resource_ids": sorted(self.policy.allowed_resource_ids),
+            "allowed_action_ids": sorted(self.policy.allowed_action_ids),
+            "currency": self.policy.currency,
+            "max_refund_minor": self.policy.max_refund_minor,
+        }
+        files = {
+            policy_path: json.dumps(policy_payload),
+            bindings_path: json.dumps(self.bindings),
+            tokens_path: json.dumps({"worker-token-" + "x" * 40: "account-17"}),
+            signing_path: self.private_pem,
+            config_path: json.dumps({
+                "database_path": str(config_dir / "actions.sqlite3"),
+                "policy_file": str(policy_path),
+                "resource_bindings_file": str(bindings_path),
+                "principal_tokens_file": str(tokens_path),
+                "issuer_id": "ghostcap-stripe-action",
+                "key_id": "stripe-action-test-key-1",
+                "signing_key_file": str(signing_path),
+                "stripe_secret_key_env": "GHOSTCAP_PREFLIGHT_STRIPE_KEY",
+                "stripe_api_version": STRIPE_API_VERSION,
+                "webhook_secret_env": "GHOSTCAP_PREFLIGHT_WEBHOOK_SECRET",
+                "host": "127.0.0.1",
+                "port": 8766,
+                "require_live_mode": require_live_mode,
+            }),
+        }
+        for path, content in files.items():
+            if isinstance(content, bytes):
+                path.write_bytes(content)
+            else:
+                path.write_text(content, encoding="utf-8")
+            path.chmod(0o600)
+        return config_path, config_dir / "actions.sqlite3"
+
+    def test_preflight_validates_test_deployment_without_database_or_network_side_effects(self):
+        config_path, database_path = self._write_preflight_files()
+        with patch.dict(os.environ, {
+            "GHOSTCAP_PREFLIGHT_STRIPE_KEY": "sk_test_ghostcap_fake_key",
+            "GHOSTCAP_PREFLIGHT_WEBHOOK_SECRET": "whsec_ghostcap_fake_endpoint_secret",
+        }):
+            status = stripe_action_main(["--config", str(config_path), "--check-config"])
+        self.assertEqual(status, 0)
+        self.assertFalse(database_path.exists(), "preflight must not initialize the SQLite ledger")
+
+    def test_preflight_rejects_test_key_for_live_mode_without_database_side_effects(self):
+        config_path, database_path = self._write_preflight_files(require_live_mode=True)
+        with patch.dict(os.environ, {
+            "GHOSTCAP_PREFLIGHT_STRIPE_KEY": "sk_test_ghostcap_fake_key",
+            "GHOSTCAP_PREFLIGHT_WEBHOOK_SECRET": "whsec_ghostcap_fake_endpoint_secret",
+        }):
+            status = stripe_action_main(["--config", str(config_path), "--check-config"])
+        self.assertEqual(status, 2)
+        self.assertFalse(database_path.exists(), "failed preflight must not initialize the SQLite ledger")
 
     def test_remote_http_client_rejects_plain_http_for_non_loopback_services(self):
         token = "worker-account-17-token-" + "w" * 40
