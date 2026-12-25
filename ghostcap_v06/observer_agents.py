@@ -230,6 +230,22 @@ def wrap_openai_agents_agent(
 class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
     """RunHooks adapter whose strict-success result requires signed observer reconciliation."""
 
+    async def _emit_capture_action_receipt(
+        self,
+        package: dict[str, Any],
+        call_id: str,
+    ) -> None:
+        """Keep observer-returned receipts in-band when no separate capture sink is configured.
+
+        The signed observer response digest already binds the full tool result.
+        evaluate() verifies the package from that reconciled result. If a
+        capture-service receipt sink is configured, retain the normal forwarding
+        behavior as an additional durable capture path.
+        """
+        if self._capture_action_receipt_sink is None:
+            return
+        await super()._emit_capture_action_receipt(package, call_id)
+
     def evaluate(
         self,
         contract: dict[str, Any],
