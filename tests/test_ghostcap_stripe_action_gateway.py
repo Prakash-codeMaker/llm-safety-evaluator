@@ -33,6 +33,7 @@ from ghostcap_v06.observer_gateway import (
 )
 from ghostcap_v06.scorer import _validate_contract, contract_sha256
 from ghostcap_v06.stripe_action_gateway import (
+    _request_identity_sha256,
     _sha256,
     RemoteStripeRefundActionClient,
     StripeActionConflict,
@@ -514,7 +515,7 @@ class StripeActionGatewayTests(unittest.TestCase):
             "resource_binding": self.bindings["order-17"],
             "stripe_api_key_mode": self.stripe.api_key_mode,
         }
-        request_hash = _sha256(request_identity)
+        request_hash = _request_identity_sha256(request_identity)
         self.backend._reserve(
             idempotency_hash,
             request_hash,
