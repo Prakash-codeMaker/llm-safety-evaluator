@@ -322,6 +322,15 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
             except Exception as exc:
                 receipt_extraction_error = type(exc).__name__
 
+        backend_receipt_packages = [
+            package for package in receipt_packages
+            if package.get("evidence", {}).get("schema") == "ghostcap.backend-action-receipt.v1"
+        ]
+        stripe_receipt_packages = [
+            package for package in receipt_packages
+            if package.get("evidence", {}).get("schema") == "ghostcap.stripe-refund-execution.v1"
+        ]
+
         declared_actions = contract.get("required_backend_actions", [])
         if type(declared_actions) is list and declared_actions:
             if (
@@ -399,7 +408,7 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
             report["observer_bound_execution_assured"] = (
                 assurance["observer_bound_execution_assured"]
             )
-        elif receipt_packages or receipt_extraction_error is not None:
+        elif backend_receipt_packages or receipt_extraction_error is not None:
             # A returned signed action receipt without a contract-declared
             # obligation is not silently accepted as a claimed protected write.
             report["action_receipt_assurance"] = {
@@ -419,5 +428,107 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
                     "contract-declared required_backend_actions obligation."
                 ),
             }
+            report["observer_bound_execution_assured"] = False
+        declared_stripe_actions = contract.get("required_stripe_actions", [])
+        if type(declared_stripe_actions) is list and declared_stripe_actions:
+            missing_configuration = []
+            if expected_stripe_policy is None:
+                missing_configuration.append("expected_stripe_policy")
+            if trusted_stripe_issuer_public_keys is None:
+                missing_configuration.append("trusted_stripe_issuer_public_keys")
+            if trusted_stripe_source_systems is None:
+                missing_configuration.append("trusted_stripe_source_systems")
+            if trusted_stripe_resource_bindings is None:
+                missing_configuration.append("trusted_stripe_resource_bindings")
+            if receipt_extraction_error is not None or missing_configuration:
+                stripe_assurance = {
+                    "schema": "ghostcap.stripe-action-receipt-assurance.v1",
+                    "status": "invalid" if receipt_extraction_error else "not_configured",
+                    "required_action_count": len(declared_stripe_actions),
+                    "verified_action_count": 0,
+                    "succeeded_action_count": 0,
+                    "missing_actions": [],
+                    "invalid_actions": [],
+                    "unclaimed_receipt_count": len(stripe_receipt_packages),
+                    "execution_assured": False,
+                    "task_strict_success": report.get("strict_success") is True,
+                    "affects_strict_success": False,
+                    "configuration_errors": missing_configuration,
+                }
+                if receipt_extraction_error is not None:
+                    stripe_assurance["receipt_extraction_error_type"] = receipt_extraction_error
+            else:
+                try:
+                    required_stripe_actions = build_required_stripe_actions_from_contract(
+                        contract,
+                        trace,
+                        expected_run_id=expected_observer_run_id,
+                    )
+                    stripe_assurance = verify_stripe_action_receipt_assurance(
+                        verification_report=report,
+                        captured_trace=trace,
+                        required_actions=required_stripe_actions,
+                        receipt_packages=stripe_receipt_packages,
+                        expected_run_id=expected_observer_run_id,
+                        expected_task_id=contract.get("task_id"),
+                        expected_contract_sha256=contract_sha256(contract),
+                        expected_policy=expected_stripe_policy,
+                        trusted_resource_bindings=trusted_stripe_resource_bindings,
+                        trusted_issuer_public_keys=trusted_stripe_issuer_public_keys,
+                        trusted_source_systems=trusted_stripe_source_systems,
+                    )
+                except Exception as exc:
+                    stripe_assurance = {
+                        "schema": "ghostcap.stripe-action-receipt-assurance.v1",
+                        "status": "invalid",
+                        "required_action_count": len(declared_stripe_actions),
+                        "verified_action_count": 0,
+                        "succeeded_action_count": 0,
+                        "missing_actions": [],
+                        "invalid_actions": [],
+                        "unclaimed_receipt_count": len(stripe_receipt_packages),
+                        "execution_assured": False,
+                        "task_strict_success": report.get("strict_success") is True,
+                        "affects_strict_success": False,
+                        "verification_error_type": type(exc).__name__,
+                    }
+            stripe_assurance["observer_evidence_verified"] = complete
+            stripe_bound = bool(
+                complete and stripe_assurance.get("execution_assured") is True
+            )
+            stripe_assurance["observer_bound_execution_assured"] = stripe_bound
+            if not complete:
+                stripe_assurance["execution_assured"] = False
+                stripe_assurance["observer_binding_error"] = (
+                    "Stripe receipt is not considered observer-bound because the signed "
+                    "observer stream is incomplete or does not reconcile with the SDK trace"
+                )
+            report["stripe_action_receipt_assurance"] = stripe_assurance
+            report["observer_bound_stripe_execution_assured"] = stripe_bound
+            if type(declared_actions) is list and declared_actions:
+                report["observer_bound_execution_assured"] = bool(
+                    report.get("observer_bound_execution_assured") is True and stripe_bound
+                )
+            else:
+                report["observer_bound_execution_assured"] = stripe_bound
+        elif stripe_receipt_packages:
+            report["stripe_action_receipt_assurance"] = {
+                "schema": "ghostcap.stripe-action-receipt-assurance.v1",
+                "status": "invalid",
+                "required_action_count": 0,
+                "verified_action_count": 0,
+                "succeeded_action_count": 0,
+                "missing_actions": [],
+                "invalid_actions": [],
+                "unclaimed_receipt_count": len(stripe_receipt_packages),
+                "execution_assured": False,
+                "task_strict_success": report.get("strict_success") is True,
+                "affects_strict_success": False,
+                "interpretation": (
+                    "A Stripe refund receipt was returned without a matching "
+                    "contract-declared required_stripe_actions obligation."
+                ),
+            }
+            report["observer_bound_stripe_execution_assured"] = False
             report["observer_bound_execution_assured"] = False
         return report
