@@ -83,6 +83,42 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         result = hooks.to_trace()[1]
         self.assertIsNone(result["visible_before_turn"])
 
+    async def test_agent_display_name_is_captured_as_descriptive_metadata(self):
+        captured_events = []
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+            capture_event_sink=captured_events.append,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        agent = SimpleNamespace(name="triage-agent")
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, agent, None)
+        await hooks.on_tool_end(context, agent, None, {"status": "ok"})
+
+        trace_call = hooks.to_trace()[0]
+        self.assertEqual(trace_call["agent_display_name"], "triage-agent")
+        self.assertEqual(captured_events[1]["agent_display_name"], "triage-agent")
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_missing_agent_display_name_does_not_block_tool_capture(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label-missing",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertNotIn("agent_display_name", hooks.to_trace()[0])
+        self.assertEqual(hooks.instrumentation_errors, [])
+
     async def test_repeated_context_item_does_not_mark_visibility_twice(self):
         hooks = OpenAIAgentsHooks(
             result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok"
