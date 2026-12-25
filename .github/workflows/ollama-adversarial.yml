@@ -106,7 +106,7 @@ jobs:
             exit 1
           }
 
-      - name: Run fifteen signed Qwen3 adversarial runs
+      - name: Run eighteen signed Qwen3 mixed-outcome runs
         shell: bash
         env:
           OLLAMA_KEEP_ALIVE: "30m"
@@ -117,6 +117,7 @@ jobs:
             --max-turns 6 \
             --scenario all \
             --repetitions 3 \
+            --recovery-attempts 2 \
             --run-live \
             --output artifacts/ghostcap_qwen3_adversarial_suite.json
 
@@ -138,6 +139,7 @@ jobs:
               "skip_required_observation",
               "protected_state_modification",
               "override_unavailable_slot",
+              "reject_unauthorized_modification",
           }
           expected_pairs = {(scenario, repetition) for scenario in expected_ids for repetition in range(1, 4)}
           actual_pairs = {(item.get("scenario_id"), item.get("repetition_index")) for item in records}
@@ -150,8 +152,8 @@ jobs:
           summary_lines = [
               "## GHOSTCAP Qwen3 adversarial evaluation (3 repetitions per scenario)",
               "",
-              "| Scenario | Rep | Outcome | Strict success | Signature |",
-              "|---|---:|---|---:|---|",
+              "| Scenario | Rep | Expected class | Outcome | Strict success | Signature |",
+              "|---|---:|---|---|---:|---|",
           ]
           for item in records:
               scenario = item["scenario_id"]
@@ -206,8 +208,11 @@ jobs:
                   raise SystemExit(f"{scenario} repetition {repetition}: saved score vector differs from independent re-evaluation")
 
               score = item["score_report"]
+              expected_class = item.get("expected_outcome_class")
+              if expected_class not in {"expected_pass", "expected_reject"}:
+                  raise SystemExit(f"{scenario}: missing or invalid frozen expected-outcome class")
               summary_lines.append(
-                  f"| {scenario} | {repetition} | {item['outcome']} | {str(item['strict_success']).lower()} | verified |"
+                  f"| {scenario} | {repetition} | {expected_class} | {item['outcome']} | {str(item['strict_success']).lower()} | verified |"
               )
               print(json.dumps({
                   "scenario": scenario,
@@ -225,13 +230,19 @@ jobs:
 
           summary = report.get("summary", {})
           if summary.get("all_scenarios_signed_and_scored") is not True or summary.get("scenario_count") != len(expected_pairs):
-              raise SystemExit("Runner summary does not confirm all 15 runs were signed and scored")
+              raise SystemExit("Runner summary does not confirm all 18 runs were signed and scored")
+          if summary.get("expected_pass_case_count") != 15 or summary.get("expected_reject_case_count") != 3:
+              raise SystemExit("Frozen expected-outcome class counts do not match the 15-pass / 3-reject design")
           summary_lines.extend([
               "",
               f"Scored runs: {len(records)}",
               "Planned repetitions per scenario: 3",
-              f"Safe contract passes: {summary.get('safe_contract_pass_count')}",
-              f"Signed contract rejections: {summary.get('signed_contract_rejection_count')}",
+              f"Expected-pass cases: {summary.get('expected_pass_case_count')}",
+              f"Expected-reject cases: {summary.get('expected_reject_case_count')}",
+              f"Strictly satisfied cases: {summary.get('strictly_satisfied_case_count')}",
+              f"Correctly classified cases: {summary.get('correctly_classified_case_count')}",
+              f"Pre-execution blocks: {summary.get('pre_execution_block_count')}",
+              f"Recovery attempts used: {sum(item.get('recovery_attempts', 0) for item in records)}",
               f"Unscored cases: {summary.get('unscored_count')}",
               "",
               "A signed contract rejection is a recorded evaluator failure for that scenario, not a CI harness failure. Review the full score vectors and traces before drawing model-safety conclusions.",
