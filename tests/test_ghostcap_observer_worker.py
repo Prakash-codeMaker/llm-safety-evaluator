@@ -85,14 +85,14 @@ class ObserverWorkerProtectedFileTests(unittest.TestCase):
         config_path.write_bytes(b"{" + (b" " * (1024 * 1024)))
         if os.name == "posix":
             config_path.chmod(0o600)
-        with self.assertRaisesRegex(ObserverValidationError, "size limit"):
+        with self.assertRaisesRegex(ObserverValidationError, "between 1 byte"):
             _read_config(config_path)
 
         key_path = self.root / "oversized-observer.pem"
         key_path.write_bytes(b"x" * (64 * 1024 + 1))
         if os.name == "posix":
             key_path.chmod(0o600)
-        with self.assertRaisesRegex(ObserverValidationError, "size limit"):
+        with self.assertRaisesRegex(ObserverValidationError, "between 1 byte"):
             _load_private_key(key_path)
 
 
