@@ -34,7 +34,13 @@ from .stripe_refunds import (
     STRIPE_API_VERSION,
     StripeAPIClient,
     StripeAdapterError,
+    _NoRedirectHandler,
 )
+
+try:
+    from fastapi import Request as _FastAPIRequest
+except ImportError:
+    _FastAPIRequest = Any  # FastAPI is an optional runtime extra.
 
 _MAX_PENDING_RETRY_SECONDS = 20 * 60 * 60
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
@@ -837,7 +843,7 @@ def create_stripe_action_app(
 ):
     """Create an authenticated HTTP API; bearer tokens map to principals server-side."""
     try:
-        from fastapi import FastAPI, Header, HTTPException, Request
+        from fastapi import FastAPI, Header, HTTPException
         from fastapi.responses import JSONResponse
         from .capture_service import _RequestBodyLimitMiddleware
     except ImportError as exc:
@@ -917,7 +923,7 @@ def create_stripe_action_app(
 
     @app.post("/webhooks/stripe")
     async def stripe_webhook(
-        request: Request,
+        request: _FastAPIRequest,
         stripe_signature: str | None = Header(default=None, alias="Stripe-Signature"),
     ):
         if webhook_endpoint_secret is None:
@@ -969,7 +975,7 @@ class RemoteStripeRefundActionClient:
         self._base_url = base_url.rstrip("/")
         self._bearer_token = bearer_token
         self._timeout = float(timeout)
-        self._opener = urllib.request.build_opener(_NoRedirect())
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
     def refund(
         self,
