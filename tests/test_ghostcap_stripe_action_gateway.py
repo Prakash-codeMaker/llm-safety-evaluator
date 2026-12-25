@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import socket
 import sqlite3
@@ -382,6 +384,81 @@ class StripeActionGatewayTests(unittest.TestCase):
         finally:
             server.should_exit = True
             server_thread.join(timeout=5)
+
+
+    def test_signed_webhook_refreshes_provider_status_and_preserves_immutable_receipt_history(self):
+        self.transport.status = "pending"
+        initial = self.execute()
+        self.assertEqual(initial["refund_status"], "pending")
+        self.transport.status = "succeeded"
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_123456789012",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {
+                "object": {
+                    "id": REFUND_ID,
+                    "object": "refund",
+                    "status": "succeeded",
+                }
+            },
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signed_payload = str(now).encode("ascii") + b"." + raw_body
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            signed_payload,
+            hashlib.sha256,
+        ).hexdigest()
+        header = f"t={now},v1={signature}"
+
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={"worker-account-17-token-" + "w" * 40: "account-17"},
+            webhook_endpoint_secret=endpoint_secret,
+        )
+        from fastapi.testclient import TestClient
+        with TestClient(app) as client:
+            response = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers={"Stripe-Signature": header},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            update = response.json()
+            self.assertEqual(update["refund_status"], "succeeded")
+            self.assertFalse(update["duplicate"])
+
+            duplicate = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers={"Stripe-Signature": header},
+            )
+            self.assertEqual(duplicate.status_code, 200, duplicate.text)
+            self.assertTrue(duplicate.json()["duplicate"])
+
+            invalid = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers={"Stripe-Signature": "t=1,v1=" + "0" * 64},
+            )
+            self.assertEqual(invalid.status_code, 400, invalid.text)
+
+        verification = self.verify(update["receipt"])
+        self.assertTrue(verification["verified"], verification)
+        self.assertTrue(verification["execution_assured"], verification)
+        self.assertEqual(verification["provider_outcome"], "succeeded")
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            history = connection.execute(
+                "SELECT outcome, receipt_json FROM stripe_refund_receipt_history "
+                "WHERE refund_id=? ORDER BY recorded_at, attestation_id",
+                (REFUND_ID,),
+            ).fetchall()
+        self.assertEqual({row[0] for row in history}, {"pending", "succeeded"})
+        self.assertEqual(len(history), 2)
 
     def test_retry_reuses_receipt_without_second_stripe_post(self):
         first = self.execute()
