@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import os
 import socket
@@ -15,6 +16,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 from pathlib import Path
+from contextlib import redirect_stderr, redirect_stdout
 from urllib.parse import parse_qs
 
 import uvicorn
@@ -884,13 +886,28 @@ class StripeActionGatewayTests(unittest.TestCase):
 
     def test_preflight_validates_test_deployment_without_database_or_network_side_effects(self):
         config_path, database_path = self._write_preflight_files()
+        stdout = io.StringIO()
         with patch.dict(os.environ, {
             "GHOSTCAP_PREFLIGHT_STRIPE_KEY": "sk_test_ghostcap_fake_key",
             "GHOSTCAP_PREFLIGHT_WEBHOOK_SECRET": "whsec_ghostcap_fake_endpoint_secret",
-        }):
+        }), redirect_stdout(stdout):
             status = stripe_action_main(["--config", str(config_path), "--check-config"])
         self.assertEqual(status, 0)
+        self.assertNotIn("Stripe API key mode:", stdout.getvalue())
+        self.assertIn("Credential files: validated; secret values suppressed", stdout.getvalue())
         self.assertFalse(database_path.exists(), "preflight must not initialize the SQLite ledger")
+
+    def test_cli_suppresses_exception_details_that_could_contain_secrets(self):
+        secret_marker = "sk_live_never-log-this-secret"
+        stderr = io.StringIO()
+        with patch(
+            "ghostcap_v06.stripe_action_gateway._load_stripe_action_settings",
+            side_effect=ValueError(secret_marker),
+        ), redirect_stderr(stderr):
+            status = stripe_action_main(["--config", str(self.root / "unused.json")])
+        self.assertEqual(status, 2)
+        self.assertNotIn(secret_marker, stderr.getvalue())
+        self.assertIn("details suppressed", stderr.getvalue())
 
     def test_preflight_rejects_test_key_for_live_mode_without_database_side_effects(self):
         config_path, database_path = self._write_preflight_files(require_live_mode=True)
