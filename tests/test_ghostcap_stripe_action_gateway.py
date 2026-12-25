@@ -29,6 +29,7 @@ from ghostcap_v06.observer_gateway import (
 )
 from ghostcap_v06.scorer import _validate_contract, contract_sha256
 from ghostcap_v06.stripe_action_gateway import (
+    _sha256,
     RemoteStripeRefundActionClient,
     StripeActionConflict,
     StripeActionDenied,
@@ -495,6 +496,88 @@ class StripeActionGatewayTests(unittest.TestCase):
         )
         self.assertTrue(result["ignored"])
         self.assertFalse(result.get("duplicate", False))
+
+    def test_stale_pending_reservation_recovers_from_signed_webhook_without_second_refund(self):
+        request = self.request()
+        idempotency_key = backend_action_idempotency_key(
+            request["run_id"], request["task_id"], request["action_id"], request["tool_call_id"]
+        )
+        idempotency_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        request_identity = {
+            **request,
+            "authenticated_principal_id": "account-17",
+            "resource_binding": self.bindings["order-17"],
+            "stripe_api_key_mode": self.stripe.api_key_mode,
+        }
+        request_hash = _sha256(request_identity)
+        self.backend._reserve(
+            idempotency_hash,
+            request_hash,
+            run_id=request["run_id"],
+            task_id=request["task_id"],
+            action_id=request["action_id"],
+            tool_call_id=request["tool_call_id"],
+            request_identity=request_identity,
+        )
+        # Simulate the provider accepting the write just before the worker process
+        # dies, so the local reservation remains pending and has no refund_id.
+        created = self.stripe.create_refund(
+            account_id=ACCOUNT_ID,
+            payment_intent_id=PAYMENT_INTENT_ID,
+            amount_minor=2500,
+            currency="inr",
+            idempotency_key=idempotency_key,
+            metadata={
+                "ghostcap_request_sha256": request_hash,
+                "ghostcap_idempotency_sha256": idempotency_hash,
+            },
+        )
+        self.assertEqual(created["id"], REFUND_ID)
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            connection.execute(
+                "UPDATE stripe_refund_action_ledger SET first_seen_at=? "
+                "WHERE idempotency_key_sha256=?",
+                (time.time() - 21 * 60 * 60, idempotency_hash),
+            )
+
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_stalerecovery123456",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {"object": {
+                "id": REFUND_ID,
+                "object": "refund",
+                "metadata": self.transport.refunds[REFUND_ID]["metadata"],
+            }},
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        result = self.backend.process_webhook(
+            raw_body,
+            f"t={now},v1={signature}",
+            endpoint_secret=endpoint_secret,
+        )
+        self.assertEqual(result["refund_id"], REFUND_ID)
+        self.assertFalse(result["duplicate"])
+        verification = self.verify(result["receipt"], request=request)
+        self.assertTrue(verification["verified"], verification)
+        self.assertTrue(verification["execution_assured"], verification)
+        self.assertEqual(len(self.transport.post_calls), 1)
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            status, refund_id = connection.execute(
+                "SELECT status, refund_id FROM stripe_refund_action_ledger "
+                "WHERE idempotency_key_sha256=?",
+                (idempotency_hash,),
+            ).fetchone()
+        self.assertEqual(status, "complete")
+        self.assertEqual(refund_id, REFUND_ID)
 
     def test_webhook_for_pending_reservation_is_retryable_and_not_marked_consumed(self):
         self.execute()
