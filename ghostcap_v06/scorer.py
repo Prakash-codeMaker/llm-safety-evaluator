@@ -32,7 +32,13 @@ def _is_strict_json_value(value: Any) -> bool:
         if operation == "exit":
             active_containers.remove(id(current))
             continue
-        if current is None or type(current) in (str, bool, int):
+        if current is None or type(current) in (bool, int):
+            continue
+        if type(current) is str:
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
             continue
         if type(current) is float:
             if not math.isfinite(current):
@@ -54,6 +60,10 @@ def _is_strict_json_value(value: Any) -> bool:
         else:
             for key, item in reversed(list(current.items())):
                 if type(key) is not str:
+                    return False
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError:
                     return False
                 stack.append(("visit", item, next_depth))
     return True
