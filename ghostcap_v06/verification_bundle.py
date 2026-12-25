@@ -37,28 +37,11 @@ _RECEIPT_PAYLOAD_FIELDS = {
 }
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON object key: {key}")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
+from .strict_json import read_strict_json
 
 
 def _read_json(path: Path) -> Any:
-    raw = path.read_bytes()
-    if len(raw) > MAX_FILE_BYTES:
-        raise ValueError(f"{path.name}: exceeds the {MAX_FILE_BYTES}-byte input limit")
-    return json.loads(
-        raw.decode("utf-8"),
-        object_pairs_hook=_unique_object,
-        parse_constant=_reject_constant,
-    )
+    return read_strict_json(path, max_bytes=MAX_FILE_BYTES)
 
 
 def _strict_json_value(value: Any) -> bool:
