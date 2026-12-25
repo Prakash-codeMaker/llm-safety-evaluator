@@ -121,6 +121,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_capture_service.py" -v
       - name: Test observer worker to authenticated remote action service
         run: python -m unittest discover -s tests -p "test_ghostcap_observer_remote_action_service.py" -v
+      - name: Compile Stripe Connect action implementation and tests
+        run: python -m compileall -q ghostcap_v06/stripe_action_gateway.py ghostcap_v06/stripe_refunds.py tests/test_ghostcap_stripe_action_gateway.py
+      - name: Test Stripe Connect action service, observer receipts and webhook lifecycle
+        run: python -m unittest discover -s tests -p "test_ghostcap_stripe_action_gateway.py" -v
 
 
   # Keep 0.28.0 as the reproducible default while checking the newest SDK
