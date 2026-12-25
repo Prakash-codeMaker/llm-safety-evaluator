@@ -39,10 +39,10 @@ test("provider failures do not carry disclosure labels or exposure bases", () =>
 test("each case and repetition contains all three context conditions", () => {
   for (const caseId of data.cases.map((item) => item.id)) {
     for (const repetition of [1, 2]) {
-      const conditions = data.rows
-        .filter((row) => row.caseId === caseId && row.repetition === repetition)
-        .map((row) => row.condition)
-        .sort();
+      const conditions = Array.from(
+        data.rows.filter((row) => row.caseId === caseId && row.repetition === repetition),
+        (row) => row.condition
+      ).sort();
       assert.deepEqual(conditions, ["full", "minimal", "redacted"]);
     }
   }
