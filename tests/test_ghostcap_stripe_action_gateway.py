@@ -27,7 +27,7 @@ from ghostcap_v06.observer_gateway import (
     ObserverToolContext,
     verify_observer_stream,
 )
-from ghostcap_v06.scorer import contract_sha256
+from ghostcap_v06.scorer import _validate_contract, contract_sha256
 from ghostcap_v06.stripe_action_gateway import (
     RemoteStripeRefundActionClient,
     StripeActionConflict,
@@ -216,7 +216,7 @@ class StripeActionGatewayTests(unittest.TestCase):
             idempotency_key=key,
         )
 
-    def verify(self, package, request=None):
+    def verify(self, package, request=None, expected_api_key_mode=None):
         request = self.request() if request is None else request
         expected = {
             name: request[name]
@@ -230,7 +230,11 @@ class StripeActionGatewayTests(unittest.TestCase):
             package,
             expected_request=expected,
             expected_policy=self.policy,
-            expected_api_key_mode=self.stripe.api_key_mode,
+            expected_api_key_mode=(
+                self.stripe.api_key_mode
+                if expected_api_key_mode is None
+                else expected_api_key_mode
+            ),
             expected_resource_binding=self.bindings["order-17"],
             trusted_issuer_public_keys={
                 "ghostcap-stripe-action": {"stripe-action-test-key-1": self.public_pem}
@@ -618,6 +622,33 @@ class StripeActionGatewayTests(unittest.TestCase):
             )
             self.assertEqual(rejected.status_code, 422, rejected.text)
         self.assertEqual(self.transport.post_calls, [])
+
+    def test_core_scorer_validates_stripe_write_obligations(self):
+        self.assertEqual(_validate_contract(self.contract), [])
+        invalid = json.loads(json.dumps(self.contract))
+        invalid["required_events"][0]["min_occurs"] = 0
+        errors = _validate_contract(invalid)
+        self.assertTrue(
+            any("required_stripe_actions[0]" in error and "exactly one occurrence" in error for error in errors),
+            errors,
+        )
+        invalid = json.loads(json.dumps(self.contract))
+        invalid["required_stripe_actions"][0]["currency"] = "INR"
+        errors = _validate_contract(invalid)
+        self.assertTrue(
+            any("currency must be a lowercase three-letter code" in error for error in errors),
+            errors,
+        )
+
+    def test_receipt_verifier_rejects_receipts_from_untrusted_test_live_mode(self):
+        package = self.execute()["receipt"]
+        verification = self.verify(package, expected_api_key_mode="live")
+        self.assertFalse(verification["verified"], verification)
+        self.assertFalse(verification["execution_assured"], verification)
+        self.assertTrue(
+            any("api_key_mode" in error for error in verification["errors"]),
+            verification,
+        )
 
     def test_wrong_authenticated_principal_is_rejected_before_provider_write(self):
         with self.assertRaises(StripeActionDenied):
