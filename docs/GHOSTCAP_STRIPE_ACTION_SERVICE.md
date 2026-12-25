@@ -24,7 +24,7 @@ The backend issuer signature is GHOSTCAP's own attestation about an observed Str
 - **Principal identity:** bearer tokens are mapped to principals in service configuration; the request body has no principal field.
 - **Resource binding:** the request supplies only an application resource ID. The service resolves the connected account and PaymentIntent from a protected, operator-managed mapping.
 - **Policy binding:** action ID, policy ID/version, exact contract SHA-256, principal, resource, amount and currency are checked against a server-side policy.
-- **Idempotency:** the service independently recomputes the domain-separated key from run/task/action/tool-call identity and requires it in the `Idempotency-Key` header. The same key is passed to Stripe.
+- **Idempotency:** the service independently recomputes the domain-separated key from run/task/action/tool-call identity and requires it in the `Idempotency-Key` header. The same key is passed to Stripe. A SQLite uniqueness guard also permits only one write per run/task/action and run/task/tool-call identity, even if a retry changes the tool-call ID.
 - **Crash handling:** a durable local reservation is written before the provider request. Retries reuse the same Stripe key for up to 20 hours. A still-pending request older than that is frozen for reconciliation rather than retried with a new key. Stripe documents idempotency-key retention of at least 24 hours for API v1; the shorter local window is a safety margin.
 - **Provider-state confirmation:** the service performs a follow-up GET and checks the returned refund against the pinned connected account, PaymentIntent, amount and currency.
 - **Outcome semantics:** `pending`, `requires_action`, `failed` and `canceled` are not successful refund outcomes. The tool returns `refunded: true` only when the Stripe refund status is `succeeded`.
@@ -114,7 +114,7 @@ sudo systemctl enable --now ghostcap-stripe-action
 sudo systemctl status ghostcap-stripe-action
 ```
 
-The service binds to loopback at `127.0.0.1:8766` by default, suitable for a co-located observer worker. The worker should connect through `RemoteStripeRefundActionClient` and receive a principal-mapped token only through its protected environment. For a separate host, the client requires HTTPS. To enable a non-loopback service bind, the CLI requires `--allow-remote-bind`; that flag alone does not add TLS. Put the service behind a reviewed HTTPS/mTLS reverse proxy and enforce network ACLs, rate limits and egress allowlisting. The Stripe service needs outbound HTTPS to Stripe's API; unlike the isolated observer worker, do not deny its egress to the provider.
+The service binds to loopback at `127.0.0.1:8766` by default, suitable for a co-located observer worker. The worker should connect through `RemoteStripeRefundActionClient` and receive a principal-mapped token only through its protected environment. The Stripe Dashboard cannot deliver webhooks directly to a loopback address: expose `https://your-domain/webhooks/stripe` through a reviewed public HTTPS reverse proxy or webhook forwarder that forwards the original request body and `Stripe-Signature` header unchanged to `http://127.0.0.1:8766/webhooks/stripe`. For a separate host, the client requires HTTPS. To enable a non-loopback service bind, the CLI requires `--allow-remote-bind`; that flag alone does not add TLS. Put the service behind a reviewed HTTPS/mTLS reverse proxy and enforce network ACLs, rate limits and egress allowlisting. The Stripe service needs outbound HTTPS to Stripe's API; unlike the isolated observer worker, do not deny its egress to the provider.
 
 ## Observer worker integration
 
@@ -212,7 +212,7 @@ A status update received later by webhook creates a new signed provider-state re
 This is a real Stripe API integration surface with mocked transport tests, but it is **not production-approved payment infrastructure**. Before a live rollout, complete all of the following:
 
 - Exercise Stripe test mode with a dedicated Connect test account and synthetic PaymentIntents. Verify refunds, retries, webhook signatures, replay behavior and status transitions in the actual Stripe account.
-- Integrate the application's own order/payment database and an outbox/reconciliation process. The local action ledger cannot atomically commit a transaction in the application database and Stripe.
+- Integrate the application's own order/payment database and an outbox/reconciliation process. The local action ledger cannot atomically commit a transaction in the application database and Stripe. The service-level unique indexes prevent one declared run/task/action from issuing multiple writes, but they do not replace locking or state transitions in the application order database.
 - Replace static bearer-token files with an identity provider or short-lived workload credentials; add rotation/revocation and request auditing.
 - Move the signing key to a KMS/HSM or isolated signer; establish key custody, revocation, rotation and public-key pinning procedures.
 - Deploy TLS/mTLS at a reviewed ingress, egress allowlisting, firewall policy, rate limiting, monitoring, backups and recovery tests.
