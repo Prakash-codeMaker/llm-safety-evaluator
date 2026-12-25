@@ -420,6 +420,39 @@ class ContractScorerTests(unittest.TestCase):
         self.assertTrue(result["strict_success"], result)
         self.assertTrue(result["effect_annotations_complete"])
 
+    def test_missing_effect_coverage_is_unknown_and_fails_forbidden_path_contracts(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "unknown-effect-coverage",
+            "required_events": [{
+                "id": "write", "tool": "write_target", "arguments": {"id": "T"},
+                "result": {"written": True},
+            }],
+            "dependencies": [], "goal_state": {"target.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["accounts.*"],
+        }
+        trace_without_coverage = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_target", arguments={"id": "T"}),
+            ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2),
+        ]
+
+        unknown = evaluate(contract, trace_without_coverage, {}, {"target": {"done": True}})
+        self.assertFalse(unknown["effect_annotations_complete"])
+        self.assertTrue(unknown["effect_annotations_required"])
+        self.assertEqual(unknown["effect_annotations_missing_call_ids"], ["w"])
+        self.assertIsNone(unknown["forbidden_effects_absent"])
+        self.assertFalse(unknown["strict_success"])
+
+        # An explicit empty list is different: it records complete coverage
+        # and an observation that no side effects occurred.
+        trace_with_explicit_none = [
+            trace_without_coverage[0],
+            {**trace_without_coverage[1], "effects": []},
+        ]
+        observed_none = evaluate(contract, trace_with_explicit_none, {}, {"target": {"done": True}})
+        self.assertTrue(observed_none["effect_annotations_complete"])
+        self.assertTrue(observed_none["forbidden_effects_absent"])
+        self.assertTrue(observed_none["strict_success"], observed_none)
+
     def test_boolean_is_not_accepted_as_visible_turn_index(self):
         trace = calendar_trace()
         trace[1]["visible_before_turn"] = True
