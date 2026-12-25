@@ -47,6 +47,7 @@ from .action_gateway import (
 )
 from .action_gateway_service import create_app as create_action_app
 from .action_receipt_assurance import (
+    backend_action_idempotency_key,
     build_required_actions_from_contract,
     verify_action_receipt_assurance,
     attach_action_receipt_assurance,
@@ -121,6 +122,7 @@ __all__ = [
     "SandboxRefundBackend",
     "verify_backend_action_receipt",
     "create_action_app",
+    "backend_action_idempotency_key",
     "build_required_actions_from_contract",
     "verify_action_receipt_assurance",
     "attach_action_receipt_assurance",
