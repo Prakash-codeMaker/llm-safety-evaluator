@@ -138,6 +138,7 @@ class CaptureLedgerTests(unittest.TestCase):
             {
                 "kind": "tool_call", "call_id": "call-1", "turn_index": 1,
                 "tool": "lookup_record", "arguments": {"record_id": "A-17"},
+                "agent_display_name": "triage-agent",
             },
             {
                 "kind": "tool_result", "call_id": "call-1", "ok": True,
@@ -147,6 +148,20 @@ class CaptureLedgerTests(unittest.TestCase):
         ]
         for event in events:
             self.ledger.append_event(self.run_id, event)
+
+    def test_capture_rejects_invalid_agent_display_name(self):
+        with self.assertRaisesRegex(CaptureValidationError, "agent_display_name"):
+            self.ledger.append_event(
+                self.run_id,
+                {
+                    "kind": "tool_call",
+                    "call_id": "call-bad-agent-label",
+                    "turn_index": 1,
+                    "tool": "lookup_record",
+                    "arguments": {"record_id": "A-17"},
+                    "agent_display_name": "",
+                },
+            )
 
     def test_complete_capture_is_signed_and_consumed_exactly_once(self):
         self.record_complete_run()
@@ -158,6 +173,7 @@ class CaptureLedgerTests(unittest.TestCase):
         self.assertEqual(evidence["status"], "consumed")
         self.assertEqual(evidence["expected_run_id"], self.run_id)
         self.assertEqual(evidence["trace"][1]["visible_before_turn"], 2)
+        self.assertEqual(evidence["trace"][0]["agent_display_name"], "triage-agent")
 
         verified = verify_trace_signature(
             evidence["trace"],
