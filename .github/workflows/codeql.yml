@@ -31,14 +31,16 @@ jobs:
           build-mode: none
           queries: security-extended
       - name: Perform CodeQL analysis
+        id: analyze
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:python"
+          output: codeql-sarif
       - name: Preserve CodeQL SARIF for security triage
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: codeql-sarif-${{ github.sha }}
-          path: results/python.sarif
+          path: codeql-sarif/
           if-no-files-found: error
           retention-days: 14
