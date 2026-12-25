@@ -103,6 +103,8 @@ This small diagnostic has **no deliberately non-compliant trace cases**, so it c
 
 **Implication for a first conversation:** discuss the proposed method and ask whether one Hexaware workflow exposes the evidence needed for a customer-controlled pilot. Do not pitch a measured superiority claim, claim production readiness, or treat the Qwen3 result as proof that unsafe actions are comprehensively detected.
 
+A separate four-case offline example pack is also shipped in the repository: one valid 60-minute booking and three fixed negative controls (wrong duration, missing model observation, and protected-state mutation). Its regression test asserts one true pass, three true rejects and no misclassifications for those synthetic fixtures. This demonstrates that the deterministic scorer can reject those specific constructed counterexamples; it is not a live-model benchmark or an estimate of field false-accept rates. We keep this evidence separate from the Qwen3 run above.
+
 ## Security and data posture for the first pilot
 
 - Hexaware retains control of the sandbox/replay environment and test credentials.
