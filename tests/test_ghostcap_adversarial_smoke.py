@@ -25,7 +25,7 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
     def test_plan_accepts_second_local_model_family_without_changing_scenarios(self):
         plan = build_plan("llama3.2:3b", 6)
         self.assertEqual(plan["model_requested"], "llama3.2:3b")
-        self.assertEqual(plan["scenario_count"], 5)
+        self.assertEqual(plan["scenario_count"], 6)
         self.assertEqual(plan["scenario_ids"], list(SCENARIOS))
 
     def test_plan_rejects_moving_latest_alias(self):
