@@ -326,6 +326,7 @@ class StripeAPIClient:
         currency: str,
         idempotency_key: str,
         smoke_test_id: str,
+        payment_method: str = "pm_card_in",
     ) -> dict[str, Any]:
         """Create a confirmed, card-based direct charge only with a Stripe test key.
 
@@ -343,6 +344,8 @@ class StripeAPIClient:
             raise ValueError("smoke-test currency must be a lowercase three-letter code")
         if type(smoke_test_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", smoke_test_id):
             raise ValueError("smoke_test_id must be a 32-character lowercase hexadecimal identifier")
+        if payment_method not in {"pm_card_in", "pm_card_visa"}:
+            raise ValueError("smoke-test payment method must be pm_card_in or pm_card_visa")
         if type(idempotency_key) is not str or not re.fullmatch(r"ghostcap-smoke-pi-[a-f0-9]{32}", idempotency_key):
             raise ValueError("smoke-test PaymentIntent idempotency key is malformed")
 
@@ -352,7 +355,7 @@ class StripeAPIClient:
             fields={
                 "amount": amount_minor,
                 "currency": currency,
-                "payment_method": "pm_card_visa",
+                "payment_method": payment_method,
                 "confirm": "true",
                 "capture_method": "automatic",
                 "description": "GHOSTCAP automated Stripe test-mode smoke payment",
@@ -382,6 +385,7 @@ class StripeAPIClient:
             "amount": amount_minor,
             "currency": currency,
             "livemode": False,
+            "payment_method": payment_method,
         }
 
     def retrieve_account(self, account_id: str) -> dict[str, Any]:
