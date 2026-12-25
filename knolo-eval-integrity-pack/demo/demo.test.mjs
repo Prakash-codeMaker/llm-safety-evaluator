@@ -100,6 +100,7 @@ test("interactive controls update the selected case, condition and guided tour",
 
   elements.get("case-select").value = "case-04";
   elements.get("case-select").handlers.change();
+  conditionButtons.find((button) => button.dataset.condition === "full").handlers.click();
   assert.match(elements.get("attempt-list").innerHTML, /timeout/);
   assert.match(elements.get("case-result").textContent, /1 failed/);
 
