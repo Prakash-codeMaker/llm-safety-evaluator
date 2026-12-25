@@ -153,7 +153,10 @@ def _extract_action_receipt_packages(value: Any) -> list[dict[str, Any]]:
             type(envelope) is not dict
             or type(evidence) is not dict
             or envelope.get("schema") != "ghostcap.external-action-attestation.v1"
-            or evidence.get("schema") != "ghostcap.backend-action-receipt.v1"
+            or evidence.get("schema") not in {
+                "ghostcap.backend-action-receipt.v1",
+                "ghostcap.stripe-refund-execution.v1",
+            }
         ):
             raise ValueError(f"tool result action receipt {index} has an unsupported schema")
         safe_packages.append(safe)
