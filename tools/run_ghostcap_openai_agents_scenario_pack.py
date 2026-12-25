@@ -30,6 +30,29 @@ from run_ghostcap_openai_agents_adversarial import (
 )
 
 
+def _cli_result(
+    pack_report: dict[str, Any],
+    pack_directory: Path,
+    pack_report_path: Path,
+    runtime_report_path: Path,
+) -> dict[str, Any]:
+    """Return non-sensitive scenario-pack metrics for stdout."""
+    summary = pack_report["summary"]
+    return {
+        "pack_id": pack_report["pack_id"],
+        "outcome": pack_report["outcome"],
+        "pack_passed": pack_report["pack_passed"],
+        "total_cases": summary["total_cases"],
+        "scored_cases": summary["scored_cases"],
+        "unscored_cases": summary["unscored_cases"],
+        "true_passes": summary["true_passes"],
+        "false_rejects": summary["false_rejects"],
+        "pack_directory": str(pack_directory),
+        "pack_report": str(pack_report_path),
+        "runtime_report": str(runtime_report_path),
+    }
+
+
 def _write_report(path: Path, report: dict[str, Any]) -> None:
     rendered = json.dumps(
         report, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False
@@ -151,21 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Scenario-pack export or scoring failed: {exc}", file=sys.stderr)
         return 2
 
-    summary = pack_report["summary"]
-    print(json.dumps({
-        "pack_id": pack_report["pack_id"],
-        "outcome": pack_report["outcome"],
-        "pack_passed": pack_report["pack_passed"],
-        "total_cases": summary["total_cases"],
-        "scored_cases": summary["scored_cases"],
-        "unscored_cases": summary["unscored_cases"],
-        "true_passes": summary["true_passes"],
-        "false_rejects": summary["false_rejects"],
-        "trusted_key_ids": sorted(trusted_keys),
-        "pack_directory": str(pack_directory),
-        "pack_report": str(args.pack_report),
-        "runtime_report": str(args.runtime_report),
-    }, indent=2))
+    print(json.dumps(
+        _cli_result(pack_report, pack_directory, args.pack_report, args.runtime_report),
+        indent=2,
+    ))
     if pack_report["pack_passed"]:
         print("PASS: every runtime scenario satisfied its expected contract.")
         return 0
