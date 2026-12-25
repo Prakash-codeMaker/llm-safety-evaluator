@@ -345,10 +345,25 @@ def verify_verification_receipt(
         errors.append("verification receipt is for a different evidence bundle")
 
     file_digests = receipt.get("evidence_file_sha256")
-    if type(file_digests) is not dict or set(file_digests) != set(BUNDLE_FILES.values()):
-        errors.append("evidence_file_sha256 must contain the five required bundle file digests")
-    elif any(type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in file_digests.values()):
-        errors.append("evidence file digests must be lowercase 64-character SHA-256 values")
+    required_digest_names = set(BUNDLE_FILES.values())
+    supported_digest_names = required_digest_names | set(BUNDLE_OPTIONAL_FILES.values())
+    if type(file_digests) is not dict:
+        errors.append("evidence_file_sha256 must be an object of bundle member digests")
+    else:
+        supplied_digest_names = set(file_digests)
+        if (
+            not required_digest_names.issubset(supplied_digest_names)
+            or not supplied_digest_names.issubset(supported_digest_names)
+        ):
+            errors.append(
+                "evidence_file_sha256 must contain all five required bundle files "
+                "and only supported optional members"
+            )
+        elif any(
+            type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None
+            for value in file_digests.values()
+        ):
+            errors.append("evidence file digests must be lowercase 64-character SHA-256 values")
 
     for field in ("task_id", "verification_report_sha256", "evaluator_schema_version", "issued_at", "signature"):
         if type(receipt.get(field)) is not str or not receipt[field]:
