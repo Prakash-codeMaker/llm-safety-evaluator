@@ -29,5 +29,5 @@ npm run audit:test
 
 ## Optional hosted preview
 
-A GitHub Pages deployment workflow is included. Before the first live publish, a repository administrator must open **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**. After that one-time setting, pushes to this challenge branch update the hosted reviewer demo automatically. Until Pages is enabled, use the fully offline `index.html` locally or view the static `walkthrough.svg` in GitHub.
+A GitHub Pages deployment workflow is included, and the repository Pages source is now set to **GitHub Actions**. A successful workflow run publishes the static reviewer walkthrough; subsequent pushes to this challenge branch update it automatically. The demo remains usable offline by opening `index.html` locally or viewing `walkthrough.svg` in GitHub.
 
