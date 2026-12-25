@@ -33,6 +33,7 @@ jobs:
       - name: Assemble minimal static reviewer site
         run: |
           mkdir -p _site/knolo-eval-integrity-pack/artifacts
+          touch _site/.nojekyll
           cp -R knolo-eval-integrity-pack/demo _site/knolo-eval-integrity-pack/
           cp knolo-eval-integrity-pack/README.md _site/knolo-eval-integrity-pack/README.md
           cp knolo-eval-integrity-pack/artifacts/* _site/knolo-eval-integrity-pack/artifacts/
