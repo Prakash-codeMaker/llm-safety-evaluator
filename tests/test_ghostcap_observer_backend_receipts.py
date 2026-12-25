@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import tempfile
 import threading
@@ -36,6 +35,7 @@ from ghostcap_v06.observer_agents import (
     wrap_openai_agents_agent,
 )
 from ghostcap_v06.scorer import contract_sha256
+from ghostcap_v06.action_receipt_assurance import backend_action_idempotency_key
 
 
 def keypair():
@@ -167,9 +167,12 @@ class ObserverBackendReceiptTests(unittest.IsolatedAsyncioTestCase):
                 "amount_minor": amount_minor,
                 "currency": currency,
                 "expected_resource_version": expected_resource_version,
-                "idempotency_key": "ghostcap-" + hashlib.sha256(
-                    (observer_context.run_id + ":" + observer_context.producer_call_id).encode()
-                ).hexdigest(),
+                "idempotency_key": backend_action_idempotency_key(
+                    observer_context.run_id,
+                    self.contract["task_id"],
+                    "refund-order-17",
+                    observer_context.producer_call_id,
+                ),
             }
             self.backend_calls.append(observer_context.producer_call_id)
             execution = self.backend.execute_refund(
