@@ -33,6 +33,21 @@ The backend issuer signature is GHOSTCAP's own attestation about an observed Str
 
 The local ledger is an integration reliability mechanism. It does not create a distributed transaction spanning your application order database and Stripe. A production product must coordinate its own order/refund state, use an outbox or equivalent recovery workflow, and reconcile provider state after network/process failures.
 
+## Configuration preflight
+
+Before starting the daemon, validate the exact files and environment that the service will use:
+
+```bash
+sudo systemd-run --wait --pipe --collect \
+  -p User=ghostcap-stripe \
+  -p Group=ghostcap-stripe \
+  -p EnvironmentFile=/etc/ghostcap-stripe-action/service.env \
+  /opt/ghostcap-stripe-action/venv/bin/ghostcap-stripe-action \
+  --config /etc/ghostcap-stripe-action/config.json --check-config
+```
+
+The preflight checks strict JSON shape, ownership and permissions, Stripe test/live key mode, API-version syntax, policy/resource bindings, bearer-token principals, the Ed25519 private-key format and the endpoint-specific webhook secret. It prints only the detected API mode and listener scope; it never prints secret values. It does not initialize or open the SQLite ledger, contact Stripe, start the HTTP server or submit a refund. Run it again after every credential, policy, resource-map or key rotation. For a live deployment, require `Live mode required: yes` and `Stripe API key mode: live` before enabling the daemon.
+
 ## Install and configure
 
 Use a reviewed source checkout or release artifact and install it into the dedicated service virtual environment. The provided unit is at `deploy/systemd/ghostcap-stripe-action.service`; a placeholder config is at `deploy/systemd/stripe-action.json.example`.
