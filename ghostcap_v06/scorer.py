@@ -141,10 +141,13 @@ def _sanitize_report_json(value: Any) -> Any:
             active.add(identity)
             result: dict[str, Any] = {}
             for index, (key, child) in enumerate(item.items()):
-                try:
-                    key.encode("utf-8") if type(key) is str else (_ for _ in ()).throw(UnicodeEncodeError("utf-8", "", 0, 1, "invalid key"))
-                    safe_key = key
-                except (UnicodeEncodeError, TypeError):
+                if type(key) is str:
+                    try:
+                        key.encode("utf-8")
+                        safe_key = key
+                    except UnicodeEncodeError:
+                        safe_key = f"<invalid_key_{index}>"
+                else:
                     safe_key = f"<invalid_key_{index}>"
                 if safe_key in result:
                     safe_key = f"<invalid_key_{index}>"
