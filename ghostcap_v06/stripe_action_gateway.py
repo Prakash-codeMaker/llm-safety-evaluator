@@ -270,7 +270,8 @@ class StripeRefundBackend:
                     run_id TEXT,
                     task_id TEXT,
                     action_id TEXT,
-                    tool_call_id TEXT
+                    tool_call_id TEXT,
+                    request_json TEXT
                 );
                 CREATE TABLE IF NOT EXISTS stripe_webhook_events (
                     event_id TEXT PRIMARY KEY,
@@ -306,6 +307,7 @@ class StripeRefundBackend:
                 "task_id": "TEXT",
                 "action_id": "TEXT",
                 "tool_call_id": "TEXT",
+                "request_json": "TEXT",
             }
             for column, sql_type in migrations.items():
                 if column not in columns:
@@ -334,6 +336,7 @@ class StripeRefundBackend:
         task_id: str,
         action_id: str,
         tool_call_id: str,
+        request_identity: Mapping[str, Any],
     ) -> dict[str, Any] | None:
         now = time.time()
         with self._connect() as connection:
@@ -366,9 +369,12 @@ class StripeRefundBackend:
                     connection.execute(
                         "INSERT INTO stripe_refund_action_ledger "
                         "(idempotency_key_sha256, request_sha256, first_seen_at, status, receipt_json, "
-                        "run_id, task_id, action_id, tool_call_id) "
-                        "VALUES (?, ?, ?, 'pending', NULL, ?, ?, ?, ?)",
-                        (key_hash, request_hash, now, run_id, task_id, action_id, tool_call_id),
+                        "run_id, task_id, action_id, tool_call_id, request_json) "
+                        "VALUES (?, ?, ?, 'pending', NULL, ?, ?, ?, ?, ?)",
+                        (
+                            key_hash, request_hash, now, run_id, task_id,
+                            action_id, tool_call_id, _canonical(dict(request_identity)).decode("utf-8"),
+                        ),
                     )
                     connection.commit()
                     return None
@@ -494,6 +500,7 @@ class StripeRefundBackend:
             task_id=request["task_id"],
             action_id=request["action_id"],
             tool_call_id=request["tool_call_id"],
+            request_identity=request_identity,
         )
         if previous is not None:
             evidence = previous["evidence"]
@@ -581,6 +588,138 @@ class StripeRefundBackend:
         }
 
 
+
+
+    def _recover_pending_refund_from_webhook(
+        self,
+        *,
+        idempotency_key_sha256: str,
+        request_sha256: str,
+        request_json: str | None,
+        account_id: str,
+        refund_id: str,
+    ) -> dict[str, Any]:
+        """Recover a stale reserved action only from a metadata-matched Stripe GET."""
+        if type(request_json) is not str or not request_json:
+            raise StripeActionReconciliationRequired(
+                "stale reservation has no persisted request snapshot; manual reconciliation is required"
+            )
+        try:
+            identity = json.loads(
+                request_json,
+                object_pairs_hook=_strict_object,
+                parse_constant=_reject_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            raise StripeActionReconciliationRequired(
+                "stale reservation request snapshot is corrupt; manual reconciliation is required"
+            ) from exc
+        required_identity_fields = {
+            "run_id", "task_id", "action_id", "tool_call_id", "resource_id",
+            "policy_id", "policy_version", "contract_sha256", "amount_minor", "currency",
+            "authenticated_principal_id", "resource_binding", "stripe_api_key_mode",
+        }
+        if type(identity) is not dict or set(identity) != required_identity_fields:
+            raise StripeActionReconciliationRequired(
+                "stale reservation request snapshot has an unsupported shape"
+            )
+        if not hmac.compare_digest(_sha256(identity), request_sha256):
+            raise StripeActionDenied("persisted Stripe action request digest does not match its reservation")
+        if not hmac.compare_digest(
+            hashlib.sha256(backend_action_idempotency_key(
+                identity["run_id"], identity["task_id"], identity["action_id"], identity["tool_call_id"]
+            ).encode("utf-8")).hexdigest(),
+            idempotency_key_sha256,
+        ):
+            raise StripeActionDenied("persisted Stripe action identity does not match its idempotency reservation")
+
+        request = {
+            key: identity[key]
+            for key in (
+                "run_id", "task_id", "action_id", "tool_call_id", "resource_id",
+                "policy_id", "policy_version", "contract_sha256", "amount_minor", "currency",
+            )
+        }
+        principal = identity["authenticated_principal_id"]
+        binding = identity["resource_binding"]
+        current_binding = self.resource_bindings.get(request["resource_id"])
+        if (
+            type(binding) is not dict
+            or set(binding) != {"principal_id", "stripe_account_id", "payment_intent_id", "currency"}
+            or current_binding != binding
+            or binding.get("stripe_account_id") != account_id
+            or binding.get("principal_id") != principal
+            or identity["stripe_api_key_mode"] != self.stripe_client.api_key_mode
+        ):
+            raise StripeActionDenied("stale Stripe action mapping or API mode no longer matches trusted configuration")
+
+        policy = self.policy
+        if (
+            principal not in policy.allowed_principal_ids
+            or request["resource_id"] not in policy.allowed_resource_ids
+            or request["action_id"] not in policy.allowed_action_ids
+            or request["policy_id"] != policy.policy_id
+            or request["policy_version"] != policy.policy_version
+            or request["contract_sha256"] != policy.contract_sha256
+            or request["currency"] != policy.currency
+            or request["amount_minor"] > policy.max_refund_minor
+            or request["currency"] != binding["currency"]
+        ):
+            raise StripeActionDenied("stale Stripe action no longer satisfies the pinned refund policy")
+
+        provider_refund = self.stripe_client.retrieve_refund(account_id, refund_id)
+        if (
+            provider_refund["refund_id"] != refund_id
+            or provider_refund["payment_intent_id"] != binding["payment_intent_id"]
+            or provider_refund["amount_minor"] != request["amount_minor"]
+            or provider_refund["currency"] != request["currency"]
+        ):
+            raise StripeActionDenied("webhook refund does not match the persisted Stripe action request")
+
+        evidence = {
+            "schema": "ghostcap.stripe-refund-execution.v1",
+            "provider": "stripe",
+            "stripe_account_id": binding["stripe_account_id"],
+            "payment_intent_id": binding["payment_intent_id"],
+            "resource_id": request["resource_id"],
+            "principal_id": principal,
+            "run_id": request["run_id"],
+            "task_id": request["task_id"],
+            "action_id": request["action_id"],
+            "tool_call_id": request["tool_call_id"],
+            "policy_id": policy.policy_id,
+            "policy_version": policy.policy_version,
+            "policy_sha256": policy.sha256,
+            "contract_sha256": policy.contract_sha256,
+            "amount_minor": provider_refund["amount_minor"],
+            "currency": provider_refund["currency"],
+            "refund_id": provider_refund["refund_id"],
+            "charge_id": provider_refund["charge_id"],
+            "status": provider_refund["status"],
+            "reason": provider_refund["reason"],
+            "created_unix": provider_refund["created_unix"],
+            "created_at": provider_refund["created_at"],
+            "api_key_mode": provider_refund["api_key_mode"],
+            "idempotency_key_sha256": idempotency_key_sha256,
+            "request_sha256": request_sha256,
+        }
+        package = create_external_attestation(
+            evidence,
+            issuer_id=self.issuer_id,
+            key_id=self.key_id,
+            source_system="stripe-connect:" + account_id,
+            attestation_id="stripe-refund-" + refund_id,
+            source_record_id=refund_id,
+            run_id=request["run_id"],
+            task_id=request["task_id"],
+            action_id=request["action_id"],
+            source_timestamp=provider_refund["created_at"],
+            source_timestamp_semantics="provider_record_time",
+            outcome=_STATUS_TO_OUTCOME.get(provider_refund["status"], "unknown"),
+            private_key_pem=self._issuer_private_key_pem,
+        )
+        self._complete(idempotency_key_sha256, request_sha256, package)
+        return package
 
     def refresh_refund_status(self, account_id: str, refund_id: str) -> dict[str, Any]:
         """Refresh a previously issued refund receipt from a provider GET snapshot."""
@@ -723,8 +862,8 @@ class StripeRefundBackend:
                 (event_id,),
             ).fetchone()
             reservation = connection.execute(
-                "SELECT request_sha256, status, refund_id FROM stripe_refund_action_ledger "
-                "WHERE idempotency_key_sha256=?",
+                "SELECT request_sha256, status, refund_id, first_seen_at, request_json "
+                "FROM stripe_refund_action_ledger WHERE idempotency_key_sha256=?",
                 (idempotency_hash,),
             ).fetchone()
         if seen is not None:
@@ -736,12 +875,21 @@ class StripeRefundBackend:
         if not hmac.compare_digest(reservation[0], request_hash):
             raise StripeActionDenied("Stripe webhook correlation metadata does not match the reserved request")
         if reservation[1] != "complete" or reservation[2] is None:
-            raise StripeActionPending(
-                "Stripe refund event arrived while the matching GHOSTCAP action was still pending"
+            if time.time() - float(reservation[3]) <= _MAX_PENDING_RETRY_SECONDS:
+                raise StripeActionPending(
+                    "Stripe refund event arrived while the matching GHOSTCAP action was still pending"
+                )
+            package = self._recover_pending_refund_from_webhook(
+                idempotency_key_sha256=idempotency_hash,
+                request_sha256=request_hash,
+                request_json=reservation[4],
+                account_id=account_id,
+                refund_id=refund_id,
             )
-        if reservation[2] != refund_id:
-            raise StripeActionDenied("Stripe webhook refund ID does not match the completed GHOSTCAP action")
-        package = self.refresh_refund_status(account_id, refund_id)
+        else:
+            if reservation[2] != refund_id:
+                raise StripeActionDenied("Stripe webhook refund ID does not match the completed GHOSTCAP action")
+            package = self.refresh_refund_status(account_id, refund_id)
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
