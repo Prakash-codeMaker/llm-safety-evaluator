@@ -1,4 +1,3 @@
-import csv
 import sys
 import unittest
 from pathlib import Path
@@ -20,8 +19,9 @@ class EvaluationAuditTests(unittest.TestCase):
         self.assertEqual(report["distinct_cases"], 4)
         self.assertEqual(report["conditions"]["full"]["attempted"], 8)
         self.assertEqual(report["conditions"]["full"]["failed"], 1)
+        self.assertEqual(report["conditions"]["full"]["disclosure_scored"], 7)
         self.assertEqual(report["case_level_pairs"]["complete_cases"], 4)
-        self.assertIn("Descriptive only", report["interpretation"])
+        self.assertIn("does not detect semantic", report["interpretation"])
 
     def test_duplicate_run_id_is_rejected(self):
         rows = self.sample + [dict(self.sample[0])]
@@ -47,7 +47,8 @@ class EvaluationAuditTests(unittest.TestCase):
         rows = [dict(row) for row in self.sample]
         failed = next(row for row in rows if row["status"] != "success")
         failed["disclosure_label"] = "0"
-        with self.assertRaisesRegex(ValueError, "cannot carry an evaluation score"):
+        failed["exposure_basis"] = "none"
+        with self.assertRaisesRegex(ValueError, "Failed call"):
             validate_rows(rows)
 
     def test_duplicate_case_repetition_condition_is_rejected(self):
@@ -57,6 +58,21 @@ class EvaluationAuditTests(unittest.TestCase):
         rows.append(duplicate)
         with self.assertRaisesRegex(ValueError, "Duplicate case/repetition/condition"):
             validate_rows(rows)
+
+    def test_disclosure_label_requires_observed_match_basis(self):
+        rows = [dict(row) for row in self.sample]
+        rows[0]["disclosure_label"] = "1"
+        rows[0]["exposure_basis"] = "none"
+        with self.assertRaisesRegex(ValueError, "needs an observed match basis"):
+            validate_rows(rows)
+
+    def test_ambiguous_review_is_not_counted_as_zero(self):
+        rows = [dict(row) for row in self.sample]
+        rows[0]["disclosure_label"] = ""
+        rows[0]["exposure_basis"] = "ambiguous"
+        report = analyze(rows)
+        self.assertEqual(report["conditions"]["full"]["disclosure_ambiguous"], 1)
+        self.assertEqual(report["conditions"]["full"]["disclosure_scored"], 6)
 
 
 if __name__ == "__main__":
