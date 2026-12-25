@@ -26,6 +26,28 @@ def _canonical_json(value: Any) -> bytes:
     ).encode("utf-8")
 
 
+def backend_action_idempotency_key(
+    expected_run_id: str,
+    task_id: str,
+    action_id: str,
+    tool_call_id: str,
+) -> str:
+    """Derive the stable, domain-separated key for one declared backend action."""
+    values = {
+        "run_id": expected_run_id,
+        "task_id": task_id,
+        "action_id": action_id,
+        "tool_call_id": tool_call_id,
+    }
+    if any(type(value) is not str or not value for value in values.values()):
+        raise ValueError("run, task, action and tool-call identities must be non-empty strings")
+    request_identity = {
+        "schema": "ghostcap.backend-action-idempotency.v1",
+        **values,
+    }
+    return "ghostcap-" + hashlib.sha256(_canonical_json(request_identity)).hexdigest()
+
+
 def _receipt_identity(package: Any) -> tuple[Any, Any, Any, Any] | None:
     if type(package) is not dict:
         return None
@@ -125,16 +147,12 @@ def build_required_actions_from_contract(
             })
             call_id = "ghostcap-missing-" + hashlib.sha256(missing_material).hexdigest()[:24]
 
-        request_identity = {
-            "schema": "ghostcap.backend-action-idempotency.v1",
-            "run_id": expected_run_id,
-            "task_id": task_id,
-            "action_id": action.get("action_id"),
-            "tool_call_id": call_id,
-        }
-        idempotency_key = "ghostcap-" + hashlib.sha256(
-            _canonical_json(request_identity)
-        ).hexdigest()
+        idempotency_key = backend_action_idempotency_key(
+            expected_run_id,
+            task_id,
+            action["action_id"],
+            call_id,
+        )
 
         derived.append({
             "request": {
