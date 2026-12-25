@@ -262,6 +262,23 @@ class StripeRefundBackend:
                     event_id TEXT PRIMARY KEY,
                     processed_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS stripe_refund_receipt_history (
+                    attestation_id TEXT PRIMARY KEY,
+                    refund_id TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    recorded_at REAL NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS stripe_receipt_history_no_update
+                BEFORE UPDATE ON stripe_refund_receipt_history
+                BEGIN
+                    SELECT RAISE(ABORT, 'Stripe receipt history is immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS stripe_receipt_history_no_delete
+                BEFORE DELETE ON stripe_refund_receipt_history
+                BEGIN
+                    SELECT RAISE(ABORT, 'Stripe receipt history is immutable');
+                END;
                 """
             )
             columns = {
@@ -330,6 +347,17 @@ class StripeRefundBackend:
                 )
                 if updated.rowcount != 1:
                     raise StripeActionConflict("Stripe action ledger reservation changed unexpectedly")
+                connection.execute(
+                    "INSERT INTO stripe_refund_receipt_history "
+                    "(attestation_id, refund_id, outcome, receipt_json, recorded_at) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        package["attestation"]["attestation_id"],
+                        package["evidence"]["refund_id"],
+                        package["attestation"]["outcome"],
+                        _canonical(package).decode("utf-8"),
+                        time.time(),
+                    ),
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -532,7 +560,9 @@ class StripeRefundBackend:
             issuer_id=self.issuer_id,
             key_id=self.key_id,
             source_system="stripe-connect:" + account_id,
-            attestation_id="stripe-refund-" + refund_id + "-" + outcome,
+            attestation_id=(
+                "stripe-refund-" + refund_id + "-" + _sha256(evidence)[:16]
+            ),
             source_record_id=refund_id,
             run_id=evidence["run_id"],
             task_id=evidence["task_id"],
@@ -545,10 +575,23 @@ class StripeRefundBackend:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                connection.execute(
+                updated = connection.execute(
                     "UPDATE stripe_refund_action_ledger SET receipt_json=? "
                     "WHERE idempotency_key_sha256=? AND request_sha256=? AND status='complete'",
                     (_canonical(refreshed).decode("utf-8"), row[0], row[1]),
+                )
+                if updated.rowcount != 1:
+                    raise StripeActionConflict("Stripe receipt changed while provider status was refreshed")
+                connection.execute(
+                    "INSERT INTO stripe_refund_receipt_history "
+                    "(attestation_id, refund_id, outcome, receipt_json, recorded_at) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        refreshed["attestation"]["attestation_id"],
+                        refund_id,
+                        refreshed["attestation"]["outcome"],
+                        _canonical(refreshed).decode("utf-8"),
+                        time.time(),
+                    ),
                 )
                 connection.commit()
             except Exception:
@@ -794,7 +837,7 @@ def create_stripe_action_app(
 ):
     """Create an authenticated HTTP API; bearer tokens map to principals server-side."""
     try:
-        from fastapi import FastAPI, Header, HTTPException
+        from fastapi import FastAPI, Header, HTTPException, Request
         from fastapi.responses import JSONResponse
         from .capture_service import _RequestBodyLimitMiddleware
     except ImportError as exc:
@@ -871,6 +914,27 @@ def create_stripe_action_app(
             raise HTTPException(status_code=502, detail=str(exc)[:256]) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail="Stripe action service internal error") from exc
+
+    @app.post("/webhooks/stripe")
+    async def stripe_webhook(
+        request: Request,
+        stripe_signature: str | None = Header(default=None, alias="Stripe-Signature"),
+    ):
+        if webhook_endpoint_secret is None:
+            raise HTTPException(status_code=503, detail="Stripe webhook secret is not configured")
+        if stripe_signature is None:
+            raise HTTPException(status_code=400, detail="Stripe-Signature header is required")
+        raw_body = await request.body()
+        try:
+            return backend.process_webhook(
+                raw_body,
+                stripe_signature,
+                endpoint_secret=webhook_endpoint_secret,
+            )
+        except (ValueError, KeyError, StripeActionDenied) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)[:256]) from exc
+        except StripeAdapterError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)[:256]) from exc
 
     return app
 
