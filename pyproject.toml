@@ -26,6 +26,7 @@ classifiers = [
 openai-agents = ["openai-agents==0.28.0"]
 trace-signatures = ["cryptography>=41.0"]
 capture-service = ["cryptography>=41.0", "fastapi>=0.110,<1.0", "uvicorn>=0.27,<1.0"]
+observer-gateway = ["cryptography>=41.0"]
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"

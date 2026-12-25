@@ -1,0 +1,269 @@
+# GHOSTCAP local observer gateway prototype
+
+Status: implemented prototype; not yet a process-isolated or production trust boundary.
+
+## What is implemented
+
+`ghostcap_v06.observer_gateway` adds a small observer-owned journal and a
+registered local-Python tool gateway. The gateway records its own observations
+rather than accepting producer-authored observer events:
+
+- A fresh run ID and controller-supplied nonce are bound to a signed
+  `session_start` record. Only the nonce hash is persisted.
+- The gateway allocates observer call IDs and contiguous sequence numbers.
+- It records a signed `dispatch` before calling the registered function, then
+  records a signed `response` or `transport_error` after it returns or raises.
+- Each Ed25519 signature covers canonical strict JSON. Every signed record is
+  linked to the preceding signed record by SHA-256.
+- SQLite uses an append-only record table with update/delete-denying triggers.
+  The journal uses a private directory and restrictive file permissions on
+  POSIX systems.
+- A close with unresolved dispatches writes explicit `coverage_gap` records
+  and a signed `session_close` with `terminal_status=incomplete`.
+- `verify_observer_stream` checks signature, run/nonce binding, record order,
+  chain continuity, record uniqueness and close completeness.
+- `reconcile_observer_trace` compares producer `tool_call`/`tool_result`
+  events against the observer dispatch and terminal records. Missing, extra,
+  mismatched or ambiguous calls fail reconciliation.
+
+This package does not alter `OpenAIAgentsHooks`, the capture service, or
+GHOSTCAP's existing `strict_success` calculation. Observer reconciliation is a
+separate result and must not be treated as part of strict success until a
+runtime integration enforces coverage.
+
+## Minimal local usage
+
+Install the optional signing dependency:
+
+```bash
+python -m pip install -e ".[observer-gateway]"
+```
+
+Create the observer key in the observer trust domain and retain the private
+key there. The example below is a same-process prototype; do not copy this
+key-generation pattern into a production deployment without an operator-owned
+key lifecycle.
+
+```python
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ghostcap_v06.observer_gateway import (
+    LocalPythonToolGateway,
+    ObserverJournal,
+    reconcile_observer_trace,
+)
+
+private_key = Ed25519PrivateKey.generate()
+private_pem = private_key.private_bytes(
+    encoding=serialization.Encoding.PEM,
+    format=serialization.PrivateFormat.PKCS8,
+    encryption_algorithm=serialization.NoEncryption(),
+)
+
+journal = ObserverJournal(
+    Path("observer-data/observer.sqlite3"),
+    private_key_pem=private_pem,
+    observer_id="local-python-observer",
+    key_id="observer-key-2026-01",
+)
+
+# The application should expose only the gateway's route names and invoke
+# method to the agent. Do not separately hand the callable to the agent.
+gateway = LocalPythonToolGateway(
+    journal,
+    run_id="run-123",
+    observer_nonce="controller-generated-random-value-at-least-32-chars",
+    tools={"lookup_record": lambda record_id: {"record_id": record_id}},
+)
+
+result = gateway.invoke(
+    "producer-call-1",
+    "lookup_record",
+    {"record_id": "R-17"},
+)
+close_record = gateway.close()
+
+observer_records = gateway.evidence_records()
+report = reconcile_observer_trace(
+    [
+        {
+            "kind": "tool_call",
+            "call_id": "producer-call-1",
+            "tool": "lookup_record",
+            "arguments": {"record_id": "R-17"},
+        },
+        {
+            "kind": "tool_result",
+            "call_id": "producer-call-1",
+            "ok": True,
+            "result": result,
+        },
+    ],
+    observer_records,
+    public_key_pem=journal.public_key_pem,
+    expected_run_id="run-123",
+    observer_nonce="controller-generated-random-value-at-least-32-chars",
+)
+assert report["observer_reconciliation_complete"]
+```
+
+The verifier should receive the public key from a separately pinned trust
+store, not from a public key supplied by the same producer whose evidence is
+being verified. The nonce must come from a trusted run controller, not from
+the agent or producer.
+
+## Separate worker-process deployment
+
+For the stronger deployment shape, create the `ObserverJournal`,
+`LocalPythonToolGateway`, and HTTP server inside a dedicated observer worker
+process. Load tool implementations and the signing key only inside that
+process. The producer process should receive only the loopback URL and a
+producer-scoped token and construct a `RemotePythonToolGateway` client. The
+trusted run controller holds a different controller-scoped token; it alone
+may close the observer session.
+
+Observer worker process (run under a dedicated OS account with read access to
+the signing key and protected tool credentials):
+
+```python
+from pathlib import Path
+from ghostcap_v06 import (
+    LocalPythonToolGateway,
+    ObserverJournal,
+    create_observer_gateway_server,
+)
+
+# Import/load the protected tool implementations inside this process only.
+from protected_tools import lookup_record, update_record
+
+journal = ObserverJournal(
+    Path("/var/lib/ghostcap-observer/events.sqlite3"),
+    private_key_pem=Path("/etc/ghostcap-observer/observer-ed25519.pem").read_bytes(),
+    observer_id="observer-worker-01",
+    key_id="observer-key-2026-01",
+)
+gateway = LocalPythonToolGateway(
+    journal,
+    run_id="run-123",
+    observer_nonce=controller_nonce,
+    tools={
+        "lookup_record": lookup_record,
+        "update_record": update_record,
+    },
+)
+server = create_observer_gateway_server(
+    gateway,
+    producer_token=producer_gateway_token,
+    controller_token=controller_gateway_token,
+    host="127.0.0.1",
+    port=8765,
+)
+try:
+    server.serve_forever()
+finally:
+    server.server_close()
+```
+
+Producer process:
+
+```python
+from ghostcap_v06 import RemotePythonToolGateway
+
+gateway = RemotePythonToolGateway(
+    "http://127.0.0.1:8765",
+    producer_token=producer_gateway_token,
+)
+result = gateway.invoke(
+    "producer-call-1",
+    "lookup_record",
+    {"record_id": "R-17"},
+)
+```
+
+Trusted run-controller process (the producer must not receive this token):
+
+```python
+from ghostcap_v06 import ObserverGatewayController
+
+controller = ObserverGatewayController(
+    "http://127.0.0.1:8765",
+    controller_token=controller_gateway_token,
+)
+close_record = controller.close()
+```
+
+The HTTP surface contains producer-authenticated `GET /tools` and
+`POST /invoke`, controller-authenticated `POST /close`, plus an unauthenticated
+non-sensitive `GET /health`.
+There is no observer-record read/write, signing, sequence-allocation, or
+signature-submission endpoint. The server binds to loopback only, rejects
+unknown JSON fields, and authenticates requests with constant-time bearer
+token comparisons. Producer and controller credentials must be different;
+the producer client has no close method. The worker must be started and
+configured by the operator; the library does not automatically launch or
+supervise it. Provision both tokens over a trusted control channel and revoke
+them when their run ends.
+
+For actual bypass resistance, run the worker with a separate OS identity,
+keep underlying credentials and tool modules inaccessible to the producer,
+and apply firewall/egress policy so the producer cannot reach the protected
+tool endpoints directly. A separate process under the same unrestricted OS
+account is useful isolation but is not, by itself, proof against a producer
+that can read the worker's files or reach the same backend.
+
+## Important security boundary
+
+**This first slice is not a sandbox and does not prove that hostile Python code
+cannot bypass the gateway.** Python object privacy is conventional, not an
+isolation boundary. A caller in the same interpreter may introspect private
+attributes, retain and invoke a callable it already owns, or otherwise execute
+code outside the wrapper. The journal's private key is also only as isolated
+as the process and filesystem account that hold it.
+
+The current adversarial tests prove API-level properties: producer-supplied
+signatures/sequences are not accepted by the gateway call interface, duplicate
+call IDs are rejected, and an unregistered route does not execute through the
+gateway. They do **not** prove resistance to arbitrary code executing in the
+same interpreter, nor do they prove OS-level prevention of direct tool calls.
+
+Before making a producer-compromise or bypass-resistance claim, deploy the
+gateway as a separately administered process (ideally a separate OS identity
+or host), load protected tool implementations only in that process, expose an
+authenticated narrow IPC/API that has no observer-record write operation, and
+prevent the producer from reaching the underlying tools or side-effect
+endpoints except through that boundary. Add an enforcement test that attempts
+direct invocation from the producer's actual sandbox and demonstrates that
+the operating system or network policy denies it. The existing in-process
+unit tests cannot establish that property.
+
+The gateway observes its own function dispatch and returned value. It does not
+prove that an external system committed a side effect; that requires independent
+evidence from the system of record. A missing close, observer crash, or
+unresolved dispatch means observer completeness is false.
+
+## Adversarial coverage
+
+`tests/test_ghostcap_observer_gateway.py` covers:
+
+- valid signed dispatch/response and producer-stream reconciliation;
+- producer attempts to provide signature/sequence fields through the gateway
+  API and attempts to use an unregistered route;
+- duplicate producer call IDs;
+- tool exceptions and signed terminal error observations;
+- record tampering, reordering, duplication, middle-record deletion and
+  replay under another run ID or nonce;
+- interruption between dispatch and response, resulting in a signed coverage
+  gap and incomplete session;
+- producer-side omission, observer-side extra dispatch and argument mismatch.
+
+The HTTP tests also exercise producer- and controller-authenticated loopback
+client/server roles, verify the producer cannot close the session, reject
+producer-supplied signature/sequence fields, reject non-loopback binds, and
+confirm there is no record read/write endpoint. These tests exercise the
+transport in-process; they do not launch a separate OS identity or demonstrate
+that the producer cannot reach a protected tool backend directly. The next
+step is a deployment-level test with the observer worker running under a
+restricted OS identity and direct backend access denied to the producer.

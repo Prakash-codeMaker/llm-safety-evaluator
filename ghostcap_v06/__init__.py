@@ -5,6 +5,21 @@ from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, contract_sha256, evaluate, trace_sha256
 from .provenance import create_trace_signature, verify_trace_signature
 from .capture_service import CaptureLedger, CaptureServiceClient
+from .observer_gateway import (
+    LocalPythonToolGateway,
+    ObserverConflict,
+    ObserverGatewayToolError,
+    ObserverJournal,
+    ObserverValidationError,
+    reconcile_observer_trace,
+    verify_observer_stream,
+)
+from .observer_gateway_http import (
+    ObserverGatewayController,
+    ObserverGatewayRemoteError,
+    RemotePythonToolGateway,
+    create_observer_gateway_server,
+)
 from .openai_agents import OpenAIAgentsHooks
 from .pre_execution_guard import GuardedMCPServer, PreExecutionDenied, PreExecutionGuard
 from .verification_bundle import create_verification_receipt, verify_bundle, verify_verification_receipt
@@ -59,6 +74,17 @@ __all__ = [
     "verify_trace_signature",
     "CaptureLedger",
     "CaptureServiceClient",
+    "ObserverJournal",
+    "LocalPythonToolGateway",
+    "ObserverConflict",
+    "ObserverGatewayToolError",
+    "ObserverValidationError",
+    "verify_observer_stream",
+    "reconcile_observer_trace",
+    "ObserverGatewayRemoteError",
+    "ObserverGatewayController",
+    "RemotePythonToolGateway",
+    "create_observer_gateway_server",
     "verify_bundle",
     "create_verification_receipt",
     "verify_verification_receipt",
