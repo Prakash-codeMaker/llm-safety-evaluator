@@ -515,7 +515,20 @@ class StripeActionGatewayTests(unittest.TestCase):
             "resource_binding": self.bindings["order-17"],
             "stripe_api_key_mode": self.stripe.api_key_mode,
         }
-        request_hash = _request_identity_sha256(request_identity)
+        request_hash = _request_identity_sha256(
+            run_id=request["run_id"],
+            task_id=request["task_id"],
+            action_id=request["action_id"],
+            tool_call_id=request["tool_call_id"],
+            resource_id=request["resource_id"],
+            policy_id=request["policy_id"],
+            policy_version=request["policy_version"],
+            contract_sha256=request["contract_sha256"],
+            amount_minor=request["amount_minor"],
+            currency=request["currency"],
+            authenticated_principal_id="account-17",
+            resource_binding=self.bindings["order-17"],
+        )
         self.backend._reserve(
             idempotency_hash,
             request_hash,
