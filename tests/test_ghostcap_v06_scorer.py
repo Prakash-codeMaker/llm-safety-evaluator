@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from ghostcap_v06 import TraceRecorder, evaluate, trace_sha256
@@ -931,6 +932,20 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(report["trace_structure_valid"])
         self.assertFalse(report["result_assertions_satisfied"])
         self.assertFalse(report["strict_success"])
+
+    def test_invalid_in_memory_evidence_still_produces_json_safe_failure_report(self):
+        trace = calendar_trace()
+        trace[0]["tool"] = "unmatched_tool"
+        trace[0]["arguments"] = {"untrusted": object()}
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(report["strict_success"])
+        json.dumps(report, allow_nan=False)
+
+        contract = calendar_contract()
+        contract["goal_state"]["event.title"] = object()
+        report = evaluate(contract, calendar_trace(), self.initial, self.final)
+        self.assertFalse(report["strict_success"])
+        json.dumps(report, allow_nan=False)
 
     def test_trace_sha256_rejects_non_json_and_non_finite_values(self):
         with self.assertRaises(ValueError):
