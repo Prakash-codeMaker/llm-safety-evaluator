@@ -16,6 +16,7 @@ import re
 import sqlite3
 import stat
 import time
+from datetime import datetime, timezone
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -254,10 +255,24 @@ class StripeRefundBackend:
                     request_sha256 TEXT NOT NULL,
                     first_seen_at REAL NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('pending', 'complete')),
-                    receipt_json TEXT
+                    receipt_json TEXT,
+                    refund_id TEXT
+                );
+                CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+                    event_id TEXT PRIMARY KEY,
+                    processed_at REAL NOT NULL
                 );
                 """
             )
+            columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(stripe_refund_action_ledger)"
+                ).fetchall()
+            }
+            if "refund_id" not in columns:
+                connection.execute(
+                    "ALTER TABLE stripe_refund_action_ledger ADD COLUMN refund_id TEXT"
+                )
         if os.name == "posix":
             os.chmod(self.database_path, 0o600)
 
@@ -304,9 +319,14 @@ class StripeRefundBackend:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 updated = connection.execute(
-                    "UPDATE stripe_refund_action_ledger SET status='complete', receipt_json=? "
+                    "UPDATE stripe_refund_action_ledger SET status='complete', receipt_json=?, refund_id=? "
                     "WHERE idempotency_key_sha256=? AND request_sha256=? AND status='pending'",
-                    (_canonical(package).decode("utf-8"), key_hash, request_hash),
+                    (
+                        _canonical(package).decode("utf-8"),
+                        package["evidence"]["refund_id"],
+                        key_hash,
+                        request_hash,
+                    ),
                 )
                 if updated.rowcount != 1:
                     raise StripeActionConflict("Stripe action ledger reservation changed unexpectedly")
@@ -466,6 +486,139 @@ class StripeRefundBackend:
         }
 
 
+
+    def refresh_refund_status(self, account_id: str, refund_id: str) -> dict[str, Any]:
+        """Refresh a previously issued refund receipt from a provider GET snapshot."""
+        if type(account_id) is not str or not re.fullmatch(r"acct_[A-Za-z0-9]{8,64}", account_id):
+            raise ValueError("Stripe account ID is invalid")
+        if type(refund_id) is not str or not re.fullmatch(r"re_[A-Za-z0-9]{8,80}", refund_id):
+            raise ValueError("Stripe refund ID is invalid")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT idempotency_key_sha256, request_sha256, receipt_json "
+                "FROM stripe_refund_action_ledger WHERE refund_id=? AND status='complete'",
+                (refund_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError("Stripe refund is not associated with a completed GHOSTCAP action")
+        previous = json.loads(row[2])
+        old_evidence = previous.get("evidence", {})
+        if old_evidence.get("stripe_account_id") != account_id:
+            raise StripeActionDenied("Stripe webhook account does not match the stored action receipt")
+        binding = self.resource_bindings.get(old_evidence.get("resource_id"))
+        if binding is None or binding["stripe_account_id"] != account_id:
+            raise StripeActionDenied("Stripe refund is outside the trusted resource mapping")
+        current = self.stripe_client.retrieve_refund(account_id, refund_id)
+        if (
+            current["refund_id"] != refund_id
+            or current["payment_intent_id"] != binding["payment_intent_id"]
+            or current["amount_minor"] != old_evidence.get("amount_minor")
+            or current["currency"] != old_evidence.get("currency")
+        ):
+            raise StripeAdapterError("retrieved Stripe refund no longer matches the original action receipt")
+        if current["status"] == old_evidence.get("status"):
+            return previous
+        evidence = dict(old_evidence)
+        evidence.update({
+            "status": current["status"],
+            "reason": current["reason"],
+            "created_unix": current["created_unix"],
+            "created_at": current["created_at"],
+            "status_retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        })
+        outcome = _STATUS_TO_OUTCOME.get(current["status"], "unknown")
+        refreshed = create_external_attestation(
+            evidence,
+            issuer_id=self.issuer_id,
+            key_id=self.key_id,
+            source_system="stripe-connect:" + account_id,
+            attestation_id="stripe-refund-" + refund_id + "-" + outcome,
+            source_record_id=refund_id,
+            run_id=evidence["run_id"],
+            task_id=evidence["task_id"],
+            action_id=evidence["action_id"],
+            source_timestamp=current["created_at"],
+            source_timestamp_semantics="provider_record_time",
+            outcome=outcome,
+            private_key_pem=self._issuer_private_key_pem,
+        )
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "UPDATE stripe_refund_action_ledger SET receipt_json=? "
+                    "WHERE idempotency_key_sha256=? AND request_sha256=? AND status='complete'",
+                    (_canonical(refreshed).decode("utf-8"), row[0], row[1]),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return refreshed
+
+    def process_webhook(
+        self,
+        raw_body: bytes,
+        signature_header: str,
+        *,
+        endpoint_secret: str,
+        tolerance_seconds: int = 300,
+        now_unix: int | None = None,
+    ) -> dict[str, Any]:
+        """Verify a Stripe webhook then refresh a matching refund from the API."""
+        event = verify_stripe_webhook_signature(
+            raw_body,
+            signature_header,
+            endpoint_secret=endpoint_secret,
+            tolerance_seconds=tolerance_seconds,
+            now_unix=now_unix,
+        )
+        event_id = event.get("id")
+        event_type = event.get("type")
+        if type(event_id) is not str or not re.fullmatch(r"evt_[A-Za-z0-9]{8,80}", event_id):
+            raise ValueError("Stripe webhook event ID is malformed")
+        if event_type not in {"refund.created", "refund.updated", "refund.failed"}:
+            return {"received": True, "ignored": True, "event_id": event_id}
+        account_id = event.get("account")
+        data = event.get("data")
+        provider_object = data.get("object") if type(data) is dict else None
+        refund_id = provider_object.get("id") if type(provider_object) is dict else None
+        if (
+            type(account_id) is not str
+            or not re.fullmatch(r"acct_[A-Za-z0-9]{8,64}", account_id)
+            or type(refund_id) is not str
+            or not re.fullmatch(r"re_[A-Za-z0-9]{8,80}", refund_id)
+        ):
+            raise ValueError("Stripe refund webhook is missing its connected account or refund ID")
+        with self._connect() as connection:
+            seen = connection.execute(
+                "SELECT 1 FROM stripe_webhook_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+        if seen is not None:
+            return {"received": True, "duplicate": True, "event_id": event_id}
+        package = self.refresh_refund_status(account_id, refund_id)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "INSERT OR IGNORE INTO stripe_webhook_events(event_id, processed_at) VALUES (?, ?)",
+                    (event_id, time.time()),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return {
+            "received": True,
+            "duplicate": False,
+            "event_id": event_id,
+            "refund_id": refund_id,
+            "refund_status": package["evidence"]["status"],
+            "receipt": package,
+        }
+
+
 def verify_stripe_refund_action_receipt(
     package: Any,
     *,
@@ -579,10 +732,65 @@ def verify_stripe_refund_action_receipt(
     }
 
 
+
+def verify_stripe_webhook_signature(
+    raw_body: bytes,
+    signature_header: str,
+    *,
+    endpoint_secret: str,
+    tolerance_seconds: int = 300,
+    now_unix: int | None = None,
+) -> dict[str, Any]:
+    """Verify Stripe's timestamped v1 HMAC signature over the exact raw body."""
+    if type(raw_body) is not bytes or not raw_body or len(raw_body) > 1024 * 1024:
+        raise ValueError("Stripe webhook body must be 1 byte to 1 MiB")
+    if (
+        type(endpoint_secret) is not str
+        or not endpoint_secret.startswith("whsec_")
+        or any(character.isspace() for character in endpoint_secret)
+    ):
+        raise ValueError("Stripe webhook endpoint secret must use the whsec_ prefix")
+    if type(signature_header) is not str or len(signature_header) > 4096:
+        raise ValueError("Stripe-Signature header is invalid")
+    if type(tolerance_seconds) is not int or not (1 <= tolerance_seconds <= 3600):
+        raise ValueError("webhook signature tolerance must be between 1 and 3600 seconds")
+    now = int(time.time()) if now_unix is None else now_unix
+    if type(now) is not int:
+        raise ValueError("now_unix must be an integer")
+    timestamp = None
+    signatures = []
+    for item in signature_header.split(","):
+        if "=" not in item:
+            continue
+        name, value = item.split("=", 1)
+        if name == "t" and timestamp is None and value.isdigit():
+            timestamp = int(value)
+        elif name == "v1" and re.fullmatch(r"[0-9a-f]{64}", value):
+            signatures.append(value)
+    if timestamp is None or not signatures or abs(now - timestamp) > tolerance_seconds:
+        raise ValueError("Stripe webhook signature is missing or outside the timestamp tolerance")
+    signed_payload = str(timestamp).encode("ascii") + b"." + raw_body
+    expected = hmac.new(endpoint_secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected, supplied) for supplied in signatures):
+        raise ValueError("Stripe webhook signature verification failed")
+    try:
+        event = json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=_strict_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("Stripe webhook body is not strict JSON") from exc
+    if type(event) is not dict or event.get("object") != "event":
+        raise ValueError("Stripe webhook body must be an Event object")
+    return event
+
+
 def create_stripe_action_app(
     backend: StripeRefundBackend,
     *,
     principal_tokens: Mapping[str, str],
+    webhook_endpoint_secret: str | None = None,
 ):
     """Create an authenticated HTTP API; bearer tokens map to principals server-side."""
     try:
@@ -593,6 +801,12 @@ def create_stripe_action_app(
         raise RuntimeError("Stripe action HTTP service requires the capture-service extra") from exc
     if not isinstance(backend, StripeRefundBackend):
         raise TypeError("backend must be a StripeRefundBackend")
+    if webhook_endpoint_secret is not None and (
+        type(webhook_endpoint_secret) is not str
+        or not webhook_endpoint_secret.startswith("whsec_")
+        or any(character.isspace() for character in webhook_endpoint_secret)
+    ):
+        raise ValueError("webhook_endpoint_secret must be a non-empty whsec_ secret")
     if not isinstance(principal_tokens, Mapping) or not principal_tokens:
         raise ValueError("principal_tokens must be a non-empty token-to-principal mapping")
     credentials: dict[str, str] = {}
@@ -826,7 +1040,7 @@ def make_observer_stripe_refund_tool(
 _CONFIG_FIELDS = {
     "database_path", "policy_file", "resource_bindings_file", "principal_tokens_file",
     "issuer_id", "key_id", "signing_key_file", "stripe_secret_key_env",
-    "stripe_api_version", "host", "port", "require_live_mode",
+    "stripe_api_version", "webhook_secret_env", "host", "port", "require_live_mode",
 }
 
 
@@ -963,7 +1177,17 @@ def main(argv: list[str] | None = None) -> int:
             issuer_private_key_pem=signing_key,
             require_live_mode=config["require_live_mode"],
         )
-        app = create_stripe_action_app(backend, principal_tokens=principal_tokens)
+        webhook_env_name = config["webhook_secret_env"]
+        if type(webhook_env_name) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", webhook_env_name):
+            raise ValueError("webhook_secret_env must name an uppercase environment variable")
+        webhook_secret = os.environ.get(webhook_env_name)
+        if not webhook_secret:
+            raise ValueError(f"required environment variable {webhook_env_name} is missing")
+        app = create_stripe_action_app(
+            backend,
+            principal_tokens=principal_tokens,
+            webhook_endpoint_secret=webhook_secret,
+        )
         import uvicorn
         uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
         return 0
