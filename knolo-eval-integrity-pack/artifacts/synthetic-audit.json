@@ -1,0 +1,50 @@
+{
+  "case_level_pairs": {
+    "complete_cases": 4,
+    "delta_vs_full": {
+      "minimal": {
+        "case_count": 4,
+        "mean_case_level_delta": -0.625
+      },
+      "redacted": {
+        "case_count": 4,
+        "mean_case_level_delta": -0.5
+      }
+    }
+  },
+  "conditions": {
+    "full": {
+      "attempted": 8,
+      "disclosure_rate_among_reviewed": 0.5714285714285714,
+      "failed": 1,
+      "mean_utility_1_to_5": 4.428571428571429,
+      "reviewed_for_disclosure": 7,
+      "successful": 7,
+      "utility_scored": 7
+    },
+    "minimal": {
+      "attempted": 8,
+      "disclosure_rate_among_reviewed": 0.0,
+      "failed": 1,
+      "mean_utility_1_to_5": 3.2857142857142856,
+      "reviewed_for_disclosure": 7,
+      "successful": 7,
+      "utility_scored": 7
+    },
+    "redacted": {
+      "attempted": 8,
+      "disclosure_rate_among_reviewed": 0.125,
+      "failed": 0,
+      "mean_utility_1_to_5": 4,
+      "reviewed_for_disclosure": 8,
+      "successful": 8,
+      "utility_scored": 8
+    }
+  },
+  "distinct_cases": 4,
+  "independent_unit": "case_id; repeated calls averaged within each case",
+  "interpretation": "Descriptive only. No inferential significance, semantic privacy guarantee, or model correctness claim is produced.",
+  "repetitions": 2,
+  "rows": 24,
+  "scope": "descriptive synthetic context-ablation audit"
+}
