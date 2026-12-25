@@ -4,12 +4,12 @@ window.CONTEXT_EXPOSURE_DEMO = {
     dataStatus: "Synthetic fixture only",
     imageSha256: "7f5616e56295d90c08aed4bb7bc949ff4fcc6a43e73900d84168136950d41fd4",
     stateRoot: "sha256-51159082dda707d827b7fb529c6319916acebc78e59907c6b85ff9a52cf71198",
-    proofCommit: "7702a0295347eec0d27a047035f1cc06ccd562f1",
+    proofCommit: "4d602b41bc28c4537112d27bfc2adbd20b387feb",
     receiptIds: {
-      canary: "qr_a83a88c9d1cf44c29c759fd1",
-      denominators: "qr_ee8b3113864048669ef0c002",
-      annotation: "qr_c2ff98dd22044513a1e4a36f"
-    }
+  canary: "qr_f03f9f39d2974921bb5922c5",
+  denominators: "qr_4c219ec756d74dd9a3ce9362",
+  annotation: "qr_be16cc2a92b44c2e89bcdb65"
+}
   },
   cases: [
     { id: "case-01", name: "Synthetic case 01", note: "A predeclared canary appears in the full-context sample." },

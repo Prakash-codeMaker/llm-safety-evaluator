@@ -2,7 +2,7 @@
   "ok": true,
   "version": "knolo-receipt-bundle-v1",
   "type": "openclaw-knolo-query-v1",
-  "receiptId": "qr_c2ff98dd22044513a1e4a36f",
+  "receiptId": "qr_be16cc2a92b44c2e89bcdb65",
   "byteSha256": "7f5616e56295d90c08aed4bb7bc949ff4fcc6a43e73900d84168136950d41fd4",
   "stateRoot": "sha256-51159082dda707d827b7fb529c6319916acebc78e59907c6b85ff9a52cf71198",
   "principal": "box:reader",
