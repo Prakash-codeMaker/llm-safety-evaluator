@@ -1,13 +1,6 @@
 name: Deploy Context Exposure Audit reviewer demo
 
 on:
-  push:
-    branches:
-      - challenge/knolo-eval-integrity
-    paths:
-      - "knolo-eval-integrity-pack/demo/**"
-      - "knolo-eval-integrity-pack/artifacts/**"
-      - ".github/workflows/deploy-reviewer-demo.yml"
   workflow_dispatch:
 
 permissions:
