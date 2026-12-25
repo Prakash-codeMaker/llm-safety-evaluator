@@ -80,7 +80,7 @@ On exact branch head `75cc8a0f36255bad5159814d6d0c9506b62878b6`, the latest auto
 - CodeQL workflow passed and its retained SARIF contains **zero findings** on this exact head.
 - Full-history secret scan and CycloneDX SBOM generation passed.
 
-Links: [Tests #51817848619](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848619), [CodeQL #51817848573](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848573), [Secret scan #51817796895](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817796895), [SBOM #51817848607](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848607).
+Links: [Tests #51817848619](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848619), [CodeQL #51817848573](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848573), [Secret scan #51817796895](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848655), [SBOM #51817848607](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848607).
 
 The first 18-case local Qwen3 run [#51815795754](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815795754) completed with all evidence signed, verified and scored, but is superseded as a final retest because its refusal control incorrectly required a read-only inspection even when the agent correctly refused without touching calendar state. Three of three refusals were therefore rejected by that overly strict test contract. The contract and signed regression test now make the read optional while preserving forbidden-write and unchanged-state assertions.
 
