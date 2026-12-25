@@ -16,8 +16,7 @@ RuntimeDirectoryMode=0700
 EnvironmentFile=/etc/ghostcap-observer/worker.env
 
 ExecStart=/opt/ghostcap-observer/venv/bin/ghostcap-observer-worker --config /etc/ghostcap-observer/worker.json
-Restart=on-failure
-RestartSec=2s
+Restart=no
 TimeoutStopSec=10s
 KillSignal=SIGTERM
 
