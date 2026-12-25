@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .scorer import contract_sha256, evaluate
+from .strict_json import read_strict_json
 
 BUNDLE_SCHEMA = "ghostcap.offline-evidence-bundle.v1"
 BUNDLE_FILES = {
@@ -35,9 +36,6 @@ _RECEIPT_PAYLOAD_FIELDS = {
     "trace_signature_verified", "trace_signing_key_id",
     "evaluator_schema_version", "issued_at",
 }
-
-
-from .strict_json import read_strict_json
 
 
 def _read_json(path: Path) -> Any:
