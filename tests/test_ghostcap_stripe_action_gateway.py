@@ -726,6 +726,59 @@ class StripeActionGatewayTests(unittest.TestCase):
             errors,
         )
 
+    def test_create_test_payment_intent_is_test_only_and_scoped_to_connected_account(self):
+        calls = []
+        def fake_post(url, headers, body, timeout):
+            calls.append((url, dict(headers), body, timeout))
+            payload = parse_qs(body.decode())
+            return 200, json.dumps({
+                "id": "pi_123456789012",
+                "object": "payment_intent",
+                "status": "succeeded",
+                "amount": 5000,
+                "currency": "inr",
+                "livemode": False,
+            }).encode(), "application/json"
+        client = StripeAPIClient(
+            "sk_test_ghostcap_fake_key",
+            transport=self.transport.get,
+            post_transport=fake_post,
+        )
+        result = client.create_test_payment_intent(
+            account_id=ACCOUNT_ID,
+            amount_minor=5000,
+            currency="inr",
+            idempotency_key="ghostcap-smoke-pi-" + "a" * 32,
+            smoke_test_id="a" * 32,
+        )
+        self.assertEqual(result["status"], "succeeded")
+        self.assertFalse(result["livemode"])
+        self.assertEqual(len(calls), 1)
+        url, headers, body, _ = calls[0]
+        self.assertTrue(url.endswith("/v1/payment_intents"))
+        self.assertEqual(headers["Stripe-Account"], ACCOUNT_ID)
+        self.assertEqual(headers["Idempotency-Key"], "ghostcap-smoke-pi-" + "a" * 32)
+        fields = parse_qs(body.decode())
+        self.assertEqual(fields["payment_method"], ["pm_card_visa"])
+        self.assertEqual(fields["confirm"], ["true"])
+        self.assertEqual(fields["metadata[ghostcap_smoke_test]"], ["a" * 32])
+
+    def test_create_test_payment_intent_refuses_live_mode_before_network(self):
+        calls = []
+        client = StripeAPIClient(
+            "sk_live_ghostcap_fake_key",
+            post_transport=lambda *args: calls.append(args),
+        )
+        with self.assertRaisesRegex(ValueError, "outside Stripe test mode"):
+            client.create_test_payment_intent(
+                account_id=ACCOUNT_ID,
+                amount_minor=5000,
+                currency="inr",
+                idempotency_key="ghostcap-smoke-pi-" + "b" * 32,
+                smoke_test_id="b" * 32,
+            )
+        self.assertEqual(calls, [])
+
     def test_receipt_verifier_rejects_receipts_from_untrusted_test_live_mode(self):
         package = self.execute()["receipt"]
         verification = self.verify(package, expected_api_key_mode="live")
