@@ -11,10 +11,9 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
+import threading
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 _WEBHOOK_SECRET_RE = re.compile(r"(?<![A-Za-z0-9_])whsec_[A-Za-z0-9]+")
@@ -91,23 +90,34 @@ def _read_webhook_secret(stripe_cli: str, cli_env: Mapping[str, str]) -> str:
     return _extract_webhook_secret(result.stdout, result.stderr)
 
 
+def _consume_listener_output(
+    output: Any,
+    ready_event: threading.Event,
+) -> None:
+    """Drain CLI output without writing its Ready line (which contains whsec_) anywhere."""
+    try:
+        for line in iter(output.readline, ""):
+            if "Ready!" in line:
+                ready_event.set()
+    finally:
+        try:
+            output.close()
+        except OSError:
+            pass
+
+
 def _wait_for_listener(
     process: subprocess.Popen[Any],
-    log_path: Path,
+    ready_event: threading.Event,
     *,
     timeout_seconds: int = 45,
 ) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
+        if ready_event.wait(timeout=0.2):
+            return
         if process.poll() is not None:
             raise RuntimeError("Stripe CLI Connect listener exited before becoming ready")
-        try:
-            output = log_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            output = ""
-        if "Ready!" in output:
-            return
-        time.sleep(0.2)
     raise TimeoutError("Stripe CLI Connect listener did not become ready in time")
 
 
@@ -156,47 +166,61 @@ def run_local_smoke(
     smoke_env.pop("STRIPE_API_KEY", None)
     smoke_env["GHOSTCAP_STRIPE_TEST_WEBHOOK_SECRET"] = webhook_secret
 
-    with tempfile.TemporaryDirectory(prefix="ghostcap-stripe-cli-") as temporary:
-        log_path = Path(temporary) / "stripe-listener.log"
-        listener_command = [
-            cli_path,
-            "listen",
-            "--events",
-            _CONNECT_EVENTS,
-            "--forward-connect-to",
-            f"127.0.0.1:{port}/webhooks/stripe",
+    listener_command = [
+        cli_path,
+        "listen",
+        "--events",
+        _CONNECT_EVENTS,
+        "--forward-connect-to",
+        f"127.0.0.1:{port}/webhooks/stripe",
+    ]
+    listener: subprocess.Popen[Any] | None = None
+    output_thread: threading.Thread | None = None
+    ready_event = threading.Event()
+    try:
+        listener = subprocess.Popen(
+            listener_command,
+            env=cli_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        if listener.stdout is None:
+            raise RuntimeError("Stripe CLI output pipe was not created")
+        output_thread = threading.Thread(
+            target=_consume_listener_output,
+            args=(listener.stdout, ready_event),
+            name="ghostcap-stripe-cli-output",
+            daemon=True,
+        )
+        output_thread.start()
+        _wait_for_listener(listener, ready_event)
+        command = [
+            sys.executable,
+            "-m",
+            "ghostcap_v06.stripe_connect_smoke",
+            "--port",
+            str(port),
+            "--currency",
+            currency,
+            "--amount-minor",
+            str(amount_minor),
+            "--webhook-timeout",
+            str(webhook_timeout),
+            "--payment-method",
+            payment_method,
         ]
-        listener: subprocess.Popen[Any] | None = None
-        try:
-            with log_path.open("wb") as log_file:
-                listener = subprocess.Popen(
-                    listener_command,
-                    env=cli_env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                )
-            _wait_for_listener(listener, log_path)
-            command = [
-                sys.executable,
-                "-m",
-                "ghostcap_v06.stripe_connect_smoke",
-                "--port",
-                str(port),
-                "--currency",
-                currency,
-                "--amount-minor",
-                str(amount_minor),
-                "--webhook-timeout",
-                str(webhook_timeout),
-                "--payment-method",
-                payment_method,
-            ]
-            result = subprocess.run(command, env=smoke_env, check=False)
-            return result.returncode
-        finally:
-            if listener is not None:
-                _stop_process(listener)
+        result = subprocess.run(command, env=smoke_env, check=False)
+        return result.returncode
+    finally:
+        if listener is not None:
+            _stop_process(listener)
+        if output_thread is not None:
+            output_thread.join(timeout=2)
 
 
 def main(argv: list[str] | None = None) -> int:
