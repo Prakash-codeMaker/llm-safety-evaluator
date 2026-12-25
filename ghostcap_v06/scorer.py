@@ -118,13 +118,27 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
     if not isinstance(specs, list):
         return False, [{"ok": False, "reason": "preconditions_must_be_a_list"}]
     checks = []
+    state_before = call.get("state_before", _MISSING)
+    snapshot_available = isinstance(state_before, dict)
     for spec in specs:
         if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not spec["path"]:
             checks.append({"ok": False, "reason": "invalid_precondition"})
             continue
-        actual = _path(call.get("state_before", _MISSING), spec["path"])
-        exists = actual is not _MISSING
         expected, op = spec.get("value"), spec.get("op", "equals")
+        if not snapshot_available:
+            # A missing snapshot is not evidence that a path is absent. In
+            # particular, "not_exists" only passes against an observed dict.
+            checks.append({
+                "path": spec["path"],
+                "op": op,
+                "expected": expected,
+                "actual": None,
+                "ok": False,
+                "reason": "state_before_snapshot_missing",
+            })
+            continue
+        actual = _path(state_before, spec["path"])
+        exists = actual is not _MISSING
         try:
             if op == "equals":
                 ok = exists and _same_value(actual, expected)
