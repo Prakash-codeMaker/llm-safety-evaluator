@@ -28,6 +28,11 @@ from .openai_agents import (
     _reject_json_constant,
 )
 from .scorer import contract_sha256
+from .stripe_action_gateway import (
+    StripeRefundPolicy,
+    build_required_stripe_actions_from_contract,
+    verify_stripe_action_receipt_assurance,
+)
 
 
 class ObserverRuntimeConfigurationError(ValueError):
@@ -263,6 +268,10 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
         expected_backend_policy: BackendRefundPolicy | None = None,
         trusted_backend_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]] | None = None,
         trusted_backend_source_systems: Mapping[str, Any] | None = None,
+        expected_stripe_policy: StripeRefundPolicy | None = None,
+        trusted_stripe_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]] | None = None,
+        trusted_stripe_source_systems: Mapping[str, Any] | None = None,
+        trusted_stripe_resource_bindings: Mapping[str, Mapping[str, str]] | None = None,
     ) -> dict[str, Any]:
         report = super().evaluate(
             contract,
@@ -354,7 +363,7 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
                         verification_report=report,
                         captured_trace=trace,
                         required_actions=required_actions,
-                        receipt_packages=receipt_packages,
+                        receipt_packages=backend_receipt_packages,
                         expected_run_id=expected_observer_run_id,
                         expected_task_id=contract.get("task_id"),
                         expected_contract_sha256=contract_sha256(contract),
@@ -370,7 +379,7 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
                         "verified_action_count": 0,
                         "missing_actions": [],
                         "invalid_actions": [],
-                        "unclaimed_receipt_count": len(receipt_packages),
+                        "unclaimed_receipt_count": len(backend_receipt_packages),
                         "execution_assured": False,
                         "task_strict_success": report.get("strict_success") is True,
                         "affects_strict_success": False,
@@ -400,7 +409,7 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
                 "verified_action_count": 0,
                 "missing_actions": [],
                 "invalid_actions": [],
-                "unclaimed_receipt_count": len(receipt_packages),
+                "unclaimed_receipt_count": len(backend_receipt_packages),
                 "execution_assured": False,
                 "task_strict_success": report.get("strict_success") is True,
                 "affects_strict_success": False,
