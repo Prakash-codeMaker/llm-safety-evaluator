@@ -892,6 +892,16 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(report["trace_structure_valid"])
         self.assertFalse(report["strict_success"])
 
+    def test_rejects_unpaired_surrogates_in_in_memory_evidence(self):
+        trace = calendar_trace()
+        trace[0]["untrusted_metadata"] = chr(0xD800)
+
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertIsNone(report["trace_sha256"])
+        self.assertFalse(report["strict_success"])
+
     def test_trace_sha256_rejects_non_json_and_non_finite_values(self):
         with self.assertRaises(ValueError):
             trace_sha256([{"seq": 1, "value": float("nan")}])
