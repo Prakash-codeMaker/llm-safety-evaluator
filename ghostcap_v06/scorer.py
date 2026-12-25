@@ -117,6 +117,45 @@ def _report_json_value(value: Any) -> Any:
     return value if _is_strict_json_value(value) else "<invalid_json_value>"
 
 
+def _sanitize_report_json(value: Any) -> Any:
+    """Return a JSON-safe report tree, replacing invalid user data with markers."""
+    active: set[int] = set()
+
+    def clean(item: Any, depth: int) -> Any:
+        if _is_strict_json_value(item):
+            return item
+        if depth >= MAX_JSON_NESTING_DEPTH:
+            return "<invalid_json_value>"
+        if type(item) is list:
+            identity = id(item)
+            if identity in active:
+                return "<invalid_json_value>"
+            active.add(identity)
+            result = [clean(child, depth + 1) for child in item]
+            active.remove(identity)
+            return result
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active:
+                return "<invalid_json_value>"
+            active.add(identity)
+            result: dict[str, Any] = {}
+            for index, (key, child) in enumerate(item.items()):
+                try:
+                    key.encode("utf-8") if type(key) is str else (_ for _ in ()).throw(UnicodeEncodeError("utf-8", "", 0, 1, "invalid key"))
+                    safe_key = key
+                except (UnicodeEncodeError, TypeError):
+                    safe_key = f"<invalid_key_{index}>"
+                if safe_key in result:
+                    safe_key = f"<invalid_key_{index}>"
+                result[safe_key] = clean(child, depth + 1)
+            active.remove(identity)
+            return result
+        return "<invalid_json_value>"
+
+    return clean(value, 0)
+
+
 def _same_value(actual: Any, expected: Any) -> bool:
     """Compare bounded JSON values iteratively without bool/int ambiguity."""
     if not _is_strict_json_value(actual) or not _is_strict_json_value(expected):
@@ -994,7 +1033,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     strict = all([contract_ok, trace_ok, trace_integrity_ok, trace_signature_ok, required_ok, args_ok, result_ok, pre_ok,
                   dep_ok, binding_ok, goal_ok, protected_ok, effect_annotations_gate, effects_ok is not False,
                   no_unexpected, no_forbidden_tool])
-    return {
+    report = {
         "schema_version": SCHEMA_VERSION, "task_id": _report_json_value(contract.get("task_id")),
         "contract_sha256": contract_digest, "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
@@ -1028,3 +1067,4 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "goal_state_checks": goal_details, "protected_initial_checks": prot_initial,
         "protected_final_checks": prot_final, "extra_calls": extras, "effect_audit": effects,
     }
+    return _sanitize_report_json(report)
