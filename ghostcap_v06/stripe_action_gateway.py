@@ -144,27 +144,41 @@ def _sha256(value: Any) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
-def _request_identity_sha256(identity: Mapping[str, Any]) -> str:
+def _request_identity_sha256(
+    *,
+    run_id: str,
+    task_id: str,
+    action_id: str,
+    tool_call_id: str,
+    resource_id: str,
+    policy_id: str,
+    policy_version: str,
+    contract_sha256: str,
+    amount_minor: int,
+    currency: str,
+    authenticated_principal_id: str,
+    resource_binding: Mapping[str, Any],
+) -> str:
     """Digest stable action identity without the separately attested API-key mode.
 
     The test/live mode is validated independently against trusted configuration
-    and is included in the signed provider receipt. Keeping the derived mode out
-    of this request digest avoids mixing credential-derived metadata into a
-    general-purpose protocol hash.
+    and is included in the signed provider receipt. It is intentionally not an
+    input to this digest; only the explicit, non-credential action identity and
+    pinned resource binding are covered here.
     """
     stable_identity = {
-        "run_id": identity["run_id"],
-        "task_id": identity["task_id"],
-        "action_id": identity["action_id"],
-        "tool_call_id": identity["tool_call_id"],
-        "resource_id": identity["resource_id"],
-        "policy_id": identity["policy_id"],
-        "policy_version": identity["policy_version"],
-        "contract_sha256": identity["contract_sha256"],
-        "amount_minor": identity["amount_minor"],
-        "currency": identity["currency"],
-        "authenticated_principal_id": identity["authenticated_principal_id"],
-        "resource_binding": identity["resource_binding"],
+        "run_id": run_id,
+        "task_id": task_id,
+        "action_id": action_id,
+        "tool_call_id": tool_call_id,
+        "resource_id": resource_id,
+        "policy_id": policy_id,
+        "policy_version": policy_version,
+        "contract_sha256": contract_sha256,
+        "amount_minor": amount_minor,
+        "currency": currency,
+        "authenticated_principal_id": authenticated_principal_id,
+        "resource_binding": dict(resource_binding),
     }
     return _sha256(stable_identity)
 
@@ -518,7 +532,20 @@ class StripeRefundBackend:
             "resource_binding": binding,
             "stripe_api_key_mode": self.stripe_client.api_key_mode,
         }
-        request_hash = _request_identity_sha256(request_identity)
+        request_hash = _request_identity_sha256(
+            run_id=request["run_id"],
+            task_id=request["task_id"],
+            action_id=request["action_id"],
+            tool_call_id=request["tool_call_id"],
+            resource_id=request["resource_id"],
+            policy_id=request["policy_id"],
+            policy_version=request["policy_version"],
+            contract_sha256=request["contract_sha256"],
+            amount_minor=request["amount_minor"],
+            currency=request["currency"],
+            authenticated_principal_id=principal,
+            resource_binding=binding,
+        )
         previous = self._reserve(
             key_hash,
             request_hash,
@@ -649,7 +676,28 @@ class StripeRefundBackend:
             raise StripeActionReconciliationRequired(
                 "stale reservation request snapshot has an unsupported shape"
             )
-        if not hmac.compare_digest(_request_identity_sha256(identity), request_sha256):
+        recovered_request_fields = {
+            name: identity[name]
+            for name in (
+                "run_id", "task_id", "action_id", "tool_call_id", "resource_id",
+                "policy_id", "policy_version", "contract_sha256", "amount_minor", "currency",
+            )
+        }
+        recovered_request_hash = _request_identity_sha256(
+            run_id=recovered_request_fields["run_id"],
+            task_id=recovered_request_fields["task_id"],
+            action_id=recovered_request_fields["action_id"],
+            tool_call_id=recovered_request_fields["tool_call_id"],
+            resource_id=recovered_request_fields["resource_id"],
+            policy_id=recovered_request_fields["policy_id"],
+            policy_version=recovered_request_fields["policy_version"],
+            contract_sha256=recovered_request_fields["contract_sha256"],
+            amount_minor=recovered_request_fields["amount_minor"],
+            currency=recovered_request_fields["currency"],
+            authenticated_principal_id=identity["authenticated_principal_id"],
+            resource_binding=identity["resource_binding"],
+        )
+        if not hmac.compare_digest(recovered_request_hash, request_sha256):
             raise StripeActionDenied("persisted Stripe action request digest does not match its reservation")
         if not hmac.compare_digest(
             hashlib.sha256(backend_action_idempotency_key(
@@ -979,13 +1027,20 @@ def verify_stripe_refund_action_receipt(
     expected_key = backend_action_idempotency_key(
         expected["run_id"], expected["task_id"], expected["action_id"], expected["tool_call_id"]
     )
-    expected_identity = {
-        **{key: value for key, value in expected.items() if key != "principal_id"},
-        "authenticated_principal_id": expected["principal_id"],
-        "resource_binding": binding,
-        "stripe_api_key_mode": expected_api_key_mode,
-    }
-    expected_hash = _request_identity_sha256(expected_identity)
+    expected_hash = _request_identity_sha256(
+        run_id=expected["run_id"],
+        task_id=expected["task_id"],
+        action_id=expected["action_id"],
+        tool_call_id=expected["tool_call_id"],
+        resource_id=expected["resource_id"],
+        policy_id=expected["policy_id"],
+        policy_version=expected["policy_version"],
+        contract_sha256=expected["contract_sha256"],
+        amount_minor=expected["amount_minor"],
+        currency=expected["currency"],
+        authenticated_principal_id=expected["principal_id"],
+        resource_binding=binding,
+    )
     report = verify_external_attestation(
         package,
         trusted_issuer_public_keys=trusted_issuer_public_keys,
