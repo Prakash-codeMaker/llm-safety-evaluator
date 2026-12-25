@@ -71,8 +71,13 @@ class TraceRecorder:
         arguments: dict[str, Any],
         *,
         state_before: dict[str, Any] | None = None,
+        agent_display_name: str | None = None,
     ) -> None:
-        """Record the exact tool invocation and its pre-invocation state snapshot."""
+        """Record a tool invocation and optional SDK-reported agent display label.
+
+        The label is descriptive metadata, not an authenticated agent identity
+        or principal. Identity claims require a separately bound source.
+        """
         if not isinstance(call_id, str) or not call_id:
             raise ValueError("call_id must be a non-empty string")
         if not isinstance(tool, str) or not tool:
@@ -81,6 +86,12 @@ class TraceRecorder:
             raise ValueError("arguments must be an object")
         if state_before is not None and not isinstance(state_before, dict):
             raise ValueError("state_before must be an object when supplied")
+        if agent_display_name is not None and (
+            not isinstance(agent_display_name, str)
+            or not agent_display_name
+            or len(agent_display_name) > 256
+        ):
+            raise ValueError("agent_display_name must be a non-empty string of at most 256 characters")
 
         with self._lock:
             if self._turn_index is None:
@@ -97,6 +108,8 @@ class TraceRecorder:
             }
             if state_before is not None:
                 event["state_before"] = deepcopy(state_before)
+            if agent_display_name is not None:
+                event["agent_display_name"] = agent_display_name
             self._events.append(event)
             self._calls[call_id] = event
 
