@@ -1,7 +1,7 @@
 """Opt-in real Stripe Connect test-mode smoke test for GHOSTCAP.
 
-This runner creates one fresh test-mode direct charge with Stripe's built-in
-pm_card_visa test PaymentMethod, submits a full refund through the observer-
+This runner creates one fresh test-mode direct charge with a regional Stripe test
+PaymentMethod (pm_card_in by default), submits a full refund through the observer-
 backed action tool, verifies both signed evidence streams, and waits for a real
 Stripe CLI Connect webhook to be forwarded to the local service.
 """
@@ -93,6 +93,7 @@ def run_smoke_test(
     currency: str = "inr",
     amount_minor: int = 5000,
     webhook_timeout: int = 90,
+    payment_method: str = "pm_card_in",
 ) -> dict[str, Any]:
     """Run a complete, isolated Connect test-mode refund and webhook exercise."""
     if not secret_key.startswith(("sk_test_", "rk_test_")):
@@ -140,6 +141,7 @@ def run_smoke_test(
         currency=currency,
         idempotency_key="ghostcap-smoke-pi-" + smoke_id,
         smoke_test_id=smoke_id,
+        payment_method=payment_method,
     )
     if payment_intent["livemode"] is not False or payment_intent["status"] != "succeeded":
         raise RuntimeError("Stripe did not confirm a test-mode payment; refund was not attempted")
@@ -424,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--currency", default="inr")
     parser.add_argument("--amount-minor", type=int, default=5000)
+    parser.add_argument("--payment-method", choices=("pm_card_in", "pm_card_visa"), default="pm_card_in")
     parser.add_argument("--webhook-timeout", type=int, default=90)
     args = parser.parse_args(argv)
 
@@ -447,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
             currency=args.currency,
             amount_minor=args.amount_minor,
             webhook_timeout=args.webhook_timeout,
+            payment_method=args.payment_method,
         )
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
