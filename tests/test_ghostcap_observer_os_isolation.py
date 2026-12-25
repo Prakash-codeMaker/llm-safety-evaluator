@@ -261,10 +261,11 @@ class ObserverOSIsolationTests(unittest.TestCase):
         observer_gid = 62001
         producer_uid = 62002
         producer_gid = 62002
-        # The observer group can traverse the test root, but the producer
-        # cannot. Keep the parent directory private rather than world-traversable.
-        os.chown(base, 0, observer_gid)
-        os.chmod(base, 0o710)
+        # The observer owns the entire test root; the producer has no
+        # directory permissions at all. The privileged test parent can still
+        # inspect and clean up the tree.
+        os.chown(base, observer_uid, observer_gid)
+        os.chmod(base, 0o700)
         private_dir = base / "observer"
         private_dir.mkdir(mode=0o700)
         os.chown(private_dir, observer_uid, observer_gid)
