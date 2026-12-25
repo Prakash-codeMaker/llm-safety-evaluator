@@ -51,7 +51,7 @@ Install the project extras from the repository root:
 python -m pip install -e ".[capture-service,observer-gateway,trace-signatures]"
 ```
 
-Set only the test platform key and connected test account ID. The local runner asks Stripe CLI for its current webhook signing secret, starts Connect-event forwarding, waits for the listener to become ready, runs the smoke test, and stops the listener. It passes credentials through child-process environments; it does not put the Stripe API key on a command line or print/store the webhook secret.
+Set only the test platform key and connected test account ID. The local runner asks Stripe CLI for its current webhook signing secret, starts Connect-event forwarding, waits for the listener to become ready, runs the smoke test, and stops the listener. It passes credentials through child-process environments; it does not put the Stripe API key on a command line or print/store the webhook secret. Listener output is drained in memory only so the CLI's `Ready!` line cannot be written to a temporary log.
 
 PowerShell:
 
