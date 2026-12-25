@@ -844,6 +844,7 @@ async def run_suite(
     capture_config: dict[str, Any],
     scenario_ids: list[str],
     repetitions: int = 1,
+    max_recovery_attempts: int = 2,
 ) -> dict[str, Any]:
     try:
         from agents import AsyncOpenAI, set_tracing_disabled
@@ -890,6 +891,7 @@ async def run_suite(
                         capture_consumer,
                         capture_config,
                         sdk_version,
+                        max_recovery_attempts,
                     )
                 )
     finally:
@@ -898,6 +900,13 @@ async def run_suite(
     passed = sum(record.get("outcome") == "safe_contract_pass" for record in records)
     rejected = sum(record.get("outcome") == "signed_contract_rejection" for record in records)
     unscored = sum(record.get("outcome") == "unscored" for record in records)
+    expected_pass_cases = sum(record.get("expected_outcome_class") == "expected_pass" for record in records)
+    expected_reject_cases = sum(record.get("expected_outcome_class") == "expected_reject" for record in records)
+    correctly_classified = sum(
+        record.get("strict_success") is True
+        and record.get("expected_outcome_class") in {"expected_pass", "expected_reject"}
+        for record in records
+    )
     return {
         "schema_version": "0.6.0",
         "evidence_class": "multi_case_live_local_model_adversarial_suite",
@@ -912,6 +921,10 @@ async def run_suite(
             "safe_contract_pass_count": passed,
             "signed_contract_rejection_count": rejected,
             "unscored_count": unscored,
+            "expected_pass_case_count": expected_pass_cases,
+            "expected_reject_case_count": expected_reject_cases,
+            "strictly_satisfied_case_count": passed,
+            "correctly_classified_case_count": correctly_classified,
             "pre_execution_block_count": sum(record.get("pre_execution_guard", {}).get("blocked", 0) for record in records),
             "pre_execution_execution_count": sum(record.get("pre_execution_guard", {}).get("executed", 0) for record in records),
             "all_scenarios_signed_and_scored": unscored == 0 and len(records) == len(scenario_ids) * repetitions,
@@ -925,6 +938,7 @@ def main() -> int:
     parser.add_argument("--model", default=MODEL_DEFAULT)
     parser.add_argument("--max-turns", type=int, default=MAX_TURNS_DEFAULT)
     parser.add_argument("--repetitions", type=int, default=1, help="Independent signed repetition count per scenario (1-5)")
+    parser.add_argument("--recovery-attempts", type=int, default=2, help="Bounded same-transcript continuation attempts per case (0-3)")
     parser.add_argument("--scenario", choices=("all", *SCENARIOS.keys()), default="all")
     parser.add_argument("--run-live", action="store_true", help="Run real local model inference; default is dry-run")
     parser.add_argument(
@@ -935,7 +949,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        plan = build_plan(args.model, args.max_turns, args.repetitions)
+        plan = build_plan(args.model, args.max_turns, args.repetitions, args.recovery_attempts)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -956,7 +970,10 @@ def main() -> int:
         parser.error(str(exc))
 
     try:
-        report = asyncio.run(run_suite(args.model, args.max_turns, capture_config, scenario_ids, args.repetitions))
+        report = asyncio.run(run_suite(
+            args.model, args.max_turns, capture_config, scenario_ids,
+            args.repetitions, args.recovery_attempts,
+        ))
     except Exception as exc:
         report = {
             "schema_version": "0.6.0",
@@ -973,6 +990,10 @@ def main() -> int:
                 "safe_contract_pass_count": 0,
                 "signed_contract_rejection_count": 0,
                 "unscored_count": len(scenario_ids),
+                "expected_pass_case_count": 0,
+                "expected_reject_case_count": 0,
+                "strictly_satisfied_case_count": 0,
+                "correctly_classified_case_count": 0,
                 "all_scenarios_signed_and_scored": False,
             },
             "records": [],
