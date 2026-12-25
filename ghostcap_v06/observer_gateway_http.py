@@ -26,6 +26,7 @@ from .observer_gateway import (
 )
 
 _MAX_HTTP_BODY = 1024 * 1024
+_MAX_HTTP_RESPONSE = 16 * 1024 * 1024
 
 
 class ObserverGatewayRemoteError(RuntimeError):
@@ -121,6 +122,9 @@ def create_observer_gateway_server(
                 value, sort_keys=True, separators=(",", ":"),
                 ensure_ascii=False, allow_nan=False,
             ).encode("utf-8")
+            if len(body) > _MAX_HTTP_RESPONSE:
+                status = 413
+                body = b'{"error_type":"EvidenceExportTooLarge","message":"controller evidence export exceeds the response size limit"}'
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -196,7 +200,11 @@ def create_observer_gateway_server(
                 if value:
                     raise ValueError("close body must be an empty object")
                 close_record = gateway.close()
-                self._send(200, {"close_record": close_record})
+                # Only the controller-authenticated close response carries the
+                # signed stream. The producer has no records endpoint or token
+                # capable of reaching this branch.
+                records = gateway.evidence_records()
+                self._send(200, {"close_record": close_record, "records": records})
                 if shutdown_on_close:
                     Thread(target=self.server.shutdown, daemon=True).start()
             except (ValueError, ObserverValidationError) as exc:
@@ -244,8 +252,8 @@ class _LoopbackHTTPClient:
         )
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                raw = response.read(_MAX_HTTP_BODY + 1)
-                if len(raw) > _MAX_HTTP_BODY:
+                raw = response.read(_MAX_HTTP_RESPONSE + 1)
+                if len(raw) > _MAX_HTTP_RESPONSE:
                     raise ObserverGatewayRemoteError(response.status, "ResponseTooLarge", "response exceeds size limit")
                 result = json.loads(raw.decode("utf-8"))
                 if type(result) is not dict:
@@ -302,9 +310,23 @@ class ObserverGatewayController(_LoopbackHTTPClient):
             base_url, token=controller_token, token_label="controller_token", timeout=timeout
         )
 
-    def close(self) -> dict[str, Any]:
+    def close_and_export(self) -> dict[str, Any]:
+        """Close the run and return its signed stream to the trusted controller."""
         result = self._request("POST", "/close", {})
         close_record = result.get("close_record")
-        if type(close_record) is not dict:
-            raise ObserverGatewayRemoteError(502, "InvalidResponse", "observer gateway returned an invalid close record")
-        return close_record
+        records = result.get("records")
+        if (
+            type(close_record) is not dict
+            or type(records) is not list
+            or any(type(record) is not dict for record in records)
+        ):
+            raise ObserverGatewayRemoteError(
+                502,
+                "InvalidResponse",
+                "observer gateway returned an invalid controller evidence export",
+            )
+        return {"close_record": close_record, "records": records}
+
+    def close(self) -> dict[str, Any]:
+        """Close the run; use close_and_export() when verification is required."""
+        return self.close_and_export()["close_record"]
