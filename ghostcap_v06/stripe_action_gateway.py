@@ -781,7 +781,7 @@ def verify_stripe_refund_action_receipt(
     """
     if not isinstance(expected_policy, StripeRefundPolicy):
         raise ValueError("expected_policy must be a StripeRefundPolicy")
-    if expected_api_key_mode not in {"test", "live"}:
+    if type(expected_api_key_mode) is not str or expected_api_key_mode not in {"test", "live"}:
         raise ValueError("expected_api_key_mode must be independently pinned to 'test' or 'live'")
     if not isinstance(expected_request, Mapping):
         raise ValueError("expected_request must be a mapping")
@@ -1222,8 +1222,8 @@ def _read_admin_json(path: Path, label: str) -> Any:
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(f"{label} path must be a regular file")
         if os.name == "posix":
-            if info.st_uid not in (0, os.geteuid()):
-                raise ValueError(f"{label} file must be owned by root or the service user")
+            if info.st_uid != os.geteuid():
+                raise ValueError(f"{label} file must be owned by the effective service user")
             if stat.S_IMODE(info.st_mode) & 0o077:
                 raise ValueError(f"{label} file permissions must be 0600 or stricter")
         if info.st_size <= 0 or info.st_size > 1024 * 1024:
