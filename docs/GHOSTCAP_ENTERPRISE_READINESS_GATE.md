@@ -18,6 +18,12 @@ All four hosted checks completed successfully on current PR #38 head `6a090da95f
 
 The current head differs from the Qwen-tested application/test baseline only in CI workflow documentation and the Pillow exception expiry guard. The Qwen results apply to the same application/test code, but are not themselves a balanced adversarial-detection benchmark. Green CI does not establish independent security review, production readiness or customer-runtime effectiveness.
 
+### Separate deterministic negative-control evidence
+
+The repository's bundled offline example pack at `ghostcap_v06/examples/manifest.json` contains four fixed synthetic cases: one valid 60-minute booking and three deliberate contract violations (wrong availability duration, missing model observation, and protected-state mutation). The regression `ScenarioPackTests.test_bundled_calendar_example_pack_passes` asserts 1 true pass, 3 true rejects, 0 false accepts and 0 false rejects, and checks that the observation-provenance gap is surfaced.
+
+This is useful evidence that the deterministic scorer rejects those three specific constructed counterexamples. It is **not** a live model result, an independently adjudicated customer corpus or a statistically meaningful estimate of false-accept performance. Keep it separate from the 18-run Qwen3 diagnostic, whose exported positive-target pack contains no deliberately non-compliant trace cases.
+
 ## 1. Non-negotiable claims policy
 
 GHOSTCAP must never be sold as a system that guarantees zero errors or catches every unsafe action.
