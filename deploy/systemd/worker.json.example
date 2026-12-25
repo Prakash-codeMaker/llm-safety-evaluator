@@ -1,0 +1,16 @@
+{
+  "database_path": "/var/lib/ghostcap-observer/events.sqlite3",
+  "private_key_path": "/etc/ghostcap-observer/observer-ed25519.pem",
+  "observer_id": "observer-worker-01",
+  "key_id": "observer-ed25519-2026-01",
+  "run_id_env": "GHOSTCAP_RUN_ID",
+  "nonce_env": "GHOSTCAP_OBSERVER_NONCE",
+  "producer_token_env": "GHOSTCAP_OBSERVER_PRODUCER_TOKEN",
+  "controller_token_env": "GHOSTCAP_OBSERVER_CONTROLLER_TOKEN",
+  "tools": {
+    "lookup_record": "my_product.protected_tools:lookup_record",
+    "update_record": "my_product.protected_tools:update_record"
+  },
+  "host": "127.0.0.1",
+  "port": 8765
+}
