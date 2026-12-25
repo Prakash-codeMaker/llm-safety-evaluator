@@ -106,7 +106,7 @@ Reachability review: GHOSTCAP's core `pyproject.toml` does not declare Pillow as
 
 **Temporary exception controls**
 - The only ignored ID is `CVE-2026-137940`; the rest of `pip-audit` remains enabled.
-- Owner: repository maintainer. Re-review by **5 January 2027**, or immediately when Pillow 13.1.0 / another officially fixed release is published.
+- Owner: repository maintainer. Re-review by **5 January 2027**, or immediately when Pillow 13.1.0 / another officially fixed release is published. The Tests workflow now enforces the review deadline and fails after it while the exception remains.
 - At release, verify the upstream advisory and PyPI metadata, upgrade to the official fixed version, remove the `--ignore-vuln` exception, and rerun the dependency audit, tests and SBOM on the resulting exact commit.
 - If the fixed release is delayed, re-assess exposure and document a renewed, time-bounded exception before the review date. Do not pin to an unreleased version or claim the upstream source commit means installed PyPI packages are patched.
 
