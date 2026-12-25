@@ -29,12 +29,16 @@ The new report field `observer_bound_execution_assured` is true only when both l
 - `observer_call_id`: the unique call ID assigned by the observer journal;
 - `tool_name`: the registered protected route.
 
-The model-facing JSON body cannot supply or override this context. A protected function opts in by declaring it as a keyword-only parameter:
+The model-facing JSON body cannot supply or override this context. A protected
+function opts in by declaring it as a keyword-only parameter:
 
 ```python
-from ghostcap_v06 import ObserverToolContext
+from ghostcap_v06 import (
+    ObserverToolContext,
+    backend_action_idempotency_key,
+)
 
-def protected_write(
+def refund_order(
     resource_id: str,
     amount_minor: int,
     currency: str,
@@ -42,10 +46,47 @@ def protected_write(
     *,
     observer_context: ObserverToolContext,
 ) -> dict:
-    ...
+    request = {
+        "run_id": observer_context.run_id,
+        "task_id": TRUSTED_TASK_ID,
+        "action_id": TRUSTED_ACTION_ID,
+        "tool_call_id": observer_context.producer_call_id,
+        "principal_id": authenticated_principal_from_backend_auth,
+        "resource_id": resource_id,
+        "policy_id": PINNED_POLICY_ID,
+        "policy_version": PINNED_POLICY_VERSION,
+        "contract_sha256": PINNED_CONTRACT_SHA256,
+        "amount_minor": amount_minor,
+        "currency": currency,
+        "expected_resource_version": expected_resource_version,
+        "idempotency_key": backend_action_idempotency_key(
+            observer_context.run_id,
+            TRUSTED_TASK_ID,
+            TRUSTED_ACTION_ID,
+            observer_context.producer_call_id,
+        ),
+    }
+    response = resource_backend.execute_refund(
+        request,
+        authenticated_principal_id=authenticated_principal_from_backend_auth,
+    )
+    return {"refunded": True, "receipt": response["receipt"]}
 ```
 
-A user/model-supplied `observer_context` JSON field is rejected. Existing protected functions that do not declare this parameter remain compatible.
+The example uses placeholders for trusted task/action/policy configuration and
+the authenticated principal. A real network backend must derive the principal
+from its authenticated service/user session; it must not trust a principal ID
+copied from the model arguments. The local sandbox backend models that trusted
+identity as an explicit argument to its resource-owning method. Keep the
+private signing key and resource mutation inside the backend trust domain.
+
+The shared `backend_action_idempotency_key()` helper derives the exact
+domain-separated key expected by `build_required_actions_from_contract()`.
+Use the same helper in the protected tool and evaluator; do not let the model
+choose the key.
+
+A user/model-supplied `observer_context` JSON field is rejected. Existing
+protected functions that do not declare this parameter remain compatible.
 
 ## Contract declaration
 
