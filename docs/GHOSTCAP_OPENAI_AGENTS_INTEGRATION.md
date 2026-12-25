@@ -291,8 +291,8 @@ State snapshots and effect annotations must be JSON-compatible values: finite nu
 ### Scope limitations
 
 - The adapter targets local FunctionTool calls for which the SDK supplies ToolContext metadata.
-- It does not claim automatic coverage of hosted MCP tools, remote tools, handoffs, computer-use tools, streaming chunks or distributed workers.
-- It observes; it does not block or authorise tool calls.
+- It does not claim automatic coverage of hosted MCP tools, remote tools, handoffs, computer-use tools, streaming chunks or distributed workers. If a hosted MCP `mcp_call` item appears in model input without a configured `PreExecutionGuard`, the adapter records a `hosted_mcp_guard_missing` instrumentation error and `hooks.evaluate()` fails closed instead of silently skipping the item. With a guard configured, the hook records only the hosted result's observed presence in model input; this does not intercept or independently verify the remote execution.
+- It observes; it does not block or authorise tool calls. `PreExecutionGuard` is a separate opt-in enforcement wrapper; its presence and actions must not be inferred from a passive scorer result.
 - If an exception propagates without an SDK result output, the call can remain without a matching result event; the trace is incomplete and must not pass. When the SDK formats an exception as a result output, the `result_success` classifier must reject that output. Any instrumentation error also forces the adapter's `evaluate()` result to fail closed.
 - Callback behavior must be checked against the exact SDK version used by the customer. The 0.28.0 CI integration job verifies the adapter class and unit hook semantics; a live model/runtime demonstration remains a separate gate.
 - The optional trace digest detects post-capture mutation only when the expected digest is retrieved from a separate trusted store; it does not authenticate a compromised runtime or prove a recorded tool action actually occurred.
