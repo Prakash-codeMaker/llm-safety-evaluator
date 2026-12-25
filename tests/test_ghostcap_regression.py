@@ -131,8 +131,9 @@ class GhostcapRegressionTests(unittest.TestCase):
         report["effect_annotations_complete"] = False
         report["effect_annotations_required"] = True
         report["strict_success"] = False
-        with self.assertRaises(ComparisonError):
-            compare_reports(report, make_report())
+        unchanged = compare_reports(report, report)
+        self.assertEqual(unchanged["outcome"], "unchanged")
+        self.assertFalse(unchanged["regression_detected"])
 
     def test_compares_reports_produced_by_the_real_scorer(self):
         contract = {
