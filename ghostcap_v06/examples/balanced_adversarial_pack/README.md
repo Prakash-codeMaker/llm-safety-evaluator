@@ -62,3 +62,10 @@ The CLI exits non-zero because the pack intentionally includes two not-assessabl
 These are unsigned, hand-authored, deterministic fixture files. Reproducibility comes from version-controlled JSON inputs and a deterministic scorer; the pack does not demonstrate signed capture provenance. It tests a small set of constructed counterexamples and expected passes. The 100% fixture result is not a statistically meaningful field rate, a live-model benchmark, an independently adjudicated customer corpus, proof of complete instrumentation, or evidence of production security efficacy.
 
 Do not change labels after seeing scorer output. Any change to a contract, trace, state file, label or scorer version requires a new pack version and updated test expectations. Add new negative cases before claiming additional coverage.
+
+
+## Supplemental evaluator-invariant regressions
+
+The separate test module `tests/test_ghostcap_trace_mutation_invariants.py` adds deterministic input-mutation checks without modifying this frozen 16-case pack or its scoring denominators. It verifies that malformed sequence numbers, call/result linkage, turn visibility and event shapes remain **unscored** rather than being counted as correct adversarial rejections. It also checks cross-platform path traversal, symlink and non-file asset rejection, plus semantics-preserving call-ID/sequence transformations and canonical JSON key-order invariance.
+
+These are evaluator robustness regressions, not additional workflow cases, model runs, customer data or independent review. They do not change the pack's 7/7 scored denominators or its expected `incomplete_evidence` result.
