@@ -184,6 +184,32 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         finally:
             os.close(directory_fd)
 
+    def test_bundle_member_replacement_during_descriptor_read_is_rejected(self):
+        directory_fd = verification_bundle._open_bundle_directory(self.root.resolve())
+        trace_path = self.root / "trace.json"
+        replacement_path = self.root / "trace-replacement.json"
+        real_read = os.read
+        replaced = False
+
+        def replace_after_read(file_fd, size):
+            nonlocal replaced
+            chunk = real_read(file_fd, size)
+            if chunk and not replaced:
+                replaced = True
+                replacement_path.write_text("[]", encoding="utf-8")
+                os.replace(replacement_path, trace_path)
+            return chunk
+
+        try:
+            with mock.patch(
+                "ghostcap_v06.verification_bundle.os.read",
+                side_effect=replace_after_read,
+            ):
+                with self.assertRaisesRegex(ValueError, "changed while being read"):
+                    verification_bundle._read_bundle_member_at(directory_fd, "trace.json")
+        finally:
+            os.close(directory_fd)
+
     def test_cli_reuses_the_exact_snapshot_scored_before_bundle_paths_change(self):
         public_path = self.root / "capture-public.pem"
         public_path.write_bytes(self.public_pem)
