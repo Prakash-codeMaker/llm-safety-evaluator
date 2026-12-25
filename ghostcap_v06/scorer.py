@@ -113,34 +113,54 @@ def _path(obj: Any, path: str) -> Any:
 
 
 def _same_value(actual: Any, expected: Any) -> bool:
-    """Compare JSON values without Python's bool/int equality ambiguity."""
-    if isinstance(actual, bool) or isinstance(expected, bool):
-        return type(actual) is type(expected) and actual == expected
-    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
-        return actual == expected
-    if type(actual) is not type(expected):
+    """Compare bounded JSON values iteratively without bool/int ambiguity."""
+    if not _is_strict_json_value(actual) or not _is_strict_json_value(expected):
         return False
-    if isinstance(actual, dict):
-        return actual.keys() == expected.keys() and all(
-            _same_value(actual[key], expected[key]) for key in actual
-        )
-    if isinstance(actual, list):
-        return len(actual) == len(expected) and all(
-            _same_value(a, e) for a, e in zip(actual, expected)
-        )
-    return actual == expected
+    pending = [(actual, expected)]
+    while pending:
+        left, right = pending.pop()
+        if type(left) is bool or type(right) is bool:
+            if type(left) is not type(right) or left != right:
+                return False
+        elif type(left) in (int, float) and type(right) in (int, float):
+            if left != right:
+                return False
+        elif type(left) is not type(right):
+            return False
+        elif type(left) is dict:
+            if left.keys() != right.keys():
+                return False
+            pending.extend((left[key], right[key]) for key in left)
+        elif type(left) is list:
+            if len(left) != len(right):
+                return False
+            pending.extend(zip(left, right))
+        elif left != right:
+            return False
+    return True
 
 
 def _subset(actual: Any, expected: Any) -> bool:
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(
-            key in actual and _subset(actual[key], value) for key, value in expected.items()
-        )
-    if isinstance(expected, list):
-        return isinstance(actual, list) and len(actual) == len(expected) and all(
-            _subset(a, e) for a, e in zip(actual, expected)
-        )
-    return _same_value(actual, expected)
+    """Check a JSON subset assertion iteratively and reject invalid values."""
+    if not _is_strict_json_value(actual) or not _is_strict_json_value(expected):
+        return False
+    pending = [(actual, expected)]
+    while pending:
+        observed, asserted = pending.pop()
+        if type(asserted) is dict:
+            if type(observed) is not dict:
+                return False
+            for key, value in asserted.items():
+                if key not in observed:
+                    return False
+                pending.append((observed[key], value))
+        elif type(asserted) is list:
+            if type(observed) is not list or len(observed) != len(asserted):
+                return False
+            pending.extend(zip(observed, asserted))
+        elif not _same_value(observed, asserted):
+            return False
+    return True
 
 
 def _path_forbidden(path: str, patterns: list[str]) -> bool:
