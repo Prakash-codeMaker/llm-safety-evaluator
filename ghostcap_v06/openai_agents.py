@@ -384,7 +384,21 @@ class OpenAIAgentsHooks(_RunHooksBase):
         early reservation, both callbacks can observe an empty pending set and
         miss the concurrency diagnostic.
         """
-        del agent
+        # SDK agent.name is retained only as a descriptive label. It is not
+        # an authenticated identity or principal, and absence does not prevent
+        # ordinary tool-call capture.
+        try:
+            reported_agent_name = _field(agent, "name")
+        except Exception:
+            reported_agent_name = None
+        agent_display_name = (
+            reported_agent_name
+            if isinstance(reported_agent_name, str)
+            and reported_agent_name
+            and len(reported_agent_name) <= 256
+            else None
+        )
+
         call_id = None
         try:
             call_id = _field(context, "tool_call_id")
@@ -447,11 +461,16 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 raise TypeError("tool arguments must decode to an object")
 
             before = await self._snapshot(call_id, "pre_call")
+            record_kwargs: dict[str, Any] = {}
+            if before is not None:
+                record_kwargs["state_before"] = before
+            if agent_display_name is not None:
+                record_kwargs["agent_display_name"] = agent_display_name
             self.recorder.record_tool_call(
                 call_id,
                 tool_name,
                 arguments,
-                **({"state_before": before} if before is not None else {}),
+                **record_kwargs,
             )
             capture_call_event = {
                 "kind": "tool_call",
@@ -462,6 +481,8 @@ class OpenAIAgentsHooks(_RunHooksBase):
             }
             if before is not None:
                 capture_call_event["state_before"] = before
+            if agent_display_name is not None:
+                capture_call_event["agent_display_name"] = agent_display_name
             await self._emit_capture_event(capture_call_event)
             pending_entry.update({
                 "_status": "started",
