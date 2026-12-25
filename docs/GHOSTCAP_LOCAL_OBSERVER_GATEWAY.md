@@ -1,6 +1,6 @@
 # GHOSTCAP local observer gateway prototype
 
-Status: implemented prototype; not yet a process-isolated or production trust boundary.
+Status: implemented prototype with a Linux separate-UID integration test and a systemd deployment profile. Production assurance still depends on applying equivalent ACLs to the real protected backends and host.
 
 ## What is implemented
 
@@ -230,15 +230,20 @@ call IDs are rejected, and an unregistered route does not execute through the
 gateway. They do **not** prove resistance to arbitrary code executing in the
 same interpreter, nor do they prove OS-level prevention of direct tool calls.
 
-Before making a producer-compromise or bypass-resistance claim, deploy the
-gateway as a separately administered process (ideally a separate OS identity
-or host), load protected tool implementations only in that process, expose an
-authenticated narrow IPC/API that has no observer-record write operation, and
-prevent the producer from reaching the underlying tools or side-effect
-endpoints except through that boundary. Add an enforcement test that attempts
-direct invocation from the producer's actual sandbox and demonstrates that
-the operating system or network policy denies it. The existing in-process
-unit tests cannot establish that property.
+The repository now includes an operator-configured worker entry point
+(`ghostcap-observer-worker`), a hardened systemd unit, an example worker
+configuration, and a Linux root-only integration test. See
+[`docs/GHOSTCAP_OBSERVER_OS_ISOLATION.md`](GHOSTCAP_OBSERVER_OS_ISOLATION.md).
+The CI test runs the protected backend, observer and producer under three
+different numeric UIDs/GIDs. It verifies that the producer can use the gateway
+but cannot read the observer key or journal, connect to the protected backend
+Unix socket, signal the observer process, or close the session.
+
+This is an executable proof of the tested Linux filesystem/Unix-socket and
+process-identity boundary, not a universal producer-compromise guarantee.
+Operators must reproduce and verify the same enforcement for every real
+backend and alternate route; a producer that has a second credential or
+network route to the backend can still bypass the gateway.
 
 The gateway observes its own function dispatch and returned value. It does not
 prove that an external system committed a side effect; that requires independent
@@ -263,8 +268,11 @@ unresolved dispatch means observer completeness is false.
 The HTTP tests also exercise producer- and controller-authenticated loopback
 client/server roles, verify the producer cannot close the session, reject
 producer-supplied signature/sequence fields, reject non-loopback binds, and
-confirm there is no record read/write endpoint. These tests exercise the
-transport in-process; they do not launch a separate OS identity or demonstrate
-that the producer cannot reach a protected tool backend directly. The next
-step is a deployment-level test with the observer worker running under a
-restricted OS identity and direct backend access denied to the producer.
+confirm there is no record read/write endpoint.
+
+`tests/test_ghostcap_observer_os_isolation.py` and
+`.github/workflows/observer-os-isolation.yml` add the separate-UID
+integration test. The test runs only on Linux as root; the dedicated CI job
+uses `sudo`. It is intentionally separate from the ordinary cross-version
+unit matrix, which skips it when it lacks permission to create distinct
+process identities.
