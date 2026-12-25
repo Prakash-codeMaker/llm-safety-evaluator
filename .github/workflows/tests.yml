@@ -76,5 +76,15 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
+      # CVE-2026-137940 is temporarily excepted only for the transitive
+      # Pillow dependency. The advisory has no patched PyPI release yet; the
+      # affected ImageMath API is not used by repository code. A guard below
+      # fails CI if that code path is introduced. Revisit after Pillow 13.1.0.
+      - name: Guard against Pillow ImageMath usage
+        run: |
+          if git grep -n 'ImageMath' -- backend frontend evaluation ghostcap_v06 tests; then
+            echo "::error::Pillow ImageMath use is prohibited while CVE-2026-137940 is unresolved."
+            exit 1
+          fi
       - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off

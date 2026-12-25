@@ -41,7 +41,7 @@ A bindings entry can enforce equality between a predecessor's returned value and
 
 ## 5. Preconditions, state and effects
 
-A required call can include preconditions. These are evaluated against the call event's state_before snapshot. Supported operators: equals, not_equals, exists, not_exists, one_of, gt, gte, lt, lte.
+A required call can include preconditions. These are evaluated against the call event's state_before snapshot. A missing snapshot fails every precondition, including `not_exists`; that operator passes only when an available snapshot explicitly omits the requested path. Supported operators: equals, not_equals, exists, not_exists, one_of, gt, gte, lt, lte.
 
 goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes.
 
