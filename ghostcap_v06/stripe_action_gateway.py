@@ -28,6 +28,7 @@ from typing import Any
 from .action_receipt_assurance import backend_action_idempotency_key
 from .external_attestations import create_external_attestation, verify_external_attestation
 from .observer_gateway import ObserverToolContext
+from .scorer import contract_sha256
 from .stripe_refunds import (
     STRIPE_API_VERSION,
     StripeAPIClient,
