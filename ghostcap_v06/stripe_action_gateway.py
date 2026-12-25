@@ -2,8 +2,8 @@
 
 This is a provider integration, not a generic substitute for an application's
 order database. Resource-to-PaymentIntent mappings, policy, API credentials and
-the Ed25519 receipt key are all service-side configuration. No live API call is
-made by importing this module or by running its tests.
+the Ed25519 receipt key are all service-side configuration. Importing this
+module performs no network or payment operation.
 """
 from __future__ import annotations
 
@@ -262,7 +262,11 @@ class StripeRefundBackend:
                     first_seen_at REAL NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('pending', 'complete')),
                     receipt_json TEXT,
-                    refund_id TEXT
+                    refund_id TEXT,
+                    run_id TEXT,
+                    task_id TEXT,
+                    action_id TEXT,
+                    tool_call_id TEXT
                 );
                 CREATE TABLE IF NOT EXISTS stripe_webhook_events (
                     event_id TEXT PRIMARY KEY,
@@ -292,14 +296,41 @@ class StripeRefundBackend:
                     "PRAGMA table_info(stripe_refund_action_ledger)"
                 ).fetchall()
             }
-            if "refund_id" not in columns:
-                connection.execute(
-                    "ALTER TABLE stripe_refund_action_ledger ADD COLUMN refund_id TEXT"
-                )
+            migrations = {
+                "refund_id": "TEXT",
+                "run_id": "TEXT",
+                "task_id": "TEXT",
+                "action_id": "TEXT",
+                "tool_call_id": "TEXT",
+            }
+            for column, sql_type in migrations.items():
+                if column not in columns:
+                    connection.execute(
+                        f"ALTER TABLE stripe_refund_action_ledger ADD COLUMN {column} {sql_type}"
+                    )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS stripe_refund_action_identity_unique "
+                "ON stripe_refund_action_ledger(run_id, task_id, action_id) "
+                "WHERE run_id IS NOT NULL AND task_id IS NOT NULL AND action_id IS NOT NULL"
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS stripe_refund_tool_call_identity_unique "
+                "ON stripe_refund_action_ledger(run_id, task_id, tool_call_id) "
+                "WHERE run_id IS NOT NULL AND task_id IS NOT NULL AND tool_call_id IS NOT NULL"
+            )
         if os.name == "posix":
             os.chmod(self.database_path, 0o600)
 
-    def _reserve(self, key_hash: str, request_hash: str) -> dict[str, Any] | None:
+    def _reserve(
+        self,
+        key_hash: str,
+        request_hash: str,
+        *,
+        run_id: str,
+        task_id: str,
+        action_id: str,
+        tool_call_id: str,
+    ) -> dict[str, Any] | None:
         now = time.time()
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -310,11 +341,30 @@ class StripeRefundBackend:
                     (key_hash,),
                 ).fetchone()
                 if row is None:
+                    prior_action = connection.execute(
+                        "SELECT 1 FROM stripe_refund_action_ledger "
+                        "WHERE run_id=? AND task_id=? AND action_id=?",
+                        (run_id, task_id, action_id),
+                    ).fetchone()
+                    if prior_action is not None:
+                        raise StripeActionConflict(
+                            "this run/task/action identity was already used with a different tool call"
+                        )
+                    prior_call = connection.execute(
+                        "SELECT 1 FROM stripe_refund_action_ledger "
+                        "WHERE run_id=? AND task_id=? AND tool_call_id=?",
+                        (run_id, task_id, tool_call_id),
+                    ).fetchone()
+                    if prior_call is not None:
+                        raise StripeActionConflict(
+                            "this run/task/tool-call identity was already used for another action"
+                        )
                     connection.execute(
                         "INSERT INTO stripe_refund_action_ledger "
-                        "(idempotency_key_sha256, request_sha256, first_seen_at, status, receipt_json) "
-                        "VALUES (?, ?, ?, 'pending', NULL)",
-                        (key_hash, request_hash, now),
+                        "(idempotency_key_sha256, request_sha256, first_seen_at, status, receipt_json, "
+                        "run_id, task_id, action_id, tool_call_id) "
+                        "VALUES (?, ?, ?, 'pending', NULL, ?, ?, ?, ?)",
+                        (key_hash, request_hash, now, run_id, task_id, action_id, tool_call_id),
                     )
                     connection.commit()
                     return None
@@ -433,7 +483,14 @@ class StripeRefundBackend:
             "stripe_api_key_mode": self.stripe_client.api_key_mode,
         }
         request_hash = _sha256(request_identity)
-        previous = self._reserve(key_hash, request_hash)
+        previous = self._reserve(
+            key_hash,
+            request_hash,
+            run_id=request["run_id"],
+            task_id=request["task_id"],
+            action_id=request["action_id"],
+            tool_call_id=request["tool_call_id"],
+        )
         if previous is not None:
             evidence = previous["evidence"]
             return {
