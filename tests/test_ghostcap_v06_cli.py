@@ -67,6 +67,12 @@ class GhostcapCliTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "maximum JSON container nesting depth"):
                 read_json(path)
 
+    def test_strict_json_accepts_maximum_supported_container_nesting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "depth-100.json"
+            path.write_text("[" * 100 + "0" + "]" * 100, encoding="utf-8")
+            self.assertEqual(len(read_json(path)), 1)
+
     def test_strict_json_nesting_guard_ignores_brackets_inside_strings(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "strings.json"
