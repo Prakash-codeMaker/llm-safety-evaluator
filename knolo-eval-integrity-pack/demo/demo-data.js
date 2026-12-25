@@ -4,11 +4,11 @@ window.CONTEXT_EXPOSURE_DEMO = {
     dataStatus: "Synthetic fixture only",
     imageSha256: "7f5616e56295d90c08aed4bb7bc949ff4fcc6a43e73900d84168136950d41fd4",
     stateRoot: "sha256-51159082dda707d827b7fb529c6319916acebc78e59907c6b85ff9a52cf71198",
-    proofCommit: "4d602b41bc28c4537112d27bfc2adbd20b387feb",
+    proofCommit: "cc621dcec331312a14ea099066d31a284478df63",
     receiptIds: {
-  canary: "qr_f03f9f39d2974921bb5922c5",
-  denominators: "qr_4c219ec756d74dd9a3ce9362",
-  annotation: "qr_be16cc2a92b44c2e89bcdb65"
+  canary: "qr_05a531f79f144af19e0aef78",
+  denominators: "qr_7adc8926f98e467186846eca",
+  annotation: "qr_5ca24d087ef7405da12d2b07"
 }
   },
   cases: [
