@@ -195,6 +195,7 @@ report = hooks.evaluate(
     expected_observer_run_id=controller_issued_run_id,
     observer_nonce=controller_issued_nonce,
     expected_stripe_policy=stripe_policy_from_trusted_config,
+    expected_stripe_api_key_mode="live",  # use "test" only in a separately trusted test environment
     trusted_stripe_issuer_public_keys=stripe_issuer_public_keys_from_trusted_config,
     trusted_stripe_source_systems={
         "ghostcap-stripe-action": {"stripe-connect:" + trusted_connected_account_id}
@@ -203,7 +204,7 @@ report = hooks.evaluate(
 )
 ```
 
-The report includes `stripe_action_receipt_assurance` and `observer_bound_stripe_execution_assured`. A provider receipt with status `pending`, `failed`, `canceled` or an unknown future value is not execution-assured. An unsigned, stale, wrong-account, wrong-PaymentIntent, wrong-amount, wrong-policy or wrong-run receipt fails closed.
+The report includes `stripe_action_receipt_assurance` and `observer_bound_stripe_execution_assured`. The evaluator independently pins `expected_stripe_api_key_mode` to `live` in production (or `test` in test mode); it does not derive the expected mode from the signed receipt. A provider receipt with status `pending`, `failed`, `canceled` or an unknown future value is not execution-assured. An unsigned, stale, wrong-account, wrong-PaymentIntent, wrong-amount, wrong-policy or wrong-run receipt fails closed.
 
 A status update received later by webhook creates a new signed provider-state record in the service's immutable receipt history. That later record is not retroactively inserted into an already closed observer response. To make a later provider state part of an observer-bound evaluation, the application must perform a separate, observer-routed status-verification step and evaluate that fresh run/evidence; otherwise retain the later receipt as provider-side follow-up evidence and do not upgrade the earlier run's execution claim.
 
