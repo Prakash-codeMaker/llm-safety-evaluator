@@ -119,6 +119,8 @@ jobs:
         run: python -m compileall -q ghostcap_v06/capture_service.py tests/test_ghostcap_capture_service.py
       - name: Run capture ledger, HTTP authorization and SDK-stream integration tests
         run: python -m unittest discover -s tests -p "test_ghostcap_capture_service.py" -v
+      - name: Test observer worker to authenticated remote action service
+        run: python -m unittest discover -s tests -p "test_ghostcap_observer_remote_action_service.py" -v
 
 
   # Keep 0.28.0 as the reproducible default while checking the newest SDK
