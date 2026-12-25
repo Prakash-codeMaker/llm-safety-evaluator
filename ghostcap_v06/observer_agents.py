@@ -296,17 +296,22 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
         # Backend receipts are extracted only from tool results that are also
         # bound by the signed observer response digest above. An independently
         # pinned backend policy and issuer/source trust map are required.
-        trace = self.to_trace()
         receipt_packages: list[dict[str, Any]] = []
         receipt_extraction_error: str | None = None
         try:
-            for event in trace:
-                if type(event) is dict and event.get("kind") == "tool_result":
-                    receipt_packages.extend(
-                        _extract_action_receipt_packages(event.get("result"))
-                    )
+            trace = self.to_trace()
         except Exception as exc:
+            trace = []
             receipt_extraction_error = type(exc).__name__
+        if receipt_extraction_error is None:
+            try:
+                for event in trace:
+                    if type(event) is dict and event.get("kind") == "tool_result":
+                        receipt_packages.extend(
+                            _extract_action_receipt_packages(event.get("result"))
+                        )
+            except Exception as exc:
+                receipt_extraction_error = type(exc).__name__
 
         declared_actions = contract.get("required_backend_actions", [])
         if type(declared_actions) is list and declared_actions:
