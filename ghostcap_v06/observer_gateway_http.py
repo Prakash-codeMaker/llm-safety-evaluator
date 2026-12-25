@@ -197,14 +197,17 @@ def create_observer_gateway_server(
                     )
                     self._send(200, {"result": result})
                     return
-                if value:
-                    raise ValueError("close body must be an empty object")
+                include_records = value == {"include_records": True}
+                if value not in ({}, {"include_records": True}):
+                    raise ValueError("close body must be empty or request include_records=true")
                 close_record = gateway.close()
-                # Only the controller-authenticated close response carries the
-                # signed stream. The producer has no records endpoint or token
-                # capable of reaching this branch.
-                records = gateway.evidence_records()
-                self._send(200, {"close_record": close_record, "records": records})
+                response = {"close_record": close_record}
+                if include_records:
+                    # Only the controller-authenticated close response carries
+                    # the signed stream. The producer has no records endpoint
+                    # or token capable of reaching this branch.
+                    response["records"] = gateway.evidence_records()
+                self._send(200, response)
                 if shutdown_on_close:
                     Thread(target=self.server.shutdown, daemon=True).start()
             except (ValueError, ObserverValidationError) as exc:
@@ -312,7 +315,7 @@ class ObserverGatewayController(_LoopbackHTTPClient):
 
     def close_and_export(self) -> dict[str, Any]:
         """Close the run and return its signed stream to the trusted controller."""
-        result = self._request("POST", "/close", {})
+        result = self._request("POST", "/close", {"include_records": True})
         close_record = result.get("close_record")
         records = result.get("records")
         if (
@@ -328,5 +331,13 @@ class ObserverGatewayController(_LoopbackHTTPClient):
         return {"close_record": close_record, "records": records}
 
     def close(self) -> dict[str, Any]:
-        """Close the run; use close_and_export() when verification is required."""
-        return self.close_and_export()["close_record"]
+        """Close the run without exporting records; use close_and_export() to verify."""
+        result = self._request("POST", "/close", {})
+        close_record = result.get("close_record")
+        if type(close_record) is not dict:
+            raise ObserverGatewayRemoteError(
+                502,
+                "InvalidResponse",
+                "observer gateway returned an invalid close record",
+            )
+        return close_record
