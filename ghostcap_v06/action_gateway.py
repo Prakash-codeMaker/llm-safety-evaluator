@@ -14,7 +14,6 @@ import json
 import os
 import re
 import sqlite3
-import threading
 import uuid
 from collections.abc import Collection, Mapping
 from contextlib import contextmanager
@@ -210,10 +209,6 @@ class SandboxRefundBackend:
         if type(private_key_pem) not in (str, bytes) or not private_key_pem:
             raise ValueError("private_key_pem must be non-empty PEM text or bytes")
         self._private_key_pem = private_key_pem
-        # Serialize callers sharing this backend instance. SQLite's
-        # BEGIN IMMEDIATE still provides the cross-process transaction lock;
-        # this lock also makes same-process concurrent retries deterministic.
-        self._write_lock = threading.RLock()
         self._initialize()
 
     @contextmanager
@@ -376,19 +371,6 @@ class SandboxRefundBackend:
         return package
 
     def execute_refund(
-        self,
-        raw_request: Any,
-        *,
-        authenticated_principal_id: str,
-    ) -> dict[str, Any]:
-        """Serialize in-process callers before entering the SQLite transaction."""
-        with self._write_lock:
-            return self._execute_refund_transaction(
-                raw_request,
-                authenticated_principal_id=authenticated_principal_id,
-            )
-
-    def _execute_refund_transaction(
         self,
         raw_request: Any,
         *,
