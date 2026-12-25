@@ -73,9 +73,14 @@ _SUPPORTED_BUNDLE_MEMBER_NAMES = {
 
 def _open_bundle_directory(root: Path) -> int:
     """Open one stable directory handle for all reads in a bundle operation."""
-    if not hasattr(os, "O_NOFOLLOW") or os.open not in getattr(os, "supports_dir_fd", set()):
+    if (
+        not hasattr(os, "O_NOFOLLOW")
+        or os.open not in getattr(os, "supports_dir_fd", set())
+        or os.stat not in getattr(os, "supports_dir_fd", set())
+        or os.stat not in getattr(os, "supports_follow_symlinks", set())
+    ):
         raise RuntimeError(
-            "secure bundle verification requires descriptor-relative, no-follow file opens"
+            "secure bundle verification requires descriptor-relative, no-follow file opens and stat checks"
         )
     flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
