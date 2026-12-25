@@ -67,6 +67,10 @@ class StripeActionConflict(RuntimeError):
     """An idempotency key was reused with a different request."""
 
 
+class StripeActionPending(RuntimeError):
+    """A verified provider event arrived before the local action commit completed."""
+
+
 class StripeActionReconciliationRequired(RuntimeError):
     """An old unresolved provider request requires manual reconciliation."""
 
@@ -671,7 +675,7 @@ class StripeRefundBackend:
         tolerance_seconds: int = 300,
         now_unix: int | None = None,
     ) -> dict[str, Any]:
-        """Verify a Stripe webhook then refresh a matching refund from the API."""
+        """Verify a webhook, correlate only GHOSTCAP refunds and refresh provider state."""
         event = verify_stripe_webhook_signature(
             raw_body,
             signature_header,
@@ -685,9 +689,25 @@ class StripeRefundBackend:
             raise ValueError("Stripe webhook event ID is malformed")
         if event_type not in {"refund.created", "refund.updated", "refund.failed"}:
             return {"received": True, "ignored": True, "event_id": event_id}
-        account_id = event.get("account")
+
         data = event.get("data")
         provider_object = data.get("object") if type(data) is dict else None
+        metadata = provider_object.get("metadata") if type(provider_object) is dict else None
+        if type(metadata) is not dict:
+            metadata = {}
+        request_hash = metadata.get("ghostcap_request_sha256")
+        idempotency_hash = metadata.get("ghostcap_idempotency_sha256")
+        if request_hash is None and idempotency_hash is None:
+            return {"received": True, "ignored": True, "event_id": event_id}
+        if (
+            type(request_hash) is not str
+            or _SHA256_RE.fullmatch(request_hash) is None
+            or type(idempotency_hash) is not str
+            or _SHA256_RE.fullmatch(idempotency_hash) is None
+        ):
+            raise ValueError("Stripe refund webhook has malformed GHOSTCAP correlation metadata")
+
+        account_id = event.get("account")
         refund_id = provider_object.get("id") if type(provider_object) is dict else None
         if (
             type(account_id) is not str
@@ -696,13 +716,31 @@ class StripeRefundBackend:
             or not re.fullmatch(r"re_[A-Za-z0-9]{8,80}", refund_id)
         ):
             raise ValueError("Stripe refund webhook is missing its connected account or refund ID")
+
         with self._connect() as connection:
             seen = connection.execute(
                 "SELECT 1 FROM stripe_webhook_events WHERE event_id=?",
                 (event_id,),
             ).fetchone()
+            reservation = connection.execute(
+                "SELECT request_sha256, status, refund_id FROM stripe_refund_action_ledger "
+                "WHERE idempotency_key_sha256=?",
+                (idempotency_hash,),
+            ).fetchone()
         if seen is not None:
             return {"received": True, "duplicate": True, "event_id": event_id}
+        if reservation is None:
+            raise StripeActionPending(
+                "Stripe delivered a GHOSTCAP-tagged refund before its action reservation became visible"
+            )
+        if not hmac.compare_digest(reservation[0], request_hash):
+            raise StripeActionDenied("Stripe webhook correlation metadata does not match the reserved request")
+        if reservation[1] != "complete" or reservation[2] is None:
+            raise StripeActionPending(
+                "Stripe refund event arrived while the matching GHOSTCAP action was still pending"
+            )
+        if reservation[2] != refund_id:
+            raise StripeActionDenied("Stripe webhook refund ID does not match the completed GHOSTCAP action")
         package = self.refresh_refund_status(account_id, refund_id)
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -994,6 +1032,8 @@ def create_stripe_action_app(
                 stripe_signature,
                 endpoint_secret=webhook_endpoint_secret,
             )
+        except StripeActionPending as exc:
+            raise HTTPException(status_code=503, detail=str(exc)[:256]) from exc
         except (ValueError, KeyError, StripeActionDenied) as exc:
             raise HTTPException(status_code=400, detail=str(exc)[:256]) from exc
         except StripeAdapterError as exc:
