@@ -94,9 +94,12 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
-      # Temporary single-CVE exception: Pillow 13.0.0 is affected by CVE-2026-137940.
-      # The project source does not call PIL.ImageMath or process TIFF files; upstream lists 13.1.0 as patched,
-      # but the PyPI release is scheduled for 2027-01-02. Remove this exception once 13.1.0 is published.
+      # Time-bounded single-CVE exception reviewed 2026-12-25; re-review by 2027-01-05.
+      # GHSA-rr9w-vmjp-9cg9 still lists no patched PyPI version. Pillow 13.1.0 is planned for 2027-01-02,
+      # but that date is not a published fix. Upstream hardening is merged in Pillow PR #10641.
+      # The inspected GHOSTCAP PDF reporter uses FPDF text/vector output; source review found no direct
+      # first-party PIL.ImageMath or TIFF-processing call. This narrows observed reachability, not transitive risk.
+      # Remove the ignore as soon as an official fixed release is verified; do not pin an unreleased version.
       - name: Audit declared dependency trees (temporary Pillow advisory exception)
         run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
 
