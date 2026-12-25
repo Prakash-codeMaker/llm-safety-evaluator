@@ -25,10 +25,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Test deterministic evaluation auditor
+      - name: Test audit and offline reviewer demo
         working-directory: knolo-eval-integrity-pack
         run: |
           npm run audit:test
+          npm run demo:test
           npm run audit:sample
       - name: Install pinned Knolo packages
         working-directory: knolo-eval-integrity-pack
