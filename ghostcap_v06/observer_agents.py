@@ -269,6 +269,7 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
         trusted_backend_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]] | None = None,
         trusted_backend_source_systems: Mapping[str, Any] | None = None,
         expected_stripe_policy: StripeRefundPolicy | None = None,
+        expected_stripe_api_key_mode: str | None = None,
         trusted_stripe_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]] | None = None,
         trusted_stripe_source_systems: Mapping[str, Any] | None = None,
         trusted_stripe_resource_bindings: Mapping[str, Mapping[str, str]] | None = None,
@@ -434,6 +435,8 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
             missing_configuration = []
             if expected_stripe_policy is None:
                 missing_configuration.append("expected_stripe_policy")
+            if expected_stripe_api_key_mode not in {"test", "live"}:
+                missing_configuration.append("expected_stripe_api_key_mode")
             if trusted_stripe_issuer_public_keys is None:
                 missing_configuration.append("trusted_stripe_issuer_public_keys")
             if trusted_stripe_source_systems is None:
@@ -473,6 +476,7 @@ class ObserverBackedOpenAIAgentsHooks(OpenAIAgentsHooks):
                         expected_task_id=contract.get("task_id"),
                         expected_contract_sha256=contract_sha256(contract),
                         expected_policy=expected_stripe_policy,
+                        expected_api_key_mode=expected_stripe_api_key_mode,
                         trusted_resource_bindings=trusted_stripe_resource_bindings,
                         trusted_issuer_public_keys=trusted_stripe_issuer_public_keys,
                         trusted_source_systems=trusted_stripe_source_systems,
