@@ -10,11 +10,10 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from . import SCHEMA_VERSION, evaluate
+from .strict_json import DuplicateJSONKeyError, read_strict_json
 
 PACKAGE_VERSION = "0.6.0a1"
 MAX_INPUT_BYTES = 25 * 1024 * 1024
-
-from .strict_json import DuplicateJSONKeyError, read_strict_json
 
 
 def read_json(path: Path) -> Any:
