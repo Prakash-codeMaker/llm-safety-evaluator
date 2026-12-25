@@ -1,6 +1,7 @@
 """Offline end-to-end tests for observer-bound Stripe Connect refund execution."""
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 import sqlite3
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -16,6 +18,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.action_receipt_assurance import backend_action_idempotency_key
+from ghostcap_v06.observer_agents import ObserverBackedOpenAIAgentsHooks
 from ghostcap_v06.observer_gateway import (
     LocalPythonToolGateway,
     ObserverJournal,
@@ -120,8 +123,34 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.contract = {
             "schema_version": "0.6.0",
             "task_id": "stripe-refund-task-001",
-            "required_events": [],
-            "required_stripe_actions": [],
+            "required_events": [
+                {
+                    "id": "stripe-refund-event",
+                    "tool": "refund_stripe",
+                    "arguments": {
+                        "resource_id": "order-17",
+                        "amount_minor": 2500,
+                        "currency": "inr",
+                    },
+                    "argument_match": "exact",
+                    "result": {"refunded": True},
+                    "max_occurs": 1,
+                }
+            ],
+            "required_stripe_actions": [
+                {
+                    "id": "stripe-refund-obligation",
+                    "event_id": "stripe-refund-event",
+                    "action_id": "refund-order-17",
+                    "principal_id": "account-17",
+                    "resource_id": "order-17",
+                    "policy_id": "stripe-refund-policy-001",
+                    "policy_version": "v1",
+                    "amount_minor": 2500,
+                    "currency": "inr",
+                }
+            ],
+            "goal_state": {"refunds.order-17.status": "refunded"},
         }
         self.contract_digest = contract_sha256(self.contract)
         self.policy = StripeRefundPolicy(
@@ -284,6 +313,72 @@ class StripeActionGatewayTests(unittest.TestCase):
             self.assertTrue(verification["verified"], verification)
             self.assertTrue(verification["execution_assured"], verification)
             self.assertEqual(verification["provider_outcome"], "succeeded")
+
+            hooks = ObserverBackedOpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("refunded") is True
+                )
+            )
+            context = SimpleNamespace(
+                tool_call_id="sdk-refund-call-001",
+                tool_name="refund_stripe",
+                tool_arguments=json.dumps({
+                    "resource_id": "order-17",
+                    "amount_minor": 2500,
+                    "currency": "inr",
+                }),
+            )
+            tool = SimpleNamespace(name="refund_stripe")
+            agent = SimpleNamespace(name="Stripe refund agent")
+
+            async def record_sdk_trace():
+                await hooks.on_llm_start(None, None, None, [])
+                await hooks.on_tool_start(context, agent, tool)
+                await hooks.on_tool_end(context, agent, tool, result)
+                await hooks.on_llm_start(
+                    None,
+                    None,
+                    None,
+                    [{
+                        "type": "function_call_output",
+                        "call_id": "sdk-refund-call-001",
+                        "output": json.dumps(result, sort_keys=True),
+                    }],
+                )
+
+            asyncio.run(record_sdk_trace())
+            report = hooks.evaluate(
+                self.contract,
+                {"refunds": {"order-17": {"status": "unrefunded"}}},
+                {"refunds": {"order-17": {"status": "refunded"}}},
+                observer_records=records,
+                observer_public_key_pem=journal.public_key_pem,
+                expected_observer_run_id="stripe-observer-run-001",
+                observer_nonce="stripe-observer-nonce-" + "n" * 48,
+                expected_stripe_policy=self.policy,
+                trusted_stripe_issuer_public_keys={
+                    "ghostcap-stripe-action": {
+                        "stripe-action-test-key-1": self.public_pem,
+                    }
+                },
+                trusted_stripe_source_systems={
+                    "ghostcap-stripe-action": {"stripe-connect:" + ACCOUNT_ID}
+                },
+                trusted_stripe_resource_bindings=self.bindings,
+            )
+            self.assertTrue(report["strict_success"], report)
+            self.assertTrue(report["observer_reconciliation_complete"], report)
+            self.assertEqual(
+                report["stripe_action_receipt_assurance"]["status"],
+                "complete",
+                report,
+            )
+            self.assertTrue(
+                report["stripe_action_receipt_assurance"]["execution_assured"],
+                report,
+            )
+            self.assertTrue(report["observer_bound_stripe_execution_assured"], report)
+            self.assertTrue(report["observer_bound_execution_assured"], report)
         finally:
             server.should_exit = True
             server_thread.join(timeout=5)
