@@ -39,7 +39,7 @@ This opt-in test creates a **new test-mode direct-charge PaymentIntent** on the 
 
 Prerequisites:
 - A Stripe platform **test-mode** secret key with Connect access to the selected connected test account.
-- A connected test account enabled to accept card charges, in the same sandbox as the platform key. The platform key needs account read access and the required PaymentIntent/refund read-write permissions for connected accounts.
+- A connected test account in the same sandbox as the platform key, with the `card_payments` capability active and an account configuration that supports direct charges. Stripe documents direct charges as requiring the connected account's active `card_payments` capability; confirm the chosen account type is eligible before running. The platform key needs account read access and the required PaymentIntent/refund read-write permissions for connected accounts.
 - Stripe CLI logged into that same platform account and able to forward connected-account events.
 - Python dependencies from the `capture-service` extra installed.
 
@@ -62,7 +62,7 @@ python -m ghostcap_v06.stripe_connect_smoke --port 8766 --currency inr --amount-
 
 The amount is in minor units; the default shown is INR 50. Choose a currency enabled for the selected connected test account. Stripe lists `pm_card_in` for India test payments and `pm_card_visa` as the general Visa test PaymentMethod; select the fixture that matches the connected account/country. The test creates a fresh PaymentIntent on every invocation and refunds it in full. Do not point it at live keys or reuse it as an application customer/payment test. A successful run verifies the connected-account PaymentIntent creation, server-side refund action, GHOSTCAP receipt signature, observer stream closure and an actual forwarded Connect webhook recorded in the service ledger. The process reports a failure if the webhook is not received before the timeout; in that case, the test refund may already have completed, so inspect the Stripe test Dashboard and do not retry against that payment. Only run this when you are comfortable generating and refunding a small test-mode charge.
 
-The listener signs Connect events separately from ordinary platform events; `--forward-connect-to` is required for connected-account traffic. See the [Stripe CLI listen reference](https://github.com/stripe/stripe-cli/wiki/listen-command) and Stripe's [Connect webhook guidance](https://github.com/stripe/ai/blob/main/skills/stripe-apps/references/webhooks.md).
+The listener signs Connect events separately from ordinary platform events; `--forward-connect-to` is required for connected-account traffic. The Stripe CLI requires `--events` (or an all-events selector) when forwarding, and runs in sandbox mode unless `--live` is supplied. See the [official Stripe CLI listen reference](https://docs.stripe.com/cli/listen) and [Connect webhook guidance](https://docs.stripe.com/connect/webhooks).
 
 ## Configuration preflight
 
@@ -77,7 +77,7 @@ sudo systemd-run --wait --pipe --collect \
   --config /etc/ghostcap-stripe-action/config.json --check-config
 ```
 
-The preflight checks strict JSON shape, ownership and permissions, Stripe test/live key mode, API-version syntax, policy/resource bindings, bearer-token principals, the Ed25519 private-key format and the endpoint-specific webhook secret. It prints only the detected API mode and listener scope; it never prints secret values. It does not initialize or open the SQLite ledger, contact Stripe, start the HTTP server or submit a refund. Run it again after every credential, policy, resource-map or key rotation. For a live deployment, require `Live mode required: yes` and `Stripe API key mode: live` before enabling the daemon.
+The preflight checks strict JSON shape, ownership and permissions, Stripe test/live key mode, API-version syntax, policy/resource bindings, bearer-token principals, the Ed25519 private-key format and the endpoint-specific webhook secret. It reports whether live mode is required and the listener scope, confirms that credential files were validated, and suppresses secret values and the detected key mode. It does not initialize or open the SQLite ledger, contact Stripe, start the HTTP server or submit a refund. Run it again after every credential, policy, resource-map or key rotation. For a live deployment, require `Live mode required: yes` before enabling the daemon; the service independently rejects a test-mode key in that configuration.
 
 ## Install and configure
 
