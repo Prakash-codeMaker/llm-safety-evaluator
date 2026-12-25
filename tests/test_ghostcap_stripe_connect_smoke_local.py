@@ -1,8 +1,12 @@
 import unittest
+from io import StringIO
+from threading import Event
 
 from ghostcap_v06.stripe_connect_smoke_local import (
+    _consume_listener_output,
     _extract_webhook_secret,
     _validate_configuration,
+    _wait_for_listener,
 )
 
 
@@ -17,6 +21,24 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
     def test_extracts_secret_when_cli_writes_it_to_stderr(self):
         secret = "wh" + "sec_" + "unitfixturetwo"
         self.assertEqual(_extract_webhook_secret("", "webhook secret: " + secret), secret)
+
+    def test_listener_output_is_drained_without_persisting_the_secret(self):
+        ready = Event()
+        stream = StringIO("Ready! Your webhook signing secret is " + "wh" + "sec_" + "ephemeralfixture")
+        _consume_listener_output(stream, ready)
+        self.assertTrue(ready.is_set())
+        self.assertTrue(stream.closed)
+
+    def test_listener_readiness_wait_uses_the_ready_signal(self):
+        ready = Event()
+        ready.set()
+
+        class RunningProcess:
+            @staticmethod
+            def poll():
+                return None
+
+        _wait_for_listener(RunningProcess(), ready, timeout_seconds=1)
 
     def test_rejects_missing_or_ambiguous_webhook_secret(self):
         with self.assertRaises(RuntimeError):
