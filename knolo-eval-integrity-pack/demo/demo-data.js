@@ -6,9 +6,9 @@ window.CONTEXT_EXPOSURE_DEMO = {
     stateRoot: "sha256-51159082dda707d827b7fb529c6319916acebc78e59907c6b85ff9a52cf71198",
     proofCommit: "7702a0295347eec0d27a047035f1cc06ccd562f1",
     receiptIds: {
-      canary: "qr_e5e1ea2ea6864b5abdf186b0",
-      denominators: "qr_227fc1f753104e5a91fbb41a",
-      annotation: "qr_1d797dace8c2445d9cd22663"
+      canary: "qr_a83a88c9d1cf44c29c759fd1",
+      denominators: "qr_ee8b3113864048669ef0c002",
+      annotation: "qr_c2ff98dd22044513a1e4a36f"
     }
   },
   cases: [
