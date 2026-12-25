@@ -95,7 +95,7 @@
   function renderCaseRail() {
     $("case-rail").innerHTML = data.cases.map((item, index) => {
       const hits = summary(data.rows.filter((row) => row.caseId === item.id)).hits;
-      const label = hits ? hits + " matches" : "No matches";
+      const label = hits ? hits + (hits === 1 ? " match" : " matches") : "No matches";
       return '<button class="case-card" data-case="' + escapeHtml(item.id) + '" aria-pressed="' + String(item.id === state.caseId) + '" type="button">' +
         '<div class="case-art"><span class="art-no">FRAME 0' + (index + 1) + '</span><span class="art-shape"></span></div>' +
         '<div class="case-info"><div class="case-name">' + escapeHtml(item.name) + '</div>' +
