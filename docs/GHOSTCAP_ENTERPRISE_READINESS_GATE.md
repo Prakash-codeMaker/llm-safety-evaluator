@@ -45,13 +45,32 @@ A review found that a `not_exists` precondition could pass when a tool-call even
 The hardening branch now changes this behavior:
 - every precondition fails when the call-time state snapshot is missing;
 - `not_exists` passes only when an actual dictionary snapshot is present and omits the requested path;
-- a regression test covers missing snapshot rejection;
+- one regression test covers missing snapshot rejection;
 - a second regression test covers a genuinely observed absent path;
 - the scorer specification documents this fail-closed rule.
 
-Patch baseline: `cc1df86d13990f2be58542b668c830d703eaa2d7`.
+Patch baseline: [`cc1df86d13990f2be58542b668c830d703eaa2d7`](https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/cc1df86d13990f2be58542b668c830d703eaa2d7).
 
-**Validation status at the time this document was written:** the code, tests and spec changes are committed to the advanced hardening branch. Fresh GitHub Actions results for this exact commit have not yet been confirmed. Earlier green checks on the previous head do not validate this commit. The combined status currently reports a Vercel build-rate-limit failure; it is not a substitute for the required test matrix. Do not claim this patch has passed CI until new results are visible.
+**Exact-commit automated validation is now confirmed** on 25 December 2026 for that code commit:
+- Main unit/API test matrix: **389 tests passed** on each of Python 3.10, 3.11 and 3.12.
+- Capture-service test matrix: **35 tests passed** on each of Python 3.10, 3.11 and 3.12.
+- OpenAI Agents SDK adapter job: **28 adapter tests passed**, plus the pinned and forward-compatibility checks.
+- Dependency audit: **no known vulnerabilities found, one temporarily ignored advisory** (`CVE-2026-137940`) under the documented Pillow exception. Pillow 13.0.0 remains affected; the exception is not a patch or production approval.
+- CodeQL: passed.
+- Full-history secret scan: passed.
+- CycloneDX SBOM generation: passed.
+
+Exact run references:
+- [Tests — run #51811719181](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51811719181)
+- [SBOM — run #51811719075](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51811719075)
+- [CodeQL — run #51811719060](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51811719060)
+- [Secret scan — run #51811719089](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51811719089)
+
+A separate Vercel status check reported a build-rate-limit failure. This is not one of the GitHub Python/security workflows above and does not establish a GHOSTCAP scorer or adapter failure; no website/UI deployment validation is claimed.
+
+A fresh 15-run local-Qwen3 adversarial suite was triggered from documentation-only descendant commit [`deb158fdcff778d62ee992fa5158a877f79b20ca`](https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/deb158fdcff778d62ee992fa5158a877f79b20ca). [GitHub Actions run #51812467724](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51812467724) is still in progress; its model results have not been inspected or accepted as evidence yet.
+
+**Independent review remains open.** PR #38 has no formal third-party engineering approval; the recorded review submissions are GitHub Advanced Security comments, not an independent implementation review. Do not claim independent approval until an external engineer reviews the code and records findings.
 
 ## 4. Required release gates before an enterprise cold pitch
 
