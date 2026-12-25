@@ -123,7 +123,8 @@ process. Load tool implementations and the signing key only inside that
 process. The producer process should receive only the loopback URL and a
 producer-scoped token and construct a `RemotePythonToolGateway` client. The
 trusted run controller holds a different controller-scoped token; it alone
-may close the observer session.
+may close the observer session. The producer cannot terminate its own observer
+session or declare its own evidence complete.
 
 Observer worker process (run under a dedicated OS account with read access to
 the signing key and protected tool credentials):
