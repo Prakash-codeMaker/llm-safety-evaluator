@@ -146,6 +146,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test observer-backed OpenAI Agents worker boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Test observer-bound backend action receipts
+        run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
       - name: Test local and hosted MCP pre-execution guard boundaries
@@ -170,6 +172,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test observer-backed OpenAI Agents worker boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Test observer-bound backend action receipts
+        run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
       - name: Test local and hosted MCP pre-execution guard boundaries
