@@ -86,6 +86,109 @@ This installs openai-agents 0.28.0. The core scorer does not need this optional 
 
 This is an integration pattern, not a complete end-to-end product demo. The customer's contract, state observer and tool behavior must match the actual workflow.
 
+## Observer-backed execution through an isolated worker
+
+The passive `OpenAIAgentsHooks` adapter above records SDK callbacks, but it
+does not force the SDK to execute protected tools through an independent
+observer. For that requirement, use the additional adapter in
+`ghostcap_v06.observer_agents`:
+
+- `wrap_openai_agents_agent(agent, remote_gateway)` clones the Agent and
+  replaces every local SDK `FunctionTool` invocation callback with an
+  authenticated call to the separate observer worker.
+- The tool's name, JSON schema, description and other SDK metadata are
+  preserved. The SDK still applies its local schema validation; the actual
+  protected implementation runs inside the worker.
+- Unsupported tool types, nested Agent tools, MCP server channels and
+  handoffs are rejected. This first integration deliberately covers local
+  `FunctionTool` only.
+- `ObserverBackedOpenAIAgentsHooks.evaluate()` requires a signed observer
+  export, a public key pinned outside the producer, the expected observer run
+  ID and the controller-issued nonce. It forces `strict_success=false` if
+  observer verification or producer/observer reconciliation is incomplete.
+
+Install both optional dependencies:
+
+```bash
+python -m pip install ".[openai-agents,observer-gateway]"
+```
+
+In the model-facing producer process, use schema-only placeholder functions.
+Do not give this process backend credentials or direct access to the protected
+system. Use the cloned Agent returned by the wrapper:
+
+```python
+from agents import Agent, Runner, function_tool
+from ghostcap_v06 import (
+    ObserverBackedOpenAIAgentsHooks,
+    RemotePythonToolGateway,
+    wrap_openai_agents_agent,
+)
+
+@function_tool
+def lookup_record(record_id: str) -> dict:
+    """Look up a record through the observer worker."""
+    raise RuntimeError("producer-side placeholder must not execute")
+
+agent = Agent(
+    name="Record assistant",
+    instructions="Use the registered lookup tool.",
+    tools=[lookup_record],
+)
+producer_gateway = RemotePythonToolGateway(
+    "http://127.0.0.1:8765",
+    producer_token=producer_token,
+)
+agent = wrap_openai_agents_agent(agent, producer_gateway)
+
+hooks = ObserverBackedOpenAIAgentsHooks(
+    result_success=lambda value: (
+        isinstance(value, dict) and value.get("found") is True
+    )
+)
+result = await Runner.run(
+    agent,
+    input="Look up R-17.",
+    hooks=hooks,
+)
+```
+
+The trusted controller, not the producer, closes the worker and obtains the
+final signed stream:
+
+```python
+from ghostcap_v06 import ObserverGatewayController
+
+controller = ObserverGatewayController(
+    "http://127.0.0.1:8765",
+    controller_token=controller_token,
+)
+observer_export = controller.close_and_export()
+
+report = hooks.evaluate(
+    contract,
+    initial_state,
+    final_state,
+    observer_records=observer_export["records"],
+    observer_public_key_pem=pinned_observer_public_key_pem,
+    expected_observer_run_id=expected_run_id,
+    observer_nonce=controller_issued_nonce,
+)
+```
+
+The close response is controller-authenticated; the producer still has no
+evidence read or close endpoint. Its bounded final export is limited to
+16 MiB. The actual protected tool modules, credentials and backend route must
+remain accessible only to the worker OS identity. The local placeholder
+functions must not be retained as a second execution path in the producer.
+
+This is not a general Agent sandbox. MCP/hosted-MCP, web/computer tools,
+handoffs, nested agents and other non-`FunctionTool` types are outside this
+adapter and are rejected rather than claimed as observed. Apply OS/network
+controls to block every direct producer route to the real backend; the
+separate-UID test proves only its tested Linux fixture boundary.
+
+
 ## Important semantics
 
 ### Per-run instance
