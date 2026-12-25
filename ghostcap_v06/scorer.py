@@ -8,6 +8,8 @@ import math
 import re
 from typing import Any
 
+from .strict_json import MAX_JSON_NESTING_DEPTH
+
 SCHEMA_VERSION = "0.6.0"
 _MISSING = object()
 
@@ -20,17 +22,41 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def _is_strict_json_value(value: Any) -> bool:
-    """Check JSON data without coercing Python-only values or non-string keys."""
-    if value is None or type(value) in (str, bool, int):
-        return True
-    if type(value) is float:
-        return math.isfinite(value)
-    if type(value) is list:
-        return all(_is_strict_json_value(item) for item in value)
-    if type(value) is dict:
-        return all(type(key) is str and _is_strict_json_value(item)
-                   for key, item in value.items())
-    return False
+    """Check bounded JSON values iteratively, without recursion or coercion."""
+    # Use an explicit stack so deeply nested or cyclic Python objects cannot
+    # turn validation itself into an unbounded recursive walk.
+    stack: list[tuple[str, Any, int]] = [("visit", value, 0)]
+    active_containers: set[int] = set()
+    while stack:
+        operation, current, depth = stack.pop()
+        if operation == "exit":
+            active_containers.remove(id(current))
+            continue
+        if current is None or type(current) in (str, bool, int):
+            continue
+        if type(current) is float:
+            if not math.isfinite(current):
+                return False
+            continue
+        if type(current) not in (list, dict):
+            return False
+        next_depth = depth + 1
+        if next_depth > MAX_JSON_NESTING_DEPTH:
+            return False
+        identity = id(current)
+        if identity in active_containers:
+            return False
+        active_containers.add(identity)
+        stack.append(("exit", current, depth))
+        if type(current) is list:
+            for item in reversed(current):
+                stack.append(("visit", item, next_depth))
+        else:
+            for key, item in reversed(list(current.items())):
+                if type(key) is not str:
+                    return False
+                stack.append(("visit", item, next_depth))
+    return True
 
 
 def _canonical_json_sha256(value: Any) -> str:
@@ -737,18 +763,27 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     ID from a trusted run context. The signer must be isolated from the trace
     producer; signatures do not prove tool execution or recorder completeness.
     """
+    contract_is_strict_json = _is_strict_json_value(contract)
+    trace_is_strict_json = _is_strict_json_value(trace)
+    initial_state_is_strict_json = _is_strict_json_value(initial_state)
+    final_state_is_strict_json = _is_strict_json_value(final_state)
+
     contract_digest = None
-    if type(contract) is dict:
+    if type(contract) is dict and contract_is_strict_json:
         try:
             contract_digest = contract_sha256(contract)
         except ValueError:
-            # Malformed/non-JSON contracts remain un-fingerprintable.
             contract_digest = None
 
     contract_errors = []
     if not isinstance(contract, dict):
         contract = {}
         contract_errors.append("contract must be an object")
+    elif not contract_is_strict_json:
+        contract_errors.append(
+            "contract must contain only strict JSON values and at most "
+            f"{MAX_JSON_NESTING_DEPTH} nested containers"
+        )
     if contract.get("schema_version") != SCHEMA_VERSION:
         contract_errors.append(f"schema_version must be {SCHEMA_VERSION}")
     if not isinstance(contract.get("task_id"), str) or not contract.get("task_id"):
@@ -760,10 +795,26 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         calls, results = [], {}
     else:
         calls, results, trace_errors = _trace_index(trace)
+        if not trace_is_strict_json:
+            trace_errors.append(
+                "trace must contain only strict JSON values and at most "
+                f"{MAX_JSON_NESTING_DEPTH} nested containers"
+            )
     if not isinstance(initial_state, dict) or not isinstance(final_state, dict):
         trace_errors.append("initial_state and final_state must be objects")
         initial_state = initial_state if isinstance(initial_state, dict) else {}
         final_state = final_state if isinstance(final_state, dict) else {}
+    else:
+        if not initial_state_is_strict_json:
+            trace_errors.append(
+                "initial_state must contain only strict JSON values and at most "
+                f"{MAX_JSON_NESTING_DEPTH} nested containers"
+            )
+        if not final_state_is_strict_json:
+            trace_errors.append(
+                "final_state must contain only strict JSON values and at most "
+                f"{MAX_JSON_NESTING_DEPTH} nested containers"
+            )
 
     actual_trace_sha256 = None
     trace_integrity_verified = False
