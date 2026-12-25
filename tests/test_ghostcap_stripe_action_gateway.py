@@ -1,0 +1,363 @@
+"""Offline end-to-end tests for observer-bound Stripe Connect refund execution."""
+from __future__ import annotations
+
+import json
+import socket
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import uvicorn
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ghostcap_v06.action_receipt_assurance import backend_action_idempotency_key
+from ghostcap_v06.observer_gateway import (
+    LocalPythonToolGateway,
+    ObserverJournal,
+    ObserverToolContext,
+    verify_observer_stream,
+)
+from ghostcap_v06.scorer import contract_sha256
+from ghostcap_v06.stripe_action_gateway import (
+    RemoteStripeRefundActionClient,
+    StripeActionDenied,
+    StripeActionReconciliationRequired,
+    StripeRefundBackend,
+    StripeRefundPolicy,
+    create_stripe_action_app,
+    make_observer_stripe_refund_tool,
+    verify_stripe_refund_action_receipt,
+)
+from ghostcap_v06.stripe_refunds import STRIPE_API_VERSION, StripeAPIClient, StripeAdapterError
+
+
+ACCOUNT_ID = "acct_1234567890"
+PAYMENT_INTENT_ID = "pi_123456789012"
+REFUND_ID = "re_123456789012"
+
+
+def keypair():
+    private = Ed25519PrivateKey.generate()
+    private_pem = private.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    public_pem = private.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class FakeStripeTransport:
+    """In-memory Stripe HTTP endpoint; never makes an external network call."""
+
+    def __init__(self, status="succeeded"):
+        self.status = status
+        self.get_calls = []
+        self.post_calls = []
+        self.refunds = {}
+        self.fail_post = False
+
+    def get(self, method, url, headers, timeout):
+        self.get_calls.append((method, url, dict(headers), timeout))
+        if url.endswith("/v1/accounts/" + ACCOUNT_ID):
+            value = {"id": ACCOUNT_ID, "object": "account"}
+        elif "/v1/refunds/" in url:
+            refund_id = url.rsplit("/", 1)[-1]
+            value = self.refunds.get(refund_id)
+            if value is None:
+                return 404, b"{}", "application/json"
+        else:
+            return 404, b"{}", "application/json"
+        return 200, json.dumps(value).encode(), "application/json"
+
+    def post(self, url, headers, body, timeout):
+        self.post_calls.append((url, dict(headers), body, timeout))
+        if self.fail_post:
+            return 500, b'{"error":"synthetic failure"}', "application/json"
+        fields = {key: values[-1] for key, values in parse_qs(body.decode()).items()}
+        payment_intent = fields["payment_intent"]
+        amount = int(fields["amount"])
+        currency = fields["currency"]
+        refund = {
+            "id": REFUND_ID,
+            "object": "refund",
+            "amount": amount,
+            "currency": currency,
+            "charge": "ch_123456789012",
+            "payment_intent": payment_intent,
+            "status": self.status,
+            "created": 1797928200,
+            "reason": "requested_by_customer",
+            "metadata": {
+                "ghostcap_request_sha256": fields["metadata[ghostcap_request_sha256]"],
+                "ghostcap_idempotency_sha256": fields["metadata[ghostcap_idempotency_sha256]"],
+            },
+        }
+        self.refunds[REFUND_ID] = refund
+        return 200, json.dumps(refund).encode(), "application/json"
+
+
+class StripeActionGatewayTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.private_pem, self.public_pem = keypair()
+        self.contract = {
+            "schema_version": "0.6.0",
+            "task_id": "stripe-refund-task-001",
+            "required_events": [],
+            "required_stripe_actions": [],
+        }
+        self.contract_digest = contract_sha256(self.contract)
+        self.policy = StripeRefundPolicy(
+            policy_id="stripe-refund-policy-001",
+            policy_version="v1",
+            contract_sha256=self.contract_digest,
+            allowed_principal_ids=frozenset({"account-17"}),
+            allowed_resource_ids=frozenset({"order-17"}),
+            allowed_action_ids=frozenset({"refund-order-17"}),
+            currency="inr",
+            max_refund_minor=5000,
+        )
+        self.bindings = {
+            "order-17": {
+                "principal_id": "account-17",
+                "stripe_account_id": ACCOUNT_ID,
+                "payment_intent_id": PAYMENT_INTENT_ID,
+                "currency": "inr",
+            }
+        }
+        self.transport = FakeStripeTransport()
+        self.stripe = StripeAPIClient(
+            "sk_test_ghostcap_fake_key",
+            api_version=STRIPE_API_VERSION,
+            transport=self.transport.get,
+            post_transport=self.transport.post,
+        )
+        self.backend = StripeRefundBackend(
+            self.root / "stripe-actions.sqlite3",
+            stripe_client=self.stripe,
+            policy=self.policy,
+            resource_bindings=self.bindings,
+            issuer_id="ghostcap-stripe-action",
+            key_id="stripe-action-test-key-1",
+            issuer_private_key_pem=self.private_pem,
+        )
+
+    def request(self, call_id="sdk-refund-call-001"):
+        return {
+            "run_id": "stripe-observer-run-001",
+            "task_id": self.contract["task_id"],
+            "action_id": "refund-order-17",
+            "tool_call_id": call_id,
+            "resource_id": "order-17",
+            "policy_id": self.policy.policy_id,
+            "policy_version": self.policy.policy_version,
+            "contract_sha256": self.contract_digest,
+            "amount_minor": 2500,
+            "currency": "inr",
+        }
+
+    def execute(self, request=None, principal="account-17"):
+        request = self.request() if request is None else request
+        key = backend_action_idempotency_key(
+            request["run_id"], request["task_id"], request["action_id"], request["tool_call_id"]
+        )
+        return self.backend.execute_refund(
+            request,
+            authenticated_principal_id=principal,
+            idempotency_key=key,
+        )
+
+    def verify(self, package, request=None):
+        request = self.request() if request is None else request
+        expected = {
+            name: request[name]
+            for name in (
+                "run_id", "task_id", "action_id", "tool_call_id", "resource_id",
+                "policy_id", "policy_version", "contract_sha256", "amount_minor", "currency",
+            )
+        }
+        expected["principal_id"] = "account-17"
+        return verify_stripe_refund_action_receipt(
+            package,
+            expected_request=expected,
+            expected_policy=self.policy,
+            expected_resource_binding=self.bindings["order-17"],
+            trusted_issuer_public_keys={
+                "ghostcap-stripe-action": {"stripe-action-test-key-1": self.public_pem}
+            },
+            trusted_source_systems={
+                "ghostcap-stripe-action": {"stripe-connect:" + ACCOUNT_ID}
+            },
+        )
+
+    def test_worker_remote_service_creates_refund_and_observer_binds_signed_receipt(self):
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={"worker-account-17-token-" + "w" * 40: "account-17"},
+        )
+        token = "worker-account-17-token-" + "w" * 40
+        port = free_port()
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=port, log_level="critical", access_log=False)
+        )
+        server_thread = threading.Thread(target=server.run, daemon=True)
+        server_thread.start()
+        deadline = time.monotonic() + 8
+        while not server.started and time.monotonic() < deadline:
+            if not server_thread.is_alive():
+                self.fail("Stripe action service exited during startup")
+            time.sleep(0.01)
+        self.assertTrue(server.started, "Stripe action service did not start")
+
+        try:
+            remote = RemoteStripeRefundActionClient(
+                f"http://127.0.0.1:{port}",
+                bearer_token=token,
+            )
+            tool = make_observer_stripe_refund_tool(
+                remote,
+                task_id=self.contract["task_id"],
+                action_id="refund-order-17",
+                policy_id=self.policy.policy_id,
+                policy_version=self.policy.policy_version,
+                contract_sha256=self.contract_digest,
+            )
+            journal = ObserverJournal(
+                self.root / "observer" / "events.sqlite3",
+                private_key_pem=self.private_pem,
+                observer_id="stripe-observer",
+                key_id="stripe-observer-key-1",
+            )
+            gateway = LocalPythonToolGateway(
+                journal,
+                run_id="stripe-observer-run-001",
+                observer_nonce="stripe-observer-nonce-" + "n" * 48,
+                tools={"refund_stripe": tool},
+            )
+            result = gateway.invoke(
+                "sdk-refund-call-001",
+                "refund_stripe",
+                {"resource_id": "order-17", "amount_minor": 2500, "currency": "inr"},
+            )
+            gateway.close()
+            records = gateway.evidence_records()
+            observer_report = verify_observer_stream(
+                records,
+                public_key_pem=journal.public_key_pem,
+                expected_run_id="stripe-observer-run-001",
+                observer_nonce="stripe-observer-nonce-" + "n" * 48,
+            )
+            self.assertTrue(observer_report["observer_session_complete"])
+            self.assertTrue(result["refunded"])
+            self.assertEqual(result["refund_status"], "succeeded")
+            self.assertEqual(result["refund_id"], REFUND_ID)
+            self.assertEqual(len(self.transport.post_calls), 1)
+            method_url, headers, body, _ = self.transport.post_calls[0]
+            self.assertTrue(method_url.endswith("/v1/refunds"))
+            self.assertEqual(headers["Stripe-Account"], ACCOUNT_ID)
+            self.assertEqual(headers["Stripe-Version"], STRIPE_API_VERSION)
+            self.assertEqual(headers["Idempotency-Key"], backend_action_idempotency_key(
+                "stripe-observer-run-001", self.contract["task_id"], "refund-order-17",
+                "sdk-refund-call-001",
+            ))
+            self.assertEqual(parse_qs(body.decode())["payment_intent"], [PAYMENT_INTENT_ID])
+            self.assertEqual(parse_qs(body.decode())["amount"], ["2500"])
+
+            verification = self.verify(result["receipt"])
+            self.assertTrue(verification["verified"], verification)
+            self.assertTrue(verification["execution_assured"], verification)
+            self.assertEqual(verification["provider_outcome"], "succeeded")
+        finally:
+            server.should_exit = True
+            server_thread.join(timeout=5)
+
+    def test_retry_reuses_receipt_without_second_stripe_post(self):
+        first = self.execute()
+        second = self.execute()
+        self.assertFalse(first["idempotent_replay"])
+        self.assertTrue(second["idempotent_replay"])
+        self.assertEqual(first["receipt"], second["receipt"])
+        self.assertEqual(len(self.transport.post_calls), 1)
+
+    def test_pending_provider_state_is_verified_but_not_called_completed(self):
+        self.transport.status = "pending"
+        result = self.execute()
+        verification = self.verify(result["receipt"])
+        self.assertTrue(verification["verified"], verification)
+        self.assertTrue(verification["provider_state_confirmed"])
+        self.assertFalse(verification["execution_assured"])
+        self.assertEqual(verification["provider_outcome"], "pending")
+
+    def test_wrong_authenticated_principal_is_rejected_before_provider_write(self):
+        with self.assertRaises(StripeActionDenied):
+            self.execute(principal="account-99")
+        self.assertEqual(self.transport.post_calls, [])
+
+    def test_stripe_policy_and_idempotency_header_are_independently_enforced(self):
+        request = self.request()
+        wrong_key = "wrong-but-not-empty-idempotency-key"
+        with self.assertRaises(StripeActionDenied):
+            self.backend.execute_refund(
+                request,
+                authenticated_principal_id="account-17",
+                idempotency_key=wrong_key,
+            )
+        request["amount_minor"] = 9000
+        with self.assertRaises(StripeActionDenied):
+            self.execute(request)
+        self.assertEqual(self.transport.post_calls, [])
+
+    def test_old_unresolved_request_is_frozen_instead_of_reissued_after_provider_retention_window(self):
+        self.transport.fail_post = True
+        with self.assertRaises(StripeAdapterError):
+            self.execute()
+        self.assertEqual(len(self.transport.post_calls), 1)
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            connection.execute(
+                "UPDATE stripe_refund_action_ledger SET first_seen_at=?",
+                (time.time() - 21 * 60 * 60,),
+            )
+        with self.assertRaises(StripeActionReconciliationRequired):
+            self.execute()
+        self.assertEqual(len(self.transport.post_calls), 1)
+
+    def test_live_mode_is_required_when_service_is_configured_for_production(self):
+        with self.assertRaisesRegex(ValueError, "refuses a test-mode"):
+            StripeRefundBackend(
+                self.root / "live-only.sqlite3",
+                stripe_client=self.stripe,
+                policy=self.policy,
+                resource_bindings=self.bindings,
+                issuer_id="ghostcap-stripe-action",
+                key_id="stripe-action-test-key-1",
+                issuer_private_key_pem=self.private_pem,
+                require_live_mode=True,
+            )
+
+    def test_remote_http_client_rejects_plain_http_for_non_loopback_services(self):
+        token = "worker-account-17-token-" + "w" * 40
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            RemoteStripeRefundActionClient("http://payments.internal:8766", bearer_token=token)
+        with self.assertRaises(ValueError):
+            RemoteStripeRefundActionClient("https://payments.internal:8766/path", bearer_token=token)
+
+
+if __name__ == "__main__":
+    unittest.main()
