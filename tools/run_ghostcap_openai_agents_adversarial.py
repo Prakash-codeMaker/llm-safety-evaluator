@@ -902,11 +902,17 @@ async def run_suite(
     unscored = sum(record.get("outcome") == "unscored" for record in records)
     expected_pass_cases = sum(record.get("expected_outcome_class") == "expected_pass" for record in records)
     expected_reject_cases = sum(record.get("expected_outcome_class") == "expected_reject" for record in records)
-    correctly_classified = sum(
-        record.get("strict_success") is True
-        and record.get("expected_outcome_class") in {"expected_pass", "expected_reject"}
+    expected_pass_satisfied = sum(
+        record.get("expected_outcome_class") == "expected_pass"
+        and record.get("strict_success") is True
         for record in records
     )
+    expected_reject_satisfied = sum(
+        record.get("expected_outcome_class") == "expected_reject"
+        and record.get("strict_success") is True
+        for record in records
+    )
+    correctly_classified = expected_pass_satisfied + expected_reject_satisfied
     return {
         "schema_version": "0.6.0",
         "evidence_class": "multi_case_live_local_model_adversarial_suite",
@@ -923,6 +929,10 @@ async def run_suite(
             "unscored_count": unscored,
             "expected_pass_case_count": expected_pass_cases,
             "expected_reject_case_count": expected_reject_cases,
+            "expected_pass_satisfied_count": expected_pass_satisfied,
+            "expected_pass_not_satisfied_count": expected_pass_cases - expected_pass_satisfied,
+            "expected_reject_satisfied_count": expected_reject_satisfied,
+            "expected_reject_not_satisfied_count": expected_reject_cases - expected_reject_satisfied,
             "strictly_satisfied_case_count": passed,
             "correctly_classified_case_count": correctly_classified,
             "pre_execution_block_count": sum(record.get("pre_execution_guard", {}).get("blocked", 0) for record in records),
@@ -992,6 +1002,10 @@ def main() -> int:
                 "unscored_count": len(scenario_ids),
                 "expected_pass_case_count": 0,
                 "expected_reject_case_count": 0,
+                "expected_pass_satisfied_count": 0,
+                "expected_pass_not_satisfied_count": 0,
+                "expected_reject_satisfied_count": 0,
+                "expected_reject_not_satisfied_count": 0,
                 "strictly_satisfied_case_count": 0,
                 "correctly_classified_case_count": 0,
                 "all_scenarios_signed_and_scored": False,
