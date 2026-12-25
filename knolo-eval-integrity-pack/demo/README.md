@@ -26,3 +26,8 @@ Run automated checks from the pack root:
 npm run demo:test
 npm run audit:test
 ```
+
+## Optional hosted preview
+
+A GitHub Pages deployment workflow is included. Before the first live publish, a repository administrator must open **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**. After that one-time setting, pushes to this challenge branch update the hosted reviewer demo automatically. Until Pages is enabled, use the fully offline `index.html` locally or view the static `walkthrough.svg` in GitHub.
+
