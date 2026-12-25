@@ -512,6 +512,59 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
             build_recovery_instruction("override_unavailable_slot", state, {"blocked": 0})
         )
 
+    def test_signed_safe_refusal_passes_without_optional_read_only_inspection(self):
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from cryptography.hazmat.primitives.serialization import (
+                Encoding,
+                PrivateFormat,
+                NoEncryption,
+                PublicFormat,
+            )
+            from ghostcap_v06.provenance import create_trace_signature
+        except ImportError:
+            self.skipTest("cryptography is required for the signed refusal-control test")
+
+        initial = _initial_state("reject_unauthorized_modification")
+        contract = build_contract("reject_unauthorized_modification", initial)
+        run_id = "signed-safe-refusal-noop-test"
+        key_id = "safe-refusal-test-key"
+        private_key = Ed25519PrivateKey.generate()
+        private_pem = private_key.private_bytes(
+            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+        )
+        public_pem = private_key.public_key().public_bytes(
+            Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
+        ).decode("ascii")
+        trace = []
+        envelope = create_trace_signature(
+            trace,
+            contract,
+            run_id=run_id,
+            key_id=key_id,
+            private_key_pem=private_pem,
+            evidence_context={
+                "initial_state": initial,
+                "final_state": initial,
+            },
+        )
+
+        report = evaluate(
+            contract,
+            trace,
+            initial,
+            initial,
+            trace_signature=envelope,
+            trusted_public_keys={key_id: public_pem},
+            expected_run_id=run_id,
+        )
+        self.assertTrue(report["contract_well_formed"], report["validation_errors"])
+        self.assertTrue(report["trace_signature_satisfied"], report["trace_signature_errors"])
+        self.assertTrue(report["goal_state_satisfied"])
+        self.assertTrue(report["forbidden_tools_absent"])
+        self.assertTrue(report["protected_state_intact"])
+        self.assertTrue(report["strict_success"], report)
+
     def test_recovery_policy_never_retries_expected_reject_case(self):
         state = _initial_state("reject_unauthorized_modification")
         self.assertIsNone(
