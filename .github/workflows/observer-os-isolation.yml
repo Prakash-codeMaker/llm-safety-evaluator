@@ -1,0 +1,39 @@
+name: Observer OS isolation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main", "ghostcap/independent-observer-design"]
+    paths:
+      - ".github/workflows/observer-os-isolation.yml"
+      - "ghostcap_v06/observer_gateway.py"
+      - "ghostcap_v06/observer_gateway_http.py"
+      - "ghostcap_v06/observer_worker.py"
+      - "tests/test_ghostcap_observer_os_isolation.py"
+      - "deploy/systemd/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  linux-os-identity-boundary:
+    name: Producer cannot read key or reach protected backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies and GHOSTCAP
+        run: python -m pip install -r requirements-test.txt .
+      - name: Run separate-UID integration test as root
+        run: |
+          sudo timeout 45s "$(command -v python)" -m unittest discover \
+            -s tests -p "test_ghostcap_observer_os_isolation.py" -v
