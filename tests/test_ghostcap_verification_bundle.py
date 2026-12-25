@@ -192,6 +192,29 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         self.assertTrue(verified["strict_success"])
         self.assertEqual(verified["verifier_key_id"], "review-node-1")
 
+    def test_verifier_receipt_round_trip_with_optional_action_receipts_member(self):
+        # Optional supported bundle members are included in the verifier-signed
+        # evidence digest map and must remain verifiable after receipt creation.
+        self.write_bundle(action_receipts=[])
+        report = self.verify()
+        self.assertIn("action_receipts.json", report["offline_bundle"]["file_sha256"])
+
+        receipt = self.make_receipt(report)
+        self.assertIn("action_receipts.json", receipt["evidence_file_sha256"])
+        verified = self.verify_receipt(
+            receipt,
+            expected_bundle_manifest_sha256=report["offline_bundle"]["manifest_file_sha256"],
+        )
+        self.assertTrue(verified["verified"], verified)
+        self.assertTrue(verified["strict_success"])
+
+    def test_verifier_receipt_rejects_unsupported_optional_digest_names(self):
+        receipt = self.make_receipt()
+        receipt["evidence_file_sha256"]["unexpected.json"] = "0" * 64
+        verified = self.verify_receipt(receipt)
+        self.assertFalse(verified["verified"])
+        self.assertTrue(any("supported optional members" in error for error in verified["errors"]))
+
     def test_receipt_payload_tampering_invalidates_signature(self):
         receipt = self.make_receipt()
         receipt["strict_success"] = False
