@@ -404,6 +404,7 @@ class StripeActionGatewayTests(unittest.TestCase):
                     "id": REFUND_ID,
                     "object": "refund",
                     "status": "succeeded",
+                    "metadata": self.transport.refunds[REFUND_ID]["metadata"],
                 }
             },
         }
@@ -460,6 +461,91 @@ class StripeActionGatewayTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual({row[0] for row in history}, {"pending", "succeeded"})
         self.assertEqual(len(history), 2)
+
+    def test_webhook_for_unrelated_stripe_refund_is_ignored(self):
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_unrelated_12345678",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {"object": {
+                "id": REFUND_ID,
+                "object": "refund",
+                "metadata": {},
+            }},
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        result = self.backend.process_webhook(
+            raw_body,
+            f"t={now},v1={signature}",
+            endpoint_secret=endpoint_secret,
+        )
+        self.assertTrue(result["ignored"])
+        self.assertFalse(result.get("duplicate", False))
+
+    def test_webhook_for_pending_reservation_is_retryable_and_not_marked_consumed(self):
+        self.execute()
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_pending_race_123456",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {"object": {
+                "id": REFUND_ID,
+                "object": "refund",
+                "metadata": self.transport.refunds[REFUND_ID]["metadata"],
+            }},
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        header = f"t={now},v1={signature}"
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            connection.execute(
+                "UPDATE stripe_refund_action_ledger SET status='pending', refund_id=NULL"
+            )
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={"worker-account-17-token-" + "w" * 40: "account-17"},
+            webhook_endpoint_secret=endpoint_secret,
+        )
+        from fastapi.testclient import TestClient
+        with TestClient(app) as client:
+            response = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers={"Stripe-Signature": header},
+            )
+            self.assertEqual(response.status_code, 503, response.text)
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            seen = connection.execute(
+                "SELECT 1 FROM stripe_webhook_events WHERE event_id=?",
+                ("evt_pending_race_123456",),
+            ).fetchone()
+            connection.execute(
+                "UPDATE stripe_refund_action_ledger SET status='complete', refund_id=?",
+                (REFUND_ID,),
+            )
+        self.assertIsNone(seen)
+        refreshed = self.backend.process_webhook(
+            raw_body,
+            header,
+            endpoint_secret=endpoint_secret,
+        )
+        self.assertEqual(refreshed["refund_id"], REFUND_ID)
+        self.assertFalse(refreshed["duplicate"])
 
     def test_retry_reuses_receipt_without_second_stripe_post(self):
         first = self.execute()
