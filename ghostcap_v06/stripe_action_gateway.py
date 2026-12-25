@@ -1421,6 +1421,9 @@ def build_required_stripe_actions_from_contract(
             or event.get("argument_match", "subset") != "exact"
             or event.get("alternatives", [])
             or type(event.get("max_occurs", 1)) is not int
+            or type(event.get("min_occurs", 1)) is not int
+            or event.get("min_occurs", 1) != 1
+            or type(event.get("max_occurs", 1)) is not int
             or event.get("max_occurs", 1) != 1
         ):
             raise ValueError(
@@ -1501,6 +1504,8 @@ def verify_stripe_action_receipt_assurance(
         raise ValueError("captured_trace, required_actions and receipt_packages must be lists")
     if not isinstance(expected_policy, StripeRefundPolicy):
         raise ValueError("expected_policy must be a StripeRefundPolicy")
+    if type(expected_api_key_mode) is not str or expected_api_key_mode not in {"test", "live"}:
+        raise ValueError("expected_api_key_mode must be independently pinned to 'test' or 'live'")
     if expected_policy.contract_sha256 != expected_contract_sha256:
         raise ValueError("Stripe policy contract digest does not match the verified contract")
     if type(expected_run_id) is not str or not expected_run_id or type(expected_task_id) is not str or not expected_task_id:
