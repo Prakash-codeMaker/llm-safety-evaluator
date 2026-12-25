@@ -314,12 +314,12 @@ async function main() {
   const demoDataPath = path.join(packRoot, 'demo', 'demo-data.js');
   let demoDataSource = await readFile(demoDataPath, 'utf8');
   demoDataSource = demoDataSource
-    .replace(/imageSha256:\\s*"[^"]+"/, `imageSha256: "${pin.sha256}"`)
-    .replace(/stateRoot:\\s*"[^"]+"/, `stateRoot: "${pin.stateRoot}"`);
+    .replace(/imageSha256:\s*"[^"]+"/, `imageSha256: "${pin.sha256}"`)
+    .replace(/stateRoot:\s*"[^"]+"/, `stateRoot: "${pin.stateRoot}"`);
   const proofCommit = process.env.GITHUB_SHA;
   if (proofCommit) {
     demoDataSource = demoDataSource.replace(
-      /proofCommit:\\s*"[^"]+"/,
+      /proofCommit:\s*"[^"]+"/,
       `proofCommit: "${proofCommit}"`
     );
   }
@@ -329,9 +329,9 @@ async function main() {
     `  denominators: "${searchProofs[1].receiptId}",`,
     `  annotation: "${searchProofs[2].receiptId}"`,
     '}',
-  ].join('\\n');
+  ].join('\n');
   demoDataSource = demoDataSource.replace(
-    /receiptIds:\\s*\\{[\\s\\S]*?\\n\\s*\\}/,
+    /receiptIds:\s*\{[\s\S]*?\n\s*\}/,
     receiptIdsBlock
   );
   await writeFile(demoDataPath, demoDataSource, 'utf8');
