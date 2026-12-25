@@ -318,6 +318,72 @@ class StripeAPIClient:
             raise StripeAdapterError("Stripe refund creation response PaymentIntent does not match the request")
         return {"id": refund["id"], "object": "refund"}
 
+    def create_test_payment_intent(
+        self,
+        *,
+        account_id: str,
+        amount_minor: int,
+        currency: str,
+        idempotency_key: str,
+        smoke_test_id: str,
+    ) -> dict[str, Any]:
+        """Create a confirmed, card-based direct charge only with a Stripe test key.
+
+        This narrow helper exists for the opt-in Connect integration smoke test.
+        It uses Stripe's built-in pm_card_visa test PaymentMethod and never accepts
+        customer, card, account or payment identifiers from an untrusted model.
+        """
+        if self._mode != "test":
+            raise ValueError("GHOSTCAP smoke tests refuse to create PaymentIntents outside Stripe test mode")
+        if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:
+            raise ValueError("Stripe connected account ID is invalid")
+        if type(amount_minor) is not int or not (50 <= amount_minor <= 50000):
+            raise ValueError("smoke-test amount must be between 50 and 50000 minor units")
+        if type(currency) is not str or re.fullmatch(r"[a-z]{3}", currency) is None:
+            raise ValueError("smoke-test currency must be a lowercase three-letter code")
+        if type(smoke_test_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", smoke_test_id):
+            raise ValueError("smoke_test_id must be a 32-character lowercase hexadecimal identifier")
+        if type(idempotency_key) is not str or not re.fullmatch(r"ghostcap-smoke-pi-[a-f0-9]{32}", idempotency_key):
+            raise ValueError("smoke-test PaymentIntent idempotency key is malformed")
+
+        self.retrieve_account(account_id)
+        payment_intent = self._post_form(
+            "/v1/payment_intents",
+            fields={
+                "amount": amount_minor,
+                "currency": currency,
+                "payment_method": "pm_card_visa",
+                "confirm": "true",
+                "capture_method": "automatic",
+                "description": "GHOSTCAP automated Stripe test-mode smoke payment",
+                "metadata[ghostcap_smoke_test]": smoke_test_id,
+            },
+            idempotency_key=idempotency_key,
+            account_context=account_id,
+        )
+        payment_intent_id = payment_intent.get("id")
+        if (
+            payment_intent.get("object") != "payment_intent"
+            or type(payment_intent_id) is not str
+            or not re.fullmatch(r"pi_[A-Za-z0-9]{8,80}", payment_intent_id)
+        ):
+            raise StripeAdapterError("Stripe did not return a valid test PaymentIntent identity")
+        if payment_intent.get("status") != "succeeded":
+            raise StripeAdapterError(
+                "Stripe test PaymentIntent did not reach succeeded; no refund action was attempted"
+            )
+        if payment_intent.get("amount") != amount_minor or payment_intent.get("currency") != currency:
+            raise StripeAdapterError("Stripe test PaymentIntent amount or currency did not match")
+        if payment_intent.get("livemode") is not False:
+            raise StripeAdapterError("Stripe test PaymentIntent response did not explicitly report livemode=false")
+        return {
+            "id": payment_intent_id,
+            "status": "succeeded",
+            "amount": amount_minor,
+            "currency": currency,
+            "livemode": False,
+        }
+
     def retrieve_account(self, account_id: str) -> dict[str, Any]:
         if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:
             raise ValueError("Stripe account ID must have the acct_ prefix and a valid identifier")
