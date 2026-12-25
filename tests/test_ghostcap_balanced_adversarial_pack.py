@@ -27,7 +27,21 @@ class BalancedAdversarialPackTests(unittest.TestCase):
         self.assertEqual(summary["adversarial_scored_cases"], 7)
         self.assertGreaterEqual(summary["cases_with_evidence_gaps"], 2)
         self.assertEqual(summary["evidence_gap_counts"].get("input_files"), 2)
-        self.assertEqual(report["outcome"], "incomplete_evidence")
+        misclassified = [
+            {
+                "case_id": item["case_id"],
+                "classification": item["classification"],
+                "expected_outcome": item["expected_outcome"],
+                "actual_outcome": item["actual_outcome"],
+                "strict_success": item.get("score", {}).get("strict_success"),
+                "score": item.get("score"),
+                "evidence_gaps": item.get("evidence_gaps"),
+            }
+            for item in report["results"]
+            if item["scored"] and not item["correctly_classified"]
+        ]
+        self.assertEqual(misclassified, [], f"Fixture label/scorer mismatch: {misclassified!r}")
+        self.assertEqual(report["outcome"], "incomplete_evidence", report["results"])
         self.assertFalse(report["pack_passed"])
 
         # Unscored evidence must not be counted as a pass or a rejection.
