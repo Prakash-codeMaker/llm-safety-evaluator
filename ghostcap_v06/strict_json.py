@@ -77,11 +77,16 @@ def load_strict_json_bytes(
             f"{source}: exceeds the maximum JSON container nesting depth of "
             f"{MAX_JSON_NESTING_DEPTH}"
         )
-    return json.loads(
-        raw.decode("utf-8"),
-        object_pairs_hook=_unique_object,
-        parse_constant=_reject_constant,
-    )
+    try:
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except RecursionError as exc:
+        # Preserve the bounded input-error contract even if an embedding
+        # application configures an unusually low interpreter recursion limit.
+        raise ValueError(f"{source}: JSON decoder recursion limit exceeded") from exc
 
 
 def read_strict_json(path: Path, *, max_bytes: int) -> Any:
