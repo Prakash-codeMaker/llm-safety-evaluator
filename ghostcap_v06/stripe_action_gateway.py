@@ -768,6 +768,7 @@ def verify_stripe_refund_action_receipt(
     *,
     expected_request: Mapping[str, Any],
     expected_policy: StripeRefundPolicy,
+    expected_api_key_mode: str,
     expected_resource_binding: Mapping[str, str],
     trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
     trusted_source_systems: Mapping[str, Collection[str]],
@@ -780,6 +781,8 @@ def verify_stripe_refund_action_receipt(
     """
     if not isinstance(expected_policy, StripeRefundPolicy):
         raise ValueError("expected_policy must be a StripeRefundPolicy")
+    if expected_api_key_mode not in {"test", "live"}:
+        raise ValueError("expected_api_key_mode must be independently pinned to 'test' or 'live'")
     if not isinstance(expected_request, Mapping):
         raise ValueError("expected_request must be a mapping")
     if not isinstance(expected_resource_binding, Mapping):
@@ -802,11 +805,7 @@ def verify_stripe_refund_action_receipt(
         **{key: value for key, value in expected.items() if key != "principal_id"},
         "authenticated_principal_id": expected["principal_id"],
         "resource_binding": binding,
-        "stripe_api_key_mode": "live" if (
-            type(package) is dict
-            and type(package.get("evidence")) is dict
-            and package["evidence"].get("api_key_mode") == "live"
-        ) else "test",
+        "stripe_api_key_mode": expected_api_key_mode,
     }
     expected_hash = _sha256(expected_identity)
     report = verify_external_attestation(
@@ -833,6 +832,7 @@ def verify_stripe_refund_action_receipt(
     expected_fields = {
         "schema": "ghostcap.stripe-refund-execution.v1",
         "provider": "stripe",
+        "api_key_mode": expected_api_key_mode,
         "stripe_account_id": binding["stripe_account_id"],
         "payment_intent_id": binding["payment_intent_id"],
         "resource_id": expected["resource_id"],
@@ -1489,6 +1489,7 @@ def verify_stripe_action_receipt_assurance(
     expected_task_id: str,
     expected_contract_sha256: str,
     expected_policy: StripeRefundPolicy,
+    expected_api_key_mode: str,
     trusted_resource_bindings: Mapping[str, Mapping[str, str]],
     trusted_issuer_public_keys: Mapping[str, Mapping[str, str | bytes]],
     trusted_source_systems: Mapping[str, Collection[str]],
@@ -1596,6 +1597,7 @@ def verify_stripe_action_receipt_assurance(
                 candidates[0],
                 expected_request=request,
                 expected_policy=expected_policy,
+                expected_api_key_mode=expected_api_key_mode,
                 expected_resource_binding=binding,
                 trusted_issuer_public_keys=trusted_issuer_public_keys,
                 trusted_source_systems=trusted_source_systems,
