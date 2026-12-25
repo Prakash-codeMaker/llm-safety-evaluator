@@ -95,13 +95,19 @@ We will not claim that GHOSTCAP is better than the existing Hexaware stack unles
 
 ## Evidence available today — and what it does not establish
 
-The current PR #38 head is `1b504fc590c72b47ac8495aee646236d1ba30804`. Its exact-head hosted validation passed:
-- **403 unit/API tests** on Python 3.10, 3.11 and 3.12 (11 existing skips per version);
+The current PR #38 head is `d4f0cfda000dcdd40a56ca1b3dc07c95fdd2ec56` (documentation-only descendant of functional code/test commit `210ef8dc5f177fcd705a0b8c6250042a6d78f77b`). Its hosted validation passed:
+- **412 unit/API tests** on Python 3.10, 3.11 and 3.12 (11 existing skips per version);
 - **35 capture-service tests** on each Python version;
 - OpenAI Agents SDK adapter and 0.29.0 forward-compatibility jobs;
-- CodeQL with zero SARIF findings, full-history secret scan, SBOM generation and dependency audit.
+- CodeQL, full-history secret scan, SBOM generation and dependency audit. The dependency audit retains the disclosed Pillow advisory exception.
 
 The dependency audit still retains one explicitly disclosed exception for `CVE-2026-137940` affecting Pillow 13.0.0; CI enforces a 5 January 2027 review deadline. Passing repository CI validates the tested code and offline paths, not a customer deployment.
+
+### Targeted assurance review and receipt-path correction
+
+A maintainer-led source review found a functional mismatch between optional `action_receipts.json` bundle members and verifier-signed receipt validation. Receipt creation included the optional member's digest, but the verifier previously accepted only the five mandatory names. The verifier now accepts the required five plus explicitly supported optional members, while rejecting unknown filenames. Round-trip and unknown-name rejection tests are included in the 412-test matrix above.
+
+Review note: [GHOSTCAP targeted assurance review](GHOSTCAP_TARGETED_ASSURANCE_REVIEW_2026-12-25.md). This was a functional correctness issue, not a demonstrated authorization bypass. The review was maintainer-led; independent third-party engineering review remains outstanding.
 
 ### Balanced synthetic scorer-control pack
 
