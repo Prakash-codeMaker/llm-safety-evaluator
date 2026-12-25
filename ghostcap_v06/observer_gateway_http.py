@@ -12,6 +12,7 @@ import json
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from urllib.parse import urlsplit
 from typing import Any
 
@@ -89,6 +90,7 @@ def create_observer_gateway_server(
     controller_token: str,
     host: str = "127.0.0.1",
     port: int = 0,
+    shutdown_on_close: bool = False,
 ) -> ThreadingHTTPServer:
     """Create a loopback-only server with separate producer and controller credentials."""
     if not isinstance(gateway, LocalPythonToolGateway):
@@ -103,6 +105,8 @@ def create_observer_gateway_server(
         raise ValueError("observer gateway HTTP server may bind only to a loopback address")
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("port must be an integer between 0 and 65535")
+    if type(shutdown_on_close) is not bool:
+        raise ValueError("shutdown_on_close must be a boolean")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "GHOSTCAPObserver/1"
@@ -193,6 +197,8 @@ def create_observer_gateway_server(
                     raise ValueError("close body must be an empty object")
                 close_record = gateway.close()
                 self._send(200, {"close_record": close_record})
+                if shutdown_on_close:
+                    Thread(target=self.server.shutdown, daemon=True).start()
             except (ValueError, ObserverValidationError) as exc:
                 self._send(400, {"error_type": type(exc).__name__, "message": str(exc)[:256]})
             except KeyError:
