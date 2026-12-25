@@ -631,6 +631,12 @@ def create_stripe_action_app(
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ):
         principal = authenticate(authorization)
+        expected_body_fields = {
+            "run_id", "task_id", "action_id", "tool_call_id", "policy_id",
+            "policy_version", "contract_sha256", "amount_minor", "currency",
+        }
+        if type(body) is not dict or set(body) != expected_body_fields:
+            raise HTTPException(status_code=422, detail="request body contains missing or unsupported fields")
         try:
             request = dict(body)
             request["resource_id"] = resource_id
@@ -814,3 +820,156 @@ def make_observer_stripe_refund_tool(
     refund_stripe.__name__ = trusted["tool_name"]
     refund_stripe.__qualname__ = trusted["tool_name"]
     return refund_stripe
+
+
+_CONFIG_FIELDS = {
+    "database_path", "policy_file", "resource_bindings_file", "principal_tokens_file",
+    "issuer_id", "key_id", "signing_key_file", "stripe_secret_key_env",
+    "stripe_api_version", "host", "port", "require_live_mode",
+}
+
+
+def _read_admin_json(path: Path, label: str) -> Any:
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise ValueError(f"{label} file is unavailable or is a symlink") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} path must be a regular file")
+        if os.name == "posix":
+            if info.st_uid not in (0, os.geteuid()):
+                raise ValueError(f"{label} file must be owned by root or the service user")
+            if stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError(f"{label} file permissions must be 0600 or stricter")
+        if info.st_size <= 0 or info.st_size > 1024 * 1024:
+            raise ValueError(f"{label} file must be between 1 byte and 1 MiB")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(1024 * 1024 + 1)
+        if len(raw) != info.st_size or len(raw) > 1024 * 1024:
+            raise ValueError(f"{label} file changed or exceeded its size limit")
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    try:
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_strict_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"{label} file must contain strict UTF-8 JSON") from exc
+
+
+def _read_admin_key(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise ValueError("Stripe receipt signing key file is unavailable or a symlink") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Stripe receipt signing key must be a regular file")
+        if os.name == "posix":
+            if info.st_uid != os.geteuid():
+                raise ValueError("Stripe receipt signing key must be owned by the service user")
+            if stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError("Stripe receipt signing key must be mode 0600 or stricter")
+        if info.st_size <= 0 or info.st_size > 64 * 1024:
+            raise ValueError("Stripe receipt signing key must be between 1 byte and 64 KiB")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(64 * 1024 + 1)
+        if len(raw) != info.st_size or not raw or len(raw) > 64 * 1024:
+            raise ValueError("Stripe receipt signing key changed or exceeded its size limit")
+        return raw
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog="ghostcap-stripe-action",
+        description="Run the authenticated GHOSTCAP Stripe Connect refund action service.",
+    )
+    parser.add_argument("--config", required=True, type=Path, help="root/service-owned JSON config")
+    parser.add_argument(
+        "--allow-remote-bind",
+        action="store_true",
+        help="allow non-loopback bind only when protected by a reviewed HTTPS/mTLS proxy",
+    )
+    args = parser.parse_args(argv)
+    try:
+        config = _read_admin_json(args.config, "Stripe action config")
+        if type(config) is not dict or set(config) != _CONFIG_FIELDS:
+            raise ValueError("Stripe action config must contain exactly the documented fields")
+        if type(config["require_live_mode"]) is not bool:
+            raise ValueError("require_live_mode must be a boolean")
+        host = config["host"]
+        port = config["port"]
+        if type(host) is not str or not host:
+            raise ValueError("host must be a non-empty string")
+        if type(port) is not int or not (1 <= port <= 65535):
+            raise ValueError("port must be between 1 and 65535")
+        loopback = host in {"localhost", "127.0.0.1", "::1"}
+        if not loopback and not args.allow_remote_bind:
+            raise ValueError("non-loopback bind requires --allow-remote-bind and a reviewed HTTPS/mTLS proxy")
+
+        env_name = config["stripe_secret_key_env"]
+        if type(env_name) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", env_name):
+            raise ValueError("stripe_secret_key_env must name an uppercase environment variable")
+        api_key = os.environ.get(env_name)
+        if not api_key:
+            raise ValueError(f"required environment variable {env_name} is missing")
+
+        policy_raw = _read_admin_json(Path(config["policy_file"]), "Stripe refund policy")
+        expected_policy_fields = {
+            "policy_id", "policy_version", "contract_sha256", "allowed_principal_ids",
+            "allowed_resource_ids", "allowed_action_ids", "currency", "max_refund_minor",
+        }
+        if type(policy_raw) is not dict or set(policy_raw) != expected_policy_fields:
+            raise ValueError("Stripe refund policy file has missing or unsupported fields")
+        for name in ("allowed_principal_ids", "allowed_resource_ids", "allowed_action_ids"):
+            if type(policy_raw[name]) is not list:
+                raise ValueError(f"Stripe policy {name} must be a JSON array")
+            policy_raw[name] = frozenset(policy_raw[name])
+        policy = StripeRefundPolicy(**policy_raw)
+
+        resource_bindings = _read_admin_json(Path(config["resource_bindings_file"]), "Stripe resource bindings")
+        principal_tokens = _read_admin_json(Path(config["principal_tokens_file"]), "Stripe principal tokens")
+        if type(resource_bindings) is not dict or type(principal_tokens) is not dict:
+            raise ValueError("Stripe resource bindings and principal tokens must be JSON objects")
+        signing_key = _read_admin_key(Path(config["signing_key_file"]))
+        stripe_client = StripeAPIClient(
+            api_key,
+            api_version=config["stripe_api_version"],
+        )
+        backend = StripeRefundBackend(
+            config["database_path"],
+            stripe_client=stripe_client,
+            policy=policy,
+            resource_bindings=resource_bindings,
+            issuer_id=config["issuer_id"],
+            key_id=config["key_id"],
+            issuer_private_key_pem=signing_key,
+            require_live_mode=config["require_live_mode"],
+        )
+        app = create_stripe_action_app(backend, principal_tokens=principal_tokens)
+        import uvicorn
+        uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
+        return 0
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        print(f"ghostcap-stripe-action: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
