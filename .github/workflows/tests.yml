@@ -125,6 +125,10 @@ jobs:
         run: python -m compileall -q ghostcap_v06/stripe_action_gateway.py ghostcap_v06/stripe_refunds.py tests/test_ghostcap_stripe_action_gateway.py
       - name: Test Stripe Connect action service, observer receipts and webhook lifecycle
         run: python -m unittest discover -s tests -p "test_ghostcap_stripe_action_gateway.py" -v
+      - name: Compile and smoke-test opt-in real Stripe Connect test-mode runner
+        run: |
+          python -m compileall -q ghostcap_v06/stripe_connect_smoke.py
+          ghostcap-stripe-connect-smoke --help > /dev/null
 
 
   # Keep 0.28.0 as the reproducible default while checking the newest SDK
