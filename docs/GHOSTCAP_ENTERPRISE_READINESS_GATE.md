@@ -3,26 +3,40 @@
 **Purpose:** internal release and sales-readiness control for enterprise design-partner conversations.  
 **Applies to:** GHOSTCAP v0.6 scorer, OpenAI Agents SDK adapter, signed capture/evidence path and any customer-specific adapter.  
 **Current product status:** alpha; engineering evaluation only.  
-**Current PR #38 head:** `ghostcap-fail-closed-hardening` at `6a090da95fc9aeb3c70f188c7a651a1aff79f22a` (25 December 2026). The application/test code exercised by Qwen3 is at `75cc8a0f36255bad5159814d6d0c9506b62878b6`; commits after that point only update CI advisory documentation and the enforced review deadline.  
+**Current PR #38 head:** `ghostcap-fail-closed-hardening` at `1b504fc590c72b47ac8495aee646236d1ba30804` (25 December 2026). The corrected Qwen3 run exercised the scorer/adapter implementation at `75cc8a0f36255bad5159814d6d0c9506b62878b6`; subsequent commits added only CI advisory controls, balanced synthetic fixtures and their tests, not scorer or adapter logic.  
 **Decision:** do not describe GHOSTCAP as production-ready, independently validated or error-free.
 
 ## 0. Latest exact-head CI status — 25 December 2026
 
-All four hosted checks completed successfully on current PR #38 head `6a090da95fc9aeb3c70f188c7a651a1aff79f22a`:
+All four hosted checks completed successfully on current PR #38 head `1b504fc590c72b47ac8495aee646236d1ba30804`:
 
-- [Tests #51820415650](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415650): 402 unit/API tests passed on each Python 3.10, 3.11 and 3.12 (11 existing skips per version); 35 capture-service tests passed on each version; OpenAI Agents SDK adapter and 0.29.0 forward-compatibility jobs passed.
-- [CodeQL #51820415634](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415634): passed; retained SARIF artifact `codeql-sarif-97c2885766df73336df48762edd0bbdbae4b4218` contains one SARIF run and zero findings.
-- [Full-history secret scan #51820415645](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415645): passed.
-- [CycloneDX SBOM #51820415654](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51820415654): passed.
-- Dependency-audit job completed successfully with one explicitly disclosed ignored advisory, `CVE-2026-137940`. Its deadline check passed on 25 December 2026; the workflow is configured to fail after 5 January 2027 if the exception remains.
+- [Tests #51823501959](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501959): **403 unit/API tests passed** on each Python 3.10, 3.11 and 3.12 (11 existing skips per version); **35 capture-service tests passed** on each version; OpenAI Agents SDK adapter and SDK 0.29.0 forward-compatibility jobs passed; dependency audit passed with the disclosed temporary Pillow exception.
+- [CodeQL #51823501922](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501922): passed; preserved SARIF contains one run and **zero findings**.
+- [Full-history secret scan #51823501914](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501914): passed.
+- [CycloneDX SBOM #51823501909](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51823501909): passed.
 
-The current head differs from the Qwen-tested application/test baseline only in CI workflow documentation and the Pillow exception expiry guard. The Qwen results apply to the same application/test code, but are not themselves a balanced adversarial-detection benchmark. Green CI does not establish independent security review, production readiness or customer-runtime effectiveness.
+The dependency audit still ignores only `CVE-2026-137940` for Pillow 13.0.0. The Tests workflow enforces a 5 January 2027 review deadline and fails after that date if the exception remains. This is not a patched dependency.
+
+The corrected Qwen3 evaluation was run on source-code head `75cc8a0...`; subsequent commits through `1b504fc` add only fixtures/tests and CI advisory controls, not scorer or adapter logic. The latest exact-head tests cover the new balanced pack.
 
 ### Separate deterministic negative-control evidence
 
-The repository's bundled offline example pack at `ghostcap_v06/examples/manifest.json` contains four fixed synthetic cases: one valid 60-minute booking and three deliberate contract violations (wrong availability duration, missing model observation, and protected-state mutation). The regression `ScenarioPackTests.test_bundled_calendar_example_pack_passes` asserts 1 true pass, 3 true rejects, 0 false accepts and 0 false rejects, and checks that the observation-provenance gap is surfaced.
+The original bundled offline calendar example pack at `ghostcap_v06/examples/manifest.json` contains four synthetic cases: one valid booking and three constructed counterexamples. Its test asserts 1 true pass, 3 true rejects and no fixture misclassifications. This remains a small legacy scorer-control set.
 
-This is useful evidence that the deterministic scorer rejects those three specific constructed counterexamples. It is **not** a live model result, an independently adjudicated customer corpus or a statistically meaningful estimate of false-accept performance. Keep it separate from the 18-run Qwen3 diagnostic, whose exported positive-target pack contains no deliberately non-compliant trace cases.
+### Balanced adversarial fixture pack — new exact-head regression
+
+The frozen [16-case pack](https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/ghostcap-fail-closed-hardening/ghostcap_v06/examples/balanced_adversarial_pack) has 8 known-good and 8 adversarial labels. Seven cases per class have scoring assets; one per class is intentionally missing its trace and remains not-assessable.
+
+The regression test passed on each Python version at exact head `1b504fc...`:
+- scored known-good: 7; true passes: 7; false rejects: 0;
+- scored adversarial: 7; true rejects: 7; false accepts: 0;
+- not-assessable: 2, one per class;
+- scored-case fixture accuracy: 14/14 (100%); false-reject and false-accept fixture rates: 0/7 each;
+- complete pack status: `incomplete_evidence` / `pack_passed=false` by design because the two trace files are absent.
+
+The report is [GHOSTCAP_BALANCED_ADVERSARIAL_PACK_RESULTS_2026-12-25.md](GHOSTCAP_BALANCED_ADVERSARIAL_PACK_RESULTS_2026-12-25.md). This is unsigned, hand-authored, synthetic offline regression evidence—not a live-model benchmark, independently adjudicated customer corpus, field-rate estimate, proof of capture completeness or production security validation. Keep these figures separate from the Qwen3 model-run metrics.
+
+Green CI and fixture-control results do not establish independent security review, production readiness or customer-runtime effectiveness.
 
 ## 1. Non-negotiable claims policy
 
@@ -240,4 +254,4 @@ Do not collapse this into one accuracy percentage. Show the confusion matrix, un
 - Describing synthetic scripted runs as live-model results, customer outcomes or a representative benchmark.
 - Claiming independent approval when none has been completed.
 
-**Go/no-go rule:** send a technical cold pitch only after Gate A has passed on the exact head, Gate B has no unresolved known false-accept defect or material false-reject pattern in the declared scope, Gate C has been completed for the exact adapter being described with expected labels independently adjudicated before the run, and the email accurately discloses the remaining alpha and integration boundaries. The corrected 18-run Qwen3 diagnostic also does not meet this bar: it has no deliberately non-compliant trace cases, so false-accept / adversarial-rejection rates are not estimable, and it has not received independent label adjudication or third-party engineering review. Gate D remains mandatory before security/certification/production claims or deployment recommendations.
+**Go/no-go rule:** send a technical cold pitch only after Gate A has passed on the exact head, Gate B has no unresolved known false-accept defect or material false-reject pattern in the declared scope, Gate C has been completed for the exact adapter being described with expected labels independently adjudicated before the run, and the email accurately discloses the remaining alpha and integration boundaries. The new balanced synthetic fixture pack improves regression coverage for seven constructed negative examples and seven positive examples, but its unsigned hand-authored cases are not independently adjudicated or representative of customer behavior; two cases remain not-assessable. It therefore does not complete customer Gate C, establish field false-accept performance, or justify a superiority/security-efficacy claim. The corrected 18-run Qwen3 diagnostic also has no deliberately non-compliant trace cases, so false-accept/adversarial-rejection rates are not estimable from that run. Gate D remains mandatory before security/certification/production claims or deployment recommendations.
