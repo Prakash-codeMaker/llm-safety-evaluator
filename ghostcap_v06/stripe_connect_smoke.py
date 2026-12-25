@@ -406,6 +406,7 @@ def run_smoke_test(
                 "payment_intent_id": payment_intent["id"],
                 "refund_id": result["refund_id"],
                 "refund_status": result["refund_status"],
+                "payment_method": payment_method,
                 "webhook_events_processed": _webhook_event_count(ledger_path),
                 "signed_receipt_history_entries": len(history),
                 "observer_stream_verified": True,
