@@ -86,6 +86,31 @@ This installs openai-agents 0.28.0. The core scorer does not need this optional 
 
 This is an integration pattern, not a complete end-to-end product demo. The customer's contract, state observer and tool behavior must match the actual workflow.
 
+## Backend-signed receipts bound to observer execution
+
+For writes that require independent evidence of backend execution, combine
+the observer worker with a resource-owning backend that returns a signed action
+receipt. The protected worker function may declare a keyword-only
+`observer_context: ObserverToolContext` parameter. The gateway injects its
+own run ID and the SDK call ID after it records the signed dispatch; the model
+cannot provide or override this field.
+
+`ObserverBackedOpenAIAgentsHooks.evaluate()` accepts an independently pinned
+`expected_backend_policy`, `trusted_backend_issuer_public_keys` and
+`trusted_backend_source_systems`. When the verified contract declares
+`required_backend_actions`, it derives the exact request from the contract,
+extracts receipts from tool results and verifies each receipt against the
+captured tool call and policy. The receipt package is bound into the signed
+observer response digest, so a substituted package cannot reconcile.
+
+The report keeps task `strict_success` separate from
+`action_receipt_assurance.execution_assured` and
+`observer_bound_execution_assured`. The latter requires both an independently
+verified backend receipt for every declared write and complete observer/SDK
+stream reconciliation. See
+[GHOSTCAP observer-bound backend receipts](GHOSTCAP_OBSERVER_BACKEND_RECEIPTS.md)
+for the complete trust model and sandbox integration test.
+
 ## Observer-backed execution through an isolated worker
 
 The passive `OpenAIAgentsHooks` adapter above records SDK callbacks, but it
