@@ -18,7 +18,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
-import time
+import shutil
 import unittest
 import urllib.error
 import urllib.request
@@ -157,6 +157,7 @@ def _observer_process(
 def _producer_process(
     *,
     private_key_path: str,
+    database_path: str,
     backend_socket: str,
     base_url: str,
     producer_token: str,
@@ -172,6 +173,11 @@ def _producer_process(
             key_denied = False
         except PermissionError:
             key_denied = True
+        try:
+            Path(database_path).read_bytes()
+            journal_denied = False
+        except PermissionError:
+            journal_denied = True
 
         direct_backend_denied = False
         direct = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -215,6 +221,7 @@ def _producer_process(
 
         _send_line(result_fd, {
             "key_read_denied": key_denied,
+            "journal_read_denied": journal_denied,
             "direct_backend_denied": direct_backend_denied,
             "observer_signal_denied": observer_signal_denied,
             "producer_close_denied": producer_close_denied,
@@ -233,7 +240,24 @@ def _producer_process(
 class ObserverOSIsolationTests(unittest.TestCase):
     def test_producer_can_only_reach_tools_through_separate_observer_identity(self):
         base = Path(tempfile.mkdtemp(prefix="gco-"))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
         os.chmod(base, 0o711)
+        active_children: set[int] = set()
+
+        def stop_children() -> None:
+            for child_pid in list(active_children):
+                try:
+                    os.kill(child_pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            for child_pid in list(active_children):
+                try:
+                    os.waitpid(child_pid, 0)
+                except ChildProcessError:
+                    pass
+                active_children.discard(child_pid)
+
+        self.addCleanup(stop_children)
         observer_uid = 62001
         observer_gid = 62001
         producer_uid = 62002
@@ -276,6 +300,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
             os.close(backend_read)
             _backend_process(backend_socket, backend_write, observer_uid, observer_gid)
             os._exit(1)
+        active_children.add(backend_pid)
         os.close(backend_write)
         backend_ready = _read_ready(backend_read)
         os.close(backend_read)
@@ -299,6 +324,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
                 gid=observer_gid,
             )
             os._exit(1)
+        active_children.add(worker_pid)
         os.close(worker_write)
         try:
             worker_ready = _read_ready(worker_read, timeout=10)
@@ -312,6 +338,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
             os.close(result_read)
             _producer_process(
                 private_key_path=str(key_path),
+                database_path=str(database_path),
                 backend_socket=backend_socket,
                 base_url=base_url,
                 producer_token=producer_token,
@@ -334,6 +361,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
 
         self.assertNotIn("error", report, report)
         self.assertTrue(report["key_read_denied"], report)
+        self.assertTrue(report["journal_read_denied"], report)
         self.assertTrue(report["direct_backend_denied"], report)
         self.assertTrue(report["observer_signal_denied"], report)
         self.assertTrue(report["producer_close_denied"], report)
@@ -351,6 +379,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
         self.assertEqual(close_record["terminal_status"], "complete")
 
         _, worker_status = os.waitpid(worker_pid, 0)
+        active_children.discard(worker_pid)
         self.assertTrue(os.WIFEXITED(worker_status))
         self.assertEqual(os.WEXITSTATUS(worker_status), 0)
 
@@ -376,9 +405,7 @@ class ObserverOSIsolationTests(unittest.TestCase):
 
         os.kill(backend_pid, signal.SIGTERM)
         os.waitpid(backend_pid, 0)
-        os.chmod(base, 0o700)
-        import shutil
-        shutil.rmtree(base)
+        active_children.discard(backend_pid)
 
 
 if __name__ == "__main__":
