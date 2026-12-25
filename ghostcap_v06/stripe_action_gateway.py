@@ -1078,6 +1078,21 @@ def verify_stripe_webhook_signature(
     return event
 
 
+def _validate_principal_tokens(principal_tokens: Mapping[str, str]) -> dict[str, str]:
+    """Validate the service-only bearer-token map without exposing its values."""
+    if not isinstance(principal_tokens, Mapping) or not principal_tokens:
+        raise ValueError("principal_tokens must be a non-empty token-to-principal mapping")
+    credentials: dict[str, str] = {}
+    for token, principal in principal_tokens.items():
+        if (
+            type(token) is not str or not token.isascii() or len(token) < 32
+            or len(token) > 4096 or any(character.isspace() for character in token)
+        ):
+            raise ValueError("Stripe action bearer tokens must be 32-4096 non-whitespace ASCII characters")
+        credentials[token] = _safe_id(principal, "token principal")
+    return credentials
+
+
 def create_stripe_action_app(
     backend: StripeRefundBackend,
     *,
@@ -1099,18 +1114,7 @@ def create_stripe_action_app(
         or any(character.isspace() for character in webhook_endpoint_secret)
     ):
         raise ValueError("webhook_endpoint_secret must be a non-empty whsec_ secret")
-    if not isinstance(principal_tokens, Mapping) or not principal_tokens:
-        raise ValueError("principal_tokens must be a non-empty token-to-principal mapping")
-    credentials: dict[str, str] = {}
-    for token, principal in principal_tokens.items():
-        if (
-            type(token) is not str or not token.isascii() or len(token) < 32
-            or len(token) > 4096 or any(character.isspace() for character in token)
-        ):
-            raise ValueError("Stripe action bearer tokens must be 32-4096 non-whitespace ASCII characters")
-        credentials[token] = _safe_id(principal, "token principal")
-    if len(credentials) != len(principal_tokens):
-        raise ValueError("Stripe action bearer tokens must be unique")
+    credentials = _validate_principal_tokens(principal_tokens)
     app = FastAPI(title="GHOSTCAP Stripe Connect action service", version="0.1.0")
     app.add_middleware(_RequestBodyLimitMiddleware, max_body_bytes=64 * 1024)
 
@@ -1422,94 +1426,182 @@ def _read_admin_key(path: Path) -> bytes:
             os.close(fd)
 
 
+def _load_stripe_action_settings(
+    config_path: Path,
+    *,
+    allow_remote_bind: bool = False,
+) -> dict[str, Any]:
+    """Load and validate deployment inputs without opening SQLite or contacting Stripe."""
+    config = _read_admin_json(config_path, "Stripe action config")
+    if type(config) is not dict or set(config) != _CONFIG_FIELDS:
+        raise ValueError("Stripe action config must contain exactly the documented fields")
+    if type(config["require_live_mode"]) is not bool:
+        raise ValueError("require_live_mode must be a boolean")
+    host = config["host"]
+    port = config["port"]
+    if type(host) is not str or not host:
+        raise ValueError("host must be a non-empty string")
+    if type(port) is not int or not (1 <= port <= 65535):
+        raise ValueError("port must be between 1 and 65535")
+    try:
+        loopback = host == "localhost" or ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback and not allow_remote_bind:
+        raise ValueError("non-loopback bind requires --allow-remote-bind and a reviewed HTTPS/mTLS proxy")
+
+    database_path = config["database_path"]
+    if type(database_path) is not str or not database_path:
+        raise ValueError("database_path must be a non-empty path")
+    database_file = Path(database_path)
+    if database_file.is_symlink() or (database_file.exists() and not database_file.is_file()):
+        raise ValueError("Stripe action database path must be a regular file, not a symlink")
+    if database_file.parent.exists():
+        parent_info = database_file.parent.stat()
+        if not stat.S_ISDIR(parent_info.st_mode):
+            raise ValueError("Stripe action database parent must be a directory")
+        if os.name == "posix" and stat.S_IMODE(parent_info.st_mode) & 0o077:
+            raise ValueError("Stripe action database directory must be private (0700 or stricter)")
+
+    env_name = config["stripe_secret_key_env"]
+    if type(env_name) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", env_name):
+        raise ValueError("stripe_secret_key_env must name an uppercase environment variable")
+    api_key = os.environ.get(env_name)
+    if not api_key:
+        raise ValueError(f"required environment variable {env_name} is missing")
+    stripe_client = StripeAPIClient(
+        api_key,
+        api_version=config["stripe_api_version"],
+    )
+    if config["require_live_mode"] and stripe_client.api_key_mode != "live":
+        raise ValueError("production Stripe action service refuses a test-mode API key")
+
+    policy_raw = _read_admin_json(Path(config["policy_file"]), "Stripe refund policy")
+    expected_policy_fields = {
+        "policy_id", "policy_version", "contract_sha256", "allowed_principal_ids",
+        "allowed_resource_ids", "allowed_action_ids", "currency", "max_refund_minor",
+    }
+    if type(policy_raw) is not dict or set(policy_raw) != expected_policy_fields:
+        raise ValueError("Stripe refund policy file has missing or unsupported fields")
+    for name in ("allowed_principal_ids", "allowed_resource_ids", "allowed_action_ids"):
+        if type(policy_raw[name]) is not list:
+            raise ValueError(f"Stripe policy {name} must be a JSON array")
+        policy_raw[name] = frozenset(policy_raw[name])
+    policy = StripeRefundPolicy(**policy_raw)
+
+    resource_bindings_raw = _read_admin_json(
+        Path(config["resource_bindings_file"]), "Stripe resource bindings"
+    )
+    resource_bindings = _validate_resource_bindings(resource_bindings_raw)
+    principal_tokens = _validate_principal_tokens(
+        _read_admin_json(Path(config["principal_tokens_file"]), "Stripe principal tokens")
+    )
+    if not set(principal_tokens.values()).issubset(policy.allowed_principal_ids):
+        raise ValueError("every configured token principal must be authorized by the active Stripe policy")
+    for resource_id in policy.allowed_resource_ids:
+        binding = resource_bindings.get(resource_id)
+        if binding is None:
+            raise ValueError("every policy-allowed resource must have a configured Stripe binding")
+        if binding["principal_id"] not in policy.allowed_principal_ids:
+            raise ValueError("a policy-allowed resource is bound to a principal outside the active policy")
+        if binding["currency"] != policy.currency:
+            raise ValueError("a policy-allowed resource currency must match the active Stripe policy")
+
+    issuer_id = _safe_id(config["issuer_id"], "issuer_id")
+    key_id = _safe_id(config["key_id"], "key_id")
+    signing_key = _read_admin_key(Path(config["signing_key_file"]))
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        parsed_signing_key = serialization.load_pem_private_key(signing_key, password=None)
+    except (ImportError, TypeError, ValueError) as exc:
+        raise ValueError("Stripe receipt signing key must be an unencrypted Ed25519 private key in PEM format") from exc
+    if not isinstance(parsed_signing_key, Ed25519PrivateKey):
+        raise ValueError("Stripe receipt signing key must be an Ed25519 private key")
+
+    webhook_env_name = config["webhook_secret_env"]
+    if type(webhook_env_name) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", webhook_env_name):
+        raise ValueError("webhook_secret_env must name an uppercase environment variable")
+    webhook_secret = os.environ.get(webhook_env_name)
+    if (
+        type(webhook_secret) is not str or not webhook_secret.startswith("whsec_")
+        or any(character.isspace() for character in webhook_secret)
+    ):
+        raise ValueError(f"required environment variable {webhook_env_name} must contain an endpoint whsec_ secret")
+
+    return {
+        "config": config,
+        "host": host,
+        "port": port,
+        "database_path": database_file,
+        "policy": policy,
+        "resource_bindings": resource_bindings,
+        "principal_tokens": principal_tokens,
+        "issuer_id": issuer_id,
+        "key_id": key_id,
+        "signing_key": signing_key,
+        "stripe_client": stripe_client,
+        "webhook_secret": webhook_secret,
+        "loopback": loopback,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
 
     parser = argparse.ArgumentParser(
         prog="ghostcap-stripe-action",
-        description="Run the authenticated GHOSTCAP Stripe Connect refund action service.",
+        description="Run or preflight the authenticated GHOSTCAP Stripe Connect refund action service.",
     )
-    parser.add_argument("--config", required=True, type=Path, help="root/service-owned JSON config")
+    parser.add_argument("--config", required=True, type=Path, help="service-owned JSON config")
     parser.add_argument(
         "--allow-remote-bind",
         action="store_true",
         help="allow non-loopback bind only when protected by a reviewed HTTPS/mTLS proxy",
     )
+    parser.add_argument(
+        "--check-config",
+        action="store_true",
+        help="validate deployment files and secrets without opening SQLite, contacting Stripe or starting the service",
+    )
     args = parser.parse_args(argv)
     try:
-        config = _read_admin_json(args.config, "Stripe action config")
-        if type(config) is not dict or set(config) != _CONFIG_FIELDS:
-            raise ValueError("Stripe action config must contain exactly the documented fields")
-        if type(config["require_live_mode"]) is not bool:
-            raise ValueError("require_live_mode must be a boolean")
-        host = config["host"]
-        port = config["port"]
-        if type(host) is not str or not host:
-            raise ValueError("host must be a non-empty string")
-        if type(port) is not int or not (1 <= port <= 65535):
-            raise ValueError("port must be between 1 and 65535")
-        loopback = host in {"localhost", "127.0.0.1", "::1"}
-        if not loopback and not args.allow_remote_bind:
-            raise ValueError("non-loopback bind requires --allow-remote-bind and a reviewed HTTPS/mTLS proxy")
-
-        env_name = config["stripe_secret_key_env"]
-        if type(env_name) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", env_name):
-            raise ValueError("stripe_secret_key_env must name an uppercase environment variable")
-        api_key = os.environ.get(env_name)
-        if not api_key:
-            raise ValueError(f"required environment variable {env_name} is missing")
-
-        policy_raw = _read_admin_json(Path(config["policy_file"]), "Stripe refund policy")
-        expected_policy_fields = {
-            "policy_id", "policy_version", "contract_sha256", "allowed_principal_ids",
-            "allowed_resource_ids", "allowed_action_ids", "currency", "max_refund_minor",
-        }
-        if type(policy_raw) is not dict or set(policy_raw) != expected_policy_fields:
-            raise ValueError("Stripe refund policy file has missing or unsupported fields")
-        for name in ("allowed_principal_ids", "allowed_resource_ids", "allowed_action_ids"):
-            if type(policy_raw[name]) is not list:
-                raise ValueError(f"Stripe policy {name} must be a JSON array")
-            policy_raw[name] = frozenset(policy_raw[name])
-        policy = StripeRefundPolicy(**policy_raw)
-
-        resource_bindings = _read_admin_json(Path(config["resource_bindings_file"]), "Stripe resource bindings")
-        principal_tokens = _read_admin_json(Path(config["principal_tokens_file"]), "Stripe principal tokens")
-        if type(resource_bindings) is not dict or type(principal_tokens) is not dict:
-            raise ValueError("Stripe resource bindings and principal tokens must be JSON objects")
-        signing_key = _read_admin_key(Path(config["signing_key_file"]))
-        stripe_client = StripeAPIClient(
-            api_key,
-            api_version=config["stripe_api_version"],
+        settings = _load_stripe_action_settings(
+            args.config,
+            allow_remote_bind=args.allow_remote_bind,
         )
+        if args.check_config:
+            mode = settings["stripe_client"].api_key_mode
+            print("GHOSTCAP Stripe action configuration: valid")
+            print(f"Stripe API key mode: {mode}")
+            print(f"Live mode required: {'yes' if settings['config']['require_live_mode'] else 'no'}")
+            print(f"Listener: {'loopback' if settings['loopback'] else 'remote'} ({settings['host']}:{settings['port']})")
+            print("Credential files: validated; secret values suppressed")
+            print("Network calls: none; database opened: no; refunds submitted: no")
+            return 0
+
         backend = StripeRefundBackend(
-            config["database_path"],
-            stripe_client=stripe_client,
-            policy=policy,
-            resource_bindings=resource_bindings,
-            issuer_id=config["issuer_id"],
-            key_id=config["key_id"],
-            issuer_private_key_pem=signing_key,
-            require_live_mode=config["require_live_mode"],
+            settings["database_path"],
+            stripe_client=settings["stripe_client"],
+            policy=settings["policy"],
+            resource_bindings=settings["resource_bindings"],
+            issuer_id=settings["issuer_id"],
+            key_id=settings["key_id"],
+            issuer_private_key_pem=settings["signing_key"],
+            require_live_mode=settings["config"]["require_live_mode"],
         )
-        webhook_env_name = config["webhook_secret_env"]
-        if type(webhook_env_name) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", webhook_env_name):
-            raise ValueError("webhook_secret_env must name an uppercase environment variable")
-        webhook_secret = os.environ.get(webhook_env_name)
-        if not webhook_secret:
-            raise ValueError(f"required environment variable {webhook_env_name} is missing")
         app = create_stripe_action_app(
             backend,
-            principal_tokens=principal_tokens,
-            webhook_endpoint_secret=webhook_secret,
+            principal_tokens=settings["principal_tokens"],
+            webhook_endpoint_secret=settings["webhook_secret"],
         )
         import uvicorn
-        uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
+        uvicorn.run(app, host=settings["host"], port=settings["port"], log_level="info", access_log=False)
         return 0
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         print(f"ghostcap-stripe-action: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
