@@ -947,6 +947,18 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(report["strict_success"])
         json.dumps(report, allow_nan=False)
 
+    def test_invalid_unicode_in_diagnostic_call_ids_is_sanitized(self):
+        trace = calendar_trace()
+        invalid_id = chr(0xD800)
+        trace[0]["call_id"] = invalid_id
+        trace[1]["call_id"] = invalid_id
+
+        report = evaluate(calendar_contract(), trace, self.initial, self.final)
+
+        self.assertFalse(report["strict_success"])
+        json.dumps(report, allow_nan=False)
+        self.assertIn("<invalid_json_value>", json.dumps(report, ensure_ascii=True))
+
     def test_trace_sha256_rejects_non_json_and_non_finite_values(self):
         with self.assertRaises(ValueError):
             trace_sha256([{"seq": 1, "value": float("nan")}])
