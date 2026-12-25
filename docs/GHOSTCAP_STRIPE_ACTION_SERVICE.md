@@ -33,6 +33,37 @@ The backend issuer signature is GHOSTCAP's own attestation about an observed Str
 
 The local ledger is an integration reliability mechanism. It does not create a distributed transaction spanning your application order database and Stripe. A production product must coordinate its own order/refund state, use an outbox or equivalent recovery workflow, and reconcile provider state after network/process failures.
 
+## Real Stripe Connect test-mode smoke test
+
+This opt-in test creates a **new test-mode direct-charge PaymentIntent** on the selected connected test account using Stripe's built-in `pm_card_visa` test PaymentMethod, then issues a full refund through the GHOSTCAP observer-backed action route. It refuses live API keys, never accepts an existing PaymentIntent or customer ID, and uses an ephemeral SQLite ledger and ephemeral GHOSTCAP signing keys. It creates test data in the selected Stripe sandbox; it never touches live money or live customers.
+
+Prerequisites:
+- A Stripe platform **test-mode** secret key with Connect access to the selected connected test account.
+- A connected test account enabled to accept card charges, in the same sandbox as the platform key.
+- Stripe CLI logged into that same platform account and able to forward connected-account events.
+- Python dependencies from the `capture-service` extra installed.
+
+Terminal 1 — start the Stripe CLI Connect listener. Keep it running:
+
+```bash
+stripe listen --forward-connect-to 127.0.0.1:8766/webhooks/stripe --events refund.created,refund.updated,refund.failed
+```
+
+Copy the `whsec_...` signing secret printed by Stripe CLI into the environment in Terminal 2. Do not paste either secret into ChatGPT, GitHub issues or source control.
+
+Terminal 2 — supply the test-only credentials and run the smoke test:
+
+```bash
+export GHOSTCAP_STRIPE_TEST_SECRET_KEY='sk_test_...'
+export GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID='acct_...'
+export GHOSTCAP_STRIPE_TEST_WEBHOOK_SECRET='whsec_...'
+python -m ghostcap_v06.stripe_connect_smoke --port 8766 --currency inr --amount-minor 5000
+```
+
+The amount is in minor units; the default shown is INR 50. Choose a currency enabled for the selected connected test account. The test creates a fresh PaymentIntent on every invocation and refunds it in full. Do not point it at live keys or reuse it as an application customer/payment test. A successful run verifies the connected-account PaymentIntent creation, server-side refund action, GHOSTCAP receipt signature, observer stream closure and an actual forwarded Connect webhook recorded in the service ledger. The process reports a failure if the webhook is not received before the timeout; in that case, the test refund may already have completed, so inspect the Stripe test Dashboard and do not retry against that payment. Only run this when you are comfortable generating and refunding a small test-mode charge.
+
+The listener signs Connect events separately from ordinary platform events; `--forward-connect-to` is required for connected-account traffic. See the [Stripe CLI listen reference](https://github.com/stripe/stripe-cli/wiki/listen-command) and Stripe's [Connect webhook guidance](https://github.com/stripe/ai/blob/main/skills/stripe-apps/references/webhooks.md).
+
 ## Configuration preflight
 
 Before starting the daemon, validate the exact files and environment that the service will use:
