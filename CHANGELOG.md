@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Treat a missing tool-result `effects` field as unavailable coverage rather than an empty effect list; automatically require effect coverage when a contract declares forbidden effect paths, while retaining `effects: []` as an explicit no-effects observation.
+- Record a fail-closed `hosted_mcp_guard_missing` instrumentation diagnostic when a hosted MCP result appears in model input without the optional guard, rather than silently skipping the item.
+- Add regressions for missing versus explicitly empty effect annotations and for hosted MCP visibility without a configured guard.
+
 - Add run-scoped backend action receipt ingestion to the capture service, backed by a separate append-only SQLite ledger with exact-replay idempotency and one-receipt-per-declared-action uniqueness.
 - Extend the OpenAI Agents SDK hooks with a dedicated action-receipt sink that extracts signed receipt packages from explicit tool results and forwards them separately from model-visible result events; sink failures become instrumentation diagnostics.
 - Refuse to seal a contract-declared protected-write run unless every required action has exactly one receipt matching the run/task/action, contract/policy fields, exact captured tool call and successful result.
