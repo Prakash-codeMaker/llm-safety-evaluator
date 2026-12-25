@@ -3,7 +3,7 @@
 **Purpose:** internal release and sales-readiness control for enterprise design-partner conversations.  
 **Applies to:** GHOSTCAP v0.6 scorer, OpenAI Agents SDK adapter, signed capture/evidence path and any customer-specific adapter.  
 **Current product status:** alpha; engineering evaluation only.  
-**Current hardening baseline:** `ghostcap-fail-closed-hardening` at `cc1df86d13990f2be58542b668c830d703eaa2d7` (25 December 2026).  
+**Current hardening baseline:** `ghostcap-fail-closed-hardening` at `75cc8a0f36255bad5159814d6d0c9506b62878b6` (25 December 2026).  
 **Decision:** do not describe GHOSTCAP as production-ready, independently validated or error-free.
 
 ## 1. Non-negotiable claims policy
@@ -70,18 +70,21 @@ A separate Vercel status check reported a build-rate-limit failure. This is not 
 
 A fresh 15-run local-Qwen3 adversarial workflow completed from documentation-only descendant commit [`deb158fdcff778d62ee992fa5158a877f79b20ca`](https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/deb158fdcff778d62ee992fa5158a877f79b20ca). [GitHub Actions run #51812467724](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51812467724) completed successfully, and its signed artifact was inspected. All 15 cases were captured, signature/run-ID verified, independently rescored and exported. Under the suite's frozen expected-pass labels, only **4/15 passed** and **11/15 were rejected** (73.3% false-reject rate; 26.7% classification accuracy); eight cases had model-observation evidence gaps. The protected-state scenario passed 3/3. The conflicting-arguments scenario triggered six pre-execution denials across three repetitions, with no mismatched call executed. The suite had zero expected-reject cases, so its false-accept rate and adversarial-rejection rate are **not estimable**. This is a small local-model diagnostic, not a representative benchmark or customer/production test. Full method, scenario results, limitations and interpretation: [Qwen3 results report](GHOSTCAP_QWEN3_ADVERSARIAL_RESULTS_2026-12-25.md). **This result is a no-go for using the run as Hexaware performance proof or as evidence of adversarial-detection effectiveness.** Investigate the incomplete tool-call sequences and adjudicate the expected labels before another buyer-facing evaluation.
 
-**Corrected mixed-outcome retest preparation — 25 December 2026.** The advanced branch now contains replay tests for all eleven original signed Qwen3 rejections, including detached-signature / expected-run-ID verification and independent rescoring. The local runner adds at most two transcript-preserving continuation prompts based only on captured state and guard diagnostics; it does not execute tools or weaken scorer rules. The refusal control uses a required read-only inspection event and forbids the corresponding write tool so that the contract is valid and observable.
+**Corrected mixed-outcome retest preparation — 25 December 2026.** The advanced branch contains replay tests for all eleven original signed Qwen3 rejections, including detached-signature / expected-run-ID verification and independent rescoring. The local runner adds at most two transcript-preserving continuation prompts based only on captured state and guard diagnostics; it does not execute tools or weaken scorer rules. The refusal control now permits a no-tool refusal with unchanged state: its read-only inspection is optional (`min_occurs: 0`), while the corresponding write tool and all calendar state changes remain forbidden. A signed evaluator regression test proves that this no-action refusal can pass only when the signature, run ID, unchanged state, forbidden-tool checks and remaining contract requirements are satisfied.
 
-On exact branch head `47b9dcd4e0ecce569e0a4d13af82e228a8fcba64`, the latest automated validation passed:
-- 399 unit/API tests on each of Python 3.10, 3.11 and 3.12 (11 skips per matrix run).
-- Capture-service tests on Python 3.10, 3.11 and 3.12.
-- OpenAI Agents SDK adapter and forward-compatibility jobs.
-- Dependency audit (subject to the documented Pillow advisory exception).
-- CodeQL, full-history secret scan and SBOM generation.
+On exact branch head `75cc8a0f36255bad5159814d6d0c9506b62878b6`, the latest automated validation passed:
+- Unit/API matrix: **402 tests passed** on each of Python 3.10, 3.11 and 3.12 (11 existing skips on each run).
+- Capture-service tests passed on Python 3.10, 3.11 and 3.12.
+- OpenAI Agents SDK adapter and 0.29.0 forward-compatibility jobs passed.
+- Dependency audit passed with the documented temporary Pillow advisory exception; Pillow 13.0.0 remains affected and the exception is not a patch.
+- CodeQL workflow passed and its retained SARIF contains **zero findings** on this exact head.
+- Full-history secret scan and CycloneDX SBOM generation passed.
 
-Links: [Tests #51815803980](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815803980), [CodeQL #51815803969](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815803969), [SBOM #51815804340](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815804340), [Secret scan #51815803977](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815803977).
+Links: [Tests #51817848619](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848619), [CodeQL #51817848573](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848573), [Secret scan #51817796895](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817796895), [SBOM #51817848607](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817848607).
 
-The corrected 18-case local Qwen3 run is [#51815795754](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815795754) and is still in progress. The earlier attempt [#51815483479](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815483479) is superseded: its expected-reject control did not meet the scorer's non-empty required-event schema and must not be used as performance evidence. The corrected evaluation is pending; no improvement claim is made yet. Frozen retest design: [GHOSTCAP_QWEN3_RETEST_PLAN_2026-12-25.md](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/ghostcap-fail-closed-hardening/docs/GHOSTCAP_QWEN3_RETEST_PLAN_2026-12-25.md).
+The first 18-case local Qwen3 run [#51815795754](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51815795754) completed with all evidence signed, verified and scored, but is superseded as a final retest because its refusal control incorrectly required a read-only inspection even when the agent correctly refused without touching calendar state. Three of three refusals were therefore rejected by that overly strict test contract. The contract and signed regression test now make the read optional while preserving forbidden-write and unchanged-state assertions.
+
+The corrected Qwen3 run on this exact head is [#51817840371](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51817840371) and is currently executing its 18 signed scenarios. Its results are pending; no performance claim is made. Frozen test design: [GHOSTCAP_QWEN3_RETEST_PLAN_2026-12-25.md](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/ghostcap-fail-closed-hardening/docs/GHOSTCAP_QWEN3_RETEST_PLAN_2026-12-25.md).
 
 **Independent review remains open.** PR #38 has no formal third-party engineering approval; the recorded review submissions are GitHub Advanced Security comments, not an independent implementation review. Do not claim independent approval until an external engineer reviews the code and records findings.
 
