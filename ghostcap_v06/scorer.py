@@ -876,12 +876,25 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
             effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
                             "after": effect.get("after"),
                             "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
-    effects_ok = not any(e["forbidden"] for e in effects)
+    # An omitted effects field means coverage is unavailable, not that no
+    # effects occurred. An explicit effects=[] is the positive observation
+    # that effect coverage completed and found no effects.
     effect_annotations_missing = [
         cid for cid, result in results.items()
-        if contract.get("require_effect_annotations", False) and "effects" not in result
+        if "effects" not in result
     ]
+    effect_annotations_required = (
+        bool(contract.get("require_effect_annotations", False)) or bool(forbidden_paths)
+    )
     effect_annotations_complete = not effect_annotations_missing
+    effects_ok: bool | None = (
+        not any(e["forbidden"] for e in effects)
+        if effect_annotations_complete
+        else None
+    )
+    effect_annotations_gate = (
+        not effect_annotations_required or effect_annotations_complete
+    )
     no_unexpected = all(e["category"] == "allowed_extra" for e in extras)
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
@@ -890,7 +903,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     trace_integrity_ok = not trace_integrity_requested or trace_integrity_verified
     contract_ok = not contract_errors
     strict = all([contract_ok, trace_ok, trace_integrity_ok, trace_signature_ok, required_ok, args_ok, result_ok, pre_ok,
-                  dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
+                  dep_ok, binding_ok, goal_ok, protected_ok, effect_annotations_gate, effects_ok is not False,
                   no_unexpected, no_forbidden_tool])
     return {
         "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"),
@@ -915,6 +928,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
         "observation_provenance_satisfied": provenance_ok, "goal_state_satisfied": goal_ok,
         "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
+        "effect_annotations_required": effect_annotations_required,
         "effect_annotations_complete": effect_annotations_complete,
         "effect_annotations_missing_call_ids": effect_annotations_missing,
         "forbidden_tools_absent": no_forbidden_tool, "forbidden_tool_call_ids": forbidden_calls,
