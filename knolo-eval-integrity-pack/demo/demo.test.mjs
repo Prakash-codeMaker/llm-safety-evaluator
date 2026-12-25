@@ -20,7 +20,7 @@ test("fixture contains 24 attempts across four paired synthetic cases", () => {
         .filter((row) => row.caseId === caseItem.id && row.repetition === repetition)
         .map((row) => row.condition)
         .sort();
-      assert.deepEqual(conditions, ["full", "minimal", "redacted"]);
+      assert.equal(conditions.join(","), "full,minimal,redacted");
     }
   }
 });
