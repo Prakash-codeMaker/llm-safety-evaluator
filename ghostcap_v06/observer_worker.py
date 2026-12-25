@@ -51,6 +51,8 @@ def _read_config(path: Path) -> dict[str, Any]:
         raise ObserverValidationError("worker config must be a regular non-symlink file")
     if os.name == "posix":
         info = path.stat()
+        if info.st_uid not in (0, os.geteuid()):
+            raise ObserverValidationError("worker config must be owned by root or the observer OS user")
         if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             raise ObserverValidationError("worker config must not be group/world writable")
     try:
@@ -100,8 +102,11 @@ def _load_tools(value: Any) -> dict[str, Any]:
         if type(import_path) is not str or _IMPORT_PATH.fullmatch(import_path) is None:
             raise ObserverValidationError(f"tool {name!r} must use a module:function import path")
         module_name, function_name = import_path.split(":", 1)
-        module = importlib.import_module(module_name)
-        function = getattr(module, function_name, None)
+        try:
+            module = importlib.import_module(module_name)
+            function = getattr(module, function_name, None)
+        except (ImportError, AttributeError) as exc:
+            raise ObserverValidationError(f"configured tool {name!r} could not be loaded") from exc
         if not callable(function):
             raise ObserverValidationError(f"configured tool {name!r} is not callable")
         tools[name] = function
@@ -110,6 +115,8 @@ def _load_tools(value: Any) -> dict[str, Any]:
 
 def run_worker(config_path: str | Path) -> None:
     config = _read_config(Path(config_path))
+    if type(config["private_key_path"]) is not str or type(config["database_path"]) is not str:
+        raise ObserverValidationError("database_path and private_key_path must be strings")
     private_key_path = Path(config["private_key_path"])
     database_path = Path(config["database_path"])
     if not database_path.is_absolute() or not private_key_path.is_absolute():
@@ -118,7 +125,7 @@ def run_worker(config_path: str | Path) -> None:
     host = config["host"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise ObserverValidationError("worker port must be an integer between 1 and 65535")
-    if host not in ("127.0.0.1", "::1", "localhost"):
+    if type(host) is not str or host not in ("127.0.0.1", "::1", "localhost"):
         raise ObserverValidationError("observer worker may bind only to loopback")
 
     private_key_pem = _load_private_key(private_key_path)
