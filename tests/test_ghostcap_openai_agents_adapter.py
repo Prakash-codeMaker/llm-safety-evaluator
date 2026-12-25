@@ -759,5 +759,52 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(verified_report["trace_integrity_verified"])
         self.assertTrue(verified_report["strict_success"], verified_report)
 
+    async def test_hosted_mcp_output_without_guard_records_a_fail_closed_gap(self):
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("ok") is True
+        )
+        context = SimpleNamespace(
+            tool_call_id="local-call-1",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+        await hooks.on_tool_end(context, None, None, {"ok": True})
+        await hooks.on_llm_start(
+            None,
+            None,
+            None,
+            [
+                {"type": "function_call_output", "call_id": "local-call-1", "output": '{"ok":true}'},
+                {"type": "mcp_call", "id": "hosted-call-1"},
+            ],
+        )
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "hosted-mcp-guard-required",
+            "required_events": [{
+                "id": "lookup", "tool": "lookup", "arguments": {}, "result": {"ok": True},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = hooks.evaluate(contract, {}, {"done": True})
+
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+        self.assertEqual(
+            report["instrumentation_errors"][0]["source"],
+            "hosted_mcp_guard_missing",
+        )
+        self.assertEqual(
+            report["instrumentation_errors"][0]["call_id"],
+            "hosted-call-1",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
