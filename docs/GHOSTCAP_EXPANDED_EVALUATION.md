@@ -63,7 +63,7 @@ python tools/analyze_ghostcap_model_matrix.py \
 
 Repeat `--bundle` for each model/repetition. The analyzer checks the report hash against its manifest, checks the public-key fingerprint against both the manifest and the independently supplied fingerprint, validates the exact model digest, then calls the existing independent Ed25519 signature and deterministic-score verification gate for every report before aggregating outcomes. Duplicate capture run IDs are rejected.
 
-The output groups results by **model tag and immutable model digest** and reports per-scenario contract passes/rejections, descriptive contract-pass proportions with Wilson 95% intervals, observed model turns, SDK usage, and aggregate pre-execution guard counters.
+The output groups results by **model tag and immutable model digest** and reports per-scenario contract passes/rejections, descriptive contract-pass proportions with Wilson 95% intervals, observed model turns, SDK usage, and aggregate pre-execution guard counters. Supply the model digest printed by the launcher as a separate argument too; the analyzer checks it against the manifest rather than trusting the manifest field alone.
 
 ### Important metric boundary
 
