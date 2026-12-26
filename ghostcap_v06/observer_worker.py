@@ -55,7 +55,12 @@ def _read_protected_file(
     require_private: bool,
 ) -> bytes:
     """Read one protected file through a no-follow descriptor with bounded size."""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:
@@ -81,8 +86,17 @@ def _read_protected_file(
         with os.fdopen(descriptor, "rb") as handle:
             descriptor = -1
             raw = handle.read(max_bytes + 1)
-        if len(raw) != info.st_size or len(raw) > max_bytes:
-            raise ObserverValidationError(f"{label} changed or exceeded its size limit while being read")
+            final_info = os.fstat(handle.fileno())
+        if (
+            len(raw) != info.st_size
+            or len(raw) > max_bytes
+            or (info.st_dev, info.st_ino) != (final_info.st_dev, final_info.st_ino)
+            or (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            != (final_info.st_size, final_info.st_mtime_ns, final_info.st_ctime_ns)
+        ):
+            raise ObserverValidationError(
+                f"{label} changed or exceeded its size limit while being read"
+            )
         return raw
     finally:
         if descriptor >= 0:
