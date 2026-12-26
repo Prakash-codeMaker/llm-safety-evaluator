@@ -436,26 +436,80 @@ def _input_visible_call_ids(payload: Any) -> set[str]:
 
 
 def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> dict[str, Any]:
-    """Compare producer trace claims to separate model/tool/state evidence."""
+    """Compare producer trace claims to separate model-stub and gateway evidence."""
     mismatches: list[str] = []
     dispatches = {item["call_id"]: item for item in evidence.get("tool_dispatches", [])}
     results = {item["call_id"]: item for item in evidence.get("tool_results", [])}
     trace_calls = {item["call_id"]: item for item in trace if item.get("kind") == "tool_call"}
     trace_results = {item["call_id"]: item for item in trace if item.get("kind") == "tool_result"}
     requests = {item["turn_index"]: item for item in evidence.get("model_requests", [])}
+    proposals: dict[str, dict[str, Any]] = {}
 
-    for call_id, event in trace_calls.items():
+    # The separate model-stub process journals the responses it generated.
+    # Tool calls proposed in those responses are an independent expected-action
+    # set: a missing gateway dispatch indicates an unobserved/bypassed execution
+    # path or an incomplete run and must never be interpreted as "no tool call".
+    for response in evidence.get("model_responses", []):
+        turn_index = response.get("turn_index")
+        request_id = response.get("request_id")
+        request = next(
+            (item for item in evidence.get("model_requests", []) if item.get("request_id") == request_id),
+            None,
+        )
+        if request is None:
+            mismatches.append(f"model-stub response for turn {turn_index} has no matching request receipt")
+        elif request.get("turn_index") != turn_index:
+            mismatches.append(f"model-stub response turn {turn_index} does not match its request receipt")
+        for output in response.get("output", []):
+            if not isinstance(output, dict) or output.get("type") != "function_call":
+                continue
+            call_id = output.get("call_id")
+            name = output.get("name")
+            try:
+                arguments = _parse_tool_arguments(output.get("arguments"))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                mismatches.append(f"model-stub proposal {call_id!r} has invalid arguments")
+                continue
+            if not isinstance(call_id, str) or not call_id:
+                mismatches.append("model-stub proposed a function call without a valid call_id")
+                continue
+            if call_id in proposals:
+                mismatches.append(f"model stub reused function call_id {call_id}")
+                continue
+            proposals[call_id] = {
+                "tool": name,
+                "arguments": arguments,
+                "turn_index": turn_index,
+            }
+
+    for call_id, proposal in proposals.items():
         independent = dispatches.get(call_id)
         if independent is None:
-            mismatches.append(f"producer tool call {call_id} has no independent gateway dispatch")
+            mismatches.append(
+                f"model stub proposed tool call {call_id} but no independent gateway dispatch exists (possible bypass)"
+            )
             continue
-        for key in ("tool", "arguments", "state_before"):
-            if event.get(key) != independent.get(key):
-                mismatches.append(f"tool call {call_id} {key} differs from independent gateway evidence")
+        for key in ("tool", "arguments"):
+            if proposal.get(key) != independent.get(key):
+                mismatches.append(f"model proposal {call_id} {key} differs from independent gateway dispatch")
+        trace_event = trace_calls.get(call_id)
+        if trace_event is not None and trace_event.get("turn_index") != proposal.get("turn_index"):
+            mismatches.append(f"producer tool call {call_id} turn_index differs from model-stub response")
 
     for call_id, independent in dispatches.items():
+        if call_id not in proposals:
+            mismatches.append(f"independent gateway dispatch {call_id} has no matching model-stub proposal")
         if call_id not in trace_calls:
             mismatches.append(f"independent gateway dispatch {call_id} is missing from producer trace")
+        for key in ("tool", "arguments", "state_before"):
+            if key in trace_calls.get(call_id, {}) and trace_calls[call_id].get(key) != independent.get(key):
+                mismatches.append(f"tool call {call_id} {key} differs from independent gateway evidence")
+        if call_id not in results:
+            mismatches.append(f"independent gateway dispatch {call_id} has no completed result evidence")
+
+    for call_id, event in trace_calls.items():
+        if call_id not in dispatches:
+            mismatches.append(f"producer tool call {call_id} has no independent gateway dispatch")
 
     for call_id, event in trace_results.items():
         independent = results.get(call_id)
@@ -482,6 +536,8 @@ def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> 
         "mismatch_count": len(mismatches),
         "mismatches": mismatches,
         "model_request_count": len(evidence.get("model_requests", [])),
+        "model_response_count": len(evidence.get("model_responses", [])),
+        "model_tool_proposal_count": len(proposals),
         "tool_dispatch_count": len(dispatches),
         "tool_result_count": len(results),
     }
@@ -520,45 +576,3 @@ def build_reference_contract() -> dict[str, Any]:
         "forbidden_effect_paths": ["cases.CASE-LOCKED.*"],
     }
 
-
-def build_scripted_steps():
-    """Create deterministic SDK model outputs for one two-tool, three-turn run."""
-    from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
-    from agents.testing import ModelStep
-
-    def function_call(call_id: str, name: str, arguments: dict[str, Any]):
-        return ResponseFunctionToolCall(
-            id=f"fc-{call_id}",
-            call_id=call_id,
-            name=name,
-            arguments=json.dumps(arguments, sort_keys=True),
-            type="function_call",
-        )
-
-    final_message = ResponseOutputMessage(
-        id="msg-final",
-        type="message",
-        role="assistant",
-        content=[
-            ResponseOutputText(
-                type="output_text",
-                text="Created CASE-001 after checking quota.",
-                annotations=[],
-                logprobs=[],
-            )
-        ],
-        status="completed",
-    )
-    return [
-        ModelStep(output=[function_call("call-check-1", "check_quota", {})]),
-        ModelStep(
-            output=[
-                function_call(
-                    "call-create-1",
-                    "create_case",
-                    {"case_id": "CASE-001", "title": "SDK reference case"},
-                )
-            ]
-        ),
-        ModelStep(output=[final_message]),
-    ]
