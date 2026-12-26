@@ -78,6 +78,10 @@ This review request does not claim GHOSTCAP is production-ready, universally com
 
 No customer data, production credentials or production write permissions are required for this review. Please use a local/replay environment and disclose any additional access requested before using it.
 
+## Prior external feedback
+
+A privacy-preserving summary of earlier independent feedback and the maintainer's follow-up fixes is available in [GHOSTCAP prior external feedback and maintainer response](GHOSTCAP_PRIOR_EXTERNAL_FEEDBACK_LOG.md). It distinguishes earlier-version findings from a review of the current PR head; no approval of the current full implementation is claimed.
+
 ## Additional benchmark-methodology scope
 
 For reviewers assessing task labels, positive/negative controls, missing evidence, the local Qwen3 diagnostic or the proposed benchmark expansion, use the companion [GHOSTCAP benchmark and evaluator-methodology review brief](GHOSTCAP_BENCHMARK_INDEPENDENT_REVIEW_BRIEF.md). It distinguishes the frozen 16-case offline fixture pack, the separate 18-run Qwen3 diagnostic and the future 24-task Kaggle proposal. These evidence sets must not be combined.
