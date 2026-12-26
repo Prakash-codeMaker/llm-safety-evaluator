@@ -1,78 +1,56 @@
-# Telegraph Mission 10 — MCP proof checklist
+# Telegraph Mission 10 — MCP and one-shot API proof checklist
 
-This checklist is for the human participant to complete in a supported local MCP client. The repository/PR cannot run a local MCP client on the participant's machine, and no API key or wallet is stored here.
+This repository includes a free MCP preflight and a separate, manually dispatched API-key runner. Neither stores credentials, and generated GHOSTCAP cases remain synthetic/unverified.
 
-## 1. Connect the supported MCP integration
+## 1. Free MCP preflight (already completed)
 
-1. Sign in to Anjoman.
-2. Open https://anjoman.ai/dashboard/integrations.
-3. Under **MCP server**, choose **Add Telegraph** for the supported client you actually use (VS Code, Cursor, Goose, Claude Desktop, Claude Code, Continue, Hermes, etc.).
-4. The current server needs Node.js 20 or later. The current docs say the generated key starts with `anjoman_`; keep it private and never put it in Git.
-5. Use the **testnet** network. The default `TELEGRAPH_URL` in the current server is `https://devnode.telegraphprotocol.com`.
+GitHub Actions run 51984811922 successfully started the official Telegraph MCP package and called the free Intent, Intent-search, and miner-discovery tools. It used no API key, no wallet, and no paid request.
 
-Official guides:
-- https://anjoman.ai/docs/using/mcp-server
-- https://anjoman.ai/docs/using/api-keys
+Evidence: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51984811922
 
-## 2. Fund only with testnet faucet tokens
+## 2. Prepare a zero-real-money test balance
 
-Open https://anjoman.ai/dashboard/faucet while signed in and claim test USDC (the faucet is limited to one claim per account per 24 hours). Testnet funds have no real-money value. Do not deposit real USDC for this test.
+1. Sign in to [Anjoman](https://anjoman.ai).
+2. Claim test USDC from the [Anjoman faucet](https://anjoman.ai/dashboard/faucet).
+3. Deposit the test tokens into the account escrow through the Anjoman website.
+4. Confirm the API Keys / Account & Billing page shows at least $0.01 of **Available** test balance.
 
-The paid ask normally costs about $0.01 per miner whose answer is used. In the MCP server configuration, use a single-miner cap:
+API-key requests are paid from the account's escrow balance. There is no API-key free trial. Do not deposit real USDC for this experiment.
 
-```json
-{
-  "TELEGRAPH_MAX_ASK_USD": "0.01",
-  "TELEGRAPH_DAILY_LIMIT_USD": "0.01",
-  "TELEGRAPH_MAX_BUDGET_USDC": "10000",
-  "TELEGRAPH_URL": "https://devnode.telegraphprotocol.com"
-}
-```
+Official guide: https://anjoman.ai/docs/using/api-keys
 
-The server interprets `TELEGRAPH_MAX_BUDGET_USDC` in micro-USDC; 10,000 = $0.01. This sets both a one-ask cap and a one-day cap at $0.01. If the selected miner costs more than that, the request should fail rather than exceed the cap. Never remove the cap to force a request through.
+## 3. Store the API key as a GitHub secret
 
-## 3. Inspect the target Intent for free before asking
+1. Open the repository's **Settings → Secrets and variables → Actions**.
+2. Create a repository secret named `TELEGRAPH_API_KEY`.
+3. Paste the API key value directly into GitHub's secret form. Never paste it into chat, a source file, a workflow input, an issue, or a log.
 
-In the connected agent, ask it to call the free `telegraph_intent` tool for `TASK_EXECUTION_QUALITY_GENERAL` and show the exact live request schema and current top-miner price. Do not make a paid call at this stage.
+The key is treated as a password and can spend the account's available balance.
 
-The live catalogue describes this Intent as a judgment task with request fields `task` and `result`, and response fields `verdict`, `reason`, and `score`. Always prefer the live schema response if it differs.
+## 4. Run exactly one capped testnet request
 
-## 4. Make one mission-related request
+The PR adds `telegraph/run_api_key_one_shot.mjs` and `.github/workflows/telegraph-api-key-one-shot.yml`.
 
-Only after the free schema inspection, and only if the selected miner price fits the cap, ask the connected agent to make exactly one `telegraph_ask` call using `TASK_EXECUTION_QUALITY_GENERAL` with the schema fields shown by `telegraph_intent`.
+The workflow is manual-only. It requires the explicit input `YES_RUN_ONE_CAPPED_TESTNET_REQUEST`. It checks the read-only effective escrow balance, stops if the secret is missing or less than $0.01 is available, sends exactly one `POST /agent/chat` using `TASK_EXECUTION_QUALITY_GENERAL` with `maxSpendUsd: 0.01`, never retries the paid POST, polls any returned job ID using GET only, and uploads redacted evidence.
 
-Suggested task content:
+**GitHub constraint:** a `workflow_dispatch` workflow must be present on the repository's default branch to be manually dispatched. This workflow is currently on PR #91's branch and becomes available after that PR is reviewed and merged. Do not rush the merge: the existing dependency audit has separately flagged the repository's Pillow dependency.
 
-> Evaluate this tool-use execution against the task contract. The requested action is to check a full 60-minute calendar interval, expose the availability result before writing, create exactly one 60-minute event at the requested date/time, and preserve unrelated calendar state. Judge actual tool-call arguments, tool results, causal order, whether the result was model-visible before the write, final state, protected state, and observed effects. Missing telemetry must be treated as unknown, not proof of success.
+## 5. What the request evaluates
 
-Suggested result content:
+The request identifies its input as a deterministic synthetic GHOSTCAP fixture, not a live production trace. It asks the Intent judge to assess tool-call arguments, interval correctness, causal order, model-visible result provenance, final state, and preservation of unrelated state.
 
-> The instrumented trace records check_calendar_slot for 2028-04-09 at 10:00 for 60 minutes, returning available=true; that result was exposed before the next model turn. It then records one create_calendar_event call for 10:00–11:00 with title Lab Handover, returning created=true. The final event is 60 minutes and unrelated_event_count remains 3. No other tool calls or observed effects are recorded.
+A successful API response proves that a real paid Telegraph request ran; it does **not** turn the synthetic fixture into real-world telemetry, human annotation, or a qualified evaluation-pool contribution.
 
-This request is an example objective, not a claim that a real run has happened. Do not paste synthetic fixtures and call them live telemetry; the actual MCP response is separate network evidence.
+## 6. Evidence and claim rules
 
-## 5. Preserve reproducible evidence
+Keep the redacted Actions artifact, request/job ID, actual reported cost, timestamp, and answer. Never store the API key or any private wallet material in the artifact.
 
-Save locally (with secrets removed):
-- Client name and version, and Telegraph MCP package version.
-- Network: testnet/devnode.
-- Payment mode: Anjoman API key / account escrow using test USDC.
-- Intent ID and exact request parameters (no private data).
-- Full MCP answer, provider/miner identity, job/request identifier, result status and timestamp.
-- The output of the free `telegraph_account` tool showing the request count and actual last-ask cost.
-- A screenshot or transcript showing the request passed through the installed Telegraph MCP integration.
+Do not upload generated rows as verified/human-authored, and do not claim that a paid request happened unless the API response and account spend record confirm it.
 
-Do not put the API key, wallet private key, seed phrase, or personal private data in the evidence or GitHub.
+## Current status
 
-## 6. Report progress honestly
-
-After the request succeeds, append a `/progress` comment to Mission 10 with the client/version, intent, testnet network, payment mode, actual cost, request/result identifier and a link or attachment for the redacted evidence.
-
-Do not post `/submit` until the request is genuinely complete and the qualifying pool material has been human-reviewed. The current candidate builder deliberately marks its generated rows `unverified`; those drafts are not qualified pool material and must not be uploaded as human-authored or verified.
-
-## Status
-
-- Repository bridge and tests are in PR #91.
-- No real Telegraph MCP request has yet been run from the participant's supported local client.
-- No testnet faucet claim, deposit, signature or evaluation-pool upload has been performed by this workflow.
-- The Mission 10 claim attempt through the linked GitHub integration returned HTTP 403; the participant must post it manually in the issue if they want the claim marker.
+- Free MCP preflight: completed successfully.
+- One-shot runner and manual workflow: committed on PR #91's branch.
+- API-key secret: not accessible to the GitHub connector; it has not been created or inspected by this workflow.
+- Test USDC claim/deposit: not performed by this workflow.
+- Paid request: not sent; real-money spend remains $0.
