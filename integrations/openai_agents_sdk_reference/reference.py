@@ -435,6 +435,16 @@ def _input_visible_call_ids(payload: Any) -> set[str]:
     return set(_visible_result_call_ids(payload))
 
 
+def build_capture_validation_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project independently journalled gateway records into the v0.7 envelope."""
+    return {
+        "schema_version": "0.7.0",
+        "run_id": evidence.get("run_id"),
+        "model_requests": copy.deepcopy(evidence.get("model_requests", [])),
+        "effect_observations": copy.deepcopy(evidence.get("tool_results", [])),
+    }
+
+
 def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> dict[str, Any]:
     """Compare producer trace claims to separate model-stub and gateway evidence."""
     mismatches: list[str] = []

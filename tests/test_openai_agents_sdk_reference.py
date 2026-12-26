@@ -17,7 +17,7 @@ if SDK_AVAILABLE:
     from agents import Agent, Runner, function_tool
     from agents.tool_context import ToolContext
 
-    from ghostcap_v06 import evaluate
+    from ghostcap_v06 import evaluate, evaluate_capture_v07
     from integrations.openai_agents_sdk_reference.demo import check_quota, create_case
     from integrations.openai_agents_sdk_reference.reference import (
         EvidenceGatewayClient,
@@ -25,6 +25,7 @@ if SDK_AVAILABLE:
         HarnessContext,
         RemoteStubModel,
         build_reference_contract,
+        build_capture_validation_evidence,
         reconcile_capture,
     )
 
@@ -123,6 +124,24 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
         self.assertEqual(reconciliation["model_tool_proposal_count"], 2)
         self.assertTrue(reconciliation["strict_success"], reconciliation)
         self.assertTrue(report["strict_success"], report)
+        capture_report = evaluate_capture_v07(
+            build_reference_contract(),
+            trace,
+            evidence["initial_state"],
+            evidence["state"],
+            build_capture_validation_evidence(evidence),
+            {
+                "model_observer_id": "ghostcap-reference-model-stub",
+                "model_boundary": "sdk_model_request",
+                "effect_observer_id": "ghostcap-reference-state-store",
+                "effect_boundary": "tool_state_store",
+            },
+        )
+        self.assertTrue(
+            capture_report["capture_validation"]["valid"],
+            capture_report["capture_validation"]["errors"],
+        )
+        self.assertTrue(capture_report["capture_validated_success"], capture_report)
         self.assertEqual(context.instrumentation_errors, [])
         self.assertEqual(
             [event["visible_before_turn"] for event in trace if event["kind"] == "tool_result"],

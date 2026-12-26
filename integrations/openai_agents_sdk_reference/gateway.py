@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 MAX_BODY_BYTES = 1_000_000
 ALLOWED_TOOLS = {"check_quota", "create_case"}
+MODEL_OBSERVER_ID = "ghostcap-reference-model-stub"
+EFFECT_OBSERVER_ID = "ghostcap-reference-state-store"
 
 
 def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
@@ -82,6 +84,10 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
 
 def canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def canonical_digest(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 class EvidenceStore:
@@ -148,6 +154,10 @@ class EvidenceStore:
                 "turn_index": turn_index,
                 "payload": copy.deepcopy(model_payload),
                 "payload_sha256": digest,
+                "observer_id": MODEL_OBSERVER_ID,
+                "boundary": "sdk_model_request",
+                "scope": "full_model_request",
+                "capture_complete": True,
             }
             run["model_requests"].append(receipt)
 
@@ -276,7 +286,15 @@ class EvidenceStore:
                 "ok": True,
                 "result": copy.deepcopy(result),
                 "effects": effects,
+                "state_before": before,
                 "state_after": after,
+                "state_before_sha256": canonical_digest(before),
+                "state_after_sha256": canonical_digest(after),
+                "effects_sha256": canonical_digest(effects),
+                "observer_id": EFFECT_OBSERVER_ID,
+                "boundary": "tool_state_store",
+                "scope": "full_tool_state",
+                "coverage_status": "complete",
                 "effect_coverage_complete": True,
             }
             run["tool_results"].append(record)

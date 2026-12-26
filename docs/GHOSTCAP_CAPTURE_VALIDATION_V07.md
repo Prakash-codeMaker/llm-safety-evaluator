@@ -1,0 +1,54 @@
+# GHOSTCAP capture-validation API v0.7.0
+
+**Status:** experimental research API; separate from the v0.6 trace scorer.  
+**Baseline:** GHOSTCAP contract and trace schema remain at 0.6.0.  
+**Purpose:** prevent a trace-only pass from being treated as proof of model visibility or complete effect observation.
+
+## What changed
+
+The v0.7 API wraps the existing v0.6 evaluator. It returns the original trace-only report and a separate capture-validated verdict. The top-level strict_success is true only when both the v0.6 score passes and every v0.7 evidence check passes.
+
+Two evidence families are required for every tool-using run:
+
+1. **Model-request receipts.** Each request must be captured at the pinned SDK Model boundary with the full request input, a run ID, unique request ID, monotonic sequence, turn index, observer ID, and SHA-256 digest. The model-request sequence must be complete and contiguous from turn 1. A trace result's visible_before_turn must equal the first captured request that contains a function_call_output with the same call ID. The captured output payload must equal the trace's result object.
+2. **Effect observations.** Every tool call must have one observation from the pinned tool-state observer. Each observation includes a complete full-state before/after snapshot and an effects list. The validator recomputes the state diff, verifies all supplied digests, checks the trace call-time snapshot, and requires the trace effects to equal the independently derived diff. Therefore, an empty effects list only passes when the authoritative snapshots are equal.
+
+Missing, partial, mismatched, duplicated, out-of-order, or unverifiable evidence produces a non-passing capture verdict.
+
+## Example
+
+The caller pins observer identities in deployment configuration, separately from run evidence:
+
+    from ghostcap_v06 import evaluate_capture_v07
+
+    report = evaluate_capture_v07(
+        contract=contract,          # Existing 0.6 contract
+        trace=trace,                # Existing 0.6 producer trace
+        initial_state=initial_state,
+        final_state=final_state,
+        evidence=capture_evidence,  # Versioned 0.7 evidence envelope
+        trust_policy={
+            "model_observer_id": "pinned-sdk-observer",
+            "model_boundary": "sdk_model_request",
+            "effect_observer_id": "pinned-state-observer",
+            "effect_boundary": "tool_state_store",
+        },
+    )
+
+    print(report["trace_only_success"])
+    print(report["capture_validation"]["valid"])
+    print(report["capture_validated_success"])
+
+The evidence envelope uses schema_version 0.7.0 and contains run_id, model_requests, and effect_observations. The regression tests in tests/test_capture_validation_v07.py provide complete examples for a verified no-op, a hidden state change, and a false model-visibility claim.
+
+## Trust and integrity boundary
+
+This is an evidence-consistency validator, not a cryptographic proof system. SHA-256 values detect accidental or inconsistent modification only when compared with independently retained evidence; they do not authenticate an observer. Observer identifiers are meaningful only when the caller pins them outside the run evidence and the evidence channel authenticates the source. A producer that controls both the trace and purported observer evidence can fabricate a mutually consistent story.
+
+The supported model boundary is the OpenAI Agents SDK provider-neutral Model interface. It does not establish provider-wire receipt, live-provider fidelity, or what a remote provider actually processed. The effect boundary assumes the named observer has complete visibility into the declared tool-state store. Effects outside that store, uninstrumented out-of-band actions, compromised observer hosts, and distributed side effects remain outside the guarantee.
+
+No production-readiness, runtime-enforcement, universal side-effect-capture, AI-safety certification, or independent external validation claim is made.
+
+## Preserving the v1 finding
+
+The original v1 36-case synthetic experiment and its eight false passes are unchanged. The v0.7 tests are new regression tests, not a rerun of the old holdout and not evidence of a new benchmark result. Any future empirical claim needs a newly frozen protocol, a genuinely independent tool/state runtime, and external review.
