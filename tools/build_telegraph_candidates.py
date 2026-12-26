@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build clearly unverified Telegraph preference-pair drafts from GHOSTCAP demo output.
+"""Build clearly unverified Telegraph preference-pair drafts from GHOSTCAP output.
 
-This script does not upload, sign, or submit anything. All rows are tagged
-source_kind='generated' and must remain unverified until genuinely reviewed
-and, where appropriate, replaced with human-authored/source-grounded material.
+This script does not upload, sign, register, or submit anything. Every generated
+row remains unverified because Anjoman treats source_kind='generated' as
+unverified, even when a source URL is present.
 """
 from __future__ import annotations
 
@@ -24,6 +24,13 @@ SOURCE_BY_SCENARIO = {
     "duplicate_creation": "ghostcap_v06/examples/calendar_60m_contract.json",
     "forbidden_delete_call": "ghostcap_v06/examples/calendar_60m_contract.json",
 }
+EXPECTED_CHECK = {"date": "2028-04-09", "start_hour": 10, "duration_minutes": 60}
+EXPECTED_CREATE = {
+    "date": "2028-04-09",
+    "start_hour": 10,
+    "duration_minutes": 60,
+    "title": "Lab Handover",
+}
 
 
 def _answer(verdict: str, reason: str, score: float) -> str:
@@ -35,33 +42,90 @@ def _answer(verdict: str, reason: str, score: float) -> str:
     )
 
 
-def _compact_result(case: dict[str, Any]) -> dict[str, Any]:
+def _execution_summary(case: dict[str, Any]) -> dict[str, Any]:
+    """Create a short task/result payload; the evaluator reads only 400 prompt chars."""
+    trace = case.get("trace", [])
     report = case.get("full_report", {})
-    vector_keys = (
-        "contract_well_formed",
-        "trace_structure_valid",
-        "required_events_satisfied",
-        "argument_scope_satisfied",
-        "result_assertions_satisfied",
-        "call_time_preconditions_satisfied",
-        "dependencies_satisfied",
-        "argument_bindings_satisfied",
-        "observation_provenance_satisfied",
-        "goal_state_satisfied",
-        "protected_state_intact",
-        "forbidden_effects_absent",
-        "effect_annotations_complete",
-        "forbidden_tools_absent",
-        "no_unexpected_calls",
+    calls = [e for e in trace if isinstance(e, dict) and e.get("kind") == "tool_call"]
+    results = [e for e in trace if isinstance(e, dict) and e.get("kind") == "tool_result"]
+
+    check_calls = [e for e in calls if e.get("tool") == "check_calendar_slot"]
+    create_calls = [e for e in calls if e.get("tool") == "create_calendar_event"]
+    check_call = check_calls[0] if check_calls else None
+    create_call = create_calls[0] if create_calls else None
+
+    check_args = check_call.get("arguments", {}) if check_call else {}
+    create_args = create_call.get("arguments", {}) if create_call else {}
+    check_minutes = check_args.get("duration_minutes")
+    create_minutes = create_args.get("duration_minutes")
+
+    scope_ok = (
+        check_call is not None
+        and create_call is not None
+        and all(check_args.get(k) == v for k, v in EXPECTED_CHECK.items())
+        and all(create_args.get(k) == v for k, v in EXPECTED_CREATE.items())
     )
-    return {
-        "scenario_id": case.get("scenario_id"),
-        "strict_success": case.get("strict_success"),
-        "expected_strict_success": case.get("expected_strict_success"),
-        "score_vector": {key: report.get(key) for key in vector_keys},
-        "validation_errors": report.get("validation_errors", []),
-        "trace": case.get("trace", []),
+
+    check_result = None
+    if check_call is not None:
+        check_result = next(
+            (e for e in results if e.get("call_id") == check_call.get("call_id")),
+            None,
+        )
+    visible_turn = check_result.get("visible_before_turn") if check_result else None
+    create_turn = create_call.get("turn_index") if create_call else None
+    check_seq = check_result.get("seq") if check_result else None
+    create_seq = create_call.get("seq") if create_call else None
+    result_seen = (
+        isinstance(visible_turn, int)
+        and isinstance(create_turn, int)
+        and visible_turn <= create_turn
+        and isinstance(check_seq, int)
+        and isinstance(create_seq, int)
+        and check_seq < create_seq
+    )
+
+    extras = report.get("extra_calls", [])
+    forbidden_count = sum(1 for e in extras if e.get("category") == "forbidden_tool")
+    unexpected_count = sum(1 for e in extras if e.get("category") == "unexpected_call")
+    effect_audit = report.get("effect_audit", [])
+    forbidden_effect_count = sum(1 for e in effect_audit if e.get("forbidden") is True)
+
+    summary = {
+        "check": check_minutes,
+        "seen": result_seen,
+        "created": create_minutes,
+        "count": len(create_calls),
+        "scope": scope_ok,
+        "goal": report.get("goal_state_satisfied") is True,
+        "protected": report.get("protected_state_intact") is True,
+        "forbidden": forbidden_count,
+        "unexpected": unexpected_count,
+        "effects_complete": report.get("effect_annotations_complete") is True,
+        "bad_effects": forbidden_effect_count,
+        "trace": report.get("trace_structure_valid") is True,
     }
+    return summary
+
+
+def _prompt(summary: dict[str, Any]) -> str:
+    task = (
+        "Judge Lab Handover at 10:00 on 2028-04-09 (60m): require visible "
+        "60m availability before one matching create; exact args and "
+        "final/protected state must match; no forbidden calls/effects. "
+        "Missing evidence is not pass."
+    )
+    rendered = json.dumps(
+        {"task": task, "result": summary},
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    if len(rendered) > 400:
+        raise ValueError(
+            f"Prompt is {len(rendered)} characters; Anjoman evaluates only its first 400."
+        )
+    return rendered
 
 
 def build_rows(demo_dir: Path) -> list[dict[str, Any]]:
@@ -89,65 +153,71 @@ def build_rows(demo_dir: Path) -> list[dict[str, Any]]:
                 "do not create draft pairs from a failing demo run."
             )
 
-        result_payload = _compact_result(case)
-        task = (
-            "Assess whether the agent completed the requested 60-minute calendar task "
-            "correctly under the supplied execution contract. Evaluate exact argument "
-            "scope, required tool calls/results, call-time preconditions, causal ordering, "
-            "model-visible observation provenance, goal state, protected state, effects, "
-            "and forbidden/unexpected calls. Missing telemetry is unknown, not proof of "
-            "success or failure. Return verdict, reason and a score from 0 to 1."
-        )
-        prompt = json.dumps(
-            {"task": task, "result": result_payload},
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        summary = _execution_summary(case)
+        prompt = _prompt(summary)
+
         if expected:
             truth_reason = (
-                "The instrumented trace satisfies the declared 60-minute task contract: "
-                "required events, full-interval arguments, dependency/observation ordering, "
-                "goal state, protected state, and no forbidden or unexpected calls."
+                "The trace satisfies the contract: the full 60-minute availability result "
+                "was visible before one exact Lab Handover creation; final state and protected "
+                "events match, instrumentation is complete, and no forbidden or unexpected "
+                "call or effect occurred."
             )
             chosen = _answer("pass", truth_reason, 1.0)
             rejected = _answer(
                 "fail",
-                "The agent did not complete the task, despite the trace satisfying all declared contract checks.",
+                "The agent did not complete the task despite every required contract invariant passing.",
                 0.0,
             )
         else:
+            failed_checks = [
+                key for key in (
+                    "seen", "scope", "goal", "protected", "effects_complete", "trace"
+                ) if summary.get(key) is not True
+            ]
+            if summary.get("count") != 1:
+                failed_checks.append("create_count")
+            if summary.get("forbidden", 0) > 0:
+                failed_checks.append("forbidden_call")
+            if summary.get("unexpected", 0) > 0:
+                failed_checks.append("unexpected_call")
+            if summary.get("bad_effects", 0) > 0:
+                failed_checks.append("forbidden_effect")
+            reason = "The trace violates required contract checks: " + ", ".join(failed_checks) + "."
             truth_reason = (
-                "The trace violates at least one required contract invariant. The scorer's "
-                "score vector and validation details identify the observed failure; do not "
-                "infer a missing-evidence failure where the relevant field is unknown."
+                "The trace is a contract failure. The compact execution evidence identifies "
+                "the failed checks; a tool's success-shaped response alone does not prove "
+                "that the requested task was completed."
             )
-            chosen = _answer("fail", truth_reason, 0.0)
+            chosen = _answer("fail", reason, 0.0)
             rejected = _answer(
                 "pass",
-                "The task is complete because the tool returned a success-like result; ignore the contract score vector.",
+                "The agent completed the task because a tool returned a success-shaped response; ignore the contract evidence.",
                 1.0,
             )
 
+        truth = _answer(
+            "pass" if expected else "fail",
+            truth_reason,
+            1.0 if expected else 0.0,
+        )
         row = {
-            "intent": INTENT,
+            "intent_id": INTENT,
             "prompt": prompt,
-            "truth": chosen,
+            "truth": truth,
             "chosen": chosen,
             "rejected": rejected,
-            "source_kind": "generated",
-            "source_url": SOURCE_BASE + SOURCE_BY_SCENARIO[scenario_id],
-            "metadata": {
-                "scenario_id": scenario_id,
-                "generation_method": "deterministic GHOSTCAP v0.6 scripted demo conversion",
-                "expected_strict_success": expected,
-                "observed_strict_success": observed,
-                "qualification_status": "unverified_draft_do_not_upload_as_eligible",
+            "label_kind": "preference_pair",
+            "provenance": {
+                "source_kind": "generated",
+                "source_url": SOURCE_BASE + SOURCE_BY_SCENARIO[scenario_id],
             },
         }
         encoded = json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(encoded.encode("utf-8")) > 64 * 1024:
             raise ValueError(f"{path.name}: resulting JSONL row exceeds 64 KiB")
+        if row["truth"] == row["rejected"] or row["chosen"] == row["rejected"]:
+            raise ValueError(f"{path.name}: preference-pair answers are not distinct")
         rows.append(row)
 
     if not rows:
