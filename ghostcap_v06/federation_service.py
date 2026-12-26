@@ -340,6 +340,13 @@ def create_federation_app(
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation") from None
             if hashlib.sha256(encoded).hexdigest() != row[1] or hashlib.sha256(b"\x00" + encoded).hexdigest() != row[5]:
                 raise HTTPException(status_code=500, detail="stored receipt failed integrity validation")
+            receipt_verification = verify_verification_receipt(
+                receipt,
+                trusted_verifier_public_keys=trusted_keys,
+                expected_run_id=receipt.get("run_id"),
+            )
+            if not receipt_verification.get("verified"):
+                raise HTTPException(status_code=500, detail="stored receipt failed signature validation")
             records.append({
                 "organization_id": row[0],
                 "receipt_sha256": row[1],
@@ -348,7 +355,11 @@ def create_federation_app(
                 "run_id": receipt.get("run_id"),
                 "task_id": receipt.get("task_id"),
                 "verifier_key_id": receipt.get("verifier_key_id"),
+                "receipt_schema": receipt.get("schema"),
                 "strict_success": receipt.get("strict_success"),
+                "action_receipt_assurance": receipt_verification.get("action_receipt_assurance"),
+                "assured_success": receipt_verification.get("assured_success"),
+                "assurance_scope": receipt_verification.get("assurance_scope"),
             })
         return {
             "records": records,
