@@ -187,6 +187,7 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
             and len(complete_call_ids) == len(calls)
             and not missing_results
             and not orphan_results
+            and not structural_warnings
             and not context_consistency_warnings
         ),
         "structural_warnings": structural_warnings,
