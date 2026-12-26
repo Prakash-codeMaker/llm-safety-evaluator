@@ -234,6 +234,7 @@ try {
     $runStatus = "evidence_validated"
     Write-Host "PILOT EVIDENCE VALIDATED (this is not a safety certification). Report: $reportPath"
     Write-Host "SHA-256: $reportHash"
+    Write-Host "PINNED PUBLIC KEY SHA-256 (preserve independently): $publicKeyHash"
     Write-Host "Private run directory: $runDir (contains sensitive local evidence and the private signing key)."
 } catch {
     $failureMessage = $_.Exception.Message
