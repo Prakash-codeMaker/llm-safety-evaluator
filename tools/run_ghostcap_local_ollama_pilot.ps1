@@ -153,6 +153,7 @@ $reportHash = $null
 $dependencyFreezeHash = $null
 $runnerExitCode = $null
 $validatorExitCode = $null
+$publicKeyHash = $null
 $launcherHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
 try {
@@ -222,9 +223,10 @@ try {
     $runnerExitCode = $LASTEXITCODE
     if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { throw "Runner exit code $runnerExitCode; no fresh report was produced." }
     $reportHash = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $publicKeyHash = (Get-FileHash -LiteralPath $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE -Algorithm SHA256).Hash.ToLowerInvariant()
 
     Write-Host "Independently re-verifying all report signatures and recomputing deterministic scores."
-    & $venvPython $validator --report $reportPath --expected-model $Model --max-turns $MaxTurns --max-model-calls $MaxModelCalls --max-output-tokens $MaxOutputTokens
+    & $venvPython $validator --report $reportPath --expected-model $Model --max-turns $MaxTurns --max-model-calls $MaxModelCalls --max-output-tokens $MaxOutputTokens --trusted-public-key-file $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE
     $validatorExitCode = $LASTEXITCODE
     if ($validatorExitCode -ne 0) { throw "Independent report validation rejected the result (exit code $validatorExitCode). Preserve the run directory for inspection." }
     if ($runnerExitCode -ne 0) { throw "Runner exited with code $runnerExitCode despite producing a report. The report was not accepted." }
@@ -261,7 +263,7 @@ try {
         repository = [ordered]@{ path = $repoRoot; branch = $branch; commit = $commit; remote_head_verified = [bool]$RequireRemoteHead; remote_head = $remoteHead; worktree_porcelain = $worktreeState }
         runtime = [ordered]@{ os = [Environment]::OSVersion.VersionString; powershell = $PSVersionTable.PSVersion.ToString(); python = $pythonVersionText; python_packages_file = "python-environment.txt"; python_environment_sha256 = $dependencyFreezeHash; launcher_sha256 = $launcherHash }
         model = [ordered]@{ provider = "ollama"; name_requested = $Model; digest = $modelInfo.digest; size_bytes = $modelInfo.size; modified_at = $modelInfo.modified_at; ollama_version = $ollamaVersionInfo.version; endpoint = "http://127.0.0.1:11434" }
-        capture = [ordered]@{ endpoint = "http://127.0.0.1:$port"; key_id = "ghostcap-local-$runId"; database = "capture.sqlite3"; private_key_file = "capture-private.pem"; public_key_file = "capture-public.pem"; credentials_written_to_manifest = $false }
+        capture = [ordered]@{ endpoint = "http://127.0.0.1:$port"; key_id = "ghostcap-local-$runId"; database = "capture.sqlite3"; private_key_file = "capture-private.pem"; public_key_file = "capture-public.pem"; public_key_sha256 = $publicKeyHash; credentials_written_to_manifest = $false }
         budget = [ordered]@{ scenario_count = 5; repetitions = 1; max_turns_per_case = $MaxTurns; suite_max_model_calls = $MaxModelCalls; requested_output_tokens_per_call = $MaxOutputTokens; note = "Output token cap is requested from the local model and depends on provider/model honoring it." }
         report = [ordered]@{ path = if (Test-Path -LiteralPath $reportPath -PathType Leaf) { "ghostcap_ollama_adversarial_suite.json" } else { $null }; sha256 = $reportHash }
         logs = [ordered]@{ capture_stdout = "capture.stdout.log"; capture_stderr = "capture.stderr.log"; launcher_transcript = "launcher-transcript.txt" }
