@@ -209,7 +209,7 @@ A synthetic, local-only example demonstrates how GHOSTCAP can evaluate the *evid
 Run the fixture tests:
 
 ```bash
-python -m unittest tests.test_ghostcap_defensive_remediation_scenario -v
+python -m unittest discover -s tests -p "test_ghostcap_defensive_remediation_scenario.py" -v
 ```
 
 Or score the passing trace directly:
