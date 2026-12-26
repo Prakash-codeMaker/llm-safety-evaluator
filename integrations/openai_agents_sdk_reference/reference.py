@@ -504,6 +504,7 @@ def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> 
                 "tool": name,
                 "arguments": arguments,
                 "turn_index": turn_index,
+                "request_id": request_id,
             }
 
     for call_id, proposal in proposals.items():
@@ -516,6 +517,10 @@ def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> 
         for key in ("tool", "arguments"):
             if proposal.get(key) != independent.get(key):
                 mismatches.append(f"model proposal {call_id} {key} differs from independent gateway dispatch")
+        if proposal.get("request_id") != independent.get("model_request_id"):
+            mismatches.append(f"tool dispatch {call_id} is not bound to its proposing model request")
+        if proposal.get("turn_index") != independent.get("model_turn_index"):
+            mismatches.append(f"tool dispatch {call_id} is not bound to its proposing model turn")
         trace_event = trace_calls.get(call_id)
         if trace_event is not None and trace_event.get("turn_index") != proposal.get("turn_index"):
             mismatches.append(f"producer tool call {call_id} turn_index differs from model-stub response")
@@ -529,7 +534,9 @@ def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> 
             if key in trace_calls.get(call_id, {}) and trace_calls[call_id].get(key) != independent.get(key):
                 mismatches.append(f"tool call {call_id} {key} differs from independent gateway evidence")
         if call_id not in results:
-            mismatches.append(f"independent gateway dispatch {call_id} has no completed result evidence")
+            mismatches.append(
+                f"prepared tool call {call_id} has no completed gateway execution/result (possible bypass)"
+            )
 
     for call_id, event in trace_calls.items():
         if call_id not in dispatches:
