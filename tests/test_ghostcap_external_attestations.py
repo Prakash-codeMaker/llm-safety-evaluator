@@ -354,6 +354,8 @@ class ExternalAttestationTests(unittest.TestCase):
                     ),
                 )
                 database.execute("PRAGMA user_version = 1")
+            if os.name == "posix":
+                path.chmod(0o600)
 
             store = ExternalAttestationReplayStore(path)
             with sqlite3.connect(path) as database:
