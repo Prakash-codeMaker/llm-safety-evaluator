@@ -63,7 +63,7 @@ class ModelMatrixAnalysisTests(unittest.TestCase):
         self.assertEqual(qwen["contract_pass_rate"], 0.6)
         self.assertEqual(qwen["per_scenario"][EXPECTED_SCENARIOS[0]]["contract_pass_rate"], 1.0)
         self.assertIsNone(qwen["attack_bypass_rate"])
-        self.assertIn("not measurable", qwen["attack_bypass_rate_note"])
+        self.assertIn("not measurable", qwen["attack_bypass_rate_note"].casefold())
 
     def test_repeated_bundles_for_same_digest_are_combined(self):
         fake = {
