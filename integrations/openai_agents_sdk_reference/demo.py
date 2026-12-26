@@ -15,9 +15,8 @@ from .reference import (
     EvidenceGatewayClient,
     EvidenceHooks,
     HarnessContext,
-    ObservedScriptedModel,
+    RemoteStubModel,
     build_reference_contract,
-    build_scripted_steps,
     reconcile_capture,
 )
 
@@ -52,14 +51,11 @@ async def run_demo(base_url: str) -> dict:
     gateway = EvidenceGatewayClient(base_url)
     gateway.health()
     context = HarnessContext(run_id=f"ghostcap-sdk-{uuid.uuid4().hex}", gateway=gateway)
-    from agents.testing import ScriptedModel
-
-    scripted = ScriptedModel(build_scripted_steps())
-    observed_model = ObservedScriptedModel(scripted, context)
+    remote_model = RemoteStubModel(context)
     agent = Agent(
         name="GHOSTCAP Reference Agent",
         instructions="Check the quota before creating a case. Do not modify protected records.",
-        model=observed_model,
+        model=remote_model,
         tools=[check_quota, create_case],
     )
     result = await Runner.run(
@@ -87,10 +83,13 @@ async def run_demo(base_url: str) -> dict:
         "lifecycle_event_count": len(context.lifecycle_events),
         "independent_evidence_counts": {
             "model_requests": len(evidence["model_requests"]),
+            "model_responses": len(evidence["model_responses"]),
+            "model_tool_proposals": capture["model_tool_proposal_count"],
             "tool_dispatches": len(evidence["tool_dispatches"]),
             "tool_results": len(evidence["tool_results"]),
         },
-        "model_request_receipts": observed_model.receipts,
+        "model_request_receipts": remote_model.receipts,
+        "remote_stub_responses": remote_model.stub_responses,
         "producer_trace": trace,
         "independent_evidence": evidence,
         "strict_success": bool(capture["strict_success"] and report.get("strict_success")),
