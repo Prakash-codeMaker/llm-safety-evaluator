@@ -3,7 +3,7 @@
 **Target:** [PR #38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38)  
 **Review type requested:** independent engineering/security review by an engineer who did not author the implementation  
 **Project status:** alpha; PR open and unmerged  
-**Prepared:** 25 December 2026
+**Prepared:** 25 December 2026; benchmark-methodology addendum added 26 December 2026
 
 ## What is being reviewed
 
@@ -57,7 +57,7 @@ The PR description records the following maintainer-reported evidence:
 - the 16-case balanced synthetic pack has 7 scored known-good and 7 scored adversarial fixtures, with one not-assessable case in each class; the observed 7/7 and 7/7 classifications are hand-authored offline controls, not field rates;
 - the corrected 18-run local Qwen3 diagnostic had 12 strict contract passes and 6 rejections; it is not a representative benchmark and contains no deliberately non-compliant trace cases from which to estimate false-accept performance.
 
-These figures should be independently reproduced against the exact current PR head before being relied upon. The PR's current description identifies head `d4f0cfda000dcdd40a56ca1b3dc07c95fdd2ec56`; confirm the live head before testing.
+These figures should be independently reproduced against the exact current PR head before being relied upon. The GitHub PR API showed current head `583534ac5bb05ce5fb7ad92a2253bbe00ef0f7f8` when this addendum was prepared on 26 December 2026; confirm the live head again before testing.
 
 ## Required reviewer output
 
@@ -77,6 +77,10 @@ If no findings are identified, state the limits of the review and what was not t
 This review request does not claim GHOSTCAP is production-ready, universally compatible, an authorization boundary, or superior to any existing platform. The adapter is currently scoped to local Python `FunctionTool` workflows. A capture-service signature authenticates the event stream received by the service; it does not independently prove producer-side completeness or the occurrence of an external effect.
 
 No customer data, production credentials or production write permissions are required for this review. Please use a local/replay environment and disclose any additional access requested before using it.
+
+## Additional benchmark-methodology scope
+
+For reviewers assessing task labels, positive/negative controls, missing evidence, the local Qwen3 diagnostic or the proposed benchmark expansion, use the companion [GHOSTCAP benchmark and evaluator-methodology review brief](GHOSTCAP_BENCHMARK_INDEPENDENT_REVIEW_BRIEF.md). It distinguishes the frozen 16-case offline fixture pack, the separate 18-run Qwen3 diagnostic and the future 24-task Kaggle proposal. These evidence sets must not be combined.
 
 ## Maintainer follow-up
 
