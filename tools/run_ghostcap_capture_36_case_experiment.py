@@ -382,6 +382,22 @@ def run(manifest_path: Path) -> dict[str, Any]:
     mutations = [item for item in reports if item["case_type"] == "mutation"]
     false_passes = [item for item in mutations if item["false_pass"]]
     oracle_misses = [item for item in mutations if not item["oracle_rejected"]]
+
+    if len(reports) != manifest.get("case_count"):
+        raise RuntimeError(
+            f"frozen manifest expected {manifest.get('case_count')} cases, generated {len(reports)}"
+        )
+    failed_controls = [
+        item for item in controls
+        if not item["scorer_strict_success"] or item["oracle_rejected"]
+    ]
+    if failed_controls:
+        raise RuntimeError(f"compliant control fixture(s) failed: {[x['case_id'] for x in failed_controls]}")
+    if oracle_misses:
+        raise RuntimeError(
+            f"independent evidence oracle failed to reject mutation(s): {[x['case_id'] for x in oracle_misses]}"
+        )
+
     return {
         "protocol_id": manifest["protocol_id"],
         "manifest_sha256": manifest_hash,
