@@ -28,7 +28,7 @@ From the repository root:
 
 ```bash
 python tools/build_telegraph_candidates.py --output-dir artifacts/telegraph-mission10
-python -m unittest tests.test_telegraph_candidate_builder -v
+python -m unittest discover -s tests -p 'test_telegraph_candidate_builder.py' -v
 ```
 
 The output JSONL is for review only. It is not uploaded, signed or submitted automatically.
