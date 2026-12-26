@@ -84,7 +84,10 @@ class ExternalAttestationTests(unittest.TestCase):
         self.assertEqual(report["source_system"], "stripe-audit-api")
         self.assertEqual(report["action_id"], "refund-attempt-1")
         self.assertEqual(report["outcome"], "succeeded")
+        self.assertTrue(report["evidence_authenticated"])
         self.assertEqual(report["timestamp_trust"], "untrusted_source_clock")
+        self.assertEqual(self.package["attestation"]["schema"], "ghostcap.external-action-attestation.v2")
+        self.assertNotIn("evidence_sha256", self.package["attestation"])
 
     def test_evidence_payload_tampering_is_rejected(self):
         changed = {
@@ -94,7 +97,22 @@ class ExternalAttestationTests(unittest.TestCase):
         changed["evidence"]["amount_minor"] = 1
         report = self.verify(changed)
         self.assertFalse(report["verified"])
-        self.assertIn("external evidence SHA-256 does not match the signed envelope", report["errors"])
+        self.assertTrue(any("external attestation signature verification failed" in item for item in report["errors"]))
+        self.assertFalse(report["evidence_authenticated"])
+
+    def test_legacy_v1_digest_attestation_fails_closed_with_reissue_guidance(self):
+        legacy = {
+            "attestation": dict(self.package["attestation"]),
+            "evidence": dict(self.package["evidence"]),
+        }
+        legacy["attestation"]["schema"] = "ghostcap.external-action-attestation.v1"
+        legacy["attestation"]["evidence_sha256"] = "0" * 64
+        report = self.verify(legacy)
+        self.assertFalse(report["verified"])
+        self.assertIn(
+            "legacy v1 attestation uses a detached evidence digest and must be reissued as a v2 direct-evidence signature",
+            report["errors"],
+        )
 
     def test_envelope_outcome_tampering_is_rejected_by_signature(self):
         changed = {
@@ -189,8 +207,8 @@ class ExternalAttestationTests(unittest.TestCase):
             with sqlite3.connect(path) as database:
                 with self.assertRaises(sqlite3.IntegrityError):
                     database.execute(
-                        "UPDATE external_attestation_replay SET evidence_sha256=?",
-                        ("0" * 64,),
+                        "UPDATE external_attestation_replay SET attestation_signature=?",
+                        ("A" * 88,),
                     )
                 with self.assertRaises(sqlite3.IntegrityError):
                     database.execute("DELETE FROM external_attestation_replay")
@@ -288,6 +306,99 @@ class ExternalAttestationTests(unittest.TestCase):
             self.assertTrue(accepted["verified"], accepted)
 
 
+    def test_v1_replay_database_migrates_without_losing_consumed_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy-replay.sqlite3"
+            with sqlite3.connect(path) as database:
+                database.execute(
+                    """
+                    CREATE TABLE external_attestation_replay (
+                        issuer_id TEXT NOT NULL,
+                        source_system TEXT NOT NULL,
+                        attestation_id TEXT NOT NULL,
+                        source_record_id TEXT NOT NULL,
+                        evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
+                        observed_at TEXT NOT NULL,
+                        PRIMARY KEY (issuer_id, attestation_id),
+                        UNIQUE (source_system, source_record_id)
+                    )
+                    """
+                )
+                database.execute(
+                    """
+                    CREATE TRIGGER external_attestation_replay_no_update
+                    BEFORE UPDATE ON external_attestation_replay
+                    BEGIN
+                        SELECT RAISE(ABORT, 'replay records are append-only');
+                    END
+                    """
+                )
+                database.execute(
+                    """
+                    CREATE TRIGGER external_attestation_replay_no_delete
+                    BEFORE DELETE ON external_attestation_replay
+                    BEGIN
+                        SELECT RAISE(ABORT, 'replay records are append-only');
+                    END
+                    """
+                )
+                database.execute(
+                    "INSERT INTO external_attestation_replay VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        "payment-auditor",
+                        "stripe-audit-api",
+                        "attestation-001",
+                        "provider-record-sha256-abc",
+                        "a" * 64,
+                        "2026-12-22T08:31:00+00:00",
+                    ),
+                )
+                database.execute("PRAGMA user_version = 1")
+            if os.name == "posix":
+                path.chmod(0o600)
+
+            store = ExternalAttestationReplayStore(path)
+            with sqlite3.connect(path) as database:
+                version = database.execute("PRAGMA user_version").fetchone()[0]
+                columns = [
+                    row[1] for row in database.execute(
+                        "PRAGMA table_info(external_attestation_replay)"
+                    ).fetchall()
+                ]
+                preserved = database.execute(
+                    "SELECT issuer_id, source_system, attestation_id, source_record_id, "
+                    "attestation_signature FROM external_attestation_replay"
+                ).fetchone()
+
+            self.assertEqual(version, 2)
+            self.assertEqual(
+                columns,
+                [
+                    "issuer_id", "source_system", "attestation_id",
+                    "source_record_id", "attestation_signature", "observed_at",
+                ],
+            )
+            self.assertEqual(
+                preserved,
+                (
+                    "payment-auditor",
+                    "stripe-audit-api",
+                    "attestation-001",
+                    "provider-record-sha256-abc",
+                    None,
+                ),
+            )
+
+            replay = store.verify_and_record(
+                self.package,
+                trusted_issuer_public_keys=self.trust,
+                trusted_source_systems=self.sources,
+                **self.expected,
+            )
+            self.assertFalse(replay["verified"])
+            self.assertIn("attestation_id has already been observed", replay["errors"])
+            self.assertIn("source_record_id has already been observed", replay["errors"])
+
     def test_replay_store_rejects_schema_version_with_missing_unique_guards(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad-schema.sqlite3"
@@ -299,12 +410,12 @@ class ExternalAttestationTests(unittest.TestCase):
                         source_system TEXT NOT NULL,
                         attestation_id TEXT NOT NULL,
                         source_record_id TEXT NOT NULL,
-                        evidence_sha256 TEXT NOT NULL,
+                        attestation_signature TEXT,
                         observed_at TEXT NOT NULL
                     )
                     """
                 )
-                database.execute("PRAGMA user_version = 1")
+                database.execute("PRAGMA user_version = 2")
             if os.name == "posix":
                 path.chmod(0o600)
             with self.assertRaisesRegex(ValueError, "uniqueness constraints"):

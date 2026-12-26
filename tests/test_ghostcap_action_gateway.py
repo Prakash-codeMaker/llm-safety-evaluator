@@ -282,9 +282,10 @@ class SandboxRefundBackendTests(unittest.TestCase):
         report = self.verify(tampered)
         self.assertFalse(report["verified"])
         self.assertTrue(
-            any("evidence SHA-256 does not match" in error for error in report["errors"]),
+            any("external attestation signature verification failed" in error for error in report["errors"]),
             report,
         )
+        self.assertFalse(report["evidence_authenticated"])
 
     def test_receipt_must_match_independently_supplied_request(self):
         receipt = self.execute(self.request())["receipt"]

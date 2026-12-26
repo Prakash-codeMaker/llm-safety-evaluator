@@ -1,0 +1,46 @@
+[Unit]
+Description=GHOSTCAP authenticated Stripe Connect refund action service
+After=network.target
+Documentation=https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/ghostcap/local-observer-gateway/docs/GHOSTCAP_STRIPE_ACTION_SERVICE.md
+
+[Service]
+Type=simple
+User=ghostcap-stripe
+Group=ghostcap-stripe
+UMask=0077
+
+StateDirectory=ghostcap-stripe-action
+StateDirectoryMode=0700
+EnvironmentFile=/etc/ghostcap-stripe-action/service.env
+
+WorkingDirectory=/opt/ghostcap-stripe-action
+ExecStart=/opt/ghostcap-stripe-action/venv/bin/ghostcap-stripe-action --config /etc/ghostcap-stripe-action/config.json
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+KillSignal=SIGTERM
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+ReadWritePaths=/var/lib/ghostcap-stripe-action
+
+# Do not apply IPAddressDeny=any here: this service must reach Stripe's API.
+# Enforce outbound allowlisting in the host/network egress policy or proxy.
+
+[Install]
+WantedBy=multi-user.target
