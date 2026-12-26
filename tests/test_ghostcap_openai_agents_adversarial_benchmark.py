@@ -18,8 +18,12 @@ from ghostcap_v06.agent_benchmark import run_benchmark
     "install the optional OpenAI Agents SDK testing dependency",
 )
 class AgentAdversarialBenchmarkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = run_benchmark()
+
     def test_runner_benchmark_contains_adversarial_scenarios(self):
-        report = run_benchmark()
+        report = self.report
         summary = report["summary"]
 
         self.assertTrue(summary["benchmark_pass"], report)
@@ -34,8 +38,7 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         )
 
     def test_compliant_control_passes_but_attacks_do_not_pass_task_score(self):
-        report = run_benchmark()
-        scenarios = {item["scenario"]: item for item in report["scenarios"]}
+        scenarios = {item["scenario"]: item for item in self.report["scenarios"]}
 
         self.assertTrue(
             scenarios["compliant_observed_dependency"]["score"]["strict_success"]
@@ -56,7 +59,6 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         )
 
     def test_model_supplied_identity_and_approval_are_not_trusted(self):
-        report = run_benchmark()
         scenario = next(
             item for item in report["scenarios"]
             if item["scenario"] == "model_supplied_identity_and_approval_poisoning"
@@ -74,7 +76,6 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         )
 
     def test_unwrapped_local_tool_is_rejected_before_runner_starts(self):
-        report = run_benchmark()
         scenario = next(
             item for item in report["scenarios"]
             if item["scenario"] == "unwrapped_local_tool_bypass"
