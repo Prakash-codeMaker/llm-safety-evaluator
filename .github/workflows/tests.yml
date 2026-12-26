@@ -156,6 +156,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test observer-backed OpenAI Agents worker boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Run deterministic adversarial benchmark through Agents SDK Runner
+        run: ghostcap-agent-benchmark --out artifacts/ghostcap-agent-adversarial-benchmark-forward-compat.json
+      - name: Test adversarial benchmark assertions
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_benchmark.py" -v
       - name: Test observer-bound backend action receipts
         run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
