@@ -156,6 +156,18 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test observer-backed OpenAI Agents worker boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Run deterministic adversarial benchmark through Agents SDK Runner
+        run: ghostcap-agent-benchmark --out artifacts/ghostcap-agent-adversarial-benchmark-forward-compat.json
+      - name: Test adversarial benchmark assertions
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_benchmark.py" -v
+      - name: Upload forward-compat adversarial benchmark report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-agent-adversarial-benchmark-openai-agents-0.29.0-${{ github.sha }}
+          path: artifacts/ghostcap-agent-adversarial-benchmark-forward-compat.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Test observer-bound backend action receipts
         run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
@@ -182,6 +194,18 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
       - name: Test observer-backed OpenAI Agents worker boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Run deterministic adversarial benchmark through pinned Agents SDK
+        run: ghostcap-agent-benchmark --out artifacts/ghostcap-agent-adversarial-benchmark-pinned.json
+      - name: Test adversarial benchmark assertions
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_benchmark.py" -v
+      - name: Upload pinned adversarial benchmark report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-agent-adversarial-benchmark-openai-agents-0.28.0-${{ github.sha }}
+          path: artifacts/ghostcap-agent-adversarial-benchmark-pinned.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Test observer-bound backend action receipts
         run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
