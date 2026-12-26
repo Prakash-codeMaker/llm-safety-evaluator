@@ -682,6 +682,58 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.assertEqual(receipt_count, 1)
         self.assertEqual(webhook_count, 1)
 
+    def test_expired_webhook_claim_is_recovered_after_worker_crash(self):
+        event_id = "evt_recoveredclaim123"
+        with self.backend._connect() as connection:
+            connection.execute(
+                "INSERT INTO stripe_webhook_events "
+                "(event_id, processed_at, status, claim_token) VALUES (?, ?, 'processing', ?)",
+                (event_id, time.time() - 600, "crashed-worker-claim"),
+            )
+
+        reclaimed = self.backend._claim_webhook_event(event_id)
+        self.assertIsInstance(reclaimed, str)
+        self.assertNotEqual(reclaimed, "crashed-worker-claim")
+        self.backend._finish_webhook_event(event_id, reclaimed)
+
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            status, claim_token = connection.execute(
+                "SELECT status, claim_token FROM stripe_webhook_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+        self.assertEqual(status, "processed")
+        self.assertIsNone(claim_token)
+        self.assertIsNone(self.backend._claim_webhook_event(event_id))
+
+    def test_legacy_webhook_event_table_migrates_existing_events_as_processed(self):
+        legacy_path = self.root / "legacy-stripe-actions.sqlite3"
+        with sqlite3.connect(legacy_path) as connection:
+            connection.execute(
+                "CREATE TABLE stripe_webhook_events (event_id TEXT PRIMARY KEY, processed_at REAL NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO stripe_webhook_events(event_id, processed_at) VALUES (?, ?)",
+                ("evt_legacy12345678", time.time()),
+            )
+
+        migrated = StripeRefundBackend(
+            legacy_path,
+            stripe_client=self.stripe,
+            policy=self.policy,
+            resource_bindings=self.bindings,
+            issuer_id="ghostcap-stripe-action",
+            key_id="stripe-action-test-key-1",
+            issuer_private_key_pem=self.private_pem,
+        )
+        with sqlite3.connect(legacy_path) as connection:
+            status, claim_token = connection.execute(
+                "SELECT status, claim_token FROM stripe_webhook_events WHERE event_id=?",
+                ("evt_legacy12345678",),
+            ).fetchone()
+        self.assertEqual(status, "processed")
+        self.assertIsNone(claim_token)
+        self.assertIsNone(migrated._claim_webhook_event("evt_legacy12345678"))
+
     def test_concurrent_duplicate_webhook_is_claimed_once_and_retryable(self):
         self.execute()
         self.transport.refunds[REFUND_ID]["status"] = "failed"
