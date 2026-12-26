@@ -58,7 +58,9 @@ class TraceRecorder:
         context_configured = any(
             value is not None for value in (session_id, actor, source, trust_domain)
         )
-        self._include_context = context_configured if include_context is None else bool(include_context)
+        if include_context is not None and type(include_context) is not bool:
+            raise ValueError("include_context must be a boolean when supplied")
+        self._include_context = context_configured if include_context is None else include_context
         self._session_id = self._identity(
             str(uuid4()) if session_id is None else session_id,
             "session_id",
