@@ -76,5 +76,10 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
-      - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+      # Temporary, single-advisory exception: Pillow 13.0.0 is affected by
+      # CVE-2026-137940 (ImageMath integer division/modulo DoS). Upstream 13.1.0
+      # is the fixed version but is not yet published as of 2026-12-26.
+      # This does not mean the installed dependency is patched. Remove the
+      # exception as soon as the fixed release is available and upgrade Pillow.
+      - name: Audit declared dependency trees (temporary Pillow advisory exception)
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
