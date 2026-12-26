@@ -1272,14 +1272,18 @@ def create_stripe_action_app(
             raise HTTPException(status_code=500, detail="Stripe action service internal error") from exc
 
     @app.post("/webhooks/stripe")
-    async def stripe_webhook(
-        request: _FastAPIRequest,
-        stripe_signature: str | None = Header(default=None, alias="Stripe-Signature"),
-    ):
+    async def stripe_webhook(request: _FastAPIRequest):
         if webhook_endpoint_secret is None:
             raise HTTPException(status_code=503, detail="Stripe webhook secret is not configured")
-        if stripe_signature is None:
-            raise HTTPException(status_code=400, detail="Stripe-Signature header is required")
+        signature_values = request.headers.getlist("Stripe-Signature")
+        if len(signature_values) != 1 or not signature_values[0]:
+            raise HTTPException(
+                status_code=400,
+                detail="exactly one Stripe-Signature header is required",
+            )
+        stripe_signature = signature_values[0]
+        if len(stripe_signature) > 4096:
+            raise HTTPException(status_code=400, detail="Stripe-Signature header is too large")
         raw_body = await request.body()
         try:
             return backend.process_webhook(
