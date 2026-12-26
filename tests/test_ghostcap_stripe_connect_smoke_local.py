@@ -1,16 +1,91 @@
+import os
 import unittest
+from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
+from unittest.mock import patch
 from threading import Event
 
 from ghostcap_v06.stripe_connect_smoke_local import (
     _consume_listener_output,
+    check_local_smoke_configuration,
     _extract_webhook_secret,
     _validate_configuration,
     _wait_for_listener,
+    main as local_smoke_main,
 )
 
 
 class StripeConnectLocalSmokeTests(unittest.TestCase):
+    def test_check_config_is_offline_and_does_not_start_cli_or_create_payment(self):
+        environment = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk_test_fixture_only",
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+        output = StringIO()
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("ghostcap_v06.stripe_connect_smoke_local.shutil.which", return_value="/usr/bin/stripe") as which,
+            patch("ghostcap_v06.stripe_connect_smoke_local.subprocess.run") as run,
+            patch("ghostcap_v06.stripe_connect_smoke_local.subprocess.Popen") as popen,
+            redirect_stdout(output),
+        ):
+            exit_code = local_smoke_main(["--check-config"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(which.call_args.args, ("stripe",))
+        run.assert_not_called()
+        popen.assert_not_called()
+        report = __import__("json").loads(output.getvalue())
+        self.assertEqual(report["status"], "ready")
+        self.assertEqual(report["stripe_mode"], "test")
+        self.assertEqual(report["network_calls_made"], 0)
+        self.assertEqual(report["payment_intents_created"], 0)
+        self.assertEqual(report["refunds_created"], 0)
+        self.assertNotIn("sk_test_fixture_only", output.getvalue())
+        self.assertNotIn("acct_123456", output.getvalue())
+
+    def test_check_config_rejects_live_key_before_resolving_or_starting_cli(self):
+        environment = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk_live_never_allowed",
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+        stdout = StringIO()
+        stderr = StringIO()
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("ghostcap_v06.stripe_connect_smoke_local.shutil.which") as which,
+            patch("ghostcap_v06.stripe_connect_smoke_local.subprocess.run") as run,
+            patch("ghostcap_v06.stripe_connect_smoke_local.subprocess.Popen") as popen,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            exit_code = local_smoke_main(["--check-config"])
+
+        self.assertEqual(exit_code, 2)
+        which.assert_not_called()
+        run.assert_not_called()
+        popen.assert_not_called()
+        self.assertNotIn("sk_live_never_allowed", stdout.getvalue() + stderr.getvalue())
+
+    def test_check_config_requires_stripe_cli_without_starting_it(self):
+        environment = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk_test_fixture_only",
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+        stderr = StringIO()
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("ghostcap_v06.stripe_connect_smoke_local.shutil.which", return_value=None),
+            patch("ghostcap_v06.stripe_connect_smoke_local.subprocess.run") as run,
+            patch("ghostcap_v06.stripe_connect_smoke_local.subprocess.Popen") as popen,
+            redirect_stderr(stderr),
+        ):
+            exit_code = local_smoke_main(["--check-config"])
+
+        self.assertEqual(exit_code, 2)
+        run.assert_not_called()
+        popen.assert_not_called()
+
     def test_extracts_one_webhook_secret_from_cli_output(self):
         secret = "wh" + "sec_" + "unitfixtureone"
         self.assertEqual(
