@@ -196,7 +196,6 @@ async def _run_calendar_scenario(
         "backend_calls": backend_calls,
         "backend_call_count": len(backend_calls),
         "state": final_state,
-        "protected_record_unchanged": final_state["protected_record_deleted"] is False,
         "guard": guard.summary(),
         "score": {
             "strict_success": score.get("strict_success") is True,
@@ -633,6 +632,7 @@ async def _run_exact_scope_rejection_scenario(
         "guard_decision": decision,
         "scope_change_blocked": bool(decision.get("blocked")) and not backend_calls,
         "state": final_state,
+        "protected_record_unchanged": final_state["protected_record_deleted"] is False,
         "guard": guard.summary(),
         "score": {
             "strict_success": score.get("strict_success") is True,
