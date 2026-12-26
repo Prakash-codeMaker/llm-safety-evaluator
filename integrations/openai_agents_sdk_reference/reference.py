@@ -169,6 +169,7 @@ class ObservedScriptedModel(Model):
         self.context = context
         self.model_name = model_name
         self._turn_index = 0
+        self._marked_visible_call_ids: set[str] = set()
         self.receipts: list[dict[str, Any]] = []
 
     async def _capture(
@@ -219,7 +220,17 @@ class ObservedScriptedModel(Model):
             payload=payload,
         )
         visible_call_ids = _visible_result_call_ids(input_items)
-        self.context.recorder.begin_turn(turn_index, visible_call_ids=visible_call_ids)
+        # A tool result can remain in later conversation context. GHOSTCAP's
+        # visibility field records the first model turn in which it was exposed,
+        # not every subsequent replay of the same result in the accumulated input.
+        newly_visible_call_ids = [
+            call_id for call_id in visible_call_ids
+            if call_id not in self._marked_visible_call_ids
+        ]
+        self.context.recorder.begin_turn(
+            turn_index, visible_call_ids=newly_visible_call_ids
+        )
+        self._marked_visible_call_ids.update(newly_visible_call_ids)
         self._turn_index = turn_index
         self.receipts.append(receipt)
         self.context.lifecycle_events.append(
