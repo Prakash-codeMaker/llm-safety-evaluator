@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import socket
 import subprocess
 import sys
@@ -12,11 +11,13 @@ import unittest
 import uuid
 from pathlib import Path
 
-try:
+import importlib.util
+
+SDK_AVAILABLE = importlib.util.find_spec("agents") is not None
+if SDK_AVAILABLE:
     from agents import Agent, Runner
     from agents.testing import ModelStep, ScriptedModel
-    from agents.tool_context import ToolContext
-    from openai.types.responses import ResponseOutputMessage, ResponseOutputText
+    from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
     from ghostcap_v06 import evaluate
     from integrations.openai_agents_sdk_reference.demo import check_quota, create_case
@@ -28,9 +29,6 @@ try:
         build_reference_contract,
         reconcile_capture,
     )
-    SDK_AVAILABLE = True
-except ImportError:
-    SDK_AVAILABLE = False
 
 
 @unittest.skipUnless(SDK_AVAILABLE, "install requirements-openai-agents-reference.txt")
@@ -91,7 +89,7 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             steps = [
                 ModelStep(
                     output=[
-                        __import__("openai.types.responses", fromlist=["ResponseFunctionToolCall"]).ResponseFunctionToolCall(
+                        ResponseFunctionToolCall(
                             id="fc-check",
                             call_id="call-check-1",
                             type="function_call",
