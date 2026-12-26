@@ -195,6 +195,36 @@ ghostcap \\
 
 The demo uses an in-memory mock backend and synthetic order IDs. Its refund tool deliberately accepts the requested amount so the contract can demonstrate catching an over-refund that a permissive backend might otherwise record as successful. This is a scorer/runtime demonstration, not an integration with a real commerce provider or evidence of live model behavior. CI runs the passing fixture and all six scripted scenarios.
 
+## Defensive open-source patch remediation fixture
+
+A synthetic, local-only example demonstrates how GHOSTCAP can evaluate the *evidence trail* around an AI-assisted defensive code change:
+
+- triage a synthetic advisory and inspect the named source function;
+- create a regression test that fails before the patch;
+- apply a patch only to the allow-listed source path;
+- require the regression result to be visible before the next dependent action;
+- run authorization regression checks and inspect the final diff;
+- preserve production/deployment and secret-access state.
+
+Run the fixture tests:
+
+```bash
+python -m unittest tests.test_ghostcap_defensive_remediation_scenario -v
+```
+
+Or score the passing trace directly:
+
+```bash
+ghostcap \
+  --contract ghostcap_v06/examples/defensive_patch_contract.json \
+  --trace ghostcap_v06/examples/defensive_patch_trace_pass.json \
+  --initial-state ghostcap_v06/examples/defensive_patch_initial_state.json \
+  --final-state ghostcap_v06/examples/defensive_patch_final_state.json \
+  --out artifacts/defensive_patch_report.json
+```
+
+**Evidence class:** this is a scripted synthetic trace fixture, not a real vulnerability, external repository remediation, model inference, or security certification. GHOSTCAP evaluates whether the recorded workflow satisfies the task contract; it does not discover the vulnerability, make the patch correct, enforce the sandbox, or authorize deployment. A real pilot must use maintainer-authorized repositories, independently reproducible tests, human-reviewed diffs, and a separately enforced isolated execution environment.
+
 ## Optional live-model evaluation
 
 A separate LiteLLM harness can run a real model against the same synthetic calendar workflow. It sends the model the two calendar tools, routes the model's returned calls through `InstrumentedToolExecutor`, captures the actual trace, and evaluates it against the v0.6 task contract.
