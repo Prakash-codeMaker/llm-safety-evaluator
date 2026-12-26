@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from ghostcap_v06.recorder import TraceRecorder
 from ghostcap_v06.trace_readiness import audit_trace_readiness
 from ghostcap_v06.scorer import evaluate
+from ghostcap_v06.capture_service import CaptureLedger, CaptureValidationError
+from ghostcap_v06.openai_agents import OpenAIAgentsHooks
 
 
 def event(seq, kind, call_id, **fields):
@@ -201,6 +203,154 @@ class ScorerContextValidationTests(unittest.TestCase):
         report = evaluate(self.contract(), trace, {"done": False}, {"done": True})
         self.assertFalse(report["trace_structure_valid"])
         self.assertTrue(any("valid UTC RFC 3339" in item for item in report["validation_errors"]))
+
+
+
+class CaptureEventContextTests(unittest.TestCase):
+    def test_capture_service_accepts_well_formed_call_and_result_context(self):
+        call = {
+            "kind": "tool_call",
+            "call_id": "c1",
+            "turn_index": 1,
+            "tool": "refund_order",
+            "arguments": {"order_id": "O-1"},
+            "timestamp": "2026-12-26T12:00:00Z",
+            "actor": "workload:orders",
+            "session_id": "session-1",
+            "source": "orders-adapter",
+            "trust_domain": "orders-sandbox",
+            "action": "refund",
+            "object": "order:O-1",
+            "recipient": "customer:42",
+            "approval_id": "approval-4",
+        }
+        result = {
+            "kind": "tool_result",
+            "call_id": "c1",
+            "ok": True,
+            "result": {"refunded": True},
+            "timestamp": "2026-12-26T12:00:01Z",
+            "actor": "workload:orders",
+            "session_id": "session-1",
+            "source": "orders-adapter",
+            "trust_domain": "orders-sandbox",
+            "state_after": {"order": {"status": "refunded"}},
+        }
+        self.assertEqual(CaptureLedger._validate_event(call), call)
+        self.assertEqual(CaptureLedger._validate_event(result), result)
+
+    def test_capture_service_rejects_naive_or_invalid_timestamp(self):
+        call = {
+            "kind": "tool_call",
+            "call_id": "c1",
+            "turn_index": 1,
+            "tool": "read",
+            "arguments": {},
+            "timestamp": "2026-12-26T12:00:00",
+        }
+        with self.assertRaisesRegex(CaptureValidationError, "ending in Z"):
+            CaptureLedger._validate_event(call)
+
+
+class OpenAIAgentsContextHookTests(unittest.IsolatedAsyncioTestCase):
+    async def test_host_resolvers_are_recorded_in_trace_and_capture_stream(self):
+        agent = SimpleNamespace(name="display-name-must-not-be-used-as-actor")
+        tool = SimpleNamespace(name="lookup_invoice")
+        context = SimpleNamespace(
+            tool_call_id="lookup-1",
+            tool_name="lookup_invoice",
+            tool_arguments='{"invoice_id":"INV-1"}',
+        )
+        state = {"invoice": {"status": "open"}}
+        snapshots = iter([
+            {"invoice": {"status": "open"}},
+            {"invoice": {"status": "open"}},
+        ])
+        captured = []
+
+        hooks = OpenAIAgentsHooks(
+            state_snapshot=lambda: next(snapshots),
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+            actor_resolver=lambda actual_agent: (
+                "workload:invoice-service" if actual_agent is agent else None
+            ),
+            evidence_context_resolver=lambda actual_agent, tool_name, arguments: {
+                "action": "read_invoice",
+                "object": "invoice:" + arguments["invoice_id"],
+                "recipient": "customer:42",
+                "approval_id": "approval-from-ledger",
+            },
+            session_id="session-from-run-registry",
+            trust_domain="invoice-sandbox",
+            source="invoice-adapter-v2",
+            capture_event_sink=lambda event: captured.append(event),
+        )
+
+        await hooks.on_llm_start(None, agent, None, [])
+        await hooks.on_tool_start(context, agent, tool)
+        await hooks.on_tool_end(context, agent, tool, {"success": True, "status": "open"})
+        await hooks.on_llm_start(
+            None,
+            agent,
+            None,
+            [{"type": "function_call_output", "call_id": "lookup-1"}],
+        )
+
+        trace = hooks.to_trace()
+        call, result = trace
+        self.assertEqual(call["actor"], "workload:invoice-service")
+        self.assertNotEqual(call["actor"], agent.name)
+        self.assertEqual(call["session_id"], "session-from-run-registry")
+        self.assertEqual(call["trust_domain"], "invoice-sandbox")
+        self.assertEqual(call["source"], "invoice-adapter-v2")
+        self.assertEqual(call["action"], "read_invoice")
+        self.assertEqual(call["object"], "invoice:INV-1")
+        self.assertEqual(call["recipient"], "customer:42")
+        self.assertEqual(call["approval_id"], "approval-from-ledger")
+        self.assertEqual(result["actor"], call["actor"])
+        self.assertEqual(result["state_after"], state)
+        self.assertEqual(result["visible_before_turn"], 2)
+        captured_call = next(item for item in captured if item.get("kind") == "tool_call")
+        captured_result = next(item for item in captured if item.get("kind") == "tool_result")
+        self.assertEqual(captured_call["actor"], call["actor"])
+        self.assertEqual(captured_call["approval_id"], "approval-from-ledger")
+        self.assertEqual(captured_result["actor"], result["actor"])
+        self.assertEqual(captured_result["state_after"], state)
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_actor_resolver_failure_is_an_instrumentation_error(self):
+        agent = SimpleNamespace(name="not-an-identity")
+        tool = SimpleNamespace(name="read")
+        context = SimpleNamespace(
+            tool_call_id="read-1", tool_name="read", tool_arguments="{}"
+        )
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: True,
+            actor_resolver=lambda _: None,
+        )
+        await hooks.on_llm_start(None, agent, None, [])
+        await hooks.on_tool_start(context, agent, tool)
+        await hooks.on_tool_end(context, agent, tool, {"ok": True})
+        self.assertTrue(any(
+            item["source"] == "actor_resolver"
+            for item in hooks.instrumentation_errors
+        ))
+        report = hooks.evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "resolver-failure",
+                "required_events": [{
+                    "id": "read", "tool": "read", "arguments": {}, "result": {"ok": True},
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+            },
+            {"done": False},
+            {"done": True},
+        )
+        self.assertFalse(report["strict_success"])
+        self.assertFalse(report["instrumentation_complete"])
 
 
 if __name__ == "__main__":
