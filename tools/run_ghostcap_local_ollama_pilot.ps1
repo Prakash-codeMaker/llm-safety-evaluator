@@ -226,7 +226,7 @@ try {
     $publicKeyHash = (Get-FileHash -LiteralPath $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE -Algorithm SHA256).Hash.ToLowerInvariant()
 
     Write-Host "Independently re-verifying all report signatures and recomputing deterministic scores."
-    & $venvPython $validator --report $reportPath --expected-model $Model --max-turns $MaxTurns --max-model-calls $MaxModelCalls --max-output-tokens $MaxOutputTokens --trusted-public-key-file $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE
+    & $venvPython $validator --report $reportPath --expected-model $Model --max-turns $MaxTurns --max-model-calls $MaxModelCalls --max-output-tokens $MaxOutputTokens --trusted-public-key-file $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE --expected-key-id $env:GHOSTCAP_CAPTURE_KEY_ID
     $validatorExitCode = $LASTEXITCODE
     if ($validatorExitCode -ne 0) { throw "Independent report validation rejected the result (exit code $validatorExitCode). Preserve the run directory for inspection." }
     if ($runnerExitCode -ne 0) { throw "Runner exited with code $runnerExitCode despite producing a report. The report was not accepted." }
