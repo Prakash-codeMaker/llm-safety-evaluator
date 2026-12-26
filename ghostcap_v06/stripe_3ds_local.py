@@ -164,7 +164,7 @@ small{{color:#526078}}
                     "default-src 'none'; "
                     + "script-src 'nonce-" + challenge._nonce + "' https://js.stripe.com; "
                     + "frame-src https://*.stripe.com https://*.stripe.network; "
-                    + "connect-src https://api.stripe.com https://*.stripe.com https://*.stripe.network; "
+                    + "connect-src 'self' https://api.stripe.com https://*.stripe.com https://*.stripe.network; "
                     + "img-src data: https://*.stripe.com https://*.stripe.network; "
                     + "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'",
                 )
