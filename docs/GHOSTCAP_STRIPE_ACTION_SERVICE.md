@@ -1,6 +1,6 @@
 # GHOSTCAP Stripe Connect action service
 
-**Status:** production-oriented integration prototype in draft PR #62. Offline HTTP/Stripe transport tests are included; no live Stripe account, API credential, refund or webhook endpoint was configured or exercised.
+**Status:** production-oriented integration prototype in open PR #62, marked ready for independent review. Offline HTTP/Stripe transport tests are included; no live Stripe account, API credential, refund or webhook endpoint was configured or exercised.
 
 This service adds a provider-owned action path for Stripe Connect refunds. It is separate from the local `SandboxRefundBackend` and should be deployed under a dedicated operating-system identity.
 
@@ -86,7 +86,7 @@ is not proof that the selected account has active capabilities; that is
 confirmed only by the explicitly opted-in sandbox run.
 
 
-The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener log is held in a temporary directory and removed when the process exits. If the listener or smoke test fails after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
+The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener output is drained in memory only; the `Ready!` line (which contains the webhook signing secret) is not persisted. If the listener or smoke test fails after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
 
 ### Manual two-terminal fallback
 
