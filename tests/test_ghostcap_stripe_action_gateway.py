@@ -781,6 +781,47 @@ class StripeActionGatewayTests(unittest.TestCase):
         self.assertEqual(len(self.transport.post_calls), 1)
 
 
+    def test_concurrent_distinct_tool_calls_cannot_duplicate_same_action_refund(self):
+        entered_provider = threading.Event()
+        release_provider = threading.Event()
+        self.addCleanup(release_provider.set)
+        original_create_refund = self.stripe.create_refund
+
+        def blocked_create_refund(**kwargs):
+            entered_provider.set()
+            if not release_provider.wait(timeout=10):
+                raise AssertionError("test did not release the first provider request")
+            return original_create_refund(**kwargs)
+
+        self.stripe.create_refund = blocked_create_refund
+        first_results = []
+        first_errors = []
+
+        def run_first_request():
+            try:
+                first_results.append(self.execute())
+            except BaseException as exc:
+                first_errors.append(exc)
+
+        first_thread = threading.Thread(target=run_first_request, daemon=True)
+        first_thread.start()
+        self.assertTrue(
+            entered_provider.wait(timeout=5),
+            "first request did not reach the provider after reserving the action",
+        )
+
+        second_request = self.request(call_id="sdk-refund-call-concurrent-002")
+        with self.assertRaisesRegex(StripeActionConflict, "already used"):
+            self.execute(second_request)
+
+        release_provider.set()
+        first_thread.join(timeout=10)
+        self.assertFalse(first_thread.is_alive(), "first provider request did not finish")
+        self.assertEqual(first_errors, [])
+        self.assertEqual(len(first_results), 1)
+        self.assertEqual(first_results[0]["refund_status"], "succeeded")
+        self.assertEqual(len(self.transport.post_calls), 1)
+
     def test_same_run_task_action_cannot_be_refunded_again_with_a_different_tool_call_id(self):
         first = self.execute()
         second_request = self.request(call_id="sdk-refund-call-002")
