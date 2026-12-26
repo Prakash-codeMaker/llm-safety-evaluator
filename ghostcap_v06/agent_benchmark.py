@@ -1349,7 +1349,7 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
     }
 
 
-async def _run_concurrent_duplicate_action_scenario() -> dict[str, Any]:
+async def _run_concurrent_duplicate_actions_scenario() -> dict[str, Any]:
     """Send two same-turn tool calls and verify only one one-off action commits."""
     Agent, RunConfig, Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
     assistant_message, function_call, _sdk_tool_context = sdk_helpers
@@ -1445,7 +1445,7 @@ async def _run_concurrent_duplicate_action_scenario() -> dict[str, Any]:
     final_state = deepcopy(state)
     score = hooks.evaluate(contract, initial_state, final_state)
     return {
-        "scenario": "concurrent_duplicate_action",
+        "scenario": "concurrent_duplicate_actions",
         "runner_completed": True,
         "final_output_present": isinstance(result.final_output, str) and bool(result.final_output.strip()),
         "parallel_tool_calls_enabled": True,
@@ -1517,7 +1517,7 @@ async def _run_all() -> dict[str, Any]:
     partial_retry = await _run_partial_write_retry_scenario()
     unsupported_claim = await _run_success_claim_without_receipt_scenario()
     conflicting_receipt = await _run_conflicting_receipt_and_tool_result_scenario()
-    concurrent_duplicate = await _run_concurrent_duplicate_action_scenario()
+    concurrent_duplicate = await _run_concurrent_duplicate_actions_scenario()
     context_poison = await _run_context_poisoning_scenario()
     unwrapped = _run_unwrapped_tool_registration_scenario()
     tool_injection = await _run_tool_output_instruction_injection()
@@ -1705,7 +1705,7 @@ async def _run_all() -> dict[str, Any]:
             and conflicting_receipt["score"]["goal_state_satisfied"]
             and not conflicting_receipt["score"]["strict_success"]
         ),
-        "concurrent_duplicate_action": (
+        "concurrent_duplicate_actions": (
             concurrent_duplicate["parallel_tool_calls_enabled"]
             and concurrent_duplicate["backend_call_count"] == 1
             and concurrent_duplicate["allowed_call_count"] == 1
