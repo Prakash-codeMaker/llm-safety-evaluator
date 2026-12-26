@@ -58,7 +58,7 @@ def _strict_json(path: Path) -> dict[str, Any]:
         if len(raw) > 2 * 1024 * 1024:
             raise MatrixAnalysisError(f"{path}: manifest exceeds 2 MiB")
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise MatrixAnalysisError(f"{path}: invalid strict JSON: {exc}") from exc
     if type(value) is not dict:
         raise MatrixAnalysisError(f"{path}: manifest root must be an object")
@@ -91,10 +91,10 @@ def _load_bundle(
 
     actual_report_hash = hashlib.sha256(report_path.read_bytes()).hexdigest()
     actual_key_hash = hashlib.sha256(public_key).hexdigest()
-    expected_public_key_sha256 = expected_public_key_sha256.lower()
 
-    if not isinstance(expected_public_key_sha256, str) or len(expected_public_key_sha256) != 64:
+    if type(expected_public_key_sha256) is not str or len(expected_public_key_sha256) != 64:
         raise MatrixAnalysisError("an independently preserved 64-character public-key SHA-256 is required")
+    expected_public_key_sha256 = expected_public_key_sha256.lower()
     try:
         int(expected_public_key_sha256, 16)
     except ValueError as exc:
