@@ -30,6 +30,7 @@ from ghostcap_v06.transparency_log import (
 )
 from ghostcap_v06.verification_bundle import (
     RECEIPT_SCHEMA,
+    RECEIPT_SCHEMA_V1,
     _canonical_json_bytes,
     verify_verification_receipt,
 )
@@ -92,13 +93,16 @@ class FederationApiTests(unittest.TestCase):
         )
         return private_pem, public_pem
 
-    def make_receipt(self, run_id: str, *, organization: str = "org-a", strict_success: bool = True):
+    def make_receipt(
+        self, run_id: str, *, organization: str = "org-a",
+        strict_success: bool = True, legacy_v1: bool = False,
+    ):
         if organization == "org-a":
             key_id, private_pem = "verifier-a", self.verifier_a_private
         else:
             key_id, private_pem = "verifier-b", self.verifier_b_private
         payload = {
-            "schema": RECEIPT_SCHEMA,
+            "schema": RECEIPT_SCHEMA_V1 if legacy_v1 else RECEIPT_SCHEMA,
             "algorithm": "Ed25519",
             "verifier_key_id": key_id,
             "run_id": run_id,
@@ -118,6 +122,12 @@ class FederationApiTests(unittest.TestCase):
             "evaluator_schema_version": "0.6.0",
             "issued_at": "2026-12-22T11:00:00Z",
         }
+        if not legacy_v1:
+            payload["action_receipt_assurance"] = {
+                "required": False,
+                "status": "not_required",
+                "execution_assured": None,
+            }
         receipt = dict(payload)
         signing_key = serialization.load_pem_private_key(private_pem, password=None)
         receipt["signature"] = base64.b64encode(
@@ -159,6 +169,24 @@ class FederationApiTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403, denied.text)
         accepted = self.submit(receipt_b, token=self.token_b, idem="org-b-submission-0001")
         self.assertEqual(accepted.status_code, 201, accepted.text)
+
+    def test_legacy_v1_receipt_remains_accepted_by_federation(self):
+        receipt = self.make_receipt("federated-legacy-v1-run", legacy_v1=True)
+        response = self.submit(receipt, idem="legacy-v1-receipt-0001")
+        self.assertEqual(response.status_code, 201, response.text)
+        detail = self.client.get(
+            "/v1/receipts/" + response.json()["receipt_sha256"],
+            headers=self.auth(self.token_a),
+        )
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["receipt"]["schema"], RECEIPT_SCHEMA_V1)
+        verified = verify_verification_receipt(
+            detail.json()["receipt"],
+            trusted_verifier_public_keys={"verifier-a": self.verifier_a_public},
+            expected_run_id="federated-legacy-v1-run",
+        )
+        self.assertTrue(verified["verified"], verified)
+        self.assertIsNone(verified["assured_success"])
 
     def test_invalid_or_tampered_receipt_is_rejected(self):
         receipt = self.make_receipt("tampered-run")
