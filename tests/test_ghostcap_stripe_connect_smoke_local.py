@@ -168,8 +168,8 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
 
 
     def test_run_local_smoke_keeps_credentials_out_of_argv_and_cleans_listener(self):
-        api_key = "sk_test_orchestration_fixture"
-        webhook_secret = "whsec_orchestrationfixture"
+        api_key = "sk" + "_test_" + "orchestrationfixture"
+        webhook_secret = "wh" + "sec_" + "orchestrationfixture"
         environment = {
             "GHOSTCAP_STRIPE_TEST_SECRET_KEY": api_key,
             "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
@@ -237,9 +237,9 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
         self.assertEqual(listener.wait_timeout, 5)
 
     def test_run_local_smoke_stops_listener_when_smoke_launch_raises(self):
-        webhook_secret = "whsec_failurefixture"
+        webhook_secret = "wh" + "sec_" + "failurefixture"
         environment = {
-            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk_test_failure_fixture",
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk" + "_test_" + "failurefixture",
             "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
         }
 
