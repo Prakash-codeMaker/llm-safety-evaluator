@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             max_output_tokens=args.max_output_tokens,
             trusted_public_key_pem=key_bytes,
         )
-    except (ReportValidationError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, ReportValidationError, ValueError, TypeError, KeyError) as exc:
         print(f"GHOSTCAP REPORT REJECTED: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))
