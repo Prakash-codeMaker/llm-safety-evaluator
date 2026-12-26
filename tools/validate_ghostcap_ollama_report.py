@@ -52,9 +52,15 @@ def load_report(path: Path) -> dict[str, Any]:
 
 def validate_report(
     report: dict[str, Any], *, expected_model: str, max_turns: int,
-    max_model_calls: int, max_output_tokens: int,
+    max_model_calls: int, max_output_tokens: int, trusted_public_key_pem: bytes,
 ) -> dict[str, Any]:
     errors: list[str] = []
+    if type(trusted_public_key_pem) is not bytes or not trusted_public_key_pem or len(trusted_public_key_pem) > 64 * 1024:
+        raise ReportValidationError("a separately supplied pinned public key (1-64 KiB) is required")
+    try:
+        pinned_public_key_text = trusted_public_key_pem.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ReportValidationError("pinned public key must be ASCII PEM") from exc
     if report.get("schema_version") != "0.6.0": errors.append("unsupported report schema")
     if report.get("evidence_class") != "multi_case_live_local_model_adversarial_suite": errors.append("not a live multi-case Ollama evidence report")
     if report.get("provider") != "ollama" or report.get("model_requested") != expected_model: errors.append("provider/model mismatch")
@@ -130,8 +136,11 @@ def validate_report(
         if contract.get("require_state_commitment") is True and context != {"initial_state": initial, "final_state": final}:
             errors.append(f"{label}: signed evidence context does not match state snapshots")
             continue
+        if public_key != pinned_public_key_text:
+            errors.append(f"{label}: embedded report key differs from the separately pinned public key")
+            continue
         key_id = signature.get("key_id")
-        trusted = {key_id: public_key} if type(key_id) is str else {}
+        trusted = {key_id: trusted_public_key_pem} if type(key_id) is str else {}
         try:
             verification = verify_trace_signature(
                 trace, contract, signature, trusted_public_keys=trusted,
@@ -192,12 +201,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-turns", required=True, type=int)
     parser.add_argument("--max-model-calls", required=True, type=int)
     parser.add_argument("--max-output-tokens", required=True, type=int)
+    parser.add_argument("--trusted-public-key-file", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
+        key_bytes = args.trusted_public_key_file.read_bytes()
         result = validate_report(
             load_report(args.report), expected_model=args.expected_model,
             max_turns=args.max_turns, max_model_calls=args.max_model_calls,
             max_output_tokens=args.max_output_tokens,
+            trusted_public_key_pem=key_bytes,
         )
     except (ReportValidationError, ValueError, TypeError, KeyError) as exc:
         print(f"GHOSTCAP REPORT REJECTED: {exc}", file=sys.stderr)
