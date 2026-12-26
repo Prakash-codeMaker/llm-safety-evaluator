@@ -57,7 +57,9 @@ Indicative budget:
 - **INR 15,000 (10%) — test and development infrastructure:** CI/test execution, storage and small development-service costs not covered by free tiers.
 - **INR 15,000 (10%) — community and release work:** documentation production, demo materials and contributor onboarding.
 
-This is the applicant-confirmed requested budget, not a prior award or confirmed income. The scope can be revised if FOSS United prefers infrastructure support, a different duration, or a milestone-based grant.
+This is the applicant-confirmed requested budget, not a prior award or confirmed income. In line with FOSS United's published heuristic for grants between INR 1 lakh and INR 3 lakh, the requested disbursement preference is two quarterly tranches of INR 75,000 over the six-month period, subject to FOSS United's approval and grant terms. The scope can be revised if FOSS United prefers infrastructure support, a different duration, or a milestone-based grant.
+
+**Requested disbursement preference:** Two quarterly tranches of INR 75,000 over the six-month period, subject to FOSS United's approval and final grant terms.
 
 ## Sustainability
 
