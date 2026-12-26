@@ -416,10 +416,11 @@ class LocalModelAdversarialPlanTests(unittest.TestCase):
 
 
     def test_plan_supports_three_independent_repetitions_for_third_model_family(self):
-        plan = build_plan("mistral:7b", 6, 3)
+        plan = build_plan("mistral:7b", 6, 3, max_model_calls=90)
         self.assertEqual(plan["model_requested"], "mistral:7b")
         self.assertEqual(plan["repetitions_per_scenario"], 3)
         self.assertEqual(plan["planned_run_count"], 15)
+        self.assertEqual(plan["maximum_planned_model_requests"], 90)
 
     def test_plan_rejects_invalid_repetition_counts(self):
         for repetitions in (0, 6, True):
