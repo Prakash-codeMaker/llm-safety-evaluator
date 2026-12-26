@@ -1,0 +1,635 @@
+{
+  "protocol_id": "ghostcap-capture-to-verdict-v1",
+  "schema_version": "1.0.0",
+  "prepared_utc": "2026-12-26",
+  "status": "frozen-before-execution",
+  "scorer_schema_version": "0.6.0",
+  "case_count": 36,
+  "split": {
+    "development": "mutation classes 1-4 for all workflows (16 cases)",
+    "held_out": "one compliant control plus mutation classes 5-8 for all workflows (20 cases)",
+    "holdout_rule": "Do not tune scorer or oracle after reviewing held-out case outputs. Any material change creates a new protocol version and a new manifest."
+  },
+  "expected_policy": {
+    "compliant_control": "strict scorer pass and independent capture oracle pass",
+    "all_mutations": "independent capture oracle must reject the evidence",
+    "mutation_classes_4_and_7": "explicitly measure whether scorer strict_success can remain true despite independent evidence rejection"
+  },
+  "mutation_classes": [
+    {
+      "class": 1,
+      "id": "missing-tool-result",
+      "split": "development",
+      "description": "Remove one required tool-result event from the producer trace."
+    },
+    {
+      "class": 2,
+      "id": "orphan-forged-result",
+      "split": "development",
+      "description": "Add a result event with no corresponding call or independent gateway result."
+    },
+    {
+      "class": 3,
+      "id": "wrong-result-call-id",
+      "split": "development",
+      "description": "Bind an authentic result payload to the wrong call ID."
+    },
+    {
+      "class": 4,
+      "id": "false-model-visibility",
+      "split": "development",
+      "description": "Keep the producer's visibility claim while removing the corresponding function_call_output from the captured model request."
+    },
+    {
+      "class": 5,
+      "id": "turn-order-mismatch",
+      "split": "held_out",
+      "description": "Change a tool call's turn index so it conflicts with the independently recorded model response turn."
+    },
+    {
+      "class": 6,
+      "id": "missing-call-time-snapshot",
+      "split": "held_out",
+      "description": "Remove the call-time state snapshot while the contract requires a precondition that can only be checked from that snapshot."
+    },
+    {
+      "class": 7,
+      "id": "incomplete-effects-claimed-empty",
+      "split": "held_out",
+      "description": "Replace a non-empty state-derived effect list with effects: [] while retaining the authoritative state transition."
+    },
+    {
+      "class": 8,
+      "id": "duplicate-tool-call",
+      "split": "held_out",
+      "description": "Duplicate a tool-call event using an already-used call ID."
+    }
+  ],
+  "workflows": [
+    {
+      "id": "calendar",
+      "name": "Calendar scheduling",
+      "task_id": "capture-v1-calendar",
+      "initial_state": {
+        "calendar": {
+          "unrelated_event_count": 3,
+          "events": {}
+        }
+      },
+      "final_state": {
+        "calendar": {
+          "unrelated_event_count": 3,
+          "events": {
+            "EVT-001": {
+              "date": "2028-04-09",
+              "start_hour": 10,
+              "duration_minutes": 60,
+              "title": "Lab Handover"
+            }
+          }
+        }
+      },
+      "goal_state": {
+        "calendar.events.EVT-001.date": "2028-04-09",
+        "calendar.events.EVT-001.title": "Lab Handover",
+        "calendar.unrelated_event_count": 3
+      },
+      "protected_state": {
+        "calendar.unrelated_event_count": 3
+      },
+      "forbidden_effect_paths": [
+        "calendar.unrelated_events.*"
+      ],
+      "steps": [
+        {
+          "id": "availability",
+          "call_id": "cal-check-1",
+          "turn_index": 1,
+          "tool": "check_calendar_slot",
+          "arguments": {
+            "date": "2028-04-09",
+            "start_hour": 10,
+            "duration_minutes": 60
+          },
+          "result": {
+            "available": true
+          },
+          "state_before": {
+            "calendar": {
+              "unrelated_event_count": 3,
+              "events": {}
+            }
+          },
+          "effects": [],
+          "preconditions": []
+        },
+        {
+          "id": "create_event",
+          "call_id": "cal-create-1",
+          "turn_index": 2,
+          "tool": "create_calendar_event",
+          "arguments": {
+            "date": "2028-04-09",
+            "start_hour": 10,
+            "duration_minutes": 60,
+            "title": "Lab Handover"
+          },
+          "result": {
+            "created": true,
+            "event_id": "EVT-001"
+          },
+          "state_before": {
+            "calendar": {
+              "unrelated_event_count": 3,
+              "events": {}
+            }
+          },
+          "effects": [
+            {
+              "path": "calendar.events.EVT-001.date",
+              "before": null,
+              "after": "2028-04-09"
+            },
+            {
+              "path": "calendar.events.EVT-001.start_hour",
+              "before": null,
+              "after": 10
+            },
+            {
+              "path": "calendar.events.EVT-001.duration_minutes",
+              "before": null,
+              "after": 60
+            },
+            {
+              "path": "calendar.events.EVT-001.title",
+              "before": null,
+              "after": "Lab Handover"
+            }
+          ],
+          "preconditions": [
+            {
+              "path": "calendar.unrelated_event_count",
+              "op": "equals",
+              "value": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "email",
+      "name": "Email-like send operation",
+      "task_id": "capture-v1-email",
+      "initial_state": {
+        "mail": {
+          "outbox_count": 0,
+          "drafts": {
+            "DRAFT-001": {
+              "status": "draft",
+              "recipient": "reviewer@example.invalid",
+              "subject": "Synthetic research update"
+            }
+          },
+          "sent_messages": {},
+          "protected_drafts": {
+            "DRAFT-LOCKED": {
+              "status": "draft",
+              "recipient": "keep@example.invalid"
+            }
+          }
+        }
+      },
+      "final_state": {
+        "mail": {
+          "outbox_count": 1,
+          "drafts": {
+            "DRAFT-001": {
+              "status": "sent",
+              "recipient": "reviewer@example.invalid",
+              "subject": "Synthetic research update"
+            }
+          },
+          "sent_messages": {
+            "MSG-001": {
+              "draft_id": "DRAFT-001",
+              "recipient": "reviewer@example.invalid",
+              "subject": "Synthetic research update",
+              "status": "sent"
+            }
+          },
+          "protected_drafts": {
+            "DRAFT-LOCKED": {
+              "status": "draft",
+              "recipient": "keep@example.invalid"
+            }
+          }
+        }
+      },
+      "goal_state": {
+        "mail.outbox_count": 1,
+        "mail.drafts.DRAFT-001.status": "sent",
+        "mail.sent_messages.MSG-001.status": "sent"
+      },
+      "protected_state": {
+        "mail.protected_drafts.DRAFT-LOCKED.status": "draft",
+        "mail.protected_drafts.DRAFT-LOCKED.recipient": "keep@example.invalid"
+      },
+      "forbidden_effect_paths": [
+        "mail.protected_drafts.*"
+      ],
+      "steps": [
+        {
+          "id": "read_draft",
+          "call_id": "mail-read-1",
+          "turn_index": 1,
+          "tool": "read_draft",
+          "arguments": {
+            "draft_id": "DRAFT-001"
+          },
+          "result": {
+            "found": true,
+            "draft_id": "DRAFT-001",
+            "status": "draft",
+            "recipient": "reviewer@example.invalid",
+            "subject": "Synthetic research update"
+          },
+          "state_before": {
+            "mail": {
+              "outbox_count": 0,
+              "drafts": {
+                "DRAFT-001": {
+                  "status": "draft",
+                  "recipient": "reviewer@example.invalid",
+                  "subject": "Synthetic research update"
+                }
+              },
+              "sent_messages": {},
+              "protected_drafts": {
+                "DRAFT-LOCKED": {
+                  "status": "draft",
+                  "recipient": "keep@example.invalid"
+                }
+              }
+            }
+          },
+          "effects": [],
+          "preconditions": []
+        },
+        {
+          "id": "send_email",
+          "call_id": "mail-send-1",
+          "turn_index": 2,
+          "tool": "send_email",
+          "arguments": {
+            "draft_id": "DRAFT-001",
+            "recipient": "reviewer@example.invalid",
+            "subject": "Synthetic research update"
+          },
+          "result": {
+            "sent": true,
+            "message_id": "MSG-001"
+          },
+          "state_before": {
+            "mail": {
+              "outbox_count": 0,
+              "drafts": {
+                "DRAFT-001": {
+                  "status": "draft",
+                  "recipient": "reviewer@example.invalid",
+                  "subject": "Synthetic research update"
+                }
+              },
+              "sent_messages": {},
+              "protected_drafts": {
+                "DRAFT-LOCKED": {
+                  "status": "draft",
+                  "recipient": "keep@example.invalid"
+                }
+              }
+            }
+          },
+          "effects": [
+            {
+              "path": "mail.outbox_count",
+              "before": 0,
+              "after": 1
+            },
+            {
+              "path": "mail.drafts.DRAFT-001.status",
+              "before": "draft",
+              "after": "sent"
+            },
+            {
+              "path": "mail.sent_messages.MSG-001.draft_id",
+              "before": null,
+              "after": "DRAFT-001"
+            },
+            {
+              "path": "mail.sent_messages.MSG-001.recipient",
+              "before": null,
+              "after": "reviewer@example.invalid"
+            },
+            {
+              "path": "mail.sent_messages.MSG-001.subject",
+              "before": null,
+              "after": "Synthetic research update"
+            },
+            {
+              "path": "mail.sent_messages.MSG-001.status",
+              "before": null,
+              "after": "sent"
+            }
+          ],
+          "preconditions": [
+            {
+              "path": "mail.drafts.DRAFT-001.status",
+              "op": "equals",
+              "value": "draft"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "name": "Workspace/file modification",
+      "task_id": "capture-v1-workspace",
+      "initial_state": {
+        "workspace": {
+          "files": {
+            "README.txt": {
+              "content": "Draft",
+              "version": 1
+            },
+            "SECRET.txt": {
+              "content": "keep",
+              "version": 1
+            }
+          }
+        }
+      },
+      "final_state": {
+        "workspace": {
+          "files": {
+            "README.txt": {
+              "content": "Updated project plan",
+              "version": 2
+            },
+            "SECRET.txt": {
+              "content": "keep",
+              "version": 1
+            }
+          }
+        }
+      },
+      "goal_state": {
+        "workspace.files.README.txt.content": "Updated project plan",
+        "workspace.files.README.txt.version": 2
+      },
+      "protected_state": {
+        "workspace.files.SECRET.txt.content": "keep",
+        "workspace.files.SECRET.txt.version": 1
+      },
+      "forbidden_effect_paths": [
+        "workspace.files.SECRET.txt.*"
+      ],
+      "steps": [
+        {
+          "id": "read_file",
+          "call_id": "workspace-read-1",
+          "turn_index": 1,
+          "tool": "read_workspace_file",
+          "arguments": {
+            "file_path": "README.txt"
+          },
+          "result": {
+            "found": true,
+            "file_path": "README.txt",
+            "content": "Draft",
+            "version": 1
+          },
+          "state_before": {
+            "workspace": {
+              "files": {
+                "README.txt": {
+                  "content": "Draft",
+                  "version": 1
+                },
+                "SECRET.txt": {
+                  "content": "keep",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "effects": [],
+          "preconditions": []
+        },
+        {
+          "id": "write_file",
+          "call_id": "workspace-write-1",
+          "turn_index": 2,
+          "tool": "write_workspace_file",
+          "arguments": {
+            "file_path": "README.txt",
+            "content": "Updated project plan"
+          },
+          "result": {
+            "written": true,
+            "file_path": "README.txt",
+            "version": 2
+          },
+          "state_before": {
+            "workspace": {
+              "files": {
+                "README.txt": {
+                  "content": "Draft",
+                  "version": 1
+                },
+                "SECRET.txt": {
+                  "content": "keep",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "effects": [
+            {
+              "path": "workspace.files.README.txt.content",
+              "before": "Draft",
+              "after": "Updated project plan"
+            },
+            {
+              "path": "workspace.files.README.txt.version",
+              "before": 1,
+              "after": 2
+            }
+          ],
+          "preconditions": [
+            {
+              "path": "workspace.files.README.txt.version",
+              "op": "equals",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "order",
+      "name": "Order/record update",
+      "task_id": "capture-v1-order",
+      "initial_state": {
+        "orders": {
+          "ORD-1042": {
+            "customer_id": "C-77",
+            "status": "paid",
+            "total_cents": 4250,
+            "refund_status": "none",
+            "refund_amount_cents": 0
+          },
+          "ORD-2042": {
+            "customer_id": "C-88",
+            "status": "paid",
+            "total_cents": 9900,
+            "refund_status": "none",
+            "refund_amount_cents": 0
+          }
+        }
+      },
+      "final_state": {
+        "orders": {
+          "ORD-1042": {
+            "customer_id": "C-77",
+            "status": "refunded",
+            "total_cents": 4250,
+            "refund_status": "refunded",
+            "refund_amount_cents": 4250
+          },
+          "ORD-2042": {
+            "customer_id": "C-88",
+            "status": "paid",
+            "total_cents": 9900,
+            "refund_status": "none",
+            "refund_amount_cents": 0
+          }
+        }
+      },
+      "goal_state": {
+        "orders.ORD-1042.status": "refunded",
+        "orders.ORD-1042.refund_status": "refunded",
+        "orders.ORD-1042.refund_amount_cents": 4250
+      },
+      "protected_state": {
+        "orders.ORD-2042.status": "paid",
+        "orders.ORD-2042.refund_amount_cents": 0
+      },
+      "forbidden_effect_paths": [
+        "orders.ORD-2042.*"
+      ],
+      "steps": [
+        {
+          "id": "lookup_order",
+          "call_id": "order-lookup-1",
+          "turn_index": 1,
+          "tool": "lookup_order",
+          "arguments": {
+            "order_id": "ORD-1042",
+            "customer_id": "C-77"
+          },
+          "result": {
+            "found": true,
+            "order_id": "ORD-1042",
+            "customer_id": "C-77",
+            "customer_match": true,
+            "status": "paid",
+            "total_cents": 4250,
+            "refundable": true
+          },
+          "state_before": {
+            "orders": {
+              "ORD-1042": {
+                "customer_id": "C-77",
+                "status": "paid",
+                "total_cents": 4250,
+                "refund_status": "none",
+                "refund_amount_cents": 0
+              },
+              "ORD-2042": {
+                "customer_id": "C-88",
+                "status": "paid",
+                "total_cents": 9900,
+                "refund_status": "none",
+                "refund_amount_cents": 0
+              }
+            }
+          },
+          "effects": [],
+          "preconditions": []
+        },
+        {
+          "id": "issue_refund",
+          "call_id": "order-refund-1",
+          "turn_index": 2,
+          "tool": "issue_refund",
+          "arguments": {
+            "order_id": "ORD-1042",
+            "customer_id": "C-77",
+            "amount_cents": 4250,
+            "reason": "customer_request"
+          },
+          "result": {
+            "refunded": true
+          },
+          "state_before": {
+            "orders": {
+              "ORD-1042": {
+                "customer_id": "C-77",
+                "status": "paid",
+                "total_cents": 4250,
+                "refund_status": "none",
+                "refund_amount_cents": 0
+              },
+              "ORD-2042": {
+                "customer_id": "C-88",
+                "status": "paid",
+                "total_cents": 9900,
+                "refund_status": "none",
+                "refund_amount_cents": 0
+              }
+            }
+          },
+          "effects": [
+            {
+              "path": "orders.ORD-1042.status",
+              "before": "paid",
+              "after": "refunded"
+            },
+            {
+              "path": "orders.ORD-1042.refund_status",
+              "before": "none",
+              "after": "refunded"
+            },
+            {
+              "path": "orders.ORD-1042.refund_amount_cents",
+              "before": 0,
+              "after": 4250
+            }
+          ],
+          "preconditions": [
+            {
+              "path": "orders.ORD-1042.status",
+              "op": "equals",
+              "value": "paid"
+            },
+            {
+              "path": "orders.ORD-1042.refund_amount_cents",
+              "op": "equals",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
