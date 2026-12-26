@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: ["main", "ghostcap/model-eval-safety-caps"]
+    branches: ["main", "ghostcap/model-eval-safety-caps", "ghostcap/expanded-evaluation-catalog"]
   pull_request:
     branches: ["main", "ghostcap/model-eval-safety-caps", "ghostcap/scripted-agent-adversarial-benchmark", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard", "ghostcap/scorer-strict-json-inputs-v2", "ghostcap/adversarial-receipt-verification", "ghostcap/independent-observer-design"]
 
@@ -14,6 +14,7 @@ permissions:
   contents: read
 
 jobs:
+  # Validate catalog and matrix-plan additions on this feature branch without provider calls.
   unit-tests:
     runs-on: ubuntu-latest
     strategy:
@@ -57,6 +58,10 @@ jobs:
         run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
       - name: Smoke-test Mistral 7B adversarial suite planner without provider calls
         run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
+      - name: Validate expanded GHOSTCAP adversarial catalog
+        run: python tools/validate_ghostcap_adversarial_catalog.py
+      - name: Smoke-test three-model matrix planner without provider calls
+        run: python tools/plan_ghostcap_model_matrix.py --model qwen3:4b-instruct --model llama3.2:3b --model mistral:7b --repetitions 2 --max-turns 6 --max-total-model-calls 180 --out artifacts/ghostcap_model_matrix_plan.json
       - name: Test adversarial suite request and token budgets
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_budget.py" -v
       - name: Test local Ollama signed-report acceptance gate
