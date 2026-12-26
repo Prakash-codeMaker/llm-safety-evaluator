@@ -64,6 +64,56 @@ def _validate_configuration(
     return secret_key, connected_account_id
 
 
+def _resolve_stripe_cli(stripe_cli: str | None) -> str:
+    """Resolve the Stripe CLI executable without starting it."""
+    executable = shutil.which(stripe_cli or "stripe")
+    if not executable:
+        raise RuntimeError("Stripe CLI was not found on PATH; install it and retry")
+    return executable
+
+
+def check_local_smoke_configuration(
+    *,
+    port: int = 8766,
+    currency: str = "inr",
+    amount_minor: int = 5000,
+    webhook_timeout: int = 90,
+    payment_method: str = "pm_card_in",
+    environ: Mapping[str, str] | None = None,
+    stripe_cli: str | None = None,
+) -> dict[str, Any]:
+    """Validate local sandbox prerequisites without starting Stripe CLI or making network calls.
+
+    This checks only the test-key prefix and connected-account identifier shape.
+    It does not prove that Stripe recognizes the key, that Connect access is
+    enabled, or that the account has the required capabilities.
+    """
+    source_env = dict(os.environ if environ is None else environ)
+    _validate_configuration(
+        source_env,
+        port=port,
+        amount_minor=amount_minor,
+        webhook_timeout=webhook_timeout,
+        currency=currency,
+        payment_method=payment_method,
+    )
+    _resolve_stripe_cli(stripe_cli)
+    return {
+        "status": "ready",
+        "stripe_mode": "test",
+        "test_key_prefix_accepted": True,
+        "connected_test_account_id_shape_accepted": True,
+        "stripe_cli_available": True,
+        "currency": currency,
+        "amount_minor": amount_minor,
+        "payment_method": payment_method,
+        "webhook_timeout_seconds": webhook_timeout,
+        "network_calls_made": 0,
+        "payment_intents_created": 0,
+        "refunds_created": 0,
+    }
+
+
 def _extract_webhook_secret(stdout: str, stderr: str = "") -> str:
     """Return one unambiguous Stripe CLI webhook secret without displaying it."""
     matches = set(_WEBHOOK_SECRET_RE.findall((stdout or "") + "\n" + (stderr or "")))
@@ -152,9 +202,7 @@ def run_local_smoke(
         currency=currency,
         payment_method=payment_method,
     )
-    cli_path = stripe_cli or shutil.which("stripe")
-    if not cli_path:
-        raise RuntimeError("Stripe CLI was not found on PATH; install it and retry")
+    cli_path = _resolve_stripe_cli(stripe_cli)
 
     # Stripe CLI reads STRIPE_API_KEY from its environment. Avoid putting the
     # credential in command-line arguments, logs, or the smoke runner's env.
@@ -229,6 +277,11 @@ def main(argv: list[str] | None = None) -> int:
         description="Start Stripe CLI Connect forwarding and run the GHOSTCAP test-mode refund smoke test.",
     )
     parser.add_argument("--stripe-cli", help="Stripe CLI executable (default: locate 'stripe' on PATH)")
+    parser.add_argument(
+        "--check-config",
+        action="store_true",
+        help="validate local test-mode setup without starting Stripe CLI or making network calls",
+    )
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--currency", default="inr")
     parser.add_argument("--amount-minor", type=int, default=5000)
@@ -236,6 +289,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--webhook-timeout", type=int, default=90)
     args = parser.parse_args(argv)
     try:
+        if args.check_config:
+            report = check_local_smoke_configuration(
+                port=args.port,
+                currency=args.currency,
+                amount_minor=args.amount_minor,
+                webhook_timeout=args.webhook_timeout,
+                payment_method=args.payment_method,
+                stripe_cli=args.stripe_cli,
+            )
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0
         return run_local_smoke(
             port=args.port,
             currency=args.currency,
