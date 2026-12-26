@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
@@ -313,7 +314,7 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
             stdout="webhook signing secret: " + webhook_secret,
             stderr="",
         )
-        timeout_error = __import__("subprocess").TimeoutExpired(
+        timeout_error = subprocess.TimeoutExpired(
             cmd=["python", "-m", "ghostcap_v06.stripe_connect_smoke"],
             timeout=210,
         )
@@ -332,7 +333,7 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
                 return_value=listener,
             ),
         ):
-            with self.assertRaises(__import__("subprocess").TimeoutExpired):
+            with self.assertRaises(subprocess.TimeoutExpired):
                 run_local_smoke(environ=environment, webhook_timeout=90)
 
         self.assertEqual(run.call_count, 2)
@@ -341,8 +342,6 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
         self.assertTrue(listener.terminated)
 
     def test_main_reports_bounded_smoke_timeout_without_secrets(self):
-        import subprocess
-
         stderr = StringIO()
         timeout_error = subprocess.TimeoutExpired(
             cmd=["python", "sensitive-placeholder"],
