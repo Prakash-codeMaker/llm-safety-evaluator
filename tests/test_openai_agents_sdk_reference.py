@@ -12,12 +12,15 @@ import unittest
 import uuid
 from pathlib import Path
 
+from tests.reference_gateway_test_support import GatewayProcessMixin
+
 SDK_AVAILABLE = importlib.util.find_spec("agents") is not None
 if SDK_AVAILABLE:
     from agents import Agent, Runner, function_tool
     from agents.tool_context import ToolContext
 
-    from ghostcap_v06 import evaluate, evaluate_capture_v07
+    from ghostcap_v06 import evaluate
+    from ghostcap_v06.signed_audit_v08 import evaluate_capture_v08
     from integrations.openai_agents_sdk_reference.demo import check_quota, create_case
     from integrations.openai_agents_sdk_reference.reference import (
         EvidenceGatewayClient,
@@ -31,56 +34,7 @@ if SDK_AVAILABLE:
 
 
 @unittest.skipUnless(SDK_AVAILABLE, "install requirements-openai-agents-reference.txt")
-class OpenAIAgentsReferenceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        cls.port = sock.getsockname()[1]
-        sock.close()
-        cls.base_url = f"http://127.0.0.1:{cls.port}"
-        root = Path(__file__).resolve().parents[1]
-        cls.process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "integrations.openai_agents_sdk_reference.gateway",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(cls.port),
-            ],
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        cls.client = EvidenceGatewayClient(cls.base_url)
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            if cls.process.poll() is not None:
-                stderr = cls.process.stderr.read().decode("utf-8", errors="replace")
-                raise RuntimeError(f"gateway/model-stub process exited early: {stderr}")
-            try:
-                cls.client.health()
-                break
-            except Exception:
-                time.sleep(0.1)
-        else:
-            cls.process.terminate()
-            raise RuntimeError("gateway/model-stub process did not become healthy")
-
-    @classmethod
-    def tearDownClass(cls):
-        if getattr(cls, "process", None) is not None:
-            cls.process.terminate()
-            try:
-                cls.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls.process.kill()
-                cls.process.wait(timeout=5)
-            if cls.process.stderr:
-                cls.process.stderr.close()
-
+class OpenAIAgentsReferenceTests(GatewayProcessMixin, unittest.TestCase):
     def run_reference_scenario(self):
         async def scenario():
             run_id = f"test-run-{uuid.uuid4().hex}"
@@ -124,7 +78,7 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
         self.assertEqual(reconciliation["model_tool_proposal_count"], 2)
         self.assertTrue(reconciliation["strict_success"], reconciliation)
         self.assertTrue(report["strict_success"], report)
-        capture_report = evaluate_capture_v07(
+        capture_report = evaluate_capture_v08(
             build_reference_contract(),
             trace,
             evidence["initial_state"],
@@ -135,8 +89,11 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 "model_boundary": "sdk_model_request",
                 "effect_observer_id": "ghostcap-reference-state-store",
                 "effect_boundary": "tool_state_store",
+                "observer_public_key_b64": self.observer_public_key_b64,
+                "run_nonce": context.run_nonce,
             },
         )
+        self.assertTrue(capture_report["signed_audit_valid"], capture_report["signed_audit_validation"])
         self.assertTrue(
             capture_report["capture_validation"]["valid"],
             capture_report["capture_validation"]["errors"],
