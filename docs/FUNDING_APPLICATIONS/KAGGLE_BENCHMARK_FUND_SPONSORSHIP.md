@@ -86,7 +86,7 @@ The differentiator is the combination of explicit tool-use contracts and determi
 ## Public benefit and release plan
 
 - Release benchmark runner, task code, synthetic environments and evaluator integrations under Apache-2.0.
-- Release first-party task descriptions, scoring rubrics and synthetic task data under CC BY 4.0, with per-file licence and provenance metadata.
+- Release first-party task descriptions, scoring rubrics and synthetic task data under Apache-2.0 alongside the task code, with per-file licence and provenance metadata.
 - Publish baseline results, exact model identifiers, run settings, task/contract version hashes, aggregate cost, failure categories, invalid-run accounting and limitations.
 - Keep any held-out variants access-controlled during evaluation only where the platform supports this; publish the split and release policy, and make the reusable task pack openly available after the evaluation window.
 - Use no confidential, personal, customer, or proprietary data. All tool responses and records will be synthetic.
