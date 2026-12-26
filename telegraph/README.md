@@ -53,4 +53,4 @@ GHOSTCAP currently has deterministic offline tests and scripted examples. The re
 
 ## Run a low-budget testnet MCP proof
 
-The end-to-end checklist is in [MCP_TEST_CHECKLIST.md](MCP_TEST_CHECKLIST.md). It covers the official supported integration flow, free Intent inspection, a single-miner $0.01 testnet spend cap, the Mission 10 request objective, and evidence capture. Do not report a live MCP run until the participant's supported local client actually returns one.
+The end-to-end checklist is in [MCP_TEST_CHECKLIST.md](MCP_TEST_CHECKLIST.md). A free MCP preflight is already captured in GitHub Actions. The PR also adds a manual-only API-key one-shot testnet runner with an available-balance check, a $0.01 per-request cap, no paid-request retries, and redacted evidence capture. It refuses to send a paid request unless the API-key secret exists, the account has at least $0.01 available test balance, and the workflow is explicitly dispatched with its confirmation input. Do not claim a live request until its API response and account spend record confirm it.
