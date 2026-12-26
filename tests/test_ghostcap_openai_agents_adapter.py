@@ -103,7 +103,7 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         trace_call = hooks.to_trace()[0]
         self.assertEqual(trace_call["agent_display_name"], "triage-agent")
-        self.assertEqual(captured_events[0]["agent_display_name"], "triage-agent")
+        self.assertEqual(captured_events[1]["agent_display_name"], "triage-agent")
         self.assertEqual(hooks.instrumentation_errors, [])
 
     async def test_missing_agent_display_name_does_not_block_tool_capture(self):
@@ -143,8 +143,8 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         trace_call = hooks.to_trace()[0]
         self.assertEqual(trace_call["agent_display_name"], "triage-agent")
         self.assertIs(type(trace_call["agent_display_name"]), str)
-        self.assertEqual(captured_events[0]["agent_display_name"], "triage-agent")
-        self.assertIs(type(captured_events[0]["agent_display_name"]), str)
+        self.assertEqual(captured_events[1]["agent_display_name"], "triage-agent")
+        self.assertIs(type(captured_events[1]["agent_display_name"]), str)
         self.assertEqual(hooks.instrumentation_errors, [])
 
     async def test_agent_display_name_length_limit_is_explicit(self):
@@ -162,12 +162,12 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         accepted, accepted_events = await capture_name("x" * 256, "call-agent-name-max")
         self.assertEqual(accepted.to_trace()[0]["agent_display_name"], "x" * 256)
-        self.assertEqual(accepted_events[0]["agent_display_name"], "x" * 256)
+        self.assertEqual(accepted_events[1]["agent_display_name"], "x" * 256)
         self.assertEqual(accepted.instrumentation_errors, [])
 
         omitted, omitted_events = await capture_name("x" * 257, "call-agent-name-too-long")
         self.assertNotIn("agent_display_name", omitted.to_trace()[0])
-        self.assertNotIn("agent_display_name", omitted_events[0])
+        self.assertNotIn("agent_display_name", omitted_events[1])
         self.assertEqual(omitted.instrumentation_errors, [])
 
     async def test_repeated_context_item_does_not_mark_visibility_twice(self):
