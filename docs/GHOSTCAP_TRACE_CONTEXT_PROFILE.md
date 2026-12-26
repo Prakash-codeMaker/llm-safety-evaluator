@@ -12,6 +12,9 @@ GHOSTCAP already captures call IDs, tool names, arguments, results, model-visibl
 
 ## The 12-field profile
 
+**Backwards compatibility:** a default `TraceRecorder()` keeps the legacy trace shape and does not add context fields, so historical trace digests/signatures remain stable. Context recording is enabled by `include_context=True` or by supplying context labels such as `session_id`, `actor`, `source`, or `trust_domain` to the recorder. Supplying per-call `actor` or `evidence_context` also enables context for that call and its paired result. The OpenAI Agents hook enables it automatically when actor/context resolvers or explicit context settings are provided; otherwise it remains legacy-compatible.
+
+
 | Field | Where GHOSTCAP records it | What must supply it | What it does not prove |
 |---|---|---|---|
 | `timestamp` | Both call and result events | Host recorder clock; optional injected aware clock for tests | Trusted time, clock integrity, or event ordering outside the captured process |
