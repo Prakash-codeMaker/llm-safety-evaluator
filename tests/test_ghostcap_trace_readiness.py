@@ -1,12 +1,15 @@
 """Tests for enriched evidence context and the 12-field readiness auditor."""
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from ghostcap_v06.recorder import TraceRecorder
-from ghostcap_v06.trace_readiness import audit_trace_readiness
+from ghostcap_v06.trace_readiness import audit_trace_readiness, main as trace_readiness_main
 from ghostcap_v06.scorer import evaluate
 from ghostcap_v06.capture_service import CaptureLedger, CaptureValidationError
 from ghostcap_v06.openai_agents import OpenAIAgentsHooks
@@ -268,6 +271,34 @@ class ScorerContextValidationTests(unittest.TestCase):
         self.assertTrue(any("actor must match" in item for item in report["validation_errors"]))
 
 
+
+
+class TraceReadinessCliTests(unittest.TestCase):
+    def test_cli_writes_report_and_require_complete_returns_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            trace_path = root / "trace.json"
+            report_path = root / "readiness.json"
+            trace_path.write_text(
+                json.dumps(TraceReadinessTests().complete_trace()),
+                encoding="utf-8",
+            )
+            status = trace_readiness_main([
+                "--trace", str(trace_path),
+                "--out", str(report_path),
+                "--require-complete",
+            ])
+            self.assertEqual(status, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertTrue(report["complete_profile"])
+
+            partial_path = root / "partial.json"
+            partial_path.write_text("[]", encoding="utf-8")
+            status = trace_readiness_main([
+                "--trace", str(partial_path),
+                "--require-complete",
+            ])
+            self.assertEqual(status, 1)
 
 class CaptureEventContextTests(unittest.TestCase):
     def test_capture_service_accepts_well_formed_call_and_result_context(self):
