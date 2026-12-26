@@ -5,9 +5,11 @@ on:
     paths:
       - "integrations/openai_agents_sdk_reference/**"
       - "ghostcap_v06/capture_validation_v07.py"
+      - "ghostcap_v06/signed_audit_v08.py"
       - "ghostcap_v06/__init__.py"
       - "tests/test_capture_validation_v07.py"
       - "docs/GHOSTCAP_CAPTURE_VALIDATION_V07.md"
+      - "docs/GHOSTCAP_SIGNED_OBSERVER_AUDIT_V08.md"
       - "tests/test_openai_agents_sdk_reference.py"
       - "tests/test_reference_workflow_families.py"
       - "tests/test_reference_gateway_state.py"
@@ -23,9 +25,11 @@ on:
     paths:
       - "integrations/openai_agents_sdk_reference/**"
       - "ghostcap_v06/capture_validation_v07.py"
+      - "ghostcap_v06/signed_audit_v08.py"
       - "ghostcap_v06/__init__.py"
       - "tests/test_capture_validation_v07.py"
       - "docs/GHOSTCAP_CAPTURE_VALIDATION_V07.md"
+      - "docs/GHOSTCAP_SIGNED_OBSERVER_AUDIT_V08.md"
       - "tests/test_openai_agents_sdk_reference.py"
       - "tests/test_reference_workflow_families.py"
       - "tests/test_reference_gateway_state.py"
