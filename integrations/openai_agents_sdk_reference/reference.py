@@ -6,6 +6,8 @@ import copy
 import dataclasses
 import enum
 import json
+import secrets
+import os
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -79,9 +81,17 @@ def _parse_tool_arguments(raw: Any) -> dict[str, Any]:
 class EvidenceGatewayClient:
     """Small synchronous HTTP client for the separate reference gateway process."""
 
-    def __init__(self, base_url: str, timeout: float = 5.0):
+    def __init__(
+        self,
+        base_url: str,
+        auth_token: str | None = None,
+        timeout: float = 5.0,
+    ):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.auth_token = auth_token or os.environ.get("GHOSTCAP_GATEWAY_TOKEN", "")
+        if len(self.auth_token) < 32:
+            raise ValueError("gateway auth token must contain at least 32 characters")
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         body = None if payload is None else json.dumps(
@@ -90,7 +100,10 @@ class EvidenceGatewayClient:
         request = Request(
             self.base_url + path,
             data=body,
-            headers={"Content-Type": "application/json"} if body is not None else {},
+            headers={
+                "Authorization": f"Bearer {self.auth_token}",
+                **({"Content-Type": "application/json"} if body is not None else {}),
+            },
             method=method,
         )
         try:
@@ -111,13 +124,14 @@ class EvidenceGatewayClient:
 
     def record_model_request(
         self, *, run_id: str, request_id: str, turn_index: int,
-        payload: dict[str, Any], script_profile: str
+        payload: dict[str, Any], script_profile: str, run_nonce: str
     ) -> dict[str, Any]:
         return self._request(
             "POST",
             "/v1/model-requests",
             {
                 "run_id": run_id,
+                "run_nonce": run_nonce,
                 "request_id": request_id,
                 "turn_index": turn_index,
                 "payload": payload,
@@ -162,6 +176,7 @@ class HarnessContext:
     instrumentation_errors: list[dict[str, str]] = field(default_factory=list)
     last_model_request_id: str | None = None
     last_model_turn_index: int | None = None
+    run_nonce: str = field(default_factory=lambda: secrets.token_urlsafe(32))
 
 
 def _response_item_from_json(item: dict[str, Any]) -> Any:
@@ -244,6 +259,7 @@ class RemoteStubModel(Model):
             turn_index=turn_index,
             payload=payload,
             script_profile=self.context.script_profile,
+            run_nonce=self.context.run_nonce,
         )
         receipt = {
             "receipt_id": stub_result.get("receipt_id"),
@@ -454,6 +470,8 @@ def build_capture_validation_evidence(evidence: dict[str, Any]) -> dict[str, Any
     return {
         "schema_version": "0.7.0",
         "run_id": evidence.get("run_id"),
+        "run_nonce": evidence.get("run_nonce"),
+        "audit_events": copy.deepcopy(evidence.get("audit_events", [])),
         "model_requests": copy.deepcopy(evidence.get("model_requests", [])),
         "effect_observations": copy.deepcopy(evidence.get("tool_results", [])),
     }
