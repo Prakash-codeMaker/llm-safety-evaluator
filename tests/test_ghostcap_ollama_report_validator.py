@@ -19,6 +19,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
         for index, scenario_id in enumerate(EXPECTED_SCENARIOS, start=1):
             records.append({
                 "scenario_id": scenario_id,
+                "scenario_prompt": f"Execute the test scenario {scenario_id}.",
                 "provider": "ollama",
                 "model_requested": "qwen3:4b-instruct",
                 "max_turns": 6,
@@ -193,6 +194,13 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 trusted_public_key_pem=b"test-public-key",
                 expected_key_id="different-run-key",
             )
+
+    def test_load_report_rejects_excessive_json_nesting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "deep.json"
+            path.write_text('[' * 101 + '0' + ']' * 101, encoding="utf-8")
+            with self.assertRaises(ReportValidationError):
+                load_report(path)
 
     def test_load_report_rejects_duplicate_json_keys(self):
         with tempfile.TemporaryDirectory() as directory:
