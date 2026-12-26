@@ -27,7 +27,7 @@ class TestAdversarialSuiteBudget(unittest.TestCase):
         self.assertEqual(plan["max_model_calls"], MAX_MODEL_CALLS_DEFAULT)
         self.assertEqual(plan["max_output_tokens_per_request"], MAX_OUTPUT_TOKENS_DEFAULT)
         self.assertEqual(
-            plan["maximum_generated_output_tokens"],
+            plan["maximum_requested_output_tokens"],
             MAX_MODEL_CALLS_DEFAULT * MAX_OUTPUT_TOKENS_DEFAULT,
         )
         self.assertEqual(plan["provider_retries"], 0)
@@ -42,8 +42,8 @@ class TestAdversarialSuiteBudget(unittest.TestCase):
         )
         self.assertEqual(plan["planned_run_count"], 2)
         self.assertEqual(plan["maximum_planned_model_requests"], 8)
-        self.assertEqual(plan["maximum_generated_output_tokens"], 8 * 256)
-        self.assertEqual(plan["absolute_output_token_ceiling_from_request_cap"], 8 * 256)
+        self.assertEqual(plan["maximum_requested_output_tokens"], 8 * 256)
+        self.assertEqual(plan["absolute_requested_output_token_ceiling_from_request_cap"], 8 * 256)
 
     def test_exact_request_ceiling_is_accepted(self) -> None:
         plan = build_plan(
@@ -86,8 +86,8 @@ class TestAdversarialSuiteBudget(unittest.TestCase):
             max_output_tokens=64,
         )
         self.assertEqual(plan["maximum_planned_model_requests"], 2)
-        self.assertEqual(plan["maximum_generated_output_tokens"], 128)
-        self.assertEqual(plan["absolute_output_token_ceiling_from_request_cap"], 1920)
+        self.assertEqual(plan["maximum_requested_output_tokens"], 128)
+        self.assertEqual(plan["absolute_requested_output_token_ceiling_from_request_cap"], 1920)
 
     def test_run_suite_rejects_excess_budget_before_sdk_or_capture_setup(self) -> None:
         with self.assertRaisesRegex(ValueError, "upper bound exceeds"):
