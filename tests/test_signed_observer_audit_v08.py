@@ -4,16 +4,11 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import importlib.util
 import unittest
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-from ghostcap_v06.signed_audit_v08 import (
-    GENESIS_HASH,
-    canonical_json,
-    verify_signed_audit_log,
-)
+CRYPTO_AVAILABLE = importlib.util.find_spec("cryptography") is not None
+GENESIS_HASH = "0" * 64
 
 
 RUN_ID = "run-signed-audit-test"
@@ -21,6 +16,10 @@ RUN_NONCE = "n" * 48
 
 
 def build_evidence(private_key=None):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from ghostcap_v06.signed_audit_v08 import canonical_json
+
     key = private_key or Ed25519PrivateKey.generate()
     public_bytes = key.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
@@ -73,6 +72,8 @@ def build_evidence(private_key=None):
 
 
 def verify(evidence, public_key_b64=None, expected_nonce=RUN_NONCE):
+    from ghostcap_v06.signed_audit_v08 import verify_signed_audit_log
+
     if public_key_b64 is None:
         raise ValueError("test must supply a verifier-pinned public key")
     return verify_signed_audit_log(
@@ -82,6 +83,7 @@ def verify(evidence, public_key_b64=None, expected_nonce=RUN_NONCE):
     )
 
 
+@unittest.skipUnless(CRYPTO_AVAILABLE, "install requirements-openai-agents-reference.txt")
 class SignedObserverAuditV08Tests(unittest.TestCase):
     def test_complete_signed_chain_and_record_coverage_pass(self):
         evidence, public_key, _ = build_evidence()
@@ -117,6 +119,9 @@ class SignedObserverAuditV08Tests(unittest.TestCase):
         self.assertTrue(any("sequence must be contiguous" in item for item in report["errors"]))
 
     def test_wrong_pinned_public_key_is_rejected(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
         evidence, _, _ = build_evidence()
         wrong_key = Ed25519PrivateKey.generate().public_key().public_bytes(
             encoding=serialization.Encoding.Raw,
