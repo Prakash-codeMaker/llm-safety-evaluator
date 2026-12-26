@@ -1,14 +1,17 @@
 """Tests for the unverified Telegraph draft-material bridge."""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tools.build_telegraph_candidates import build_rows
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from build_telegraph_candidates import build_rows
 
 
 class TelegraphCandidateBuilderTests(unittest.TestCase):
-    def test_builds_six_explicitly_unverified_rows(self):
+    def test_builds_explicitly_unverified_row(self):
         fixture = {
             "scenario_id": "valid_60_minute_flow",
             "expected_strict_success": True,
@@ -44,8 +47,10 @@ class TelegraphCandidateBuilderTests(unittest.TestCase):
         self.assertEqual(row["intent"], "TASK_EXECUTION_QUALITY_GENERAL")
         self.assertEqual(row["source_kind"], "generated")
         self.assertIn("github.com/Prakash-codeMaker/llm-safety-evaluator", row["source_url"])
-        self.assertIn("unverified_draft_do_not_upload_as_eligible",
-                      row["metadata"]["qualification_status"])
+        self.assertEqual(
+            row["metadata"]["qualification_status"],
+            "unverified_draft_do_not_upload_as_eligible",
+        )
         self.assertNotEqual(row["chosen"], row["rejected"])
         self.assertEqual(json.loads(row["truth"])["verdict"], "pass")
         self.assertEqual(json.loads(row["chosen"])["verdict"], "pass")
