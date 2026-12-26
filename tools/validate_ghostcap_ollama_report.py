@@ -54,7 +54,7 @@ def _has_excessive_nesting(data: bytes, maximum: int = MAX_JSON_NESTING) -> bool
         if in_string:
             if escaped:
                 escaped = False
-            elif byte == ord("\\\\"):
+            elif byte == ord("\\"):
                 escaped = True
             elif byte == ord('"'):
                 in_string = False
