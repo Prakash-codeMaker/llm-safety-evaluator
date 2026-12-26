@@ -17,6 +17,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -486,7 +487,7 @@ class CaptureLedger:
             if timestamp is not None:
                 if (
                     type(timestamp) is not str
-                    or re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z", timestamp) is None
+                    or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", timestamp) is None
                 ):
                     raise CaptureValidationError("timestamp must be a UTC RFC 3339 string ending in Z")
                 try:
