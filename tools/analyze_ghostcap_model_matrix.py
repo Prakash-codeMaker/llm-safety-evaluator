@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Aggregate independently verified GHOSTCAP local-model reports by model digest.
 
-Each --bundle supplies REPORT MANIFEST PUBLIC_KEY EXPECTED_PUBLIC_KEY_SHA256.
+Each --bundle supplies REPORT MANIFEST PUBLIC_KEY EXPECTED_PUBLIC_KEY_SHA256 OBSERVED_MODEL_DIGEST.
 The external fingerprint must be preserved independently from the run folder
 (for example, copied from the launcher's terminal output). Reports are passed
 through the existing Ed25519/signature/score recomputation gate before use.
@@ -81,6 +81,7 @@ def _load_bundle(
     manifest_path: Path,
     public_key_path: Path,
     expected_public_key_sha256: str,
+    expected_model_digest: str,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     manifest = _strict_json(manifest_path)
     report = load_report(report_path)
@@ -123,6 +124,10 @@ def _load_bundle(
         raise MatrixAnalysisError("manifest model name is missing")
     if type(digest) is not str or not digest.strip():
         raise MatrixAnalysisError("manifest does not contain an immutable Ollama model digest")
+    if type(expected_model_digest) is not str or not expected_model_digest.strip():
+        raise MatrixAnalysisError("an independently observed Ollama model digest is required")
+    if digest != expected_model_digest:
+        raise MatrixAnalysisError("manifest model digest differs from the independently observed digest")
     max_turns = budget.get("max_turns_per_case")
     max_calls = budget.get("suite_max_model_calls")
     max_output_tokens = budget.get("requested_output_tokens_per_call")
@@ -151,7 +156,7 @@ def _load_bundle(
     return report, manifest, validation
 
 
-def analyze_bundles(bundles: list[tuple[Path, Path, Path, str]]) -> dict[str, Any]:
+def analyze_bundles(bundles: list[tuple[Path, Path, Path, str, str]]) -> dict[str, Any]:
     if type(bundles) is not list or not bundles:
         raise MatrixAnalysisError("at least one validated evidence bundle is required")
 
@@ -159,9 +164,9 @@ def analyze_bundles(bundles: list[tuple[Path, Path, Path, str]]) -> dict[str, An
     seen_run_ids: set[str] = set()
     accepted_bundles: list[dict[str, Any]] = []
 
-    for report_path, manifest_path, public_key_path, key_fingerprint in bundles:
+    for report_path, manifest_path, public_key_path, key_fingerprint, model_digest in bundles:
         report, manifest, validation = _load_bundle(
-            report_path, manifest_path, public_key_path, key_fingerprint
+            report_path, manifest_path, public_key_path, key_fingerprint, model_digest
         )
         model_name = manifest["model"]["name_requested"]
         model_digest = manifest["model"]["digest"]
@@ -214,6 +219,7 @@ def analyze_bundles(bundles: list[tuple[Path, Path, Path, str]]) -> dict[str, An
             "report": str(report_path),
             "manifest": str(manifest_path),
             "public_key_fingerprint": key_fingerprint.lower(),
+            "observed_model_digest": model_digest,
             "independently_verified_signatures": validation["independently_verified_signatures"],
             "report_sha256": manifest["report"]["sha256"],
         })
@@ -285,8 +291,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--bundle",
         action="append",
-        nargs=4,
-        metavar=("REPORT_JSON", "RUN_MANIFEST_JSON", "PUBLIC_KEY_PEM", "TRUSTED_KEY_SHA256"),
+        nargs=5,
+        metavar=("REPORT_JSON", "RUN_MANIFEST_JSON", "PUBLIC_KEY_PEM", "TRUSTED_KEY_SHA256", "OBSERVED_MODEL_DIGEST"),
         required=True,
         help="One signed five-case pilot bundle; repeat for every model/repetition",
     )
@@ -294,8 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     bundles = [
-        (Path(report), Path(manifest), Path(public_key), fingerprint)
-        for report, manifest, public_key, fingerprint in args.bundle
+        (Path(report), Path(manifest), Path(public_key), fingerprint, model_digest)
+        for report, manifest, public_key, fingerprint, model_digest in args.bundle
     ]
     try:
         result = analyze_bundles(bundles)
