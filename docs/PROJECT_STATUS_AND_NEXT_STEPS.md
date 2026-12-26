@@ -21,7 +21,7 @@ The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identi
 5. Run a pinned, reproducible v0.6 model batch. Report score vectors and false accept/false reject analysis; do not represent deterministic fixtures as model results.
 6. Only after those gates, consider a stable package release and a paid production deployment.
 
-See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [runtime integration walkthrough](GHOSTCAP_RUNTIME_INTEGRATION.md), [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md), [independent validation protocol draft](GHOSTCAP_INDEPENDENT_VALIDATION_PROTOCOL.md), and [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md).
+See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [runtime integration walkthrough](GHOSTCAP_RUNTIME_INTEGRATION.md), [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md), [capture-to-verdict assurance protocol draft](GHOSTCAP_INDEPENDENT_VALIDATION_PROTOCOL.md), [related-work and differentiation review](GHOSTCAP_RELATED_WORK_AND_NOVELTY.md), and [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md).
 
 ## 1. Current position
 
@@ -52,7 +52,7 @@ These are genuine gaps, not details to hide in a portfolio or research applicati
 7. The API hardening is intended for local use. It is not approval for public internet deployment.
 8. No formal privacy guarantee, non-interference proof, differential-privacy mechanism or independent security audit is claimed.
 
-**Current maturity statement:** code-complete for an offline, testable pilot protocol; not yet empirically evaluated or publication-ready.
+**Current maturity statement:** GHOSTCAP v0.6 is an alpha implementation with scripted offline tests; it is not yet independently capture-validated, empirically evaluated on live agents, or publication-ready. The proposed study now focuses narrowly on capture-to-verdict evidence fidelity because several 2026 papers already cover adjacent benchmark, side-effect, contract, and provenance questions.
 
 ## 3. Immediate priorities
 
@@ -116,3 +116,10 @@ Before making an empirical claim, preserve:
 - [ ] paired analysis notebook/script and exact output
 - [ ] two independent annotation files, agreement report and adjudication record
 - [ ] limitations and deviations from the protocol
+
+
+## 7. CI and dependency note — 26 December 2026
+
+PR #66's Python unit-test matrix passed on Python 3.10, 3.11, and 3.12. CodeQL and secret scan passed. The dependency-audit job failed because pip-audit resolved transitive Pillow 13.0.0 and reported CVE-2026-137940. The GitHub Advisory Database currently lists Pillow <=13.0.0 as affected and no patched PyPI version; the upstream fix PR was merged, but a patched package release is not yet listed. See [issue #67](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/67).
+
+The repository search found no direct `PIL.ImageMath` use, but the vulnerable transitive dependency remains installed. Keep the audit gate failing closed; do not add a broad vulnerability ignore. Recheck for a patched upstream release and rerun the full dependency audit before merging/releasing.
