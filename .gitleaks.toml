@@ -141,6 +141,16 @@ regexes = [
   '''client_secret.*pi_[0-9]+_secret_[A-Za-z0-9]+'''
 ]
 
+[[rules.allowlists]]
+description = "Synthetic Stripe 3DS client-secret expression in a follow-up local-test fixture commit (commit 722a70bb)"
+condition = "AND"
+commits = ["722a70bb98b90f715ba8a5e7ee5623d7dcad2b08"]
+paths = ['''^tests/test_ghostcap_stripe_3ds_local\.py$''']
+regexTarget = "line"
+regexes = [
+  '''client_secret.*pi_[0-9]+.*_secret_.*fixturevalue'''
+]
+
 # Targeted global allowlists for synthetic idempotency fixture values. Each entry
 # is restricted to one exact adding commit, one exact repository path and the
 # generic-api-key rule. regexTarget=match limits the exception to the extracted
