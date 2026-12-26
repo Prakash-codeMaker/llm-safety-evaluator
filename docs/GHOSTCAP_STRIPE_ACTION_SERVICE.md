@@ -42,6 +42,7 @@ Prerequisites:
 - A connected test account in the same sandbox as the platform key, with the `card_payments` capability active and an account configuration that supports direct charges. Stripe documents direct charges as requiring the connected account's active `card_payments` capability; confirm the chosen account type is eligible before running. The platform key needs account read access and the required PaymentIntent/refund read-write permissions for connected accounts.
 - Stripe CLI installed and available on `PATH`. See the [official Stripe CLI installation instructions](https://docs.stripe.com/stripe-cli).
 - Python dependencies from the `capture-service`, `observer-gateway` and `trace-signatures` extras installed.
+- For the 3DS-required fixture, a Stripe **test publishable key** (`pk_test_...`) in addition to the platform test secret key.
 
 ### Preferred one-command local run
 
@@ -61,6 +62,13 @@ $env:GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID = "acct_..."
 ghostcap-stripe-connect-smoke-local --port 8766 --currency inr --amount-minor 5000 --payment-method pm_card_in
 ```
 
+For a 3DS-required browser challenge (including a dedicated 3DS test fixture), provide the test publishable key and select Stripe's documented `pm_card_threeDSecure2Required` PaymentMethod:
+
+```powershell
+$env:GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY = "pk_test_..."
+ghostcap-stripe-connect-smoke-local --port 8766 --currency inr --amount-minor 5000 --payment-method pm_card_threeDSecure2Required
+```
+
 macOS/Linux:
 
 ```bash
@@ -78,12 +86,34 @@ ghostcap-stripe-connect-smoke-local --check-config
 
 The preflight checks that both required environment variables are present, the
 API key has a test-mode prefix, the connected-account identifier has the
-expected shape, and the Stripe CLI executable is available. It prints only
-sanitized configuration metadata. It does **not** start Stripe CLI, call the
-Stripe API, validate that the key is accepted by Stripe or has Connect
-permissions, create a PaymentIntent, or issue a refund. A successful preflight
-is not proof that the selected account has active capabilities; that is
-confirmed only by the explicitly opted-in sandbox run.
+expected shape, and the Stripe CLI executable is available. When
+`pm_card_threeDSecure2Required` is selected, it also requires a
+`pk_test_...` publishable key. It prints only sanitized configuration metadata.
+It does **not** start Stripe CLI, call the Stripe API, validate that the key is
+accepted by Stripe or has Connect permissions, create a PaymentIntent, or issue
+a refund. A successful preflight is not proof that the selected account has
+active capabilities; that is confirmed only by the explicitly opted-in
+sandbox run.
+
+### 3D Secure browser handoff
+
+The dedicated `pm_card_threeDSecure2Required` fixture creates an attached but
+unconfirmed test PaymentIntent. The local runner opens a short-lived page bound
+to `127.0.0.1`; after the operator clicks **Authenticate test payment**, Stripe.js
+(`confirmCardPayment`) completes any issuer challenge. The client secret is
+kept in process memory and in that ephemeral loopback page only; it is not
+placed in the URL, printed, or persisted. The page reports only a small status
+value to the one-time local callback. The runner then retrieves the PaymentIntent
+again using the connected-account context and verifies `status=succeeded`,
+`livemode=false`, amount and currency before invoking the refund tool. A failed,
+abandoned or timed-out challenge never reaches the refund action.
+
+Use a test publishable key with the matching connected-account context. The
+browser handoff is a local integration-test aid, not a production checkout.
+Stripe documents `pm_card_threeDSecure2Required` specifically for testing a
+3DS-required PaymentIntent in its [3DS test fixtures](https://docs.stripe.com/testing#regulatory-cards).
+For India-based Stripe accounts, domestic transactions require 3DS under RBI
+requirements; see [Stripe's India integration guidance](https://support.stripe.com/questions/integration-recommendations-for-stripe-accounts-in-india?locale=en-GB).
 
 
 The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener output is drained in memory only; the `Ready!` line (which contains the webhook signing secret) is not persisted. The Python smoke child has a hard subprocess timeout of `webhook_timeout + 120` seconds (210 seconds with the default 90-second webhook wait); timeout handling terminates the child and the `finally` cleanup stops the Stripe CLI listener. If the listener or smoke test fails or times out after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
