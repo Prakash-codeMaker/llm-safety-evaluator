@@ -379,7 +379,7 @@ class StripeAPIClient:
             raise StripeAdapterError("Stripe did not return a valid test PaymentIntent identity")
         if payment_intent.get("status") != expected_status:
             raise StripeAdapterError("Stripe test PaymentIntent did not enter its expected initial state")
-        if (
+        if not confirm and (
             type(client_secret) is not str
             or not re.fullmatch(re.escape(payment_intent_id) + r"_secret_[A-Za-z0-9]+", client_secret)
         ):
@@ -388,15 +388,17 @@ class StripeAPIClient:
             raise StripeAdapterError("Stripe test PaymentIntent amount or currency did not match")
         if payment_intent.get("livemode") is not False:
             raise StripeAdapterError("Stripe test PaymentIntent response did not explicitly report livemode=false")
-        return {
+        result = {
             "id": payment_intent_id,
             "status": expected_status,
             "amount": amount_minor,
             "currency": currency,
             "livemode": False,
             "payment_method": payment_method,
-            "client_secret": client_secret,
         }
+        if not confirm:
+            result["client_secret"] = client_secret
+        return result
 
     def retrieve_payment_intent(self, account_id: str, payment_intent_id: str) -> dict[str, Any]:
         """Re-read a connected-account PaymentIntent and return allow-listed state."""
