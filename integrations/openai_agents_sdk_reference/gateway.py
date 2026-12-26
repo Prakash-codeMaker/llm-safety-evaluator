@@ -747,7 +747,10 @@ def make_handler(store: EvidenceStore, auth_token: str):
         def _authorized(self) -> bool:
             supplied = self.headers.get("Authorization", "")
             expected = f"Bearer {auth_token}"
-            return hmac.compare_digest(supplied, expected)
+            return hmac.compare_digest(
+                supplied.encode("utf-8"),
+                expected.encode("utf-8"),
+            )
 
         def _body(self) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0"))
