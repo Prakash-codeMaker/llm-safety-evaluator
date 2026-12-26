@@ -276,6 +276,10 @@ ghostcap-verify-bundle \\
   --out ./verification-report.json
 ```
 
+The JSON verification report keeps two conclusions separate: `strict_success` is the deterministic task-contract result, while `action_receipt_assurance.execution_assured` is the additional backend-receipt conclusion. For a contract that declares `required_backend_actions`, the verifier CLI exits non-zero unless the action receipts are independently verified and correlated. Do not interpret `strict_success: true` alone as proof that a protected backend write was assured.
+
+When producing a verifier-signed receipt with `--receipt-out`, GHOSTCAP emits receipt schema v2. It preserves task-level `strict_success` and also signs an `action_receipt_assurance` summary containing `required`, `status` and `execution_assured`; the receipt verifier exposes the combined `assured_success` result. A declared backend action that was not checked is recorded as `not_evaluated` with `execution_assured: false`. Existing v1 receipts remain cryptographically verifiable, but their action-assurance scope is unknown and the verifier reports `assured_success: null` for them.
+
 The capture service refuses to seal a run with a missing tool result, duplicate call IDs, invalid sequence/turn ordering, a result exposed before it was captured, an instrumentation diagnostic, or a missing/mismatched/duplicate receipt for a contract-declared protected write. Tool-result visibility is server-derived from the actual IDs forwarded by `on_llm_start`; callers cannot set `visible_before_turn` themselves. Event records and backend receipt records are append-only under SQLite triggers. Each event and contract is strict-JSON validated and bounded in size; per-run event count is capped.
 
 A successful flush means diagnostic events were delivered; it does not mean the run was clean. The helper `CaptureServiceClient.seal_run_after_hooks(run_id, hooks)` performs the flush, checks `hooks.instrumentation_errors`, and refuses to seal when the flush failed or any diagnostic exists. Prefer it over calling `seal_run()` directly from an SDK integration.
