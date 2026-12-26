@@ -358,7 +358,13 @@ non-sensitive `GET /health`.
 There is no observer-record read/write, signing, sequence-allocation, or
 signature-submission endpoint. The server binds to loopback only, rejects
 unknown JSON fields, and authenticates requests with constant-time bearer
-token comparisons. Producer and controller credentials must be different;
+token comparisons. Request sockets have a 10-second timeout by default, and
+the server admits at most 32 concurrent handler threads by default. Slow or
+incomplete request bodies receive HTTP 408; when all handler slots are occupied,
+new connections receive HTTP 503 with Retry-After rather than spawning another
+thread. Operators can tune these limits through the
+request_timeout_seconds and max_concurrent_requests arguments when creating
+the server. Producer and controller credentials must be different;
 the producer client has no close method. The worker must be started and
 configured by the operator; the library does not automatically launch or
 supervise it. Provision both tokens over a trusted control channel and revoke
