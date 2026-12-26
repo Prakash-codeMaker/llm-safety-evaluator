@@ -45,6 +45,9 @@ The project will not claim that GHOSTCAP discovers vulnerabilities by itself. St
 
 ### Why GHOSTCAP is relevant
 
+The present GHOSTCAP portfolio is an early-stage engineering and evaluation project, not a demonstrated record of independently confirmed vulnerability fixes. I am applying for a bounded pilot to generate that evidence with maintainers; I do not claim to meet the programme's preferred track-record criterion already.
+
+
 GHOSTCAP is an alpha, deterministic evaluator for instrumented tool-using agents. Its v0.6 scorer checks required tool events, argument scope, tool results, call-time preconditions, causal dependencies, whether a result was visible to the model before a dependent action, final-state assertions, protected state, unexpected calls and declared effects.
 
 The implementation includes Python instrumentation and OpenAI Agents SDK integration, signed capture/evidence components, and a separate observer/action-service prototype. Its current public engineering evidence includes Python 3.10–3.12 CI, unit and integration tests, CodeQL, secret scanning, SBOM generation, and a Linux separate-UID observer isolation test on the open PR branch. The current PR evidence is linked below and must be distinguished from code already merged into the default branch.
@@ -74,7 +77,7 @@ All model IDs, prompts, tool definitions, repository revisions, test commands an
 
 ### Evaluation and success criteria
 
-The initial target is 8–12 bounded remediation tasks, including synthetic controls and maintainer-authorized open-source tasks, across at least three repositories if suitable maintainers agree to participate. The target is not a promise that every task will produce a correct fix or a merged PR.
+The initial target is 4–6 bounded remediation tasks, including synthetic controls and maintainer-authorized open-source tasks, across at least two repositories if suitable maintainers agree to participate. The target is not a promise that every task will produce a correct fix or a merged PR.
 
 Report at least:
 - reproducibility of the reported issue on the pinned baseline;
@@ -134,7 +137,7 @@ The intended impact is a practical way for open-source maintainers to scrutinize
 ## Project timeline
 
 - **January 2027 (Weeks 1–2):** Freeze the research protocol, threat model, task schema, sandbox policy and synthetic controls; document baseline reproduction requirements.
-- **January–February 2027 (Weeks 3–5):** Recruit maintainers and curate 8–12 permissioned tasks; pin source revisions, tests and acceptance criteria.
+- **January–February 2027 (Weeks 3–5):** Recruit maintainers and curate 4–6 permissioned tasks; pin source revisions, tests and acceptance criteria.
 - **February–March 2027 (Weeks 6–9):** Run OpenAI-assisted triage and patch workflows; capture tool traces, model versions, costs, tests and diffs.
 - **March 2027 (Weeks 10–12):** Repeat selected tasks, run negative controls, compare model configurations and obtain maintainer/reviewer adjudication.
 - **March–April 2027 (Weeks 13–14):** Analyze failures, patch-scope violations, evidence gaps and remediation outcomes; publish reproducibility artifacts.
@@ -153,9 +156,9 @@ Indicative credit allocation:
 
 Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. Different support levels would change the scope as follows:
 
-- **$5,000 API credits:** 4–5 bounded tasks, one pinned OpenAI model configuration, synthetic controls and a compact reproducibility report.
-- **$10,000 API credits (requested):** 8–12 bounded tasks, a lower-cost versus higher-capability model comparison, repeated negative controls and maintainer/reviewer adjudication where collaborators agree.
-- **$20,000 API credits:** up to 16–20 bounded tasks across additional permissioned repositories, more repeated runs and a broader independent replication sample.
+- **$5,000 API credits:** 2–3 bounded tasks, one pinned OpenAI model configuration, synthetic controls and a compact reproducibility report.
+- **$10,000 API credits (requested):** 4–6 bounded tasks, a lower-cost versus higher-capability model comparison, repeated negative controls and maintainer/reviewer adjudication where collaborators agree.
+- **$20,000 API credits:** up to 8–10 bounded tasks across additional permissioned repositories, more repeated runs and a broader independent replication sample.
 
 These are scope estimates, not guaranteed task counts; maintainer participation and task suitability determine the final sample. No tier includes production access, automatic merges or deployment. I would also value technical guidance on safe deployment of model-assisted defensive workflows, subject to programme availability.
 
@@ -176,6 +179,6 @@ No peer-reviewed paper authored by me is being relied upon in this proposal. The
 3. Do not list any reviewer, maintainer or organization as a collaborator until they agree.
 4. Complete the synthetic remediation fixture tests and obtain a green CI run on the new branch.
 5. Before final submission, add at least one independently confirmed, permissioned open-source remediation task if available. Do not describe the synthetic fixture as a real CVE, discovered vulnerability or merged fix.
-6. Check that the proposed 8–12 tasks are feasible and that repository licences and maintainer permissions allow the planned publication.
+6. Check that the proposed 4–6 tasks are feasible and that repository licences and maintainer permissions allow the planned publication.
 7. Re-read the current programme form and terms, including the age requirement, intellectual-property and prior-research disclosure terms.
 8. The current programme page emphasizes a proven track record of identifying and remediating vulnerabilities. GHOSTCAP's existing CI/security engineering is useful supporting evidence, but is not a substitute for externally confirmed vulnerability remediation. Be candid about this gap.
