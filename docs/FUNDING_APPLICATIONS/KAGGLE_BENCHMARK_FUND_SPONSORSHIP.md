@@ -81,6 +81,8 @@ The core GHOSTCAP v0.6 implementation was merged into the public repository thro
 
 This is implementation evidence, not benchmark validation: there is no completed GHOSTCAP Bench multi-model result, independent benchmark replication, external design partner or maintainer-confirmed vulnerability fix being claimed. Open PRs #62 and #65 contain additional engineering work and are not represented as merged or released. The applicant will lead the benchmark work; no external co-investigators or institutional research partners are confirmed.
 
+Earlier versions of GHOSTCAP also received external technical criticism on historical false positives, scope/precondition checks, missing-versus-empty effect evidence, callback completeness and SDK serialization behavior. The maintainer preserved the historical result and added corrective work and regression coverage in subsequent changes. An anonymized [external feedback and maintainer-response ledger](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/ghostcap-fail-closed-hardening/docs/GHOSTCAP_PRIOR_EXTERNAL_FEEDBACK_LOG.md) records these points. This demonstrates an active critical-feedback loop; it is not an independent adjudication of the current fixture pack, the Qwen3 diagnostic, the current PR #38 head or the proposed Kaggle benchmark.
+
 The differentiator is the combination of explicit tool-use contracts and deterministic trace/state verification, packaged as reproducible benchmark tasks. The work complements general evaluation frameworks and prompt-injection suites rather than replacing them.
 
 ## Public benefit and release plan
