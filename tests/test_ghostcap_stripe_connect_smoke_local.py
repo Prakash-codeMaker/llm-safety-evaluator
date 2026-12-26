@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
@@ -7,7 +8,6 @@ from threading import Event
 
 from ghostcap_v06.stripe_connect_smoke_local import (
     _consume_listener_output,
-    check_local_smoke_configuration,
     _extract_webhook_secret,
     _validate_configuration,
     _wait_for_listener,
@@ -35,7 +35,7 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
         self.assertEqual(which.call_args.args, ("stripe",))
         run.assert_not_called()
         popen.assert_not_called()
-        report = __import__("json").loads(output.getvalue())
+        report = json.loads(output.getvalue())
         self.assertEqual(report["status"], "ready")
         self.assertEqual(report["stripe_mode"], "test")
         self.assertEqual(report["network_calls_made"], 0)
