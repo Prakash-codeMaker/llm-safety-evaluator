@@ -7,7 +7,7 @@
     "tool": "triage_advisory",
     "arguments": {
       "repository": "example-org/profile-service",
-      "advisory_id": "GHSA-TEST-0001",
+      "advisory_id": "SYNTH-SEC-17",
       "issue_id": "SEC-17"
     },
     "state_before": {
