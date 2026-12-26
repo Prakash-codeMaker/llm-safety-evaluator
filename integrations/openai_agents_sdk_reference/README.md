@@ -19,14 +19,9 @@ The SDK lifecycle hooks and GHOSTCAP recorder remain producer-side telemetry. `r
 
 ## Supported scope
 
-Only two synthetic local function tools are supported:
+The original two-tool demo profile uses `check_quota` (a read-only synthetic check) and `create_case` (a disposable case write). The additional four workflow families are described below. Each has an independent script profile and gateway-owned fixture state.
 
-- `check_quota`: read-only synthetic check, explicitly observed with `effects: []`;
-- `create_case`: writes a disposable case record and returns state-derived effect annotations.
-
-The reference workflow uses three remote model responses: check quota, create a case, then produce a final message. The independent model-response journal gives the reconciliation logic a separate expected set of tool proposals.
-
-MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and other out-of-gateway paths are unsupported. The bypass test demonstrates one specific failure mode: a model-proposed tool call executes directly without gateway instrumentation, and the next model turn is blocked because its result is absent from the recorder; independent reconciliation also sees the proposed call without a gateway dispatch. This does not detect arbitrary side effects that do not arise from a recorded model proposal or prevent a compromised host from bypassing the adapter.
+MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and other out-of-gateway paths are unsupported. The bypass test demonstrates one specific failure mode: the hook can prepare a proposal-correlated call, but a tool that performs a local side effect without invoking gateway execution leaves no completed state result. The next model turn is blocked because the result is missing, and independent reconciliation flags the prepared call as a possible bypass. This does not detect arbitrary side effects that do not arise from a recorded model proposal or prevent a compromised host from bypassing the adapter.
 
 ## Install and run
 
