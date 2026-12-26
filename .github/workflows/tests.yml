@@ -52,11 +52,13 @@ jobs:
       - name: Smoke-test local Ollama Agents runner in dry-run mode
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --provider ollama --model qwen3:4b-instruct
       - name: Smoke-test Qwen3 adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6 --repetitions 3
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
       - name: Smoke-test Llama 3.2 adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6 --repetitions 3
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
       - name: Smoke-test Mistral 7B adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
+      - name: Test adversarial suite request and token budgets
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_budget.py" -v
       - name: Smoke-test runtime-to-pack bridge without provider calls
         run: python tools/run_ghostcap_openai_agents_scenario_pack.py --model qwen3:4b-instruct --max-turns 6 --repetitions 1
       - name: Smoke-test offline runtime-pack replay CLI
