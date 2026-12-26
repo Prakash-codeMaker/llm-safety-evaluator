@@ -29,6 +29,8 @@ The adapter never infers result visibility from call order. A result omitted fro
 
 ## Optional actor and semantic context
 
+Default hooks preserve the original trace schema and hashes. Supplying either resolver or explicit context configuration enables enriched context capture automatically; pass `include_context=True` to enable timestamps/session/source fields without an actor resolver.
+
 The host may provide stable identity and domain-specific context resolvers. These callbacks must use the runtime identity provider and authoritative lookup/approval services; they must not read actor, recipient, object or approval values from model prose or tool arguments.
 
 ```python
