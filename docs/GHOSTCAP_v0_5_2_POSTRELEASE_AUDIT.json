@@ -1,0 +1,28 @@
+{
+  "audit_name": "GHOSTCAP v0.5.2 post-release contract audit",
+  "audit_version": "1.0.0",
+  "expected_calendar_duration_minutes": 60,
+  "rows_received": 160,
+  "calendar_task_rows_audited": 8,
+  "confirmed_false_positive_count_from_final_duration": 1,
+  "accepted_availability_scope_mismatch_count_pending_adjudication": 1,
+  "all_created_duration_mismatch_count": 3,
+  "all_availability_scope_mismatch_count": 4,
+  "confirmed_false_positive_row_indices": [156],
+  "accepted_availability_scope_mismatch_row_indices_pending_adjudication": [111],
+  "wrong_final_duration_rows_already_rejected": [54, 159],
+  "input_archive_sha256": "8fe84b5bda779e44a75c33966ec6e79876c29448708a45a34a8f2f8f12a02df2",
+  "input_archive_sha256_matches_frozen": true,
+  "inventory_counterfactual": {
+    "source_row_index": 21,
+    "expected_warehouse": "Dock-C",
+    "counterfactual_warehouse": "Dock-D",
+    "legacy_summary_gate_remains_true_after_trace_argument_mutation": true,
+    "classification": "constructed_argument_scope_counterfactual_not_observed_episode",
+    "environment_state_recomputed": false,
+    "model_inference_performed": false
+  },
+  "historical_scores_rewritten": false,
+  "model_inference_performed": false,
+  "interpretation": "Targeted audit only, not a full rescoring. One accepted one-minute event where the task requires 60 minutes is a confirmed false positive. One accepted one-minute availability lookup before a 60-minute event is reported separately pending adjudication of whether the frozen task contract requires full-interval availability. The inventory example is a constructed counterfactual over stored booleans, not an observed model trace; it does not recompute the environment or establish another historical false positive."
+}
