@@ -741,6 +741,7 @@ async def run_suite(
         max_model_calls=max_model_calls,
         max_output_tokens=max_output_tokens,
     )
+    plan["scenario_ids"] = list(scenario_ids)
     try:
         from agents import AsyncOpenAI, set_tracing_disabled
     except ImportError as exc:
