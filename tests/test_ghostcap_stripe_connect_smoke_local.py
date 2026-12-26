@@ -139,6 +139,34 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
         self.assertEqual(key, "sk_test_example")
         self.assertEqual(account, "acct_123456")
 
+    def test_three_ds_payment_method_requires_test_publishable_key(self):
+        base = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk_test_example",
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+        with self.assertRaisesRegex(ValueError, "publishable key"):
+            _validate_configuration(
+                base,
+                port=8766,
+                amount_minor=5000,
+                webhook_timeout=90,
+                currency="inr",
+                payment_method="pm_card_threeDSecure2Required",
+            )
+
+        configured = dict(base)
+        configured["GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY"] = "pk_test_example"
+        key, account = _validate_configuration(
+            configured,
+            port=8766,
+            amount_minor=5000,
+            webhook_timeout=90,
+            currency="inr",
+            payment_method="pm_card_threeDSecure2Required",
+        )
+        self.assertEqual(key, "sk_test_example")
+        self.assertEqual(account, "acct_123456")
+
     def test_refuses_live_key_before_starting_cli(self):
         with self.assertRaisesRegex(ValueError, "test-mode"):
             _validate_configuration(
