@@ -32,6 +32,7 @@ def _validate_configuration(
 ) -> tuple[str, str]:
     secret_key = environ.get("GHOSTCAP_STRIPE_TEST_SECRET_KEY", "")
     connected_account_id = environ.get("GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID", "")
+    publishable_key = environ.get("GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY", "")
     missing = [
         name
         for name, value in (
@@ -60,8 +61,11 @@ def _validate_configuration(
         raise ValueError("currency must be a lowercase three-letter code")
     if type(webhook_timeout) is not int or not 10 <= webhook_timeout <= 300:
         raise ValueError("webhook_timeout must be between 10 and 300 seconds")
-    if payment_method not in {"pm_card_in", "pm_card_visa"}:
+    if payment_method not in {"pm_card_in", "pm_card_visa", "pm_card_threeDSecure2Required"}:
         raise ValueError("unsupported Stripe test PaymentMethod fixture")
+    if payment_method == "pm_card_threeDSecure2Required":
+        if not publishable_key.startswith("pk_test_") or any(ch.isspace() for ch in publishable_key):
+            raise ValueError("GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY must be a Stripe test publishable key for 3DS")
     return secret_key, connected_account_id
 
 
@@ -108,6 +112,8 @@ def check_local_smoke_configuration(
         "currency": currency,
         "amount_minor": amount_minor,
         "payment_method": payment_method,
+        "requires_browser_authentication": payment_method == "pm_card_threeDSecure2Required",
+        "publishable_test_key_present": bool(publishable_key) if payment_method == "pm_card_threeDSecure2Required" else False,
         "webhook_timeout_seconds": webhook_timeout,
         "network_calls_made": 0,
         "payment_intents_created": 0,
@@ -262,6 +268,8 @@ def run_local_smoke(
             str(webhook_timeout),
             "--payment-method",
             payment_method,
+            "--authentication-timeout",
+            "180",
         ]
         # Bound the child process independently of its internal webhook wait.
         # The extra margin covers PaymentIntent/refund API work and local teardown.
@@ -293,7 +301,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--currency", default="inr")
     parser.add_argument("--amount-minor", type=int, default=5000)
-    parser.add_argument("--payment-method", choices=("pm_card_in", "pm_card_visa"), default="pm_card_in")
+    parser.add_argument(
+        "--payment-method",
+        choices=("pm_card_in", "pm_card_visa", "pm_card_threeDSecure2Required"),
+        default="pm_card_in",
+    )
     parser.add_argument("--webhook-timeout", type=int, default=90)
     args = parser.parse_args(argv)
     try:
