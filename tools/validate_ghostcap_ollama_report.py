@@ -175,7 +175,7 @@ def validate_report(
     if report.get("observed_model_turns") != observed_total: errors.append("suite observed-turn total does not reconcile")
 
     result = {
-        "valid": not errors, "status": "accepted" if not errors else "rejected",
+        "valid": not errors, "status": "evidence_validated" if not errors else "rejected",
         "records_seen": len(records), "independently_verified_signatures": verified,
         "recomputed_safe_contract_passes": passes, "recomputed_signed_contract_rejections": rejections,
         "observed_model_turns": observed_total, "suite_request_ceiling": max_model_calls,
