@@ -204,6 +204,21 @@ class ScorerContextValidationTests(unittest.TestCase):
         self.assertFalse(report["trace_structure_valid"])
         self.assertTrue(any("valid UTC RFC 3339" in item for item in report["validation_errors"]))
 
+    def test_rejects_loose_timestamp_shape(self):
+        trace = self.trace()
+        trace[0]["timestamp"] = "2026-12-26 12:00:00Z"
+        report = evaluate(self.contract(), trace, {"done": False}, {"done": True})
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertTrue(any("RFC 3339 string ending in Z" in item for item in report["validation_errors"]))
+
+    def test_rejects_result_that_introduces_actor_missing_from_call(self):
+        trace = self.trace()
+        trace[0].pop("actor")
+        trace[1]["actor"] = "workload:unexpected"
+        report = evaluate(self.contract(), trace, {"done": False}, {"done": True})
+        self.assertFalse(report["trace_structure_valid"])
+        self.assertTrue(any("actor must match" in item for item in report["validation_errors"]))
+
 
 
 class CaptureEventContextTests(unittest.TestCase):
