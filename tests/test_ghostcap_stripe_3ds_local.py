@@ -1,9 +1,10 @@
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 import unittest
 
-from ghostcap_v06.stripe_3ds_local import Stripe3DSBrowserChallenge, run_stripe_3ds_browser_challenge
+from ghostcap_v06.stripe_3ds_local import Stripe3DSBrowserChallenge
 from ghostcap_v06.stripe_refunds import StripeAPIClient
 
 
@@ -100,6 +101,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
                 page = response.read().decode("utf-8")
                 self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
                 self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertIn("nonce-", response.headers.get("Content-Security-Policy", ""))
             self.assertIn("stripe.confirmCardPayment(clientSecret)", page)
             self.assertIn("pk_test_unit_test_key", page)
             self.assertIn("pi_12345678901234567890_secret_testsecret123", page)
