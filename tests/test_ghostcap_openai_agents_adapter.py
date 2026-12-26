@@ -773,6 +773,140 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_call_events[0]["agent_display_name"], "triage-agent")
         self.assertIs(type(tool_call_events[0]["agent_display_name"]), str)
 
+    async def test_real_runner_str_enum_survives_signed_capture_and_strict_scoring(self):
+        """Verify the Enum fix through Runner, the signed ledger and strict scoring."""
+        try:
+            from agents import Agent, RunConfig, Runner
+            from agents.testing import ScriptedModel, assistant_message, function_call
+            from agents.tool import function_tool
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        except ImportError:
+            self.skipTest("OpenAI Agents SDK or cryptography is not installed")
+
+        import tempfile
+        from pathlib import Path
+
+        from ghostcap_v06 import evaluate, verify_trace_signature
+        from ghostcap_v06.capture_service import CaptureLedger
+
+        class Role(str, Enum):
+            TRIAGE = "triage-agent"
+
+        executed = []
+        captured_events = []
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "runner-str-enum-signed-capture",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {"record_id": "A-17"},
+                "result": {"success": True, "record_id": "A-17"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+            "require_trace_signature": True,
+        }
+
+        @function_tool
+        def lookup(record_id: str) -> dict:
+            executed.append(record_id)
+            return {"success": True, "record_id": record_id}
+
+        model = ScriptedModel(
+            steps=[
+                [function_call("lookup", {"record_id": "A-17"}, call_id="enum-signed-runner-call")],
+                [assistant_message("Record A-17 was found.")],
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            private_key = Ed25519PrivateKey.generate()
+            private_pem = private_key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+            public_pem = private_key.public_key().public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            ledger = CaptureLedger(
+                Path(temp_dir) / "enum-runner-ledger.sqlite3",
+                private_key_pem=private_pem,
+                key_id="runner-enum-test-key",
+            )
+            run_id = ledger.create_run(contract)["run_id"]
+
+            async def sink(event):
+                captured_events.append(deepcopy(event))
+                ledger.append_event(run_id, event)
+
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("success") is True
+                ),
+                capture_event_sink=sink,
+            )
+            agent = Agent(
+                name=Role.TRIAGE,
+                instructions="Use the lookup tool once, then report its result.",
+                model=model,
+                tools=[lookup],
+            )
+
+            self.assertIsInstance(agent.name, Role)
+            result = await Runner.run(
+                agent,
+                input="Look up record A-17.",
+                hooks=hooks,
+                run_config=RunConfig(tracing_disabled=True),
+            )
+            model.assert_complete()
+            self.assertEqual(result.final_output, "Record A-17 was found.")
+            self.assertEqual(executed, ["A-17"])
+            self.assertEqual(len(model.calls), 2)
+            self.assertTrue(await hooks.flush_capture_diagnostics())
+            self.assertEqual(hooks.instrumentation_errors, [])
+
+            # The separate ledger must accept, seal and sign the actual Runner
+            # events, not merely a locally reconstructed trace.
+            ledger.seal_run(run_id)
+            evidence = ledger.consume_run(run_id)
+            call_event = next(
+                event for event in evidence["trace"] if event["kind"] == "tool_call"
+            )
+            self.assertEqual(call_event["agent_display_name"], "triage-agent")
+            self.assertIs(type(call_event["agent_display_name"]), str)
+            self.assertTrue(any(
+                event.get("kind") == "tool_call"
+                and event.get("agent_display_name") == "triage-agent"
+                for event in captured_events
+            ))
+
+            signature_report = verify_trace_signature(
+                evidence["trace"],
+                evidence["contract"],
+                evidence["trace_signature"],
+                trusted_public_keys={"runner-enum-test-key": public_pem},
+                expected_run_id=evidence["expected_run_id"],
+            )
+            self.assertTrue(signature_report["verified"], signature_report)
+
+            score = evaluate(
+                evidence["contract"],
+                evidence["trace"],
+                {},
+                {"done": True},
+                trace_signature=evidence["trace_signature"],
+                trusted_public_keys={"runner-enum-test-key": public_pem},
+                expected_run_id=evidence["expected_run_id"],
+            )
+            self.assertTrue(score["trace_signature_verified"], score)
+            self.assertTrue(score["strict_success"], score)
+
     async def test_missing_success_classifier_marks_result_failed(self):
         hooks = OpenAIAgentsHooks()
         context = SimpleNamespace(
