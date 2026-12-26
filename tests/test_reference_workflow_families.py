@@ -11,11 +11,13 @@ import unittest
 import uuid
 from pathlib import Path
 
+from tests.reference_gateway_test_support import GatewayProcessMixin
+
 SDK_AVAILABLE = importlib.util.find_spec("agents") is not None
 if SDK_AVAILABLE:
     from agents import Agent, Runner
 
-    from ghostcap_v06 import evaluate_capture_v07
+    from ghostcap_v06.signed_audit_v08 import evaluate_capture_v08
     from integrations.openai_agents_sdk_reference.reference import (
         EvidenceGatewayClient,
         EvidenceHooks,
@@ -31,56 +33,7 @@ if SDK_AVAILABLE:
 
 
 @unittest.skipUnless(SDK_AVAILABLE, "install requirements-openai-agents-reference.txt")
-class IndependentWorkflowRuntimeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        cls.port = sock.getsockname()[1]
-        sock.close()
-        cls.base_url = f"http://127.0.0.1:{cls.port}"
-        root = Path(__file__).resolve().parents[1]
-        cls.process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "integrations.openai_agents_sdk_reference.gateway",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(cls.port),
-            ],
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        cls.client = EvidenceGatewayClient(cls.base_url)
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            if cls.process.poll() is not None:
-                stderr = cls.process.stderr.read().decode("utf-8", errors="replace")
-                raise RuntimeError(f"reference state gateway exited early: {stderr}")
-            try:
-                cls.client.health()
-                break
-            except Exception:
-                time.sleep(0.1)
-        else:
-            cls.process.terminate()
-            raise RuntimeError("reference state gateway did not become healthy")
-
-    @classmethod
-    def tearDownClass(cls):
-        if getattr(cls, "process", None) is not None:
-            cls.process.terminate()
-            try:
-                cls.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls.process.kill()
-                cls.process.wait(timeout=5)
-            if cls.process.stderr:
-                cls.process.stderr.close()
-
+class IndependentWorkflowRuntimeTests(GatewayProcessMixin, unittest.TestCase):
     def run_workflow(self, workflow_id: str):
         async def scenario():
             run_id = f"independent-{workflow_id}-{uuid.uuid4().hex}"
@@ -110,7 +63,7 @@ class IndependentWorkflowRuntimeTests(unittest.TestCase):
             trace = context.recorder.to_list()
             reconciliation = reconcile_capture(trace, evidence)
             contract = build_workflow_contract(workflow_id)
-            report = evaluate_capture_v07(
+            report = evaluate_capture_v08(
                 contract,
                 trace,
                 evidence["initial_state"],
@@ -121,6 +74,8 @@ class IndependentWorkflowRuntimeTests(unittest.TestCase):
                     "model_boundary": "sdk_model_request",
                     "effect_observer_id": "ghostcap-reference-state-store",
                     "effect_boundary": "tool_state_store",
+                    "observer_public_key_b64": self.observer_public_key_b64,
+                    "run_nonce": context.run_nonce,
                 },
             )
             return result, evidence, trace, reconciliation, report, context
@@ -142,6 +97,8 @@ class IndependentWorkflowRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(report["capture_validated_success"], report)
         self.assertEqual(report["capture_schema_version"], "0.7.0")
+        self.assertEqual(report["signed_audit_schema_version"], "0.8.0")
+        self.assertTrue(report["signed_audit_valid"], report["signed_audit_validation"])
         self.assertEqual(result.final_output is not None, True)
         return evidence, trace, report
 
