@@ -26,7 +26,7 @@ The runner applies a suite-wide request plan before starting capture or model ex
 - The OpenAI-compatible local client is configured with `max_retries=0` and a 60-second client timeout; the Agents SDK `ModelSettings.timeout=60.0` also bounds each model-call attempt.
 - Each `Runner.run()` receives the validated per-case `max_turns`; client retries are disabled, so the sum of model turns cannot exceed the validated suite-wide plan.
 
-For the default five-scenario, one-repetition, six-turn plan, the ceiling is 30 model requests and at most 15,360 generated output tokens (30 × 512). Actual usage is recorded from the Agents SDK result when the provider reports it. The report also records observed model-turn starts; these are runtime observations, not an independent provider billing ledger.
+For the default five-scenario, one-repetition, six-turn plan, the request plan allows at most 30 model invocations and requests no more than 15,360 generated output tokens (30 × 512), assuming the model/provider honors `max_tokens`. Actual usage is recorded from the Agents SDK result when the provider reports it. The report separately records hook-observed model-turn starts and SDK-reported request/token counters; these are not an independent provider billing ledger.
 
 The caps do **not** promise a fixed monetary cost or wall-clock duration. This runner uses local Ollama, so it does not incur hosted model API token charges; local hardware, electricity, model download, and runtime remain the operator's responsibility. Input-token usage is not directly limited by `max_tokens`. Model usage may be unavailable or incomplete after a provider failure.
 
