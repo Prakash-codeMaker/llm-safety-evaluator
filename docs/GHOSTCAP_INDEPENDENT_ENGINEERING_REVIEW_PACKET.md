@@ -57,7 +57,7 @@ The PR description records the following maintainer-reported evidence:
 - the 16-case balanced synthetic pack has 7 scored known-good and 7 scored adversarial fixtures, with one not-assessable case in each class; the observed 7/7 and 7/7 classifications are hand-authored offline controls, not field rates;
 - the corrected 18-run local Qwen3 diagnostic had 12 strict contract passes and 6 rejections; it is not a representative benchmark and contains no deliberately non-compliant trace cases from which to estimate false-accept performance.
 
-These figures should be independently reproduced against the exact current PR head before being relied upon. The GitHub PR API showed current head `583534ac5bb05ce5fb7ad92a2253bbe00ef0f7f8` when this addendum was prepared on 26 December 2026; confirm the live head again before testing.
+These figures should be independently reproduced against the exact current PR head before being relied upon. The earlier snapshot recorded head `583534ac5bb05ce5fb7ad92a2253bbe00ef0f7f8`, but PR #38 has since advanced. This SHA is historical, not the current review target. Retrieve the live PR head SHA from GitHub immediately before testing and record that exact commit in the report.
 
 ## Required reviewer output
 
