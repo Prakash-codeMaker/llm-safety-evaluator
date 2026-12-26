@@ -133,6 +133,20 @@ class SignedObserverAuditV08Tests(unittest.TestCase):
         self.assertTrue(any("key_id does not match" in item for item in report["errors"]))
         self.assertTrue(any("signature verification failed" in item for item in report["errors"]))
 
+    def test_signature_bytes_tampering_is_rejected(self):
+        evidence, public_key, _ = build_evidence()
+        evidence["audit_events"][2]["signature_ed25519"] = base64.b64encode(b"x" * 64).decode("ascii")
+        report = verify(evidence, public_key)
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("signature verification failed" in item for item in report["errors"]))
+
+    def test_replay_of_a_prior_run_chain_is_rejected_by_new_nonce(self):
+        evidence, public_key, _ = build_evidence()
+        evidence["run_nonce"] = "z" * 48
+        report = verify(evidence, public_key, expected_nonce="y" * 48)
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("out-of-band nonce" in item for item in report["errors"]))
+
     def test_run_nonce_is_pinned_outside_the_evidence(self):
         evidence, public_key, _ = build_evidence()
         report = verify(evidence, public_key, expected_nonce="x" * 48)
