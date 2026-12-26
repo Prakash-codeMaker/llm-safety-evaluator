@@ -272,13 +272,13 @@ class ScorerContextValidationTests(unittest.TestCase):
         self.assertFalse(report["trace_structure_valid"])
         self.assertTrue(any("RFC 3339 string ending in Z" in item for item in report["validation_errors"]))
 
-    def test_rejects_result_that_introduces_actor_missing_from_call(self):
+    def test_readiness_auditor_reports_result_only_actor(self):
         trace = self.trace()
         trace[0].pop("actor")
-        trace[1]["actor"] = "workload:unexpected"
-        report = evaluate(self.contract(), trace, {"done": False}, {"done": True})
-        self.assertFalse(report["trace_structure_valid"])
-        self.assertTrue(any("actor must match" in item for item in report["validation_errors"]))
+        report = audit_trace_readiness(trace)
+        self.assertFalse(report["complete_profile"])
+        self.assertEqual(report["field_coverage"]["actor"]["missing_call_ids"], ["c1"])
+        self.assertTrue(any("actor" in item for item in report["context_consistency_warnings"]))
 
 
 
