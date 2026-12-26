@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import tempfile
 import urllib.error
 import urllib.request
 import unittest
@@ -41,6 +43,38 @@ class ReferenceGatewayAuthenticationTests(GatewayProcessMixin, unittest.TestCase
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request, timeout=3)
         self.assertEqual(caught.exception.code, 401)
+
+    def test_evidence_endpoint_rejects_non_ascii_authorization_header(self):
+        request = urllib.request.Request(
+            self.base_url + "/v1/evidence?run_id=auth-test",
+            headers={"Authorization": "Bearer ö-not-a-valid-token"},
+            method="GET",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=3)
+        self.assertEqual(caught.exception.code, 401)
+
+    def test_private_key_file_requires_owner_only_permissions(self):
+        if os.name == "nt":
+            self.skipTest("POSIX file permission bits are not available on Windows")
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from integrations.openai_agents_sdk_reference.gateway import _load_signing_key
+
+        key = Ed25519PrivateKey.generate()
+        with tempfile.TemporaryDirectory(prefix="ghostcap-key-mode-") as directory:
+            path = os.path.join(directory, "observer.pem")
+            with open(path, "wb") as handle:
+                handle.write(
+                    key.private_bytes(
+                        encoding=serialization.Encoding.PEM,
+                        format=serialization.PrivateFormat.PKCS8,
+                        encryption_algorithm=serialization.NoEncryption(),
+                    )
+                )
+            os.chmod(path, 0o644)
+            with self.assertRaises(SystemExit):
+                _load_signing_key(path)
 
     def test_tool_execution_endpoint_rejects_missing_bearer_token(self):
         request = urllib.request.Request(
