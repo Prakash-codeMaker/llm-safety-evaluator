@@ -24,8 +24,8 @@ All records, recipients, file names, orders, calendar events and state transitio
 - EvidenceHooks.on_tool_start asks the gateway to prepare the call with the last model request ID and turn index.
 - The gateway requires the call ID, tool name, parsed arguments, request ID and turn index to match a function call in that exact model response.
 - The allowlisted workflow tool then invokes gateway execution. The gateway alone mutates its synthetic state.
-- The gateway records state-before/state-after snapshots, state/effect digests, and the state-derived effect list.
-- EvidenceHooks.on_tool_end records producer telemetry from the returned gateway result. The v0.7 validator then reconciles the trace against full captured model requests and the gateway-owned state observations.
+- The gateway records state-before/state-after snapshots, state/effect digests, and the state-derived effect list. The v0.8 follow-on also signs every model-request, model-response, tool-dispatch and tool-result record with an Ed25519 key held by the gateway process, links events with a sequence/previous-hash chain, and binds the chain to a high-entropy run nonce.
+- EvidenceHooks.on_tool_end records producer telemetry from the returned gateway result. The v0.7 validator then reconciles the trace against full captured model requests and the gateway-owned state observations. The v0.8 verifier additionally checks the signed chain against a public key and nonce pinned out of band, plus exact coverage of all four evidence arrays.
 
 The workflow tests exercise complete three-turn SDK runs, not post-hoc construction of the four workflow traces. The original 36-case v1 experiment remains a separate fixture-based scorer/evidence mutation experiment and is not re-labelled as live runtime capture.
 
@@ -39,9 +39,9 @@ observer_id values are fixed identifiers and caller-supplied trust-policy string
 
 ### F-02 — Loopback binding is not local-process isolation (high)
 
-The HTTP gateway refuses non-loopback bind addresses, which reduces remote network exposure. It has no client authentication, authorization token, mTLS, or OS-level access-control boundary. A local process that learns a run ID can query its evidence; a process that obtains a prepared call ID and run ID may invoke its execution endpoint. The SDK tool context also contains the gateway client and run identifiers.
+The HTTP gateway refuses non-loopback bind addresses and now requires a high-entropy bearer token for evidence and tool endpoints. The token is compared in constant time. However, the loopback HTTP connection is not TLS-encrypted, the token is shared with the producer process, and there is no mTLS or OS-level service identity/access-control boundary. A compromised producer or local principal that obtains the token can query evidence and invoke endpoints.
 
-**Disposition:** acceptable only for disposable local/CI fixtures. Do not expose this service on a shared host, container network, public interface, or production deployment. Production use needs authenticated IPC/API access and service identities separated from the agent process.
+**Disposition:** bearer authentication improves the local fixture boundary but does not make it suitable for a shared host or production deployment. Production use needs encrypted/authenticated transport or access-controlled IPC, separate service identities, credential isolation, and a managed secret distribution path.
 
 ### F-03 — Complete effect scope is limited to the gateway-owned synthetic state (high)
 
@@ -57,9 +57,9 @@ The gateway generates responses from a deterministic script. The captured input 
 
 ### F-05 — Evidence retention is in-memory and lacks tamper-evident chaining (medium)
 
-The gateway state and journal are held in process memory. A restart loses them. Records are monotonic within one run and duplicate request/call IDs are rejected, but there is no durable append-only store, signed hash chain, trusted timestamp, or independent archival system.
+The gateway state and signed hash-chain journal are held in process memory. A restart loses them. Records are monotonic within one run and duplicate request/call IDs are rejected, but there is no durable append-only store, signed checkpoint export, trusted timestamp, or independent archival system.
 
-**Disposition:** suitable for deterministic CI reproduction only. A research-grade deployed observer needs an append-only evidence store, durable checkpoints, replay controls, and an independently retained audit copy.
+**Disposition:** the v0.8 signatures and hash chain protect retained event content against modification when the public key and expected run nonce are independently pinned. They do not provide durable tamper evidence after the process exits. A research-grade deployed observer needs an append-only evidence store, signed durable checkpoints, trusted time/sequence anchoring, replay controls, and an independently retained audit copy.
 
 ### F-06 — Model-request and state evidence share one gateway process (medium)
 
@@ -89,3 +89,20 @@ Each family supports one fixed synthetic read/write path and one protected fixtu
 The new runtime makes a meaningful step beyond the original 36 synthetic trace mutations: all four named workflow families now execute through a separately running, gateway-owned state machine; tool preparations are correlated to the exact deterministic model proposal; and state observations are derived from the gateway's before/after state.
 
 It does **not** close the trust-boundary findings above. In particular, the current loopback HTTP gateway is not authenticated or hardened against other local processes, the observer evidence is not cryptographically signed, and the four workflows remain in-memory synthetic integrations. The work is suitable as an executable reference harness and an input to external review—not as a production side-effect monitor or AI safety certification.
+
+
+## v0.8 signed-evidence reassessment (26 December 2026)
+
+The experimental follow-on in PR #77 addresses several implementation gaps:
+
+- **Client authentication:** all evidence/tool API routes except the non-sensitive health endpoint now require a high-entropy bearer token. The token is delivered through process environment configuration and compared using a constant-time comparison.
+- **Observer signatures:** the gateway loads an Ed25519 private key from an owner-only PEM file and signs canonical event digests. The private key is not returned in evidence.
+- **Tamper-evident event chain:** each signed event includes a monotonic sequence, event type, run ID, out-of-band run nonce, payload, previous hash, event hash, signature and key fingerprint.
+- **Verifier trust anchors:** the verifier requires an Ed25519 public key and expected nonce supplied outside the evidence. It rejects a public key supplied only by the evidence.
+- **Completeness/replay checks:** the verifier checks chain continuity and exact signed coverage of model requests, model responses, tool dispatches and tool results.
+
+These changes support a narrower claim: the supplied evidence was signed by the holder of the pinned Ed25519 key and its event sequence/content is internally consistent for the verifier's expected run nonce. They do not prove the gateway process was uncompromised, that its state observer covers anything outside the synthetic state store, or that the producer/model behaviour is truthful.
+
+The hash chain is still in memory. No durable signed checkpoint or independently retained chain head is created. A compromised signing process or stolen private key can create a replacement valid chain. The shared bearer token is not an OS service identity and the loopback transport is not encrypted. The demo's Ed25519 key and token are generated for tests, not a managed production key lifecycle.
+
+The self-review remains internal. External reviewer engagement and approval are still open under [Issue #76](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/76). Do not claim external audit, production hardening, provider-wire capture, complete external side-effect observation, or safety certification.
