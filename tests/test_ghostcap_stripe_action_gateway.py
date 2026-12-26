@@ -431,6 +431,42 @@ class StripeActionGatewayTests(unittest.TestCase):
                         now_unix=now,
                     )
 
+    def test_webhook_signature_requires_ascii_timestamp_and_allows_multiple_v1_signatures(self):
+        from ghostcap_v06.stripe_action_gateway import verify_stripe_webhook_signature
+
+        raw_body = json.dumps(
+            {"id": "evt_rotation12345678", "object": "event", "type": "refund.updated"},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        # Stripe may include multiple v1 signatures during secret rotation;
+        # verification must accept the header when any v1 signature is valid.
+        event = verify_stripe_webhook_signature(
+            raw_body,
+            f"t={now},v1={'0' * 64},v1={signature}",
+            endpoint_secret=endpoint_secret,
+            now_unix=now,
+        )
+        self.assertEqual(event["id"], "evt_rotation12345678")
+
+        # Python's int() accepts several Unicode decimal digit sets. The
+        # protocol timestamp must nevertheless be canonical ASCII decimal.
+        arabic_indic = str(now).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+        with self.assertRaisesRegex(ValueError, "timestamp field is invalid"):
+            verify_stripe_webhook_signature(
+                raw_body,
+                f"t={arabic_indic},v1={signature}",
+                endpoint_secret=endpoint_secret,
+                now_unix=now,
+            )
+
     def test_signed_webhook_refreshes_provider_status_and_preserves_immutable_receipt_history(self):
         self.transport.status = "pending"
         initial = self.execute()
