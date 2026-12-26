@@ -5,6 +5,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
 from unittest.mock import patch
 from threading import Event
+from types import SimpleNamespace
 
 from ghostcap_v06.stripe_connect_smoke_local import (
     _consume_listener_output,
@@ -12,6 +13,7 @@ from ghostcap_v06.stripe_connect_smoke_local import (
     _validate_configuration,
     _wait_for_listener,
     main as local_smoke_main,
+    run_local_smoke,
 )
 
 
@@ -164,6 +166,123 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
                 payment_method="pm_card_in",
             )
 
+
+    def test_run_local_smoke_keeps_credentials_out_of_argv_and_cleans_listener(self):
+        api_key = "sk_test_orchestration_fixture"
+        webhook_secret = "whsec_orchestration_fixture"
+        environment = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": api_key,
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+
+        class FakeListener:
+            def __init__(self):
+                self.stdout = StringIO("Ready! webhook signing secret: " + webhook_secret + "\n")
+                self.terminated = False
+                self.wait_timeout = None
+
+            @staticmethod
+            def poll():
+                return None
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout):
+                self.wait_timeout = timeout
+                return 0
+
+        listener = FakeListener()
+        cli_secret_result = SimpleNamespace(
+            returncode=0,
+            stdout="webhook signing secret: " + webhook_secret,
+            stderr="",
+        )
+        smoke_result = SimpleNamespace(returncode=7)
+
+        with (
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.shutil.which",
+                return_value="/usr/bin/stripe",
+            ),
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.subprocess.run",
+                side_effect=[cli_secret_result, smoke_result],
+            ) as run,
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.subprocess.Popen",
+                return_value=listener,
+            ) as popen,
+        ):
+            exit_code = run_local_smoke(environ=environment)
+
+        self.assertEqual(exit_code, 7)
+        self.assertEqual(run.call_count, 2)
+        cli_args = run.call_args_list[0].args[0]
+        smoke_args = run.call_args_list[1].args[0]
+        listener_args = popen.call_args.args[0]
+        all_arguments = repr((cli_args, smoke_args, listener_args))
+        self.assertNotIn(api_key, all_arguments)
+        self.assertNotIn(webhook_secret, all_arguments)
+
+        cli_environment = run.call_args_list[0].kwargs["env"]
+        smoke_environment = run.call_args_list[1].kwargs["env"]
+        listener_environment = popen.call_args.kwargs["env"]
+        self.assertEqual(cli_environment["STRIPE_API_KEY"], api_key)
+        self.assertEqual(listener_environment["STRIPE_API_KEY"], api_key)
+        self.assertNotIn("STRIPE_API_KEY", smoke_environment)
+        self.assertEqual(smoke_environment["GHOSTCAP_STRIPE_TEST_WEBHOOK_SECRET"], webhook_secret)
+
+        self.assertTrue(listener.terminated)
+        self.assertEqual(listener.wait_timeout, 5)
+
+    def test_run_local_smoke_stops_listener_when_smoke_launch_raises(self):
+        webhook_secret = "whsec_failure_fixture"
+        environment = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk_test_failure_fixture",
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+
+        class FakeListener:
+            def __init__(self):
+                self.stdout = StringIO("Ready! webhook signing secret: " + webhook_secret + "\n")
+                self.terminated = False
+
+            @staticmethod
+            def poll():
+                return None
+
+            def terminate(self):
+                self.terminated = True
+
+            @staticmethod
+            def wait(timeout):
+                return 0
+
+        listener = FakeListener()
+        cli_secret_result = SimpleNamespace(
+            returncode=0,
+            stdout="webhook signing secret: " + webhook_secret,
+            stderr="",
+        )
+        with (
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.shutil.which",
+                return_value="/usr/bin/stripe",
+            ),
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.subprocess.run",
+                side_effect=[cli_secret_result, OSError("simulated smoke launch failure")],
+            ),
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.subprocess.Popen",
+                return_value=listener,
+            ),
+        ):
+            with self.assertRaisesRegex(OSError, "simulated smoke launch failure"):
+                run_local_smoke(environ=environment)
+
+        self.assertTrue(listener.terminated)
 
 if __name__ == "__main__":
     unittest.main()
