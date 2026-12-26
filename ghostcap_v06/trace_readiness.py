@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from datetime import datetime, timezone
 import tempfile
 from pathlib import Path
 from typing import Any, Sequence
@@ -35,14 +37,25 @@ PROFILE_FIELDS = (
 )
 
 
-def _present(value: Any) -> bool:
-    if value is None:
+def _present(field: str, event: dict[str, Any]) -> bool:
+    """Check expected type and non-empty semantics for one profile field."""
+    if field not in event or event[field] is None:
         return False
-    if type(value) is str:
-        return bool(value.strip())
-    if type(value) is dict:
-        return bool(value)
-    return True
+    value = event[field]
+    if field in {"state_before", "state_after"}:
+        # An empty object is still a present and valid snapshot.
+        return type(value) is dict
+    if type(value) is not str or not value.strip():
+        return False
+    if field == "timestamp":
+        if re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z", value) is None:
+            return False
+        try:
+            parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+        except ValueError:
+            return False
+        return parsed.tzinfo is not None and parsed.utcoffset() == timezone.utc.utcoffset(parsed)
+    return len(value) <= 256
 
 
 def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
@@ -96,7 +109,7 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
         missing: list[str] = []
         for call_id, call in calls.items():
             source_event = call if field_to_event[field] == "call" else results.get(call_id, {})
-            if not _present(source_event.get(field)):
+            if not _present(field, source_event):
                 missing.append(call_id)
         present_count = len(calls) - len(missing)
         missing_by_field[field] = missing
