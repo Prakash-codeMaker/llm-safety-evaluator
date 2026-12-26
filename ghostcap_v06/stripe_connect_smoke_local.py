@@ -263,7 +263,14 @@ def run_local_smoke(
             "--payment-method",
             payment_method,
         ]
-        result = subprocess.run(command, env=smoke_env, check=False)
+        # Bound the child process independently of its internal webhook wait.
+        # The extra margin covers PaymentIntent/refund API work and local teardown.
+        result = subprocess.run(
+            command,
+            env=smoke_env,
+            check=False,
+            timeout=webhook_timeout + 120,
+        )
         return result.returncode
     finally:
         if listener is not None:
@@ -312,6 +319,14 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("INTERRUPTED: Stripe CLI listener was stopped; check the Stripe test Dashboard before retrying.")
         return 130
+    except subprocess.TimeoutExpired:
+        print(
+            "FAILED: smoke runner exceeded its bounded runtime. Inspect the Stripe test Dashboard "
+            "before retrying; a PaymentIntent or refund may already have completed. "
+            "Secrets and Stripe CLI logs were suppressed.",
+            file=sys.stderr,
+        )
+        return 2
     except Exception as exc:
         # Never print CLI output or exception text: either may contain credentials
         # or provider payloads. The exception type is enough for safe triage.
