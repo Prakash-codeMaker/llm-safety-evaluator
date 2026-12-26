@@ -631,6 +631,74 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report["instrumentation_complete"])
         self.assertFalse(report["strict_success"])
 
+    async def test_str_enum_tool_result_mapping_key_is_rejected_without_coercion(self):
+        """A str-backed Enum key must not be silently rewritten by JSON encoding."""
+        class Role(str, Enum):
+            TRIAGE = "triage-agent"
+
+        async def run_case(result, call_id):
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("success") is True
+                )
+            )
+            context = SimpleNamespace(
+                tool_call_id=call_id,
+                tool_name="lookup",
+                tool_arguments="{}",
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            await hooks.on_tool_start(context, None, None)
+            await hooks.on_tool_end(context, None, None, result)
+            return hooks
+
+        enum_hooks = await run_case(
+            {Role.TRIAGE: "ok", "success": True},
+            "call-enum-result-key",
+        )
+        enum_trace = enum_hooks.to_trace()
+        self.assertEqual(
+            enum_trace[1]["result"],
+            {"_ghostcap_unserializable_type": "dict"},
+        )
+        self.assertEqual(
+            enum_hooks.instrumentation_errors[0]["source"],
+            "result_serializer",
+        )
+
+        # The equivalent exact built-in string key remains valid JSON evidence.
+        plain_hooks = await run_case(
+            {Role.TRIAGE.value: "ok", "success": True},
+            "call-plain-result-key",
+        )
+        plain_trace = plain_hooks.to_trace()
+        self.assertEqual(
+            plain_trace[1]["result"],
+            {"triage-agent": "ok", "success": True},
+        )
+        self.assertEqual(plain_hooks.instrumentation_errors, [])
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "str-enum-result-key-must-fail-closed",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {},
+                "result": {"_ghostcap_unserializable_type": "dict"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = enum_hooks.evaluate(contract, {"done": True}, {"done": True})
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+        self.assertEqual(
+            report["instrumentation_errors"][0]["source"],
+            "result_serializer",
+        )
+
     async def test_agent_label_normalization_does_not_relax_tool_result_json_validation(self):
         """Normalize descriptive labels only; keep evidence serialization strict."""
         class AgentName(str, Enum):
