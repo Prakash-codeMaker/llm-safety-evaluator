@@ -70,3 +70,23 @@ A passing deterministic test demonstrates only that this pinned adapter can capt
 - model behaviour, safety, or production readiness.
 
 The model stub generates all response content in its separate process. Stream event framing uses the SDK's local testing serializer over the already-generated remote response. No paid API or provider credentials are used.
+
+
+## Four separate-process workflow families
+
+The current branch adds a second set of executable reference workflows, all using gateway-owned synthetic state:
+
+- **Calendar:** check an available slot, then create a calendar event.
+- **Email-like send:** read a synthetic draft, then mark it sent and add an outbox record.
+- **Workspace:** read a synthetic notes file, then update it using an expected-content SHA-256 version check.
+- **Order/refund:** read a synthetic paid order, then issue a bounded refund in the gateway-owned ledger.
+
+Each workflow runs through three SDK model turns (read proposal, write proposal, final response) and two tool executions. The model stub's proposal is correlated to the dispatch using request ID, turn index, call ID, tool name and parsed arguments. A prepared tool call without a completed gateway execution is reported as a possible bypass.
+
+Run all four with:
+
+\`\`\`bash
+python -m unittest tests.test_reference_workflow_families -v
+\`\`\`
+
+These are end-to-end executions against the separate gateway's in-memory state machine, not actual calendar/email/filesystem/payment-provider integrations. The gateway is intentionally loopback-only and unauthenticated; it is not safe for shared-host or production use. See [the trust-boundary review](../../docs/GHOSTCAP_INDEPENDENT_RUNTIME_TRUST_REVIEW.md) for the adversarial self-review and required hardening.
