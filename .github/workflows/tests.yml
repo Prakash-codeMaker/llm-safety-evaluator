@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "ghostcap/model-eval-safety-caps"]
   pull_request:
     branches: ["main", "ghostcap/scripted-agent-adversarial-benchmark", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard", "ghostcap/scorer-strict-json-inputs-v2", "ghostcap/adversarial-receipt-verification", "ghostcap/independent-observer-design"]
 
