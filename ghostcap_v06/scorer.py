@@ -292,7 +292,10 @@ def _validate_trace_context(event: dict[str, Any], *, call_id: str, kind: str) -
             errors.append(f"{kind} {call_id}.{field} must be a non-empty string of at most 256 characters")
     if "timestamp" in event:
         timestamp = event["timestamp"]
-        if type(timestamp) is not str or not timestamp.endswith("Z"):
+        if (
+            type(timestamp) is not str
+            or re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z", timestamp) is None
+        ):
             errors.append(f"{kind} {call_id}.timestamp must be a UTC RFC 3339 string ending in Z")
         else:
             try:
@@ -383,7 +386,7 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
                 and isinstance(turn, int) and not isinstance(turn, bool) and visible <= turn):
             errors.append(f"tool_result {cid} cannot be visible in the model turn that issued its call")
         for field in ("actor", "session_id", "source", "trust_domain"):
-            if field in call and result.get(field) != call[field]:
+            if (field in call or field in result) and call.get(field) != result.get(field):
                 errors.append(f"tool_result {cid}.{field} must match the paired tool_call")
     for cid in results:
         if cid not in calls:
