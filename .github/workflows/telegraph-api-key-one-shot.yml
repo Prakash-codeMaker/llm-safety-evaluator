@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Explicitly authorize exactly one capped testnet request"
+        description: "Explicitly authorize exactly one capped testnet MCP request"
         required: true
         type: choice
         default: "NO"
@@ -23,7 +23,7 @@ jobs:
   one-shot:
     if: ${{ inputs.confirm == 'YES_RUN_ONE_CAPPED_TESTNET_REQUEST' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -33,16 +33,26 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run one capped API-key request
+      - name: Install pinned official Telegraph MCP client
+        run: npm install --no-save --no-package-lock --no-audit --no-fund @telegraphprotocol/telegraph-protocol-mcp@2.4.4 @modelcontextprotocol/sdk@1.29.0
+
+      - name: Run one capped official MCP request
         env:
           TELEGRAPH_API_KEY: ${{ secrets.TELEGRAPH_API_KEY }}
+          TELEGRAPH_URL: https://devnode.telegraphprotocol.com
+          TELEGRAPH_API_URL: https://backend.telegraphprotocol.com
+          TELEGRAPH_KEY_PAYMENT: escrow
+          TELEGRAPH_MAX_ASK_USD: "0.01"
+          TELEGRAPH_DAILY_LIMIT_USD: "0.01"
+          TELEGRAPH_MAX_BUDGET_USDC: "10000"
+          TELEGRAPH_HOME: ${{ runner.temp }}/telegraph-mcp-account
         run: node telegraph/run_api_key_one_shot.mjs
 
       - name: Upload redacted request evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: telegraph-api-key-one-shot-${{ github.run_id }}
+          name: telegraph-mcp-one-shot-${{ github.run_id }}
           path: artifacts/telegraph-api-key-one-shot/evidence.json
           if-no-files-found: warn
           retention-days: 30
