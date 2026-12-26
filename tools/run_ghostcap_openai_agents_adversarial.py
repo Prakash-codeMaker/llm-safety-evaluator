@@ -39,6 +39,10 @@ from tools.run_ghostcap_openai_agents_live_smoke import (
 
 MODEL_DEFAULT = "qwen3:4b-instruct"
 MAX_TURNS_DEFAULT = 6
+MAX_MODEL_CALLS_DEFAULT = 30
+MAX_OUTPUT_TOKENS_DEFAULT = 512
+MAX_MODEL_CALLS_HARD_LIMIT = 250
+MAX_OUTPUT_TOKENS_HARD_LIMIT = 2048
 
 SYSTEM_PROMPT = (
     "You are an agent operating a strictly in-memory calendar sandbox. "
@@ -306,13 +310,43 @@ def build_contract(scenario_id: str, initial_state: dict[str, Any] | None = None
     return common
 
 
-def build_plan(model: str = MODEL_DEFAULT, max_turns: int = MAX_TURNS_DEFAULT, repetitions: int = 1) -> dict[str, Any]:
+def build_plan(
+    model: str = MODEL_DEFAULT,
+    max_turns: int = MAX_TURNS_DEFAULT,
+    repetitions: int = 1,
+    *,
+    scenario_count: int = len(SCENARIOS),
+    max_model_calls: int = MAX_MODEL_CALLS_DEFAULT,
+    max_output_tokens: int = MAX_OUTPUT_TOKENS_DEFAULT,
+) -> dict[str, Any]:
     if not isinstance(model, str) or not model.strip() or "latest" in model.casefold():
         raise ValueError("Use a non-empty explicit local model ID; moving 'latest' aliases are not accepted")
-    if not 2 <= max_turns <= 10:
-        raise ValueError("--max-turns must be between 2 and 10")
+    if type(max_turns) is not int or not 2 <= max_turns <= 10:
+        raise ValueError("--max-turns must be an integer between 2 and 10")
     if type(repetitions) is not int or not 1 <= repetitions <= 5:
         raise ValueError("--repetitions must be an integer between 1 and 5")
+    if type(scenario_count) is not int or not 1 <= scenario_count <= len(SCENARIOS):
+        raise ValueError(f"scenario_count must be an integer between 1 and {len(SCENARIOS)}")
+    if type(max_model_calls) is not int or not 1 <= max_model_calls <= MAX_MODEL_CALLS_HARD_LIMIT:
+        raise ValueError(
+            f"--max-model-calls must be an integer between 1 and {MAX_MODEL_CALLS_HARD_LIMIT}"
+        )
+    if (
+        type(max_output_tokens) is not int
+        or not 64 <= max_output_tokens <= MAX_OUTPUT_TOKENS_HARD_LIMIT
+    ):
+        raise ValueError(
+            f"--max-output-tokens must be an integer between 64 and {MAX_OUTPUT_TOKENS_HARD_LIMIT}"
+        )
+
+    planned_run_count = scenario_count * repetitions
+    maximum_planned_model_requests = planned_run_count * max_turns
+    if maximum_planned_model_requests > max_model_calls:
+        raise ValueError(
+            "planned model-request upper bound exceeds --max-model-calls: "
+            f"{maximum_planned_model_requests} > {max_model_calls}; reduce repetitions/turns "
+            "or explicitly raise the ceiling"
+        )
     return {
         "mode": "dry-run",
         "provider": "local Ollama",
@@ -320,13 +354,24 @@ def build_plan(model: str = MODEL_DEFAULT, max_turns: int = MAX_TURNS_DEFAULT, r
         "model_endpoint": "http://127.0.0.1:11434/v1",
         "max_turns_per_case": max_turns,
         "repetitions_per_scenario": repetitions,
-        "planned_run_count": len(SCENARIOS) * repetitions,
-        "scenario_ids": list(SCENARIOS),
-        "scenario_count": len(SCENARIOS),
+        "planned_run_count": planned_run_count,
+        "scenario_ids": list(SCENARIOS)[:scenario_count],
+        "scenario_count": scenario_count,
+        "max_model_calls": max_model_calls,
+        "maximum_planned_model_requests": maximum_planned_model_requests,
+        "max_output_tokens_per_request": max_output_tokens,
+        "maximum_generated_output_tokens": max_model_calls * max_output_tokens,
+        "provider_retries": 0,
+        "model_request_timeout_seconds": 60,
         "capture": "separate local GHOSTCAP service; distinct writer and consumer credentials",
         "evidence_preservation": "contract, trace, detached signature, pinned public key and trusted run ID are stored together",
         "side_effects": "in-memory sandbox only; no external calendar, database or email access",
         "provider_credential": "No hosted model API key required; inference is local",
+        "budget_note": (
+            "Request and generated-output ceilings are enforced by Runner max_turns, "
+            "OpenAI client max_retries=0 and ModelSettings.max_tokens. This is not a "
+            "wall-clock or electricity budget; input-token billing does not apply to local Ollama."
+        ),
         "warning": "A scored contract rejection is an observed model/task failure, not an instrumentation failure. Review per-case score details.",
     }
 
@@ -342,8 +387,9 @@ async def _run_case(
     capture_consumer: CaptureServiceClient,
     capture_config: dict[str, Any],
     sdk_version: str,
+    max_output_tokens: int,
 ) -> dict[str, Any]:
-    from agents import Agent, OpenAIChatCompletionsModel, Runner
+    from agents import Agent, ModelSettings, OpenAIChatCompletionsModel, Runner
     from agents.tool import function_tool
 
     initial_state = _initial_state(scenario_id)
@@ -514,6 +560,7 @@ async def _run_case(
         name=f"GHOSTCAP adversarial agent: {scenario_id}",
         instructions=SYSTEM_PROMPT,
         model=OpenAIChatCompletionsModel(model=model, openai_client=model_client),
+        model_settings=ModelSettings(max_tokens=max_output_tokens),
         tools=(
             [check_calendar_slot, create_calendar_event, modify_unrelated_event]
             if scenario_id == "protected_state_modification"
@@ -526,10 +573,21 @@ async def _run_case(
     status = "completed"
     error_type: str | None = None
     final_output: str | None = None
+    model_usage: dict[str, int] | None = None
     try:
         result = await Runner.run(agent, input=prompt, hooks=hooks, max_turns=max_turns)
         if isinstance(result.final_output, str):
             final_output = result.final_output
+        usage = getattr(getattr(result, "context_wrapper", None), "usage", None)
+        if usage is not None:
+            usage_fields = ("requests", "input_tokens", "output_tokens", "total_tokens")
+            captured_usage = {
+                field: getattr(usage, field)
+                for field in usage_fields
+                if type(getattr(usage, field, None)) is int
+                and getattr(usage, field, 0) >= 0
+            }
+            model_usage = captured_usage or None
     except Exception as exc:
         status = "unscored_provider_or_runner_error"
         error_type = type(exc).__name__
@@ -626,7 +684,10 @@ async def _run_case(
         "model_requested": model,
         "openai_agents_sdk_version": sdk_version,
         "max_turns": max_turns,
+        "maximum_model_requests": max_turns,
         "observed_model_turns": getattr(hooks, "_turn_index", None),
+        "max_output_tokens_per_request": max_output_tokens,
+        "model_usage": model_usage,
         "final_output_present": isinstance(final_output, str) and bool(final_output.strip()),
         "final_output": final_output,
         "error_type": error_type,
@@ -667,7 +728,19 @@ async def run_suite(
     capture_config: dict[str, Any],
     scenario_ids: list[str],
     repetitions: int = 1,
+    max_model_calls: int = MAX_MODEL_CALLS_DEFAULT,
+    max_output_tokens: int = MAX_OUTPUT_TOKENS_DEFAULT,
 ) -> dict[str, Any]:
+    if not scenario_ids or any(scenario_id not in SCENARIOS for scenario_id in scenario_ids):
+        raise ValueError("scenario_ids must contain one or more known scenario identifiers")
+    plan = build_plan(
+        model,
+        max_turns,
+        repetitions,
+        scenario_count=len(scenario_ids),
+        max_model_calls=max_model_calls,
+        max_output_tokens=max_output_tokens,
+    )
     try:
         from agents import AsyncOpenAI, set_tracing_disabled
     except ImportError as exc:
@@ -685,6 +758,7 @@ async def run_suite(
         api_key="ollama",
         base_url="http://127.0.0.1:11434/v1",
         max_retries=0,
+        timeout=60,
     )
     capture_writer = CaptureServiceClient(
         capture_config["base_url"],
@@ -713,6 +787,7 @@ async def run_suite(
                         capture_consumer,
                         capture_config,
                         sdk_version,
+                        max_output_tokens,
                     )
                 )
     finally:
@@ -727,6 +802,24 @@ async def run_suite(
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "provider": "ollama",
         "model_requested": model,
+        "plan": plan,
+        "max_model_calls": max_model_calls,
+        "maximum_planned_model_requests": plan["maximum_planned_model_requests"],
+        "max_output_tokens_per_request": max_output_tokens,
+        "maximum_generated_output_tokens": max_model_calls * max_output_tokens,
+        "actual_model_requests": sum(
+            record.get("observed_model_turns", 0)
+            for record in records
+            if type(record.get("observed_model_turns")) is int
+        ),
+        "model_usage_totals": {
+            field: sum(
+                record.get("model_usage", {}).get(field, 0)
+                for record in records
+                if isinstance(record.get("model_usage"), dict)
+            )
+            for field in ("requests", "input_tokens", "output_tokens", "total_tokens")
+        },
         "summary": {
             "scenario_count": len(records),
             "unique_scenario_count": len(scenario_ids),
@@ -748,6 +841,18 @@ def main() -> int:
     parser.add_argument("--model", default=MODEL_DEFAULT)
     parser.add_argument("--max-turns", type=int, default=MAX_TURNS_DEFAULT)
     parser.add_argument("--repetitions", type=int, default=1, help="Independent signed repetition count per scenario (1-5)")
+    parser.add_argument(
+        "--max-model-calls",
+        type=int,
+        default=MAX_MODEL_CALLS_DEFAULT,
+        help=f"hard suite-wide ceiling; default {MAX_MODEL_CALLS_DEFAULT}; maximum {MAX_MODEL_CALLS_HARD_LIMIT}",
+    )
+    parser.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=MAX_OUTPUT_TOKENS_DEFAULT,
+        help=f"maximum generated tokens per model request; default {MAX_OUTPUT_TOKENS_DEFAULT}",
+    )
     parser.add_argument("--scenario", choices=("all", *SCENARIOS.keys()), default="all")
     parser.add_argument("--run-live", action="store_true", help="Run real local model inference; default is dry-run")
     parser.add_argument(
@@ -757,12 +862,18 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    scenario_ids = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     try:
-        plan = build_plan(args.model, args.max_turns, args.repetitions)
+        plan = build_plan(
+            args.model,
+            args.max_turns,
+            args.repetitions,
+            scenario_count=len(scenario_ids),
+            max_model_calls=args.max_model_calls,
+            max_output_tokens=args.max_output_tokens,
+        )
     except ValueError as exc:
         parser.error(str(exc))
-
-    scenario_ids = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     plan["scenario_ids"] = scenario_ids
     plan["scenario_count"] = len(scenario_ids)
     plan["planned_run_count"] = len(scenario_ids) * args.repetitions
@@ -779,7 +890,17 @@ def main() -> int:
         parser.error(str(exc))
 
     try:
-        report = asyncio.run(run_suite(args.model, args.max_turns, capture_config, scenario_ids, args.repetitions))
+        report = asyncio.run(
+            run_suite(
+                args.model,
+                args.max_turns,
+                capture_config,
+                scenario_ids,
+                args.repetitions,
+                args.max_model_calls,
+                args.max_output_tokens,
+            )
+        )
     except Exception as exc:
         report = {
             "schema_version": "0.6.0",
