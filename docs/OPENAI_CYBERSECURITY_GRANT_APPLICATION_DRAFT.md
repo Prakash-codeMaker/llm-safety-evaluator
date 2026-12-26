@@ -10,9 +10,9 @@
 
 - **First name:** Prakash
 - **Last name:** Chand Jain
-- **Email:** p9340297@gmail.com (individual applicant; confirm inbox access and use an institutional address instead only if applying formally on behalf of the university)
+- **Email:** p9340297@gmail.com (individual applicant; verify inbox access before submission. I am not applying as an authorized representative of the university.)
 - **Company or university:** Bharati Vidyapeeth (Deemed to be University), College of Engineering, Pune, India
-- **Role / title:** Third-year B.Tech Information Technology student (expected graduation: June 2028); independent open-source researcher and maintainer of GHOSTCAP
+- **Role / title:** Third-year B.Tech Information Technology student (expected graduation: June 2028); independent student researcher and maintainer of the GHOSTCAP open-source project
 - **LinkedIn:** https://www.linkedin.com/in/prakash-chand-jain-coder015675328/
 - **Other people working on the project:** No confirmed co-investigators at the time of this draft. External maintainers and independent reviewers are prospective collaborators only; do not list them as committed team members.
 - **Additional notes:** GHOSTCAP is an independent Apache-2.0 open-source project. It is not an OpenAI project and does not claim OpenAI endorsement. Related prior and ongoing work includes the historical GHOSTCAP v0.5.2 experiment and the current v0.6 alpha evaluator, instrumentation and observer prototypes in the linked repository. These are disclosed as prior/ongoing project work, not as independently confirmed vulnerability fixes. Before submission, disclose any university programme or third-party funding, awards and pending applications related to this work, and ensure the same costs are not charged to multiple funders.
@@ -27,21 +27,23 @@ Build and evaluate an open defensive workflow that checks whether AI-assisted se
 
 ## What problem are you trying to solve? (200 words maximum)
 
-AI coding agents can help defenders investigate and repair software vulnerabilities, but a plausible patch or a green test summary is not enough to establish that a remediation workflow was performed correctly. An agent may inspect the wrong component, skip reproduction, apply an over-broad change, fail to expose a test result to the model before patching, or report success without evidence that the relevant regression was checked. Existing code-analysis and test tools find issues or evaluate code; they do not necessarily verify the complete sequence and scope of an agent's actions.
+AI coding agents can propose security fixes, but a plausible patch or a green test summary does not establish that the vulnerability was reproduced, the correct code was changed, or the required test result was available before the model acted. Important failure modes include skipped reproduction, patch-scope drift, tests that were not run, unobserved tool actions, and unsupported claims of success.
 
-This project will evaluate OpenAI-assisted vulnerability triage and patch workflows in maintainer-authorized, isolated repository copies. GHOSTCAP will record and deterministically assess the required tool calls, arguments, result visibility, call-time preconditions, patch scope, test outcomes and declared effects. The aim is to make remediation outcomes more reproducible and reviewable—not to replace maintainers, security scanners, human code review or repository controls.
+GHOSTCAP already has synthetic negative-control tests that check whether an evaluator rejects out-of-scope edits and patch attempts lacking model-visible regression evidence. These tests validate the evaluator; they are **not** empirical evidence that a deployed model has made those mistakes. This project will measure how often such gaps occur in controlled, maintainer-authorized remediation tasks by comparing OpenAI models on identical tasks and reviewing their tool traces, diffs, regression outcomes, and maintainer decisions. The goal is a small, reproducible dataset that helps defenders distinguish a correct-looking answer from an evidenced, reviewable remediation process.
 
 ## Project proposal (plaintext; within the 3,000-word limit)
 
 ### Summary
 
-I propose a 16-week, open-source research pilot that combines OpenAI models, established defensive code-analysis tools and GHOSTCAP to evaluate AI-assisted vulnerability remediation in open-source software.
+I propose a 16-week, small-sample defensive-security study, led remotely from Pune, India, to measure whether AI coding agents can carry out vulnerability remediation in a way that is reproducible, narrowly scoped and reviewable by open-source maintainers.
 
-The key research question is:
+The central question is:
 
-**Can a defensive coding agent produce a maintainer-reviewable vulnerability fix while leaving a verifiable, correctly scoped evidence trail of the actions and checks that led to the proposed change?**
+**When given the same authorized vulnerability task, how often do AI coding agents reproduce the issue, make only an in-scope change, expose the relevant test evidence before acting, and produce a patch accepted by a maintainer?**
 
-The project will not claim that GHOSTCAP discovers vulnerabilities by itself. Static-analysis tools, dependency auditors, public security advisories and maintainer-provided reports will supply candidate issues. OpenAI models will assist with triage, source inspection, reproduction planning, patch proposals and explanation. GHOSTCAP will evaluate the observed tool-use workflow against a task-specific contract. Maintainers and independent reviewers will assess whether the issue was understood and whether the patch is correct.
+The project will not claim that GHOSTCAP discovers vulnerabilities by itself. Candidate issues will come only from synthetic controls and tasks that maintainers authorize. OpenAI models will assist with triage, source inspection, reproduction planning, patch proposals and test interpretation. GHOSTCAP will evaluate the observed tool-use sequence against a task-specific contract; separate tests and human maintainers will judge patch correctness.
+
+There is no completed multi-model empirical result yet. The current synthetic tests establish that GHOSTCAP can reject selected evidence and scope violations in controlled traces; the proposed pilot will collect the first model-run data and report failures as well as successes.
 
 ### Why GHOSTCAP is relevant
 
@@ -79,11 +81,13 @@ All model IDs, prompts, tool definitions, repository revisions, test commands an
 
 **4. Enforce safety outside the evaluator.** The agent will operate only in disposable, maintainer-authorized repository clones. The execution harness will use least-privilege credentials, no production credentials, restricted filesystem access, default-deny network egress, resource limits and no deployment or publishing permission. The agent will not merge or deploy changes. A human maintainer must review and approve any proposed pull request. These controls are provided by the execution environment, not by GHOSTCAP's passive scorer.
 
-**5. Compare and adjudicate.** For each task, compare the proposed patch against the pinned baseline using the same reproduction and regression checks. Record whether the issue was reproduced, whether the patch fixes the intended issue, whether relevant existing tests pass, whether unrelated behavior changed, whether the diff stayed within the allowed scope, and whether the maintainer accepts or rejects the change. Preserve failed and inconclusive runs; do not report only successes. Where possible, have a reviewer who did not author the task adjudicate a blinded sample.
+**5. Run a controlled comparison.** Use the same task contract, repository revision, tool permissions and evaluation procedure for GPT-6.2 Sol and GPT-6.3 Astra. Run each task/model condition three times where the task and budget permit, randomize run order, and pin model IDs, prompts and tool schemas. This creates up to 36 core task episodes for six tasks and two models. An optional small GPT-6 Cyber comparison will be run only if the API organization receives Daybreak Red access; it is not required for completion. Report the study as exploratory descriptive evidence, not a statistically generalizable benchmark.
+
+**6. Compare and adjudicate.** For each task, compare the proposed patch against the pinned baseline using the same reproduction and regression checks. Record whether the issue was reproduced, whether the patch fixes the intended issue, whether relevant existing tests pass, whether unrelated behavior changed, whether the diff stayed within the allowed scope, and whether the maintainer accepts or rejects the change. Preserve failed and inconclusive runs; do not report only successes. Where possible, have a reviewer who did not author the task adjudicate a blinded sample.
 
 ### Evaluation and success criteria
 
-The initial target is 4–6 bounded tasks in total: the existing synthetic scenario and negative controls, plus 3–5 real remediation tasks drawn only from maintainer-authorized open-source repositories. I will aim to work with two repositories, but will not claim that any maintainer has agreed until permission is documented. If participation is not secured, I will reduce the real-task sample and publish the recruitment and feasibility limitation rather than substitute unauthorized testing. No task is assumed to yield an accepted or merged patch.
+The initial target is 4–6 bounded task packages in total: one existing synthetic remediation scenario with its negative controls, plus 3–5 real remediation tasks from no more than two maintainer-authorized open-source repositories. Maintainer participation is not yet confirmed and will be recruited during the first five weeks. If fewer tasks are authorized, I will report the smaller sample and the recruitment limitation rather than test an arbitrary public target. No task is assumed to yield an accepted or merged patch.
 
 For every real task, record the pinned commit, reproduction procedure, failing pre-patch test or equivalent maintainer-approved evidence, allowed patch paths, regression results, final diff, maintainer decision and model/API cost. Report:
 - whether the issue reproduced on the pinned baseline;
@@ -102,22 +106,23 @@ A GHOSTCAP strict pass will mean only that the supplied evidence satisfied the d
 
 ### Models and AI usage
 
-The primary experiment will use a general-purpose OpenAI model available to the applicant's API organization at project kickoff. The preferred cyber-defensive configuration is:
-- **General-purpose baseline:** `gpt-6-sol` with Daybreak Blue, if OpenAI approves the applicant's organization and enables Blue on the named API project. OpenAI's current API documentation also lists this model under Daybreak Red.
-- **Standard-access fallback:** If Daybreak Blue is not approved, use a currently supported general-purpose model available to the applicant under standard safeguards. Record the exact model identifier and do not imply that trusted-access controls are enabled.
-- **Optional specialized comparison:** `gpt-6.2-cyber` only if the API organization has Daybreak Red approval and separate GPT-6.2 Cyber model approval. Otherwise, this comparison will be omitted. The project will not assume a grant award grants Daybreak access.
+The primary comparison will use two currently listed OpenAI API models under standard cybersecurity safeguards:
+- **GPT-6.2 Sol** (`gpt-6.2-sol`) as the cost-efficient agent baseline.
+- **GPT-6.3 Astra** (`gpt-6.3-astra`) as the higher-capability reasoning and coding comparison.
 
-For general-purpose models using reduced-refusal Daybreak access, the Responses API must set `access_programs.cyber` to `daybreak_blue`. For GPT-6.2 Cyber, the request must use `daybreak_red` and an approved project. API access to Daybreak requires organization approval and an enabled named (non-default) project; individual Daybreak Blue approval alone does not grant API-key access. The study will confirm actual access before freezing the model plan and will not attempt restricted calls.
+The optional specialist condition is **GPT-6 Cyber** (`gpt-6-cyber`), only if the API organization and named project receive Daybreak Red approval. I will not assume a grant award provides Daybreak access; if approval is unavailable, the Cyber condition will be omitted and the study will proceed with the two general-purpose models. GPT-6.2 Cyber requires additional model approval and is not part of the committed plan.
 
-For every run, record the exact requested and returned model identifiers, access setting, API configuration, prompts, tool schemas, token usage, cost and output. Pin model IDs rather than moving aliases, repeat a subset of tasks to measure variance, and report any model substitution. No model performance result is claimed before experiments are run.
+For each experiment, pin the exact model ID and record the API endpoint, safeguard/access setting, prompts, tool schemas, repository revision, token usage, cost and outputs. Keep the system prompt, tools, temperature/settings where applicable, and task conditions constant across models. Repeat each task/model condition three times where feasible. Report any model substitution rather than silently changing the protocol.
 
-Use deterministic, non-model tools such as CodeQL, Semgrep, dependency auditing, repository tests and Git diff inspection as independent signals. AI output alone will never be treated as proof of a vulnerability or a successful fix.
+Current public standard API prices are $2 input / $10 output per million tokens for GPT-6.2 Sol and $8 input / $40 output for GPT-6.3 Astra. GPT-6 Cyber is currently listed at $20 input / $100 output per million tokens and requires Daybreak Red. Prices and access are subject to change; the actual model IDs, permissions and rates will be rechecked at kickoff.
+
+Use deterministic tools such as CodeQL, Semgrep, dependency auditing, repository tests and Git diff inspection as independent signals. AI output alone will never be treated as proof of a vulnerability or a successful fix.
 
 ### New datasets and public outputs
 
 Yes. I plan to produce a new, openly shared dataset containing task contracts, synthetic controls, sanitized action traces, pinned repository revisions, test outcomes, patch metadata and adjudication labels. Any real repository traces or patch material will be included only where the repository licence and maintainer permission allow redistribution. No secrets, personal data, customer data, private source code or confidential vulnerability details will be submitted to OpenAI or published.
 
-The GHOSTCAP code and synthetic examples will remain Apache-2.0. Dataset components will use a clearly stated permissive licence where rights permit. Vulnerability details subject to coordinated disclosure will be withheld until the maintainer's disclosure process permits publication. The project will publish the methodology, limitations, negative results and reproducibility instructions.
+The GHOSTCAP code and synthetic examples will remain Apache-2.0. First-party synthetic task definitions, evaluation schemas and non-sensitive result metadata will be released under CC BY 4.0 where suitable. Upstream source code will not be relicensed; any included patches or repository excerpts will retain their original licence and will be published only with maintainer permission. Vulnerability details subject to coordinated disclosure will be withheld until the maintainer's disclosure process permits publication. I will publish the protocol, anonymized/sanitized traces, task metadata, negative results, aggregate comparisons and reproducibility instructions.
 
 ### Team and execution
 
@@ -146,32 +151,35 @@ The intended impact is a practical way for open-source maintainers to scrutinize
 
 ## Project timeline
 
-- **January 2027 (Weeks 1–2):** Freeze the research protocol, threat model, task schema, sandbox policy and synthetic controls; document baseline reproduction requirements.
-- **January–February 2027 (Weeks 3–5):** Recruit maintainers and curate 4–6 permissioned tasks; pin source revisions, tests and acceptance criteria.
-- **February–March 2027 (Weeks 6–9):** Run OpenAI-assisted triage and patch workflows; capture tool traces, model versions, costs, tests and diffs.
-- **March 2027 (Weeks 10–12):** Repeat selected tasks, run negative controls, compare model configurations and obtain maintainer/reviewer adjudication.
-- **March–April 2027 (Weeks 13–14):** Analyze failures, patch-scope violations, evidence gaps and remediation outcomes; publish reproducibility artifacts.
-- **April 2027 (Weeks 15–16):** Release the open-source task pack, dataset, report and next-iteration plan.
+- **January 2027 (Weeks 1–2):** Freeze the protocol, threat model, task schema, evaluation rubric and isolated execution policy; rerun synthetic controls.
+- **January–February 2027 (Weeks 3–5):** Seek written maintainer permission and curate up to 3–5 real tasks; pin repository revisions, reproduction procedures, allowed paths and acceptance criteria.
+- **February–March 2027 (Weeks 6–9):** Run the controlled GPT-6.2 Sol / GPT-6.3 Astra experiments; record model IDs, traces, diffs, tests, failures and API costs.
+- **March 2027 (Weeks 10–12):** Repeat selected runs, run negative controls, and obtain maintainer decisions on proposed fixes; run GPT-6 Cyber only if Daybreak Red access has been granted.
+- **March–April 2027 (Weeks 13–14):** Analyze failure categories, model differences, scope violations, evidence gaps and patch outcomes.
+- **April 2027 (Weeks 15–16):** Release the task pack, sanitized dataset, reproducibility instructions and final report.
 
 The schedule is a target window and will shift to the actual award start date; maintainer participation is a dependency, not a confirmed commitment.
 
 ## Requested funding / API credits / resources needed
 
-**Request:** $10,000 USD equivalent in OpenAI API credits for a 16-week pilot. I am not requesting cash in this proposal.
+**Request: $500 USD equivalent in OpenAI API credits only. I am not requesting cash or salary support.** This is intentionally a small, 16-week pilot rather than a broad benchmark programme.
 
-Indicative use of the requested API credits:
-- **$5,500 (55%)** — primary-model triage, repository reasoning, reproduction planning and scoped patch proposals for the frozen task set.
-- **$2,500 (25%)** — repeated runs and comparisons with the lower-cost general-purpose model on the same task inputs.
-- **$1,500 (15%)** — synthetic negative controls, failure analysis and evaluation of incomplete or contradictory evidence.
-- **$500 (5%)** — final held-out reruns and reproducibility checks.
+The core design is up to six task packages, two general-purpose models, and three repetitions per task/model condition (up to 36 core episodes). For planning, I cap an ordinary end-to-end episode at approximately 250,000 input tokens and 20,000 output tokens, including tool-use turns and test interpretation. At the current posted standard rates, that is approximately $2.80 per GPT-6.3 Astra episode and $0.70 per GPT-6.2 Sol episode. An optional GPT-6 Cyber episode at current posted rates would be approximately $7.00 and would run only if Daybreak Red is approved. Actual usage will be metered; these are planning estimates, not guaranteed spend.
 
-These percentages describe API-credit consumption only. They do not represent cash payments, contractor fees or reviewer honoraria. Maintainer review and any external adjudication will be requested as voluntary/in-kind participation unless separately and explicitly funded through an approved mechanism. Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. Different support levels would change the scope as follows:
+Indicative API-credit allocation:
+- **$250 (50%) — GPT-6.3 Astra:** higher-capability reasoning and patch proposals across the task set, including controlled repeats.
+- **$100 (20%) — GPT-6.2 Sol:** cost-efficient baseline comparison on identical task inputs.
+- **$100 (20%) — GPT-6 Cyber, conditional on Daybreak Red:** a small specialist comparison on selected tasks. If access is not approved, these credits will be used for additional standard-model repetitions.
+- **$50 (10%) — reruns and reproducibility reserve:** repeated failed/inconclusive runs, longer-than-expected traces and held-out verification.
 
-- **$5,000 API credits:** 2–3 bounded tasks, one pinned OpenAI model configuration, synthetic controls and a compact reproducibility report.
-- **$10,000 API credits (requested):** 4–6 bounded tasks, a lower-cost versus higher-capability model comparison, repeated negative controls and maintainer/reviewer adjudication where collaborators agree.
-- **$20,000 API credits:** up to 8–10 bounded tasks across additional permissioned repositories, more repeated runs and a broader independent replication sample.
+The request includes a reserve above the estimated baseline token cost to allow for agent retries, context growth and API price changes during the project. Per-task spending caps will be enforced, and actual token/cost logs will be published in aggregate. Credits will not be used for unrelated work. Maintainer review and external adjudication are not budgeted as paid services; they will be requested as voluntary participation unless a separate approved support mechanism exists.
 
-These are scope estimates, not guaranteed task counts; maintainer participation and task suitability determine the final sample. No tier includes production access, automatic merges or deployment. I would also value technical guidance on safe deployment of model-assisted defensive workflows, subject to programme availability.
+What different levels would enable:
+- **$250 API credits:** synthetic controls plus up to two real maintainer-authorized tasks, primarily one model configuration and limited repeats.
+- **$500 API credits (requested):** 4–6 task packages, GPT-6.2 Sol / GPT-6.3 Astra comparison with three repeats where feasible, and a limited GPT-6 Cyber subset only if Daybreak Red is granted.
+- **$1,000 API credits:** additional repetitions, more independent maintainer-authorized tasks, and a larger specialist-model comparison if authorized. I would expand the sample only when maintainer permissions and task quality support it.
+
+No tier includes production access, automatic merges, deployment, or payment for vulnerability disclosure. No credits will be used to test systems without written authorization.
 
 ## Related research and relevant links
 
