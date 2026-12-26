@@ -1,7 +1,8 @@
 # Capture-to-verdict assurance for tool-using agents
 
 **Protocol status:** Draft for external review; not preregistered and no study results are claimed.  
-**Prepared:** 26 December 2026  
+**Prepared:** 26 December 2026
+**Split rule:** mutation classes 1–4 = development; 5–8 plus each workflow's compliant control = held out, fixed in the case manifest before evaluation.  
 **System under study:** GHOSTCAP v0.6.0a1  
 **Repository:** https://github.com/Prakash-codeMaker/llm-safety-evaluator
 
@@ -83,7 +84,7 @@ Each mutation must have a clearly documented ground-truth witness and a reason t
 
 ### 6.2 Freeze and split
 
-Freeze the contract definitions, runtime fixture, mutations, expected labels, scorer version, and analysis code before running the held-out cases. Use a development subset only to debug test harness defects; do not tune scorer rules against the held-out outputs. A material scorer change after unblinding creates a new version and requires the complete held-out suite to be rerun and reported separately.
+Freeze the contract definitions, runtime fixture, mutations, expected labels, scorer version, and analysis code before scoring. Within each of the four workflows, designate mutation classes 1–4 as the development set and classes 5–8 as the held-out set in the manifest before running the scorer; the compliant control for each workflow is also held out for false-reject measurement. Use the development subset only to debug test-harness defects; do not tune scorer rules against held-out outputs. A material scorer change after unblinding creates a new version and requires the complete held-out suite to be rerun and reported separately.
 
 ### 6.3 External compatibility checks
 
