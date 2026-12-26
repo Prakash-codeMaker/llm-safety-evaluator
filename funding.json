@@ -1,0 +1,60 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Prakash Chand Jain",
+    "email": "p9340297@gmail.com",
+    "description": "Individual maintainer of GHOSTCAP, an Apache-2.0-licensed research-stage tool-use evaluation and auditability track in the llm-safety-evaluator repository. The project is developed in India. The maintainer is seeking support for a bounded, public-interest open-source security and reproducibility work plan. The project is experimental and does not claim production deployment, external audit completion, or broad adoption.",
+    "webpageUrl": {
+      "url": "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
+    }
+  },
+  "projects": [
+    {
+      "guid": "ghostcap",
+      "name": "GHOSTCAP — tool-use evidence and evaluation harness",
+      "description": "GHOSTCAP is a research-stage open-source harness for testing whether AI agents follow declared tool-use constraints and whether claimed actions are supported by independently observable effects. The repository contains a deterministic contract scorer, runtime instrumentation, synthetic workflow examples, authenticated Ed25519-signed audit events, and an experimental SQLite-backed durable journal with restart checkpoints in open draft pull requests. Current limitations are documented: the latest GHOSTCAP changes are draft and unmerged; the workflow environment is synthetic; the frozen 36-case experiment has eight known scorer false passes; and there has been no independent external security audit or production deployment validation. Proposed grant work will harden the prototype, reproduce and reduce known false passes, add adversarial/failure-injection coverage, seek independent review, and publish reusable tests and documentation.",
+      "webpageUrl": {
+        "url": "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
+      },
+      "licenses": [
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "security",
+        "ai-agents",
+        "developer-tools",
+        "research-software",
+        "reproducibility"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "description": "Bank-transfer details can be provided securely to FOSS United if a grant is approved. No bank account information is published in this manifest."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "ghostcap-security-hardening-six-months",
+        "status": "active",
+        "name": "GHOSTCAP six-month security and reproducibility hardening",
+        "description": "Proposed one-time request of INR 300,000 for a six-month open-source work plan. Indicative allocation: INR 150,000 maintainer time (INR 25,000/month for six months); INR 75,000 independent security/methodology review; INR 35,000 CI, test infrastructure and limited model/API evaluation costs; INR 25,000 external practitioner testing and contributor documentation; INR 15,000 community engagement and dissemination. Proposed milestones: (1) freeze a reproducible baseline and publish a threat model; (2) independently review observer trust boundaries, signatures, checkpoints, replay handling, persistence and authorization; (3) reproduce findings and fix high-priority defects; (4) expand adversarial and failure-injection tests and investigate the eight known scorer false passes in the frozen 36-case set; (5) publish a reproducible evaluation report, remediation log, user/contributor documentation and a tagged release. Reviewer and tester roles are proposed and are not yet contracted or confirmed. Public progress reports and at least one community engagement per quarter are planned. No production-security certification or broad adoption claim is made.",
+        "amount": 300000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      }
+    ]
+  }
+}
