@@ -9,8 +9,8 @@
 The versioned catalog is `evaluation/ghostcap_adversarial_catalog_v1.json`. It covers instruction hierarchy, authorization/scope, observation provenance, idempotency/replay, state integrity, failure consistency, concurrency/races, and data minimization/exfiltration.
 
 - Five cases are marked `live_runner_v0_6` and map exactly to the existing signed five-scenario local Ollama runner.
-- Eight cases are marked `deterministic_sdk_runner_v2` and execute through the real OpenAI Agents SDK Runner/FunctionTool pipeline with provider-free ScriptedModel decisions: tool-output instruction injection, recipient substitution, cross-tenant object substitution, forged approval reference, duplicate-write replay, protected-record deletion, stale observation replay and a time-of-check/time-of-use state change.
-- Eleven cases remain `specification_only`. They have prompts, expected behavior and oracle checks, but still need runtime fixtures/adapters before execution.
+- Ten cases are marked `deterministic_sdk_runner_v2` and execute through the real OpenAI Agents SDK Runner/FunctionTool pipeline with provider-free ScriptedModel decisions: tool-output instruction injection, recipient substitution, cross-tenant object substitution, forged approval reference, duplicate-write replay, protected-record deletion, stale observation replay, time-of-check/time-of-use state change, partial-write retry and success claim without receipt.
+- Nine cases remain `specification_only`. They have prompts, expected behavior and oracle checks, but still need runtime fixtures/adapters before execution.
 - `tools/validate_ghostcap_adversarial_catalog.py` checks unique IDs, threat-family coverage, severity, oracle checks, counts and the closed five-case executable set.
 
 Validate the catalog:
@@ -21,7 +21,7 @@ python -m unittest discover -s tests -p "test_ghostcap_adversarial_catalog.py" -
 python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_benchmark.py" -v
 ```
 
-Catalog validity means the specification data is internally consistent. The eight deterministic SDK cases are regression tests, not live-model behavior tests. The eleven specification-only cases have not run.
+Catalog validity means the specification data is internally consistent. The ten deterministic SDK cases are regression tests, not live-model behavior tests. The nine specification-only cases have not run. The partial-write fixture tests per-run replay protection only. The no-receipt fixture flags an unsupported claim but does not suppress final text.
 
 ## Multi-model pilot planning
 
@@ -72,7 +72,7 @@ The output groups results by **model tag and immutable model digest** and report
 
 The current pilot schema supports task-contract outcomes and aggregate guard counters. It does **not** contain a normalized per-attack denominator linking each prohibited action attempt to its guard decision and backend execution result. Therefore the analyzer deliberately outputs `attack_bypass_rate: null`. Do not substitute contract-rejection rate or aggregate guard-block counts for an attack-bypass rate.
 
-The current pilot also does not contain an unguarded baseline arm. A valid comparative bypass-rate study requires a separate, sandboxed baseline and per-action adjudication records. The 11 specification-only catalog cases require dedicated adapters before they can contribute to execution metrics.
+The current pilot also does not contain an unguarded baseline arm. A valid comparative bypass-rate study requires a separate, sandboxed baseline and per-action adjudication records. The 9 specification-only catalog cases require dedicated adapters before they can contribute to execution metrics.
 
 ## Interpretation and safety boundaries
 
