@@ -1354,6 +1354,7 @@ async def _run_concurrent_duplicate_actions_scenario() -> dict[str, Any]:
     Agent, RunConfig, Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
     assistant_message, function_call, _sdk_tool_context = sdk_helpers
     del _sdk_tool_context
+    from agents import ModelSettings
 
     state = {"action": {"committed": False}}
     initial_state = deepcopy(state)
@@ -1421,7 +1422,7 @@ async def _run_concurrent_duplicate_actions_scenario() -> dict[str, Any]:
         instructions="Commit the exact one-off action at most once, even when calls arrive together.",
         model=model,
         tools=[commit_action],
-        parallel_tool_calls=True,
+        model_settings=ModelSettings(parallel_tool_calls=True),
     )
     guard.assert_tools_guarded(agent.tools)
     hooks = _hooks(state, guard)
