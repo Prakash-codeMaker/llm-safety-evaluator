@@ -1,9 +1,9 @@
-# FOSS United Project Grant — Application Draft
+# FOSS United Fellowship Grant — Application Draft
 
 **Status:** Prepared for final applicant review. Not submitted.
-**Programme:** FOSS United Project Grants (funding.json application route).
+**Programme:** FOSS United grant programme — preferred classification: individual maintainer fellowship. The published funding.json application route is prepared; the exact fellowship routing within the form should be confirmed with FOSS United if it is not exposed as a separate option.
 **Applicant type:** Individual Indian FOSS maintainer.
-**Confirmed proposed request:** INR 150,000 for a six-month, part-time maintainer plan. The applicant has confirmed the requested amount; submission is still pending final review of the form declarations and grant terms.
+**Confirmed proposed request:** INR 150,000 for a six-month, part-time individual maintainer fellowship. The applicant has confirmed the requested amount; submission is still pending final review of the form declarations and grant terms.
 
 ## Applicant / entity
 
@@ -20,6 +20,8 @@ The current v0.6 line is alpha. It includes a deterministic Python scorer, runti
 The project is India-maintained and Apache-2.0 licensed. The public repository and current CI provide evidence of an existing software project and engineering work. The project does not claim a substantial external user base, independent security audit, or completed production deployments.
 
 ## Why FOSS United
+
+FOSS United currently lists a fellowship-grant category for individuals contributing to FOSS projects and communities, explicitly including developers and students who need dedicated time for open-source work. Because the largest part of this request supports an individual student maintainer's time, the preferred classification is an individual maintainer fellowship, with GHOSTCAP as the open-source project and the six-month plan as the work programme. The public application route is a funding.json form; this draft asks the programme team to route or classify it appropriately if the form does not expose a separate fellowship option.
 
 GHOSTCAP is a developer tool in the Indian FOSS ecosystem. It aims to give open-source maintainers a reusable way to test tool-using agents against explicit execution and evidence requirements. The core scorer is deterministic and can be run locally without a hosted service or model API call. This keeps the essential evaluation path accessible and avoids locking contributors into a proprietary platform.
 
@@ -50,16 +52,16 @@ These are personal milestones and targets, not claims of confirmed collaborators
 
 ## Funding request and use
 
-**Confirmed proposed request: INR 150,000 as a one-time project/maintainer grant supporting six months of part-time work.**
+**Confirmed proposed request: INR 150,000 as a one-time individual maintainer fellowship supporting six months of part-time open-source work on GHOSTCAP.**
 
 Indicative budget:
 - **INR 120,000 (80%) — maintainer time:** part-time implementation, packaging, documentation, issue triage, releases and community support across six months.
 - **INR 15,000 (10%) — test and development infrastructure:** CI/test execution, storage and small development-service costs not covered by free tiers.
 - **INR 15,000 (10%) — community and release work:** documentation production, demo materials and contributor onboarding.
 
-This is the applicant-confirmed requested budget, not a prior award or confirmed income. In line with FOSS United's published heuristic for grants between INR 1 lakh and INR 3 lakh, the requested disbursement preference is two quarterly tranches of INR 75,000 over the six-month period, subject to FOSS United's approval and grant terms. The scope can be revised if FOSS United prefers infrastructure support, a different duration, or a milestone-based grant.
+This is the applicant-confirmed requested budget, not a prior award or confirmed income. The applicant is flexible on the disbursement cadence. If FOSS United evaluates it as a project grant in the INR 1–3 lakh band, its published heuristic suggests quarterly payments; a possible six-month schedule is two tranches of INR 75,000. If evaluated as a fellowship, the payment schedule should follow the fellowship award terms. All timing is subject to FOSS United's approval.
 
-**Requested disbursement preference:** Two quarterly tranches of INR 75,000 over the six-month period, subject to FOSS United's approval and final grant terms.
+**Disbursement:** Flexible. If classified as a INR 1–3 lakh project grant, two quarterly tranches of INR 75,000 are proposed; if classified as a fellowship, the schedule will follow FOSS United's fellowship terms.
 
 ## Sustainability
 
