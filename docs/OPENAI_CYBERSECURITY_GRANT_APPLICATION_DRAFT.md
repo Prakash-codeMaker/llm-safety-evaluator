@@ -12,10 +12,10 @@
 - **Last name:** Chand Jain
 - **Email:** p9340297@gmail.com (confirm whether an institutional address should be used)
 - **Company or university:** Bharati Vidyapeeth (Deemed to be University), College of Engineering, Pune, India
-- **Role / title:** Independent student researcher and maintainer of GHOSTCAP
-- **LinkedIn:** [Insert the applicant's LinkedIn profile URL]
+- **Role / title:** Third-year B.Tech Information Technology student; independent open-source researcher and maintainer of GHOSTCAP
+- **LinkedIn:** https://www.linkedin.com/in/prakash-chand-jain-coder015675328/
 - **Other people working on the project:** No confirmed co-investigators at the time of this draft. External maintainers and independent reviewers are prospective collaborators only; do not list them as committed team members.
-- **Additional notes:** GHOSTCAP is an independent Apache-2.0 open-source project. It is not an OpenAI project and does not claim OpenAI endorsement. Disclose all related prior research, ongoing work, awards, pending applications and third-party support accurately before submission; do not charge the same work to multiple funders.
+- **Additional notes:** GHOSTCAP is an independent Apache-2.0 open-source project. It is not an OpenAI project and does not claim OpenAI endorsement. Related prior and ongoing work includes the historical GHOSTCAP v0.5.2 experiment and the current v0.6 alpha evaluator, instrumentation and observer prototypes in the linked repository. These are disclosed as prior/ongoing project work, not as independently confirmed vulnerability fixes. Before submission, disclose any university programme or third-party funding, awards and pending applications related to this work, and ensure the same costs are not charged to multiple funders.
 
 ## Project title
 
