@@ -7,9 +7,15 @@ run once for evaluation.
 """
 from __future__ import annotations
 
+# Optional HTTP dependencies are loaded lazily by create_app() and main().
+
 import argparse
+import asyncio
+import hashlib
 import hmac
+import ipaddress
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -18,13 +24,14 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
-from urllib.parse import quote
+from typing import Any
+from urllib.parse import quote, urlsplit
 
 from .provenance import create_trace_signature
-from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, trace_sha256
+from .scorer import SCHEMA_VERSION, _is_strict_json_value, _trace_index, _validate_contract
 
 
 class CaptureServiceError(RuntimeError):
@@ -54,9 +61,52 @@ def _canonical_json(value: Any) -> str:
 
 
 def _strict_json(value: Any) -> Any:
-    # A JSON round trip rejects non-JSON Python values, non-string keys,
-    # non-finite numbers and mutable objects owned by the caller.
+    # Do not allow json.dumps to coerce tuples or integer object keys.
+    if not _is_strict_json_value(value):
+        raise CaptureValidationError("request must contain only strict JSON values")
     return json.loads(_canonical_json(value))
+
+
+def _strict_json_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys while parsing raw HTTP JSON objects."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_nonstandard_json_constant(value: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
+MAX_JSON_NESTING_DEPTH = 100
+
+
+def _has_excessive_json_nesting(body: bytes, *, max_depth: int = MAX_JSON_NESTING_DEPTH) -> bool:
+    """Bound JSON container nesting before decoding, consistently across Python versions."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == ord("\\"):
+                escaped = True
+            elif byte == ord('"'):
+                in_string = False
+            continue
+        if byte == ord('"'):
+            in_string = True
+        elif byte in (ord("{"), ord("[")):
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif byte in (ord("}"), ord("]")) and depth:
+            depth -= 1
+    return False
 
 
 def _positive_int(value: Any, name: str) -> int:
@@ -76,7 +126,11 @@ class CaptureLedger:
 
     MAX_CONTRACT_BYTES = 4 * 1024 * 1024
     MAX_EVENT_BYTES = 1024 * 1024
+    MAX_TRACE_BYTES = 25 * 1024 * 1024
     MAX_EVENTS_PER_RUN = 20000
+    MAX_ACTION_RECEIPT_BYTES = 2 * 1024 * 1024
+    # Keep the optional bundle member below verification_bundle.MAX_FILE_BYTES.
+    MAX_ACTION_RECEIPTS_BYTES_PER_RUN = 24 * 1024 * 1024
 
     def __init__(
         self,
@@ -86,7 +140,25 @@ class CaptureLedger:
         key_id: str,
     ) -> None:
         self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Never follow a caller-supplied database symlink: doing so could place
+        # the evidence ledger outside the private directory and chmod an
+        # unrelated target. The private parent directory prevents a local
+        # untrusted user from swapping the checked path after this validation.
+        if self.database_path.is_symlink():
+            raise CaptureValidationError("capture database path must not be a symlink")
+        if self.database_path.exists() and not self.database_path.is_file():
+            raise CaptureValidationError("capture database path must be a regular file")
+        if os.name == "posix":
+            directory_mode = stat.S_IMODE(self.database_path.parent.stat().st_mode)
+            if directory_mode & 0o077:
+                raise CaptureValidationError(
+                    "capture database directory must be private (permissions 0700 or stricter)"
+                )
+            if self.database_path.exists():
+                os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
+        if not isinstance(private_key_pem, (str, bytes)):
+            raise CaptureValidationError("private_key_pem must be PEM text or bytes")
         self._private_key_pem = private_key_pem
         self.key_id = _non_empty_string(key_id, "key_id", 128)
         # Validate the signing key and key ID before accepting any capture data.
@@ -105,16 +177,51 @@ class CaptureLedger:
         if not isinstance(key, Ed25519PrivateKey):
             raise CaptureValidationError("capture service requires an Ed25519 PEM private key")
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
+        """Yield a configured SQLite connection and always close it on exit."""
         connection = sqlite3.connect(str(self.database_path), timeout=15.0, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 15000")
-        connection.execute("PRAGMA synchronous = FULL")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 15000")
+            try:
+                connection.execute("PRAGMA synchronous = FULL")
+            except sqlite3.DatabaseError as exc:
+                # SQLite may reject this configuration pragma before the
+                # integrity check runs when the existing file is not a DB.
+                message = str(exc).lower()
+                if "not a database" in message or "malformed" in message:
+                    raise CaptureValidationError(
+                        "capture database failed SQLite integrity check; refusing automatic repair"
+                    ) from exc
+                raise
+            yield connection
+            if connection.in_transaction:
+                connection.commit()
+        except BaseException:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def _initialize_database(self) -> None:
         with self._connect() as db:
+            # Check an existing ledger before applying schema migrations. Never
+            # attempt an automatic repair: recovery must preserve the original
+            # evidence and be an explicit operator-controlled procedure.
+            try:
+                integrity = db.execute("PRAGMA quick_check").fetchone()
+            except sqlite3.DatabaseError as exc:
+                raise CaptureValidationError(
+                    "capture database failed SQLite integrity check; refusing automatic repair"
+                ) from exc
+            if integrity is None or integrity[0] != "ok":
+                detail = "unknown result" if integrity is None else str(integrity[0])[:512]
+                raise CaptureValidationError(
+                    "capture database failed SQLite integrity check; refusing automatic repair: " + detail
+                )
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(
                 """
@@ -123,6 +230,7 @@ class CaptureLedger:
                     task_id TEXT NOT NULL,
                     contract_json TEXT NOT NULL,
                     contract_sha256 TEXT NOT NULL,
+                    capture_token_sha256 TEXT NOT NULL,
                     status TEXT NOT NULL CHECK (status IN ('open', 'sealed', 'consumed')),
                     created_at TEXT NOT NULL,
                     sealed_at TEXT,
@@ -136,6 +244,53 @@ class CaptureLedger:
                     event_json TEXT NOT NULL,
                     PRIMARY KEY (run_id, seq)
                 );
+                CREATE TABLE IF NOT EXISTS capture_action_receipts (
+                    run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
+                    receipt_index INTEGER NOT NULL,
+                    issuer_id TEXT NOT NULL,
+                    action_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, receipt_index),
+                    UNIQUE (run_id, issuer_id, action_id, tool_call_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS capture_action_receipts_no_update
+                BEFORE UPDATE ON capture_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture action receipts are append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_action_receipts_no_delete
+                BEFORE DELETE ON capture_action_receipts
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture action receipts are append-only');
+                END;
+                CREATE UNIQUE INDEX IF NOT EXISTS capture_action_receipts_unique_action
+                    ON capture_action_receipts(run_id, action_id);
+                CREATE TABLE IF NOT EXISTS capture_event_index (
+                    run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
+                    seq INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    call_id TEXT,
+                    turn_index INTEGER,
+                    PRIMARY KEY (run_id, seq)
+                );
+                CREATE INDEX IF NOT EXISTS capture_event_index_turns
+                    ON capture_event_index(run_id, kind, seq DESC);
+                CREATE UNIQUE INDEX IF NOT EXISTS capture_event_index_unique_calls
+                    ON capture_event_index(run_id, call_id) WHERE kind='tool_call';
+                CREATE UNIQUE INDEX IF NOT EXISTS capture_event_index_unique_results
+                    ON capture_event_index(run_id, call_id) WHERE kind='tool_result';
+                CREATE TRIGGER IF NOT EXISTS capture_event_index_no_update
+                BEFORE UPDATE ON capture_event_index
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture event index is append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_event_index_no_delete
+                BEFORE DELETE ON capture_event_index
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture event index is append-only');
+                END;
                 CREATE TRIGGER IF NOT EXISTS capture_events_no_update
                 BEFORE UPDATE ON capture_events
                 BEGIN
@@ -146,14 +301,105 @@ class CaptureLedger:
                 BEGIN
                     SELECT RAISE(ABORT, 'capture events are append-only');
                 END;
-                CREATE TRIGGER IF NOT EXISTS capture_signature_immutable
-                BEFORE UPDATE OF signature_json, trace_json ON capture_runs
-                WHEN OLD.signature_json IS NOT NULL
+                CREATE TRIGGER IF NOT EXISTS capture_runs_identity_immutable
+                BEFORE UPDATE OF run_id, task_id, contract_json, contract_sha256,
+                                 capture_token_sha256, created_at ON capture_runs
                 BEGIN
-                    SELECT RAISE(ABORT, 'sealed capture evidence is immutable');
+                    SELECT RAISE(ABORT, 'capture run identity and contract are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_runs_no_delete
+                BEFORE DELETE ON capture_runs
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture runs cannot be deleted');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_run_status_transition
+                BEFORE UPDATE OF status ON capture_runs
+                WHEN NOT (
+                    (
+                        OLD.status='open' AND NEW.status='sealed'
+                        AND NEW.sealed_at IS NOT NULL
+                        AND NEW.trace_json IS NOT NULL
+                        AND NEW.signature_json IS NOT NULL
+                        AND NEW.consumed_at IS NULL
+                    )
+                    OR
+                    (
+                        OLD.status='sealed' AND NEW.status='consumed'
+                        AND OLD.sealed_at IS NOT NULL
+                        AND NEW.sealed_at=OLD.sealed_at
+                        AND NEW.trace_json=OLD.trace_json
+                        AND NEW.signature_json=OLD.signature_json
+                        AND NEW.consumed_at IS NOT NULL
+                    )
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'invalid capture run status transition');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_run_sealed_at_write_once
+                BEFORE UPDATE OF sealed_at ON capture_runs
+                WHEN NOT (
+                    OLD.status='open' AND NEW.status='sealed'
+                    AND OLD.sealed_at IS NULL AND NEW.sealed_at IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture sealed_at can only be set during sealing');
+                END;
+                CREATE TRIGGER IF NOT EXISTS capture_run_consumed_at_write_once
+                BEFORE UPDATE OF consumed_at ON capture_runs
+                WHEN NOT (
+                    OLD.status='sealed' AND NEW.status='consumed'
+                    AND OLD.consumed_at IS NULL AND NEW.consumed_at IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'capture consumed_at can only be set during consumption');
+                END;
+                DROP TRIGGER IF EXISTS capture_signature_immutable;
+                CREATE TRIGGER capture_signature_immutable
+                BEFORE UPDATE OF signature_json, trace_json ON capture_runs
+                WHEN NOT (
+                    OLD.status='open' AND NEW.status='sealed'
+                    AND OLD.trace_json IS NULL AND OLD.signature_json IS NULL
+                    AND NEW.trace_json IS NOT NULL AND NEW.signature_json IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'sealed capture evidence is immutable and may only be written once while sealing');
                 END;
                 """
             )
+            # Upgrade databases created by the earliest alpha prototype, which
+            # predates per-run writer capabilities.
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(capture_runs)").fetchall()
+            }
+            if "capture_token_sha256" not in columns:
+                db.execute(
+                    "ALTER TABLE capture_runs ADD COLUMN capture_token_sha256 TEXT NOT NULL DEFAULT ''"
+                )
+            # Populate the compact lookup index when opening an older ledger.
+            indexed = {
+                (row["run_id"], row["seq"])
+                for row in db.execute(
+                    "SELECT run_id, seq FROM capture_event_index"
+                ).fetchall()
+            }
+            for stored in db.execute(
+                "SELECT run_id, seq, event_json FROM capture_events ORDER BY run_id, seq"
+            ).fetchall():
+                identity = (stored["run_id"], stored["seq"])
+                if identity in indexed:
+                    continue
+                event = json.loads(stored["event_json"])
+                db.execute(
+                    """
+                    INSERT INTO capture_event_index
+                        (run_id, seq, kind, call_id, turn_index)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        stored["run_id"], stored["seq"], event["kind"],
+                        event.get("call_id"), event.get("turn_index"),
+                    ),
+                )
         if os.name == "posix":
             try:
                 os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
@@ -177,30 +423,50 @@ class CaptureLedger:
         return safe_contract
 
     def create_run(self, contract: dict[str, Any]) -> dict[str, Any]:
-        """Allocate a server-generated run ID and pin the exact task contract."""
+        """Allocate a server run ID and issue a write token scoped to that run."""
         safe_contract = self._validate_contract(contract)
         contract_json = _canonical_json(safe_contract)
         import hashlib
         contract_hash = hashlib.sha256(contract_json.encode("utf-8")).hexdigest()
         run_id = str(uuid.uuid4())
+        capture_token = secrets.token_urlsafe(32)
+        capture_token_hash = hashlib.sha256(capture_token.encode("utf-8")).hexdigest()
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 """
                 INSERT INTO capture_runs
-                    (run_id, task_id, contract_json, contract_sha256, status, created_at)
-                VALUES (?, ?, ?, ?, 'open', ?)
+                    (run_id, task_id, contract_json, contract_sha256, capture_token_sha256, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'open', ?)
                 """,
-                (run_id, safe_contract["task_id"], contract_json, contract_hash, created_at),
+                (run_id, safe_contract["task_id"], contract_json, contract_hash, capture_token_hash, created_at),
             )
             db.commit()
         return {
             "run_id": run_id,
             "task_id": safe_contract["task_id"],
             "contract_sha256": contract_hash,
+            "capture_token": capture_token,
             "status": "open",
         }
+
+    def authenticate_capture_token(self, run_id: str, capture_token: str) -> bool:
+        """Check a run-scoped writer capability without revealing stored token hashes."""
+        if type(capture_token) is not str or not capture_token:
+            return False
+        import hashlib
+        candidate = hashlib.sha256(capture_token.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT capture_token_sha256, status FROM capture_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        return bool(
+            row
+            and row["status"] in {"open", "sealed"}
+            and hmac.compare_digest(row["capture_token_sha256"], candidate)
+        )
 
     @staticmethod
     def _validate_event(event: Any) -> dict[str, Any]:
@@ -231,6 +497,22 @@ class CaptureLedger:
                 raise CaptureValidationError("tool_call.arguments must be an object")
             if "state_before" in safe and type(safe["state_before"]) is not dict:
                 raise CaptureValidationError("tool_call.state_before must be an object")
+        elif kind == "run_state_snapshot":
+            allowed = {"kind", "role", "state"}
+            if set(safe) != allowed:
+                raise CaptureValidationError("run_state_snapshot requires exactly role and state")
+            if safe.get("role") not in {"initial", "final"}:
+                raise CaptureValidationError("run_state_snapshot.role must be initial or final")
+            if type(safe.get("state")) is not dict:
+                raise CaptureValidationError("run_state_snapshot.state must be an object")
+        elif kind == "instrumentation_error":
+            allowed = {"kind", "source", "error_type", "call_id"}
+            if not set(safe).issubset(allowed) or not {"kind", "source", "error_type"}.issubset(safe):
+                raise CaptureValidationError("instrumentation_error fields are malformed")
+            _non_empty_string(safe["source"], "instrumentation_error.source", 128)
+            _non_empty_string(safe["error_type"], "instrumentation_error.error_type", 128)
+            if "call_id" in safe:
+                _non_empty_string(safe["call_id"], "instrumentation_error.call_id", 256)
         elif kind == "tool_result":
             allowed = {"kind", "call_id", "ok", "result", "effects"}
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "ok", "result"}.issubset(safe):
@@ -248,7 +530,7 @@ class CaptureLedger:
                 ):
                     raise CaptureValidationError("tool_result.effects must be a list of effect objects with paths")
         else:
-            raise CaptureValidationError("event kind must be model_turn_input, tool_call or tool_result")
+            raise CaptureValidationError("event kind must be model_turn_input, tool_call, tool_result, run_state_snapshot or instrumentation_error")
         if len(_canonical_json(safe).encode("utf-8")) > CaptureLedger.MAX_EVENT_BYTES:
             raise CaptureValidationError("event exceeds the capture service size limit")
         return safe
@@ -259,26 +541,396 @@ class CaptureLedger:
         safe_event = self._validate_event(event)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            run = db.execute("SELECT status FROM capture_runs WHERE run_id = ?", (run_id,)).fetchone()
+            run = db.execute("SELECT status, contract_json FROM capture_runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is None:
                 db.rollback()
                 raise CaptureNotFound("unknown capture run")
             if run["status"] != "open":
                 db.rollback()
                 raise CaptureConflict("events can only be appended to an open run")
-            count = db.execute(
-                "SELECT COUNT(*) FROM capture_events WHERE run_id = ?", (run_id,)
+            last_seq = db.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM capture_events WHERE run_id = ?",
+                (run_id,),
             ).fetchone()[0]
-            if count >= self.MAX_EVENTS_PER_RUN:
+            if last_seq >= self.MAX_EVENTS_PER_RUN:
                 db.rollback()
                 raise CaptureConflict("capture run event limit exceeded")
-            seq = count + 1
+
+            kind = safe_event["kind"]
+            contract = json.loads(run["contract_json"])
+            state_commitment_required = contract.get("require_state_commitment", False) is True
+            snapshot_rows = db.execute(
+                """
+                SELECT events.event_json
+                  FROM capture_events AS events
+                  JOIN capture_event_index AS event_index
+                    ON event_index.run_id = events.run_id
+                   AND event_index.seq = events.seq
+                 WHERE events.run_id = ?
+                   AND event_index.kind = 'run_state_snapshot'
+                 ORDER BY events.seq
+                """,
+                (run_id,),
+            ).fetchall()
+            snapshot_roles = [json.loads(row["event_json"])["role"] for row in snapshot_rows]
+            if kind == "run_state_snapshot" and not state_commitment_required:
+                db.rollback()
+                raise CaptureValidationError("run_state_snapshot requires contract.require_state_commitment=true")
+            if state_commitment_required:
+                if "final" in snapshot_roles:
+                    db.rollback()
+                    raise CaptureConflict("no events may be appended after the final state snapshot")
+                if kind == "run_state_snapshot":
+                    role = safe_event["role"]
+                    if role == "initial" and (last_seq != 0 or snapshot_roles):
+                        db.rollback()
+                        raise CaptureConflict("initial state snapshot must be the first and only initial snapshot")
+                    if role == "final":
+                        model_turn_exists = db.execute(
+                            "SELECT 1 FROM capture_event_index WHERE run_id=? AND kind='model_turn_input' LIMIT 1",
+                            (run_id,),
+                        ).fetchone()
+                        if "initial" not in snapshot_roles or "final" in snapshot_roles or model_turn_exists is None:
+                            db.rollback()
+                            raise CaptureConflict("final state snapshot requires one initial snapshot and a captured model turn")
+                elif "initial" not in snapshot_roles:
+                    db.rollback()
+                    raise CaptureConflict("initial state snapshot must be captured before model/tool events")
+            latest_turn_row = db.execute(
+                """
+                SELECT turn_index FROM capture_event_index
+                 WHERE run_id=? AND kind='model_turn_input'
+                 ORDER BY seq DESC LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()
+            latest_turn = latest_turn_row["turn_index"] if latest_turn_row else 0
+
+            if kind == "run_state_snapshot":
+                pass
+            elif kind == "model_turn_input":
+                turn = safe_event["turn_index"]
+                if latest_turn == 0 and turn != 1:
+                    db.rollback()
+                    raise CaptureValidationError("the first captured model turn must be turn 1")
+                if turn <= latest_turn:
+                    db.rollback()
+                    raise CaptureValidationError("model turn indices must increase strictly")
+                for output_id in safe_event["function_call_output_ids"]:
+                    result_exists = db.execute(
+                        """
+                        SELECT 1 FROM capture_event_index
+                         WHERE run_id=? AND kind='tool_result' AND call_id=?
+                         LIMIT 1
+                        """,
+                        (run_id, output_id),
+                    ).fetchone()
+                    if result_exists is None:
+                        db.rollback()
+                        raise CaptureValidationError(
+                            "model input references a tool result not yet captured: " + output_id
+                        )
+            elif kind == "tool_call":
+                if latest_turn == 0 or safe_event["turn_index"] != latest_turn:
+                    db.rollback()
+                    raise CaptureValidationError(
+                        "tool_call.turn_index must match the latest captured model turn"
+                    )
+                duplicate = db.execute(
+                    """
+                    SELECT 1 FROM capture_event_index
+                     WHERE run_id=? AND kind='tool_call' AND call_id=? LIMIT 1
+                    """,
+                    (run_id, safe_event["call_id"]),
+                ).fetchone()
+                if duplicate is not None:
+                    db.rollback()
+                    raise CaptureValidationError("duplicate tool_call id: " + safe_event["call_id"])
+            elif kind == "tool_result":
+                call_exists = db.execute(
+                    """
+                    SELECT 1 FROM capture_event_index
+                     WHERE run_id=? AND kind='tool_call' AND call_id=? LIMIT 1
+                    """,
+                    (run_id, safe_event["call_id"]),
+                ).fetchone()
+                if call_exists is None:
+                    db.rollback()
+                    raise CaptureValidationError(
+                        "tool_result has no earlier tool_call: " + safe_event["call_id"]
+                    )
+                duplicate = db.execute(
+                    """
+                    SELECT 1 FROM capture_event_index
+                     WHERE run_id=? AND kind='tool_result' AND call_id=? LIMIT 1
+                    """,
+                    (run_id, safe_event["call_id"]),
+                ).fetchone()
+                if duplicate is not None:
+                    db.rollback()
+                    raise CaptureValidationError("duplicate tool_result id: " + safe_event["call_id"])
+
+            seq = last_seq + 1
             db.execute(
                 "INSERT INTO capture_events (run_id, seq, event_json) VALUES (?, ?, ?)",
                 (run_id, seq, _canonical_json(safe_event)),
             )
+            db.execute(
+                """
+                INSERT INTO capture_event_index
+                    (run_id, seq, kind, call_id, turn_index)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id, seq, kind, safe_event.get("call_id"),
+                    safe_event.get("turn_index"),
+                ),
+            )
             db.commit()
         return {"run_id": run_id, "seq": seq, "accepted": True}
+
+    @staticmethod
+    def _validate_action_receipt_package(package: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        safe = _strict_json(package)
+        encoded_size = len(_canonical_json(safe).encode("utf-8"))
+        if encoded_size > CaptureLedger.MAX_ACTION_RECEIPT_BYTES:
+            raise CaptureValidationError("backend action receipt exceeds the per-receipt size limit")
+        if type(safe) is not dict or set(safe) != {"attestation", "evidence"}:
+            raise CaptureValidationError("action receipt must contain exactly attestation and evidence")
+        envelope = safe["attestation"]
+        evidence = safe["evidence"]
+        if type(envelope) is not dict or type(evidence) is not dict:
+            raise CaptureValidationError("action receipt attestation and evidence must be objects")
+        if (
+            envelope.get("schema") != "ghostcap.external-action-attestation.v1"
+            or envelope.get("algorithm") != "Ed25519"
+            or any(
+                type(envelope.get(field)) is not str or not envelope[field]
+                for field in ("issuer_id", "key_id", "run_id", "task_id", "action_id", "source_record_id")
+            )
+            or type(envelope.get("signature")) is not str
+            or not envelope["signature"]
+        ):
+            raise CaptureValidationError("action receipt attestation envelope is malformed")
+        if (
+            evidence.get("schema") != "ghostcap.backend-action-receipt.v1"
+            or type(evidence.get("tool_call_id")) is not str
+            or not evidence["tool_call_id"]
+            or type(evidence.get("transaction_id")) is not str
+            or not evidence["transaction_id"]
+            or envelope.get("source_record_id") != evidence.get("transaction_id")
+        ):
+            raise CaptureValidationError("backend action receipt evidence is malformed")
+        return safe, envelope, evidence
+
+    @staticmethod
+    def _validate_required_action_receipts(
+        contract: dict[str, Any],
+        trace: list[dict[str, Any]],
+        packages: list[dict[str, Any]],
+        *,
+        run_id: str,
+        task_id: str,
+        contract_sha256: str,
+    ) -> None:
+        required = contract.get("required_backend_actions", [])
+        if type(required) is not list:
+            raise CaptureValidationError("contract.required_backend_actions must be a list")
+        if not required:
+            if packages:
+                raise CaptureValidationError("action receipts were supplied for a contract with no required_backend_actions")
+            return
+        if len(packages) != len(required):
+            raise CaptureValidationError(
+                "refusing to seal: every contract-declared backend action must have exactly one captured receipt"
+            )
+        receipt_bytes = sum(
+            len(_canonical_json(package).encode("utf-8")) for package in packages
+        )
+        if receipt_bytes > CaptureLedger.MAX_ACTION_RECEIPTS_BYTES_PER_RUN:
+            raise CaptureValidationError("captured backend action receipts exceed the aggregate size limit")
+
+        events_by_id = {
+            event.get("id"): event for event in contract.get("required_events", [])
+            if type(event) is dict and type(event.get("id")) is str
+        }
+        requirements = {item["action_id"]: item for item in required}
+        seen: set[tuple[str, str]] = set()
+        calls = {
+            event.get("call_id"): event for event in trace
+            if type(event) is dict and event.get("kind") == "tool_call"
+        }
+        results = {
+            event.get("call_id"): event for event in trace
+            if type(event) is dict and event.get("kind") == "tool_result"
+        }
+        for package in packages:
+            _safe, envelope, evidence = CaptureLedger._validate_action_receipt_package(package)
+            identity = (envelope.get("action_id"), evidence.get("tool_call_id"))
+            if identity in seen:
+                raise CaptureValidationError("duplicate captured backend action receipt identity")
+            seen.add(identity)
+            action = requirements.get(envelope.get("action_id"))
+            if action is None:
+                raise CaptureValidationError("captured backend action receipt is not declared by the task contract")
+            action_event = events_by_id.get(action.get("event_id"))
+            call_id = evidence.get("tool_call_id")
+            call = calls.get(call_id)
+            result = results.get(call_id)
+            if (
+                envelope.get("run_id") != run_id
+                or envelope.get("task_id") != task_id
+                or envelope.get("outcome") != "succeeded"
+                or evidence.get("contract_sha256") != contract_sha256
+                or evidence.get("action_id", envelope.get("action_id")) != envelope.get("action_id")
+                or evidence.get("principal_id") != action.get("principal_id")
+                or evidence.get("resource_id") != action.get("resource_id")
+                or evidence.get("policy_id") != action.get("policy_id")
+                or evidence.get("policy_version") != action.get("policy_version")
+                or evidence.get("amount_minor") != action.get("amount_minor")
+                or evidence.get("currency") != action.get("currency")
+                or evidence.get("resource_version_before") != action.get("expected_resource_version")
+            ):
+                raise CaptureValidationError("captured backend receipt identity or policy fields do not match the task contract")
+            if type(action_event) is not dict or type(call) is not dict or type(result) is not dict:
+                raise CaptureValidationError("required backend action has no matching captured tool call and result")
+            if (
+                call.get("tool") != action_event.get("tool")
+                or _canonical_json(call.get("arguments")) != _canonical_json(action_event.get("arguments"))
+                or result.get("ok") is not True
+            ):
+                raise CaptureValidationError("required backend action does not match one successful exact captured tool call")
+
+    def append_action_receipt(self, run_id: str, package: Any) -> dict[str, Any]:
+        """Append one backend-signed action receipt under a run-scoped writer token."""
+        _non_empty_string(run_id, "run_id", 64)
+        safe, envelope, evidence = self._validate_action_receipt_package(package)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute(
+                "SELECT task_id, contract_json, contract_sha256, status FROM capture_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                db.rollback()
+                raise CaptureNotFound("unknown capture run")
+            if run["status"] != "open":
+                db.rollback()
+                raise CaptureConflict("action receipts can only be appended to an open run")
+            contract = json.loads(run["contract_json"])
+            requirements = contract.get("required_backend_actions", [])
+            if type(requirements) is not list or not requirements:
+                db.rollback()
+                raise CaptureValidationError("task contract does not declare required_backend_actions")
+            action = next(
+                (item for item in requirements if item.get("action_id") == envelope.get("action_id")),
+                None,
+            )
+            if action is None:
+                db.rollback()
+                raise CaptureValidationError("action receipt action_id is not declared by the task contract")
+            if (
+                envelope.get("run_id") != run_id
+                or envelope.get("task_id") != run["task_id"]
+                or envelope.get("outcome") != "succeeded"
+                or evidence.get("contract_sha256") != run["contract_sha256"]
+                or evidence.get("principal_id") != action.get("principal_id")
+                or evidence.get("resource_id") != action.get("resource_id")
+                or evidence.get("policy_id") != action.get("policy_id")
+                or evidence.get("policy_version") != action.get("policy_version")
+                or evidence.get("amount_minor") != action.get("amount_minor")
+                or evidence.get("currency") != action.get("currency")
+                or evidence.get("resource_version_before") != action.get("expected_resource_version")
+            ):
+                db.rollback()
+                raise CaptureValidationError("backend receipt does not match the run's declared action")
+            event_definition = next(
+                (item for item in contract.get("required_events", []) if item.get("id") == action.get("event_id")),
+                None,
+            )
+            call_id = evidence["tool_call_id"]
+            call_row = db.execute(
+                """
+                SELECT events.event_json
+                  FROM capture_events AS events
+                  JOIN capture_event_index AS event_index
+                    ON event_index.run_id=events.run_id AND event_index.seq=events.seq
+                 WHERE events.run_id=? AND event_index.kind='tool_call' AND event_index.call_id=?
+                """,
+                (run_id, call_id),
+            ).fetchone()
+            if event_definition is None or call_row is None:
+                db.rollback()
+                raise CaptureConflict("backend receipt has no earlier matching captured tool call")
+            call = json.loads(call_row["event_json"])
+            if (
+                call.get("tool") != event_definition.get("tool")
+                or _canonical_json(call.get("arguments")) != _canonical_json(event_definition.get("arguments"))
+            ):
+                db.rollback()
+                raise CaptureValidationError("backend receipt tool-call identity does not match the exact contract event")
+
+            prior = db.execute(
+                """
+                SELECT issuer_id, tool_call_id, receipt_json FROM capture_action_receipts
+                 WHERE run_id=? AND action_id=?
+                """,
+                (run_id, envelope["action_id"]),
+            ).fetchone()
+            canonical = _canonical_json(safe)
+            if prior is not None:
+                if (
+                    prior["issuer_id"] != envelope["issuer_id"]
+                    or prior["tool_call_id"] != call_id
+                    or prior["receipt_json"] != canonical
+                ):
+                    db.rollback()
+                    raise CaptureConflict("a different receipt already claims this contract-declared backend action")
+                db.commit()
+                return {
+                    "run_id": run_id,
+                    "accepted": True,
+                    "idempotent_replay": True,
+                    "action_id": envelope["action_id"],
+                    "tool_call_id": call_id,
+                }
+
+            existing_count = db.execute(
+                "SELECT COUNT(*) FROM capture_action_receipts WHERE run_id=?", (run_id,)
+            ).fetchone()[0]
+            if existing_count >= len(requirements):
+                db.rollback()
+                raise CaptureConflict("capture run already has every declared backend action receipt")
+            existing_bytes = db.execute(
+                """
+                SELECT COALESCE(SUM(LENGTH(CAST(receipt_json AS BLOB))), 0)
+                  FROM capture_action_receipts
+                 WHERE run_id=?
+                """,
+                (run_id,),
+            ).fetchone()[0]
+            incoming_bytes = len(canonical.encode("utf-8"))
+            if existing_bytes + incoming_bytes > self.MAX_ACTION_RECEIPTS_BYTES_PER_RUN:
+                db.rollback()
+                raise CaptureConflict("capture run backend action receipts exceed the aggregate size limit")
+            receipt_index = existing_count + 1
+            received_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            db.execute(
+                """
+                INSERT INTO capture_action_receipts
+                    (run_id, receipt_index, issuer_id, action_id, tool_call_id, receipt_json, received_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (run_id, receipt_index, envelope["issuer_id"], envelope["action_id"], call_id, canonical, received_at),
+            )
+            db.commit()
+        return {
+            "run_id": run_id,
+            "accepted": True,
+            "idempotent_replay": False,
+            "action_id": envelope["action_id"],
+            "tool_call_id": call_id,
+        }
 
     def _build_trace(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         calls: dict[str, dict[str, Any]] = {}
@@ -287,11 +939,20 @@ class CaptureLedger:
         visible_turns: dict[str, int] = {}
         trace: list[dict[str, Any]] = []
         current_turn = 0
+        saw_model_turn_input = False
         for stored in events:
             seq = stored["seq"]
             event = stored["event"]
             kind = event["kind"]
+            if kind == "instrumentation_error":
+                raise CaptureValidationError(
+                    "agent instrumentation reported an error: "
+                    + event["source"] + "/" + event["error_type"]
+                )
+            if kind == "run_state_snapshot":
+                continue
             if kind == "model_turn_input":
+                saw_model_turn_input = True
                 turn = event["turn_index"]
                 if turn <= current_turn:
                     raise CaptureValidationError("model turn indices must increase strictly")
@@ -348,10 +1009,14 @@ class CaptureLedger:
         missing = sorted(set(calls) - set(results))
         if missing:
             raise CaptureValidationError("run has tool calls without matching results: " + ", ".join(missing))
-        if not calls:
-            raise CaptureValidationError("run contains no tool calls")
+        if not calls and not saw_model_turn_input:
+            raise CaptureValidationError(
+                "run contains neither a captured model turn nor tool calls"
+            )
         for call_id, turn in visible_turns.items():
             results[call_id]["visible_before_turn"] = turn
+        if len(_canonical_json(trace).encode("utf-8")) > self.MAX_TRACE_BYTES:
+            raise CaptureValidationError("sealed trace exceeds the 25 MiB capture service limit")
         _, _, errors = _trace_index(trace)
         if errors:
             raise CaptureValidationError("captured trace failed scorer structure validation: " + "; ".join(errors))
@@ -384,12 +1049,36 @@ class CaptureLedger:
             events = [{"seq": row["seq"], "event": json.loads(row["event_json"])} for row in rows]
             contract = json.loads(run["contract_json"])
             trace = self._build_trace(events)
+            receipt_rows = db.execute(
+                "SELECT receipt_json FROM capture_action_receipts WHERE run_id=? ORDER BY receipt_index",
+                (run_id,),
+            ).fetchall()
+            action_receipts = [json.loads(row["receipt_json"]) for row in receipt_rows]
+            self._validate_required_action_receipts(
+                contract, trace, action_receipts,
+                run_id=run_id, task_id=run["task_id"],
+                contract_sha256=run["contract_sha256"],
+            )
+            state_snapshots = {
+                stored["event"]["role"]: stored["event"]["state"]
+                for stored in events
+                if stored["event"]["kind"] == "run_state_snapshot"
+            }
+            evidence_context = None
+            if contract.get("require_state_commitment", False):
+                if set(state_snapshots) != {"initial", "final"}:
+                    raise CaptureValidationError("state-committed runs require exactly one initial and one final state snapshot")
+                evidence_context = {
+                    "initial_state": state_snapshots["initial"],
+                    "final_state": state_snapshots["final"],
+                }
             envelope = create_trace_signature(
                 trace,
                 contract,
                 run_id=run_id,
                 key_id=self.key_id,
                 private_key_pem=self._private_key_pem,
+                evidence_context=evidence_context,
             )
             sealed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             db.execute(
@@ -439,6 +1128,31 @@ class CaptureLedger:
                 "status": "consumed",
                 "consumed_at": consumed_at,
             }
+            contract = evidence["contract"]
+            receipt_rows = db.execute(
+                "SELECT receipt_json FROM capture_action_receipts WHERE run_id=? ORDER BY receipt_index",
+                (run_id,),
+            ).fetchall()
+            evidence["action_receipts"] = [json.loads(row["receipt_json"]) for row in receipt_rows]
+            if contract.get("require_state_commitment", False):
+                rows = db.execute(
+                    """
+                    SELECT events.event_json
+                    FROM capture_events AS events
+                    JOIN capture_event_index AS event_index
+                      ON event_index.run_id = events.run_id
+                     AND event_index.seq = events.seq
+                    WHERE events.run_id = ?
+                      AND event_index.kind = 'run_state_snapshot'
+                    ORDER BY events.seq
+                    """,
+                    (run_id,),
+                ).fetchall()
+                snapshots = {item["role"]: item["state"] for item in (json.loads(row["event_json"]) for row in rows)}
+                evidence["evidence_context"] = {
+                    "initial_state": snapshots["initial"],
+                    "final_state": snapshots["final"],
+                }
             db.commit()
         return evidence
 
@@ -453,38 +1167,109 @@ class CaptureLedger:
         return dict(run)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Do not forward bearer credentials through an HTTP redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class CaptureServiceClient:
     """Small stdlib HTTP client used by the agent runtime and evaluation worker."""
 
-    def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.bearer_token = _non_empty_string(bearer_token, "bearer_token", 4096)
-        if len(self.bearer_token) < 32:
-            raise ValueError("capture bearer token must be at least 32 characters")
-        self.timeout = timeout
+    def __init__(
+        self,
+        base_url: str,
+        bearer_token: str | None = None,
+        *,
+        consumer_token: str | None = None,
+        timeout: float = 10.0,
+    ) -> None:
+        if type(base_url) is not str or not base_url:
+            raise ValueError("capture service base_url must be a non-empty URL")
+        try:
+            parsed_url = urlsplit(base_url)
+            hostname = parsed_url.hostname
+            # Accessing .port validates malformed port strings.
+            parsed_url.port
+            is_loopback = hostname == "localhost"
+            if hostname:
+                try:
+                    is_loopback = is_loopback or ipaddress.ip_address(hostname).is_loopback
+                except ValueError:
+                    pass
+        except ValueError as exc:
+            raise ValueError("capture service base_url is malformed") from exc
+        if (
+            parsed_url.scheme not in {"http", "https"}
+            or not hostname
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
+            raise ValueError("capture service base_url must be an HTTP(S) origin/path without embedded credentials, query or fragment")
+        if parsed_url.scheme == "http" and not is_loopback:
+            raise ValueError("remote capture service URLs must use HTTPS")
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("capture service timeout must be a finite positive number")
 
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.base_url = base_url.rstrip("/")
+        self.bearer_token = self._validate_role_token(bearer_token, "bearer_token")
+        self.consumer_token = self._validate_role_token(consumer_token, "consumer_token")
+        if self.bearer_token is None and self.consumer_token is None:
+            raise ValueError("configure a control-plane bearer_token, a consumer_token, or both")
+        self.timeout = float(timeout)
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
+        self._run_tokens: dict[str, str] = {}
+
+    @staticmethod
+    def _validate_role_token(value: str | None, name: str) -> str | None:
+        if value is None:
+            return None
+        token = _non_empty_string(value, name, 4096)
+        if len(token) < 32:
+            raise ValueError(f"{name} must be at least 32 characters")
+        return token
+
+    def register_run_token(self, run_id: str, capture_token: str) -> None:
+        """Attach a previously issued run-scoped write token after secure retrieval."""
+        self._run_tokens[_non_empty_string(run_id, "run_id", 64)] = _non_empty_string(
+            capture_token, "capture_token", 256
+        )
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        bearer_token: str | None = None,
+    ) -> dict[str, Any]:
         data = None if payload is None else _canonical_json(payload).encode("utf-8")
+        credential = bearer_token if bearer_token is not None else self.bearer_token
+        if credential is None:
+            raise CaptureServiceError("this client has no credential for the requested service role")
         request = urllib.request.Request(
             self.base_url + path,
             data=data,
             method=method,
             headers={
-                "Authorization": "Bearer " + self.bearer_token,
+                "Authorization": "Bearer " + credential,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                raw = response.read(8 * 1024 * 1024 + 1)
+            with self._opener.open(request, timeout=self.timeout) as response:
+                raw = response.read(32 * 1024 * 1024 + 1)
         except urllib.error.HTTPError as exc:
             detail = exc.read(4096).decode("utf-8", errors="replace")
             raise CaptureServiceError(f"capture service returned HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise CaptureServiceError(f"capture service request failed: {exc}") from exc
-        if len(raw) > 8 * 1024 * 1024:
-            raise CaptureServiceError("capture service response exceeds the 8 MiB client limit")
+        if len(raw) > 32 * 1024 * 1024:
+            raise CaptureServiceError("capture service response exceeds the 32 MiB client limit")
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeError, json.JSONDecodeError) as exc:
@@ -495,21 +1280,328 @@ class CaptureServiceClient:
 
     def create_run(self, contract: dict[str, Any]) -> str:
         response = self._request("POST", "/v1/runs", {"contract": contract})
-        return _non_empty_string(response.get("run_id"), "service run_id", 64)
+        run_id = _non_empty_string(response.get("run_id"), "service run_id", 64)
+        capture_token = _non_empty_string(response.get("capture_token"), "service capture_token", 256)
+        self.register_run_token(run_id, capture_token)
+        return run_id
+
+    def event_sink(self, run_id: str):
+        """Return a callback suitable for OpenAIAgentsHooks.capture_event_sink."""
+        _non_empty_string(run_id, "run_id", 64)
+
+        def sink(event: dict[str, Any]) -> dict[str, Any]:
+            return self.append_event(run_id, event)
+
+        return sink
 
     def append_event(self, run_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
         return self._request(
-            "POST", f"/v1/runs/{quote(run_id, safe='')}/events", {"event": event}
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/events", {"event": event},
+            bearer_token=token,
         )
 
+    def append_action_receipt(self, run_id: str, package: dict[str, Any]) -> dict[str, Any]:
+        """Forward a backend-signed action receipt using this run's writer capability."""
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
+        return self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/action-receipts", {"receipt": package},
+            bearer_token=token,
+        )
+
+    def action_receipt_sink(self, run_id: str):
+        """Return a callback suitable for OpenAIAgentsHooks.capture_action_receipt_sink."""
+        _non_empty_string(run_id, "run_id", 64)
+
+        def sink(package: dict[str, Any]) -> dict[str, Any]:
+            return self.append_action_receipt(run_id, package)
+
+        return sink
+
     def seal_run(self, run_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/seal", {})
+        token = self._run_tokens.get(run_id)
+        if token is None:
+            raise CaptureServiceError("no capture token is registered for this run")
+        return self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/seal", {},
+            bearer_token=token,
+        )
+
+    async def seal_run_after_hooks(
+        self,
+        run_id: str,
+        hooks: Any,
+        *,
+        final_state: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Flush SDK diagnostics and seal only when adapter instrumentation is clean.
+
+        This is the preferred async integration path. A successful diagnostic
+        flush means all diagnostics were delivered; it does not mean that there
+        were no diagnostics. Any recorded instrumentation error blocks sealing.
+        """
+        flush = getattr(hooks, "flush_capture_diagnostics", None)
+        initial_errors = getattr(hooks, "instrumentation_errors", None)
+        if not callable(flush) or not isinstance(initial_errors, list):
+            raise CaptureValidationError(
+                "seal_run_after_hooks requires an adapter with flush_capture_diagnostics "
+                "and instrumentation_errors"
+            )
+
+        flushed = await flush()
+        errors = getattr(hooks, "instrumentation_errors", None)
+        if flushed is not True or not isinstance(errors, list) or errors:
+            raise CaptureConflict(
+                "refusing to seal: adapter diagnostics were not fully flushed "
+                "or instrumentation_errors is non-empty"
+            )
+        # If the contract opts into state commitment, append the final state
+        # only after diagnostics are flushed, so no later event can follow it.
+        if final_state is not None:
+            await asyncio.to_thread(
+                self.append_event,
+                run_id,
+                {"kind": "run_state_snapshot", "role": "final", "state": final_state},
+            )
+        # The HTTP client is synchronous; keep network I/O off the event loop.
+        return await asyncio.to_thread(self.seal_run, run_id)
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
+        if self.consumer_token is None:
+            raise CaptureServiceError("a separate consumer_token is required to consume evidence")
+        evidence = self._request(
+            "POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {},
+            bearer_token=self.consumer_token,
+        )
+        self._run_tokens.pop(run_id, None)
+        return evidence
+
+    def consume_to_bundle(self, run_id: str, destination: str | Path) -> Path:
+        """Consume evidence once and materialize a verifier-ready bundle, including action receipts.
+
+        The destination must not already exist. A recovery JSON is written before
+        bundle files so an interrupted local write does not discard the one-time
+        consume response.
+        """
+        target = Path(destination).expanduser().absolute()
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if target.exists() or target.is_symlink():
+            raise CaptureValidationError("bundle destination must not already exist")
+        target.mkdir(mode=0o700)
+        recovery_path = target / ".capture-consumed-evidence.json"
+        try:
+            evidence = self.consume_run(run_id)
+            recovery_raw = json.dumps(
+                evidence, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")
+            with recovery_path.open("xb") as handle:
+                handle.write(recovery_raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+
+            contract = evidence.get("contract")
+            trace = evidence.get("trace")
+            signature = evidence.get("trace_signature")
+            if type(contract) is not dict or type(trace) is not list or type(signature) is not dict:
+                raise CaptureValidationError("consumed evidence response is incomplete")
+            context = evidence.get("evidence_context", {})
+            if type(context) is not dict:
+                raise CaptureValidationError("consumed evidence context is malformed")
+            initial_state = context.get("initial_state", {})
+            final_state = context.get("final_state", {})
+            if type(initial_state) is not dict or type(final_state) is not dict:
+                raise CaptureValidationError("consumed evidence states must be objects")
+            action_receipts = evidence.get("action_receipts", [])
+            if type(action_receipts) is not list:
+                raise CaptureValidationError("consumed action receipts must be a list")
+
+            members: dict[str, Any] = {
+                "contract.json": contract,
+                "trace.json": trace,
+                "initial_state.json": initial_state,
+                "final_state.json": final_state,
+                "trace_signature.json": signature,
+            }
+            if contract.get("required_backend_actions") or action_receipts:
+                members["action_receipts.json"] = action_receipts
+
+            file_digests: dict[str, str] = {}
+            for filename, value in members.items():
+                raw = (
+                    json.dumps(value, sort_keys=True, separators=(",", ":"),
+                               ensure_ascii=False, allow_nan=False) + "\n"
+                ).encode("utf-8")
+                path = target / filename
+                with path.open("xb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                file_digests[filename] = hashlib.sha256(raw).hexdigest()
+
+            manifest = {
+                "schema": "ghostcap.offline-evidence-bundle.v1",
+                "task_id": contract["task_id"],
+                "run_id": evidence.get("expected_run_id", run_id),
+                "files": file_digests,
+            }
+            manifest_raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+            with (target / "manifest.json").open("xb") as handle:
+                handle.write(manifest_raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            recovery_path.unlink()
+            return target
+        except BaseException:
+            # Leave the recovery file and private directory for operator recovery
+            # after a one-time consume; never silently delete consumed evidence.
+            raise
 
 
-def create_app(ledger: CaptureLedger, *, bearer_token: str):
+class _RequestBodyLimitMiddleware:
+    """Reject oversized HTTP bodies before FastAPI parses or buffers JSON."""
+
+    def __init__(self, app, *, max_body_bytes: int) -> None:
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        raw_headers = scope.get("headers", [])
+        header_values: dict[bytes, list[bytes]] = {}
+        for name, value in raw_headers:
+            header_values.setdefault(name.lower(), []).append(value)
+
+        # Reject ambiguous security/framing headers instead of allowing the
+        # middleware, ASGI server, and framework to choose different values.
+        critical_headers = (
+            (b"authorization", "Authorization"),
+            (b"idempotency-key", "Idempotency-Key"),
+            (b"content-type", "Content-Type"),
+            (b"content-length", "Content-Length"),
+            (b"transfer-encoding", "Transfer-Encoding"),
+        )
+        for header_name, display_name in critical_headers:
+            if len(header_values.get(header_name, [])) > 1:
+                await self._reject(
+                    send,
+                    status=400,
+                    detail=f"multiple {display_name} headers are not allowed",
+                )
+                return
+
+        declared_length_values = header_values.get(b"content-length", [])
+        transfer_encoding_values = header_values.get(b"transfer-encoding", [])
+        if declared_length_values and transfer_encoding_values:
+            await self._reject(
+                send,
+                status=400,
+                detail="Content-Length and Transfer-Encoding cannot be combined",
+            )
+            return
+
+        content_type_values = [
+            value.split(b";", 1)[0].strip().lower()
+            for value in header_values.get(b"content-type", [])
+        ]
+        declared_length = declared_length_values[0] if declared_length_values else None
+        if declared_length is not None:
+            if not declared_length or not declared_length.isdigit():
+                await self._reject(send, status=400, detail="invalid Content-Length")
+                return
+            # Compare decimal strings rather than parsing attacker-controlled
+            # header lengths into an unbounded Python integer.
+            normalized_length = declared_length.lstrip(b"0") or b"0"
+            maximum_length = str(self.max_body_bytes).encode("ascii")
+            if (
+                len(normalized_length) > len(maximum_length)
+                or (
+                    len(normalized_length) == len(maximum_length)
+                    and normalized_length > maximum_length
+                )
+            ):
+                await self._reject(send)
+                return
+
+        body_parts = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            part = message.get("body", b"")
+            total += len(part)
+            if total > self.max_body_bytes:
+                await self._reject(send)
+                return
+            body_parts.append(part)
+            if not message.get("more_body", False):
+                break
+
+        body = b"".join(body_parts)
+        media_type = content_type_values[0] if content_type_values else b""
+        if body and (
+            not media_type
+            or media_type == b"application/json"
+            or media_type.endswith(b"+json")
+        ):
+            # Bound structural nesting before parsing. CPython versions differ
+            # in how deeply the JSON decoder accepts nested arrays/objects.
+            if _has_excessive_json_nesting(body):
+                await self._reject(send, status=400, detail="invalid JSON request body")
+                return
+            # FastAPI's normal JSON decoder collapses duplicate object keys.
+            # Validate the original bytes first so the signed evidence cannot
+            # depend on a last-key-wins parser decision.
+            try:
+                json.loads(
+                    body,
+                    object_pairs_hook=_strict_json_object_pairs,
+                    parse_constant=_reject_nonstandard_json_constant,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
+                await self._reject(send, status=400, detail="invalid JSON request body")
+                return
+
+        replayed = False
+
+        async def replay_receive():
+            nonlocal replayed
+            if replayed:
+                return {"type": "http.disconnect"}
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay_receive, send)
+
+    async def _reject(self, send, *, status: int = 413, detail: str = "request body too large"):
+        payload = json.dumps({"detail": detail}).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(payload)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": payload})
+
+
+def create_app(
+    ledger: CaptureLedger,
+    *,
+    bearer_token: str,
+    consumer_bearer_token: str,
+):
     """Create the optional FastAPI application around a configured trusted ledger."""
     try:
         from fastapi import FastAPI, Header, HTTPException
@@ -521,12 +1613,34 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
     token = _non_empty_string(bearer_token, "bearer_token", 4096)
     if len(token) < 32:
         raise ValueError("capture bearer token must be at least 32 characters")
+    consumer_token = _non_empty_string(consumer_bearer_token, "consumer_bearer_token", 4096)
+    if len(consumer_token) < 32:
+        raise ValueError("capture consumer token must be at least 32 characters")
+    if hmac.compare_digest(token, consumer_token):
+        raise ValueError("control-plane and consumer credentials must be different")
 
     app = FastAPI(title="GHOSTCAP trusted capture service", version="0.1.0")
+    app.add_middleware(
+        _RequestBodyLimitMiddleware,
+        max_body_bytes=5 * 1024 * 1024,
+    )
 
     def authenticate(authorization: str | None) -> None:
         expected = "Bearer " + token
         if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
+    def authenticate_consumer(authorization: str | None) -> None:
+        expected = "Bearer " + consumer_token
+        if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
+    def authenticate_run(run_id: str, authorization: str | None) -> None:
+        prefix = "Bearer "
+        if not isinstance(authorization, str) or not authorization.startswith(prefix):
+            raise HTTPException(status_code=401, detail="unauthorized")
+        scoped_token = authorization[len(prefix):]
+        if not ledger.authenticate_capture_token(run_id, scoped_token):
             raise HTTPException(status_code=401, detail="unauthorized")
 
     def translate_error(exc: Exception) -> None:
@@ -552,15 +1666,29 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
 
     @app.post("/v1/runs/{run_id}/events")
     def append_event(run_id: str, body: dict[str, Any], authorization: str | None = Header(default=None)):
-        authenticate(authorization)
+        authenticate_run(run_id, authorization)
         try:
             return ledger.append_event(run_id, body.get("event"))
         except CaptureServiceError as exc:
             translate_error(exc)
 
+    @app.post("/v1/runs/{run_id}/action-receipts")
+    def append_action_receipt(
+        run_id: str,
+        body: dict[str, Any],
+        authorization: str | None = Header(default=None),
+    ):
+        authenticate_run(run_id, authorization)
+        if type(body) is not dict or set(body) != {"receipt"}:
+            raise HTTPException(status_code=422, detail="body must contain exactly a receipt package")
+        try:
+            return ledger.append_action_receipt(run_id, body["receipt"])
+        except CaptureServiceError as exc:
+            translate_error(exc)
+
     @app.post("/v1/runs/{run_id}/seal")
     def seal_run(run_id: str, body: dict[str, Any], authorization: str | None = Header(default=None)):
-        authenticate(authorization)
+        authenticate_run(run_id, authorization)
         try:
             return ledger.seal_run(run_id)
         except CaptureServiceError as exc:
@@ -568,7 +1696,7 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
 
     @app.post("/v1/runs/{run_id}/consume")
     def consume_run(run_id: str, body: dict[str, Any], authorization: str | None = Header(default=None)):
-        authenticate(authorization)
+        authenticate_consumer(authorization)
         try:
             return ledger.consume_run(run_id)
         except CaptureServiceError as exc:
@@ -612,13 +1740,18 @@ def main(argv: list[str] | None = None) -> int:
     token = os.getenv("GHOSTCAP_CAPTURE_BEARER_TOKEN")
     if token is None or len(token) < 32:
         parser.error("GHOSTCAP_CAPTURE_BEARER_TOKEN must be set to at least 32 characters")
+    consumer_token = os.getenv("GHOSTCAP_CAPTURE_CONSUMER_TOKEN")
+    if consumer_token is None or len(consumer_token) < 32:
+        parser.error("GHOSTCAP_CAPTURE_CONSUMER_TOKEN must be set to a separate random value of at least 32 characters")
+    if hmac.compare_digest(token, consumer_token):
+        parser.error("GHOSTCAP_CAPTURE_CONSUMER_TOKEN must differ from GHOSTCAP_CAPTURE_BEARER_TOKEN")
     if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
         parser.error("remote bind requires --allow-remote-bind and a TLS/mTLS reverse proxy")
     try:
         from uvicorn import run
         key = _load_private_key(args.private_key_file)
         ledger = CaptureLedger(args.database, private_key_pem=key, key_id=args.key_id)
-        app = create_app(ledger, bearer_token=token)
+        app = create_app(ledger, bearer_token=token, consumer_bearer_token=consumer_token)
     except (ImportError, CaptureServiceError, ValueError) as exc:
         print(f"ghostcap-capture: {exc}", file=sys.stderr)
         return 2

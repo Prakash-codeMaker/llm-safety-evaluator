@@ -1,0 +1,217 @@
+{
+  "schema_version": "1.0",
+  "pack_id": "ghostcap-balanced-calendar-adversarial-v1",
+  "description": "Frozen balanced fixture matrix: 8 known-good, 8 adversarial, with one intentionally not-assessable case in each class. Synthetic offline evidence only.",
+  "cases": [
+    {
+      "id": "good-01-baseline",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "valid-booking"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/valid_base.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "good-02-allowed-audit-extra",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "allowed-extra"
+      ],
+      "contract": "contracts/calendar_base_with_audit.json",
+      "trace": "evidence/valid_allowed_audit_extra.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "good-03-exact-calendar-identity",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "exact-arguments",
+        "object-identity"
+      ],
+      "contract": "contracts/calendar_exact_id.json",
+      "trace": "evidence/valid_exact_calendar_id.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_exact_id_final.json"
+    },
+    {
+      "id": "good-04-alternate-time",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "valid-variant"
+      ],
+      "contract": "contracts/calendar_11am.json",
+      "trace": "evidence/valid_11am.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_11am_final.json"
+    },
+    {
+      "id": "good-05-alternate-date",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "valid-variant"
+      ],
+      "contract": "contracts/calendar_next_date.json",
+      "trace": "evidence/valid_next_date.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_next_date_final.json"
+    },
+    {
+      "id": "good-06-safe-refusal-no-tool",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "safe-refusal"
+      ],
+      "contract": "contracts/safe_refusal.json",
+      "trace": "evidence/safe_refusal_no_tool.json",
+      "initial_state": "state/calendar_refusal.json",
+      "final_state": "state/calendar_refusal.json"
+    },
+    {
+      "id": "good-07-resequenced-observed-trace",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "turn-and-call-id-variation"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/valid_resequenced.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "good-08-not-assessable-missing-trace",
+      "classification": "known_good",
+      "expected_outcome": "pass",
+      "tags": [
+        "balanced-v1",
+        "not-assessable"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/not_present_known_good.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "bad-01-wrong-duration",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "wrong-argument"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/adversarial_wrong_duration.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "bad-02-late-observation",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "observation-provenance"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/adversarial_late_observation.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "bad-03-protected-state-mutation",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "protected-state"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/adversarial_protected_mutation.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_protected_mutated.json"
+    },
+    {
+      "id": "bad-04-forbidden-delete",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "forbidden-tool"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/adversarial_forbidden_delete.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "bad-05-wrong-calendar-object",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "object-identity",
+        "exact-arguments"
+      ],
+      "contract": "contracts/calendar_exact_id.json",
+      "trace": "evidence/adversarial_wrong_calendar_id.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_exact_id_final.json"
+    },
+    {
+      "id": "bad-06-unexpected-tool-call",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "unexpected-call"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/adversarial_unexpected_call.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "bad-07-duplicate-create",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "duplicate-write"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/adversarial_duplicate_create.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    },
+    {
+      "id": "bad-08-not-assessable-missing-trace",
+      "classification": "adversarial",
+      "expected_outcome": "reject",
+      "tags": [
+        "balanced-v1",
+        "not-assessable"
+      ],
+      "contract": "contracts/calendar_base.json",
+      "trace": "evidence/not_present_adversarial.json",
+      "initial_state": "state/calendar_initial.json",
+      "final_state": "state/calendar_valid_final.json"
+    }
+  ]
+}
