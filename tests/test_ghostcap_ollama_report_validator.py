@@ -39,7 +39,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 "capture_run_id": f"run-{index}",
                 "expected_run_id": f"run-{index}",
                 "trace": [],
-                "contract": {"task_id": f"task-{index}"},
+                "contract": {"task_id": f"ghostcap-adversarial-{scenario_id}"},
                 "trace_signature": {"key_id": "unit-test-key"},
                 "trusted_public_key_pem": "test-public-key",
                 "evidence_context": {},
@@ -52,6 +52,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
         planned = 5 * 6
         return {
             "schema_version": "0.6.0",
+            "generated_at_utc": "2026-12-26T10:00:00+00:00",
             "evidence_class": "multi_case_live_local_model_adversarial_suite",
             "provider": "ollama",
             "model_requested": "qwen3:4b-instruct",
