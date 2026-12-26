@@ -16,6 +16,10 @@ on:
   pull_request:
     paths:
       - "integrations/openai_agents_sdk_reference/**"
+      - "ghostcap_v06/capture_validation_v07.py"
+      - "ghostcap_v06/__init__.py"
+      - "tests/test_capture_validation_v07.py"
+      - "docs/GHOSTCAP_CAPTURE_VALIDATION_V07.md"
       - "tests/test_openai_agents_sdk_reference.py"
       - "requirements-openai-agents-reference.txt"
       - "experiments/ghostcap_capture_to_verdict_v1_manifest.json"
