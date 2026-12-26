@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from .strict_json import MAX_JSON_NESTING_DEPTH
@@ -274,6 +275,37 @@ def _alternatives(obligation: dict[str, Any]) -> list[dict[str, Any]]:
             *alternatives]
 
 
+def _validate_trace_context(event: dict[str, Any], *, call_id: str, kind: str) -> list[str]:
+    """Validate optional context labels without treating them as authenticated claims."""
+    errors: list[str] = []
+    if kind == "tool_call":
+        string_fields = (
+            "actor", "session_id", "source", "trust_domain",
+            "action", "object", "recipient", "approval_id",
+        )
+    else:
+        string_fields = ("actor", "session_id", "source", "trust_domain")
+    for field in string_fields:
+        if field in event and (
+            type(event[field]) is not str or not event[field].strip() or len(event[field]) > 256
+        ):
+            errors.append(f"{kind} {call_id}.{field} must be a non-empty string of at most 256 characters")
+    if "timestamp" in event:
+        timestamp = event["timestamp"]
+        if type(timestamp) is not str or not timestamp.endswith("Z"):
+            errors.append(f"{kind} {call_id}.timestamp must be a UTC RFC 3339 string ending in Z")
+        else:
+            try:
+                parsed = datetime.fromisoformat(timestamp[:-1] + "+00:00")
+                if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+                    raise ValueError("timestamp is not UTC")
+            except ValueError:
+                errors.append(f"{kind} {call_id}.timestamp must be a valid UTC RFC 3339 value")
+    if kind == "tool_result" and "state_after" in event and type(event["state_after"]) is not dict:
+        errors.append(f"tool_result {call_id}.state_after must be an object when present")
+    return errors
+
+
 def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
     errors, calls, results = [], {}, {}
     previous_seq = None
@@ -296,6 +328,7 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
             if cid in calls:
                 errors.append(f"duplicate tool_call id: {cid}")
                 continue
+            errors.extend(_validate_trace_context(event, call_id=cid, kind=kind))
             turn = event.get("turn_index")
             if not isinstance(turn, int) or isinstance(turn, bool) or turn < 1:
                 errors.append(f"tool_call {cid} needs positive turn_index")
@@ -310,6 +343,7 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
             if cid in results:
                 errors.append(f"duplicate tool_result id: {cid}")
                 continue
+            errors.extend(_validate_trace_context(event, call_id=cid, kind=kind))
             if not isinstance(event.get("ok"), bool):
                 errors.append(f"tool_result {cid} needs boolean ok")
             if "result" not in event or not isinstance(event.get("result"), dict):
@@ -348,6 +382,9 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
         if (isinstance(visible, int) and not isinstance(visible, bool)
                 and isinstance(turn, int) and not isinstance(turn, bool) and visible <= turn):
             errors.append(f"tool_result {cid} cannot be visible in the model turn that issued its call")
+        for field in ("actor", "session_id", "source", "trust_domain"):
+            if field in call and result.get(field) != call[field]:
+                errors.append(f"tool_result {cid}.{field} must match the paired tool_call")
     for cid in results:
         if cid not in calls:
             errors.append(f"orphan tool_result: {cid}")
