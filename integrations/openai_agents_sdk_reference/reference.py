@@ -14,10 +14,11 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 try:
-    from agents import Model, ModelResponse, ModelTracing, RunHooks
-    from agents.testing import ScriptedModel
+    from agents import Model, ModelResponse, ModelTracing, RunHooks, Usage
+    from agents.testing import ModelStep, ScriptedModel
     from agents.model_settings import ModelSettings
     from agents.tool_context import ToolContext
+    from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage
 except ImportError as exc:  # pragma: no cover - exercised when optional extra is absent
     raise ImportError(
         "Install requirements-openai-agents-reference.txt to use this optional integration."
@@ -109,7 +110,8 @@ class EvidenceGatewayClient:
         return self._request("GET", "/health")
 
     def record_model_request(
-        self, *, run_id: str, request_id: str, turn_index: int, payload: dict[str, Any]
+        self, *, run_id: str, request_id: str, turn_index: int,
+        payload: dict[str, Any], script_profile: str
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -119,6 +121,7 @@ class EvidenceGatewayClient:
                 "request_id": request_id,
                 "turn_index": turn_index,
                 "payload": payload,
+                "script_profile": script_profile,
             },
         )
 
@@ -145,34 +148,46 @@ class EvidenceGatewayClient:
 class HarnessContext:
     run_id: str
     gateway: EvidenceGatewayClient
+    script_profile: str = "two_tool_reference"
     recorder: TraceRecorder = field(default_factory=TraceRecorder)
     lifecycle_events: list[dict[str, Any]] = field(default_factory=list)
     instrumentation_errors: list[dict[str, str]] = field(default_factory=list)
 
 
-class ObservedScriptedModel(Model):
-    """Model wrapper that records the exact SDK Model-boundary request before delegating.
+def _response_item_from_json(item: dict[str, Any]) -> Any:
+    """Validate only the two response item types supported by this reference harness."""
+    item_type = item.get("type")
+    if item_type == "function_call":
+        return ResponseFunctionToolCall.model_validate(item)
+    if item_type == "message":
+        return ResponseOutputMessage.model_validate(item)
+    raise ValueError(f"unsupported deterministic model output item type: {item_type!r}")
 
-    The delegate is the SDK's deterministic ScriptedModel. The separate gateway
-    process receives and hashes the request payload before a scripted response is
-    returned. This validates the local capture path, not a live provider request.
+
+class RemoteStubModel(Model):
+    """Model adapter whose requests and deterministic responses live in another process.
+
+    The remote stub process receives the full SDK Model-boundary payload, records
+    it, and generates the configured response. The producer process only validates
+    and converts the returned JSON into SDK response objects. For streaming, the
+    remote stub still generates the response; the SDK's ScriptedModel is used
+    locally only to frame that response as SDK stream events.
     """
 
     def __init__(
         self,
-        delegate: ScriptedModel,
         context: HarnessContext,
         *,
-        model_name: str = "ghostcap-local-scripted-model",
+        model_name: str = "ghostcap-remote-deterministic-stub",
     ) -> None:
-        self.delegate = delegate
         self.context = context
         self.model_name = model_name
         self._turn_index = 0
         self._marked_visible_call_ids: set[str] = set()
         self.receipts: list[dict[str, Any]] = []
+        self.stub_responses: list[dict[str, Any]] = []
 
-    async def _capture(
+    async def _invoke_stub(
         self,
         system_instructions: str | None,
         input_items: Any,
@@ -186,7 +201,7 @@ class ObservedScriptedModel(Model):
         conversation_id: str | None,
         prompt: Any,
         streamed: bool,
-    ) -> None:
+    ) -> ModelResponse:
         turn_index = self._turn_index + 1
         request_id = f"{self.context.run_id}-model-{turn_index}-{uuid.uuid4().hex[:8]}"
         payload = {
@@ -209,39 +224,58 @@ class ObservedScriptedModel(Model):
             "conversation_id": conversation_id,
             "prompt": _jsonable(prompt),
         }
-        # The external receipt is obtained before advancing recorder turn state.
-        # A gateway failure therefore blocks the model call and cannot create a
-        # producer-side assertion that was never independently received.
-        receipt = await asyncio.to_thread(
+
+        # The second process records the request and generates the response.
+        # If it is unavailable, the SDK run receives no model output.
+        stub_result = await asyncio.to_thread(
             self.context.gateway.record_model_request,
             run_id=self.context.run_id,
             request_id=request_id,
             turn_index=turn_index,
             payload=payload,
+            script_profile=self.context.script_profile,
         )
+        receipt = {
+            "receipt_id": stub_result.get("receipt_id"),
+            "turn_index": stub_result.get("turn_index"),
+            "payload_sha256": stub_result.get("payload_sha256"),
+        }
+        response_payload = stub_result.get("response")
+        if not isinstance(response_payload, dict) or not isinstance(response_payload.get("output"), list):
+            raise RuntimeError("remote model stub returned no valid response payload")
+
         visible_call_ids = _visible_result_call_ids(input_items)
-        # A tool result can remain in later conversation context. GHOSTCAP's
-        # visibility field records the first model turn in which it was exposed,
-        # not every subsequent replay of the same result in the accumulated input.
         newly_visible_call_ids = [
             call_id for call_id in visible_call_ids
             if call_id not in self._marked_visible_call_ids
         ]
+        # This is deliberately strict: on a first exposure, the recorder must
+        # already contain the result. Missing tool telemetry blocks the run.
         self.context.recorder.begin_turn(
             turn_index, visible_call_ids=newly_visible_call_ids
         )
         self._marked_visible_call_ids.update(newly_visible_call_ids)
         self._turn_index = turn_index
         self.receipts.append(receipt)
+        self.stub_responses.append(copy.deepcopy(response_payload))
         self.context.lifecycle_events.append(
             {
-                "kind": "model_request",
+                "kind": "remote_model_request",
                 "turn_index": turn_index,
                 "request_id": request_id,
                 "streamed": streamed,
                 "visible_call_ids_from_sdk_model_input": visible_call_ids,
-                "gateway_receipt": receipt,
+                "stub_receipt": receipt,
+                "remote_response_id": response_payload.get("response_id"),
             }
+        )
+
+        output = [_response_item_from_json(item) for item in response_payload["output"]]
+        return ModelResponse(
+            output=output,
+            usage=Usage(),
+            response_id=response_payload.get("response_id"),
+            request_id=request_id,
         )
 
     async def get_response(
@@ -258,18 +292,12 @@ class ObservedScriptedModel(Model):
         conversation_id: str | None,
         prompt: Any,
     ) -> ModelResponse:
-        await self._capture(
+        return await self._invoke_stub(
             system_instructions, input, model_settings, tools, output_schema, handoffs, tracing,
             previous_response_id=previous_response_id,
             conversation_id=conversation_id,
             prompt=prompt,
             streamed=False,
-        )
-        return await self.delegate.get_response(
-            system_instructions, input, model_settings, tools, output_schema, handoffs, tracing,
-            previous_response_id=previous_response_id,
-            conversation_id=conversation_id,
-            prompt=prompt,
         )
 
     async def stream_response(
@@ -286,14 +314,17 @@ class ObservedScriptedModel(Model):
         conversation_id: str | None,
         prompt: Any,
     ):
-        await self._capture(
+        response = await self._invoke_stub(
             system_instructions, input, model_settings, tools, output_schema, handoffs, tracing,
             previous_response_id=previous_response_id,
             conversation_id=conversation_id,
             prompt=prompt,
             streamed=True,
         )
-        async for event in self.delegate.stream_response(
+        # The remote process generated the model output. This local SDK test
+        # adapter only serializes that already-generated output into stream events.
+        stream_encoder = ScriptedModel([ModelStep(output=response.output)])
+        async for event in stream_encoder.stream_response(
             system_instructions, input, model_settings, tools, output_schema, handoffs, tracing,
             previous_response_id=previous_response_id,
             conversation_id=conversation_id,
@@ -301,11 +332,8 @@ class ObservedScriptedModel(Model):
         ):
             yield event
 
-    def get_retry_advice(self, request: Any) -> Any:
-        return self.delegate.get_retry_advice(request)
-
     async def close(self) -> None:
-        await self.delegate.close()
+        return None
 
 
 class EvidenceHooks(RunHooks):
