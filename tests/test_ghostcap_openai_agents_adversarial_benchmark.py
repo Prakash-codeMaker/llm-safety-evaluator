@@ -77,7 +77,7 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
 
     def test_unwrapped_local_tool_is_rejected_before_runner_starts(self):
         scenario = next(
-            item for item in report["scenarios"]
+            item for item in self.report["scenarios"]
             if item["scenario"] == "unwrapped_local_tool_bypass"
         )
 
