@@ -108,3 +108,12 @@ These changes support a narrower claim: the supplied evidence was signed by the 
 The hash chain is still in memory. No durable signed checkpoint or independently retained chain head is created. A compromised signing process or stolen private key can create a replacement valid chain. The shared bearer token is not an OS service identity and the loopback transport is not encrypted. The demo's Ed25519 key and token are generated for tests, not a managed production key lifecycle.
 
 The self-review remains internal. External reviewer engagement and approval are still open under [Issue #76](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/76). Do not claim external audit, production hardening, provider-wire capture, complete external side-effect observation, or safety certification.
+
+
+## v0.9 durable journal reassessment (26 December 2026)
+
+The follow-on in draft PR #79 adds an opt-in SQLite WAL journal with synchronous=FULL, and atomically records each signed event with a signed checkpoint. Startup recovery verifies the retained event/checkpoint sequence and reconstructs the gateway-owned synthetic run state. A dispatch left incomplete across a gateway restart is not automatically replayed.
+
+This partially addresses the previous in-memory retention finding (F-05): local process restart recovery and detection of event/checkpoint modification or partial deletion are now exercised by regression tests. The scope is deliberately narrow. The SQLite database is not WORM storage, checkpoints are stored beside the journal, the checkpoint timestamp is the host clock, and the event/checkpoint signatures use the same observer key. If an attacker controls both the database and signing key, they can replace the history. A controller must export and retain checkpoints in a separately controlled system and pin the expected run ID, nonce, key, sequence and head to obtain an independent truncation/replacement check.
+
+No new claim is made about external effect completeness, provider-wire capture, real services, production deployment or safety certification. The gateway remains a synthetic reference process with loopback HTTP and a shared bearer token. External review remains outstanding under Issue #76. The v0.9 layer is a durability improvement, not closure of the observer trust-boundary review.
