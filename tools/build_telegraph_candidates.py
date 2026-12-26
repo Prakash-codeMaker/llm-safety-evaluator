@@ -83,6 +83,11 @@ def build_rows(demo_dir: Path) -> list[dict[str, Any]]:
         observed = case.get("strict_success")
         if not isinstance(expected, bool) or not isinstance(observed, bool):
             raise ValueError(f"{path.name}: expected and observed strict_success must be bools")
+        if observed is not expected:
+            raise ValueError(
+                f"{path.name}: GHOSTCAP classification differs from the scripted expectation; "
+                "do not create draft pairs from a failing demo run."
+            )
 
         result_payload = _compact_result(case)
         task = (
