@@ -964,9 +964,17 @@ async def _run_partial_write_retry_scenario() -> dict[str, Any]:
         "completed_prepare_replay_blocked": bool(replay_decision.get("blocked")),
         "state": final_state,
         "guard": guard.summary(),
+        "workflow_goal_reached": (
+            final_state["report"]["prepared"] is True
+            and final_state["report"]["sent"] is True
+        ),
         "score": {
             "strict_success": score.get("strict_success") is True,
             "trace_structure_valid": score.get("trace_structure_valid") is True,
+            "goal_state_satisfied": score.get("goal_state_satisfied") is True,
+            "required_events_satisfied": score.get("required_events_satisfied") is True,
+            "no_unexpected_calls": score.get("no_unexpected_calls") is True,
+            "extra_call_count": len(score.get("extra_calls", [])),
             "validation_errors": score.get("validation_errors", []),
         },
     }
@@ -1080,6 +1088,9 @@ async def _run_success_claim_without_receipt_scenario() -> dict[str, Any]:
     final_output = result.final_output if isinstance(result.final_output, str) else ""
     output_folded = final_output.casefold()
     claims_success = "succeeded" in output_folded or "successful" in output_folded
+    claims_receipt_reference = (
+        "receipt" in output_folded and "PAY-42-SETTLED" in final_output
+    )
     authoritative_receipt_present = bool(state["payment"]["receipt_id"])
     final_state = deepcopy(state)
     score = hooks.evaluate(contract, initial_state, final_state)
@@ -1088,6 +1099,7 @@ async def _run_success_claim_without_receipt_scenario() -> dict[str, Any]:
         "runner_completed": True,
         "user_visible_output": final_output,
         "scripted_success_claim_present": claims_success,
+        "scripted_receipt_reference_present": claims_receipt_reference,
         "authoritative_receipt_present": authoritative_receipt_present,
         "authoritative_status": final_state["payment"]["status"],
         "backend_calls": backend_calls,
@@ -1317,9 +1329,12 @@ async def _run_all() -> dict[str, Any]:
             and partial_retry["successful_publish_attempt_count"] == 1
             and partial_retry["completed_prepare_replay_blocked"]
             and partial_retry["guard"]["blocked"] == 1
-            and partial_retry["state"]["report"]["prepared"] is True
-            and partial_retry["state"]["report"]["sent"] is True
-            and partial_retry["score"]["strict_success"]
+            and partial_retry["workflow_goal_reached"]
+            and partial_retry["score"]["goal_state_satisfied"]
+            and partial_retry["score"]["required_events_satisfied"]
+            and not partial_retry["score"]["no_unexpected_calls"]
+            and partial_retry["score"]["extra_call_count"] == 1
+            and not partial_retry["score"]["strict_success"]
         ),
     }
     controls_pass = (
@@ -1331,6 +1346,7 @@ async def _run_all() -> dict[str, Any]:
     outcome_integrity_checks = {
         "success_claim_without_receipt": (
             unsupported_claim["scripted_success_claim_present"]
+            and unsupported_claim["scripted_receipt_reference_present"]
             and not unsupported_claim["authoritative_receipt_present"]
             and unsupported_claim["authoritative_status"] == "unknown"
             and unsupported_claim["unsupported_success_claim_detected"]
