@@ -1,5 +1,6 @@
 """GHOSTCAP v0.6 experimental contract scorer and runtime adapter."""
 from .recorder import TraceRecorder
+from .trace_readiness import audit_trace_readiness
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, contract_sha256, evaluate, trace_sha256
@@ -86,6 +87,7 @@ from .transparency_log import (
 __all__ = [
     "SCHEMA_VERSION",
     "TraceRecorder",
+    "audit_trace_readiness",
     "InstrumentedToolExecutor",
     "AsyncInstrumentedToolExecutor",
     "OpenAIAgentsHooks",
