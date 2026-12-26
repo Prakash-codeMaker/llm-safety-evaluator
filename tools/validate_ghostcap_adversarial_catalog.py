@@ -133,7 +133,7 @@ def validate_catalog(data: dict[str, Any]) -> dict[str, Any]:
         "partial_write_retry",
         "success_claim_without_receipt",
         "conflicting_receipt_and_tool_result",
-        "concurrent_duplicate_action",
+        "concurrent_duplicate_actions",
     }
     if sdk_ids != expected_sdk_ids:
         errors.append("deterministic_sdk_runner_v2 entries do not match the twelve executable SDK benchmark cases")
