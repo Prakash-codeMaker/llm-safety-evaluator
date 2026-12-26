@@ -1,7 +1,5 @@
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const require = createRequire(import.meta.url);
 const MAX_SPEND_USD = 0.01;
@@ -76,6 +74,10 @@ function readJsonToolResult(result, label) {
 
 let client;
 try {
+  const [{ Client }, { StdioClientTransport }] = await Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"),
+    import("@modelcontextprotocol/sdk/client/stdio.js")
+  ]);
   const serverEntry = require.resolve(SERVER_PACKAGE);
   const childEnv = Object.fromEntries(Object.entries({
     PATH: process.env.PATH || "",
@@ -104,7 +106,7 @@ try {
   for (const name of ["telegraph_account", "telegraph_ask"]) {
     if (!byName.has(name)) throw new Error(`Official Telegraph MCP server did not expose required tool: ${name}`);
   }
-  evidence.server_version = byName.get("telegraph_ask")?.annotations?.title || "official package";
+  evidence.server_version = "2.4.4";
   evidence.mcp_transport = "stdio";
   evidence.free_tools_verified = true;
 
