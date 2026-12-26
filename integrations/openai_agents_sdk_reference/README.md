@@ -32,10 +32,23 @@ python -m pip install -e .
 python -m pip install -r requirements-openai-agents-reference.txt
 ```
 
+Prepare a local Ed25519 key and bearer token. Keep both private and out of Git:
+
+```bash
+mkdir -p .local
+openssl genpkey -algorithm ED25519 -out .local/observer-ed25519-private.pem
+chmod 600 .local/observer-ed25519-private.pem
+export GHOSTCAP_SIGNING_KEY_FILE="$PWD/.local/observer-ed25519-private.pem"
+export GHOSTCAP_GATEWAY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export GHOSTCAP_OBSERVER_PUBLIC_KEY_B64="$(python -c 'import base64; from cryptography.hazmat.primitives import serialization; from cryptography.hazmat.primitives.serialization import load_pem_private_key; k=load_pem_private_key(open(".local/observer-ed25519-private.pem","rb").read(), password=None); print(base64.b64encode(k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode())')"
+```
+
+Use the same GHOSTCAP_GATEWAY_TOKEN and GHOSTCAP_OBSERVER_PUBLIC_KEY_B64 in the producer shell. Pin the public key in verifier configuration independently from the evidence; do not accept a key supplied by the evidence envelope.
+
 Terminal 1:
 
 ```bash
-python -m integrations.openai_agents_sdk_reference.gateway --host 127.0.0.1 --port 8765
+python -m integrations.openai_agents_sdk_reference.gateway --host 127.0.0.1 --port 8765 --signing-key-file "$GHOSTCAP_SIGNING_KEY_FILE"
 ```
 
 Terminal 2:
@@ -44,7 +57,9 @@ Terminal 2:
 python -m integrations.openai_agents_sdk_reference.demo --gateway http://127.0.0.1:8765
 ```
 
-The service refuses non-loopback bind addresses. Its journal and synthetic state are in memory and disappear when the process exits. The demo performs no paid API calls and needs no provider key.
+The service refuses non-loopback bind addresses and requires bearer authentication for evidence and tool endpoints. Each model request, model response, tool dispatch and tool result is signed with Ed25519 and added to a SHA-256 hash chain. The demo requires v0.8 signature, chain, record-completeness and nonce verification in addition to v0.7 capture validation.
+
+The journal and synthetic state remain in memory and disappear when the process exits. The HTTP connection is loopback-only but not TLS-encrypted; this is a local/CI security fixture, not a hardened production observer.
 
 ## Tests
 
@@ -84,4 +99,11 @@ Run all four with:
 python -m unittest tests.test_reference_workflow_families -v
 \`\`\`
 
-These are end-to-end executions against the separate gateway's in-memory state machine, not actual calendar/email/filesystem/payment-provider integrations. The gateway is intentionally loopback-only and unauthenticated; it is not safe for shared-host or production use. See [the trust-boundary review](../../docs/GHOSTCAP_INDEPENDENT_RUNTIME_TRUST_REVIEW.md) for the adversarial self-review and required hardening.
+These are end-to-end executions against the separate gateway's in-memory state machine, not actual calendar/email/filesystem/payment-provider integrations. The gateway is loopback-only and bearer-authenticated, with Ed25519-signed, SHA-256 chained evidence. It remains unauthenticated at the OS service-identity level, the HTTP channel is not encrypted, and the signed journal remains in memory. It is not safe for shared-host or production use. See [the v0.8 signed-audit design](../../docs/GHOSTCAP_SIGNED_OBSERVER_AUDIT_V08.md) and [the trust-boundary review](../../docs/GHOSTCAP_INDEPENDENT_RUNTIME_TRUST_REVIEW.md).
+
+
+## Signed observer evidence (v0.8)
+
+The v0.8 evaluator combines v0.7 capture checks with Ed25519 signature verification, a per-run nonce pinned outside the evidence, sequence continuity, a previous-hash chain and exact signed coverage of request/response/dispatch/result records.
+
+See [the v0.8 signed observer audit design](../../docs/GHOSTCAP_SIGNED_OBSERVER_AUDIT_V08.md) for key generation and run instructions. The private PEM file and bearer token must stay in local secret storage and must not be committed. The key is a test/development key here; deployed use requires a managed signing-key boundary, authenticated transport, durable audit retention and an independently operated verifier.

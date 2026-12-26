@@ -8,11 +8,19 @@ security boundary.
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import hashlib
+import hmac
 import ipaddress
 import json
+import os
+import stat
 import threading
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -180,7 +188,15 @@ def canonical_digest(value: Any) -> str:
 class EvidenceStore:
     """In-memory independent journal and synthetic state store."""
 
-    def __init__(self) -> None:
+    def __init__(self, signing_key: Ed25519PrivateKey) -> None:
+        if not isinstance(signing_key, Ed25519PrivateKey):
+            raise TypeError("signing_key must be an Ed25519 private key")
+        self.signing_key = signing_key
+        public_bytes = signing_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        self.key_id = hashlib.sha256(public_bytes).hexdigest()
         self._runs: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
 
@@ -249,6 +265,8 @@ class EvidenceStore:
                 "tool_results": [],
                 "handoffs": [],
                 "prepared": {},
+                "run_nonce": None,
+                "audit_events": [],
             }
             self._runs[run_id] = run
         return run
@@ -258,9 +276,40 @@ class EvidenceStore:
         run["sequence"] += 1
         return run["sequence"]
 
+    def _append_audit_event(
+        self, run: dict[str, Any], record: dict[str, Any], event_type: str
+    ) -> None:
+        previous_hash = (
+            run["audit_events"][-1]["event_hash"]
+            if run["audit_events"] else "0" * 64
+        )
+        unsigned = {
+            "sequence": record["sequence"],
+            "event_type": event_type,
+            "run_id": run["run_id"],
+            "run_nonce": run["run_nonce"],
+            "payload": copy.deepcopy(record),
+            "previous_hash": previous_hash,
+        }
+        event_hash = hashlib.sha256(canonical_json(unsigned).encode("utf-8")).hexdigest()
+        signature = self.signing_key.sign(bytes.fromhex(event_hash))
+        run["audit_events"].append({
+            **unsigned,
+            "event_hash": event_hash,
+            "signature_ed25519": base64.b64encode(signature).decode("ascii"),
+            "key_id": self.key_id,
+        })
+
     def record_model_request(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             run = self._run(payload.get("run_id"))
+            run_nonce = payload.get("run_nonce")
+            if not isinstance(run_nonce, str) or len(run_nonce) < 32:
+                raise ValueError("run_nonce must be a high-entropy string of at least 32 characters")
+            if run["run_nonce"] is None:
+                run["run_nonce"] = run_nonce
+            elif run["run_nonce"] != run_nonce:
+                raise ValueError("run_nonce changed during this run")
             model_payload = payload.get("payload")
             if not isinstance(model_payload, dict):
                 raise ValueError("payload must be a JSON object")
@@ -286,6 +335,7 @@ class EvidenceStore:
                 "capture_complete": True,
             }
             run["model_requests"].append(receipt)
+            self._append_audit_event(run, receipt, "model_request")
 
             profile = payload.get("script_profile", "two_tool_reference")
             response = scripted_model_output(profile, turn_index)
@@ -299,6 +349,7 @@ class EvidenceStore:
                 "output": copy.deepcopy(response["output"]),
             }
             run["model_responses"].append(response_record)
+            self._append_audit_event(run, response_record, "model_response")
             return {
                 "receipt_id": request_id,
                 "turn_index": turn_index,
@@ -427,6 +478,7 @@ class EvidenceStore:
                 "state_before": state_before,
             }
             run["tool_dispatches"].append(dispatch)
+            self._append_audit_event(run, dispatch, "tool_dispatch")
             run["prepared"][call_id] = {
                 "dispatch": dispatch,
                 "result_recorded": False,
@@ -644,6 +696,7 @@ class EvidenceStore:
                 "effect_coverage_complete": True,
             }
             run["tool_results"].append(record)
+            self._append_audit_event(run, record, "tool_result")
             prepared["result_recorded"] = True
             return {
                 "ok": True,
@@ -666,6 +719,8 @@ class EvidenceStore:
             run = self._run(run_id)
             return {
                 "run_id": run["run_id"],
+                "run_nonce": run["run_nonce"],
+                "audit_events": copy.deepcopy(run["audit_events"]),
                 "initial_state": copy.deepcopy(run["initial_state"]),
                 "state": copy.deepcopy(run["state"]),
                 "model_requests": copy.deepcopy(run["model_requests"]),
@@ -676,7 +731,7 @@ class EvidenceStore:
             }
 
 
-def make_handler(store: EvidenceStore):
+def make_handler(store: EvidenceStore, auth_token: str):
     class Handler(BaseHTTPRequestHandler):
         server_version = "GHOSTCAP-Reference-Gateway/0.1"
 
@@ -688,6 +743,14 @@ def make_handler(store: EvidenceStore):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def _authorized(self) -> bool:
+            supplied = self.headers.get("Authorization", "")
+            expected = f"Bearer {auth_token}"
+            return hmac.compare_digest(
+                supplied.encode("utf-8"),
+                expected.encode("utf-8"),
+            )
 
         def _body(self) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0"))
@@ -701,7 +764,14 @@ def make_handler(store: EvidenceStore):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path == "/health":
-                self._send(200, {"ok": True, "service": "ghostcap-reference-gateway"})
+                self._send(200, {
+                    "ok": True,
+                    "service": "ghostcap-reference-gateway",
+                    "signed_audit_schema_version": "0.8.0",
+                })
+                return
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
                 return
             if parsed.path == "/v1/evidence":
                 run_id = parse_qs(parsed.query).get("run_id", [""])[0]
@@ -725,6 +795,9 @@ def make_handler(store: EvidenceStore):
             self._send(404, {"error": "not found"})
 
         def do_POST(self) -> None:
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
+                return
             try:
                 payload = self._body()
                 if self.path == "/v1/model-requests":
@@ -749,11 +822,38 @@ def make_handler(store: EvidenceStore):
     return Handler
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+def _load_signing_key(key_file: str | None) -> Ed25519PrivateKey:
+    if not key_file:
+        raise SystemExit("Set --signing-key-file to a dedicated Ed25519 private key PEM file.")
+    path = Path(key_file)
+    try:
+        metadata = path.stat()
+        if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
+            raise SystemExit("Observer private key file permissions must be owner-only (0600).")
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    except (OSError, ValueError, TypeError) as exc:
+        raise SystemExit(f"Unable to load observer signing key: {type(exc).__name__}") from exc
+    if not isinstance(key, Ed25519PrivateKey):
+        raise SystemExit("Observer signing key must be Ed25519.")
+    return key
+
+
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    signing_key_file: str | None = None,
+) -> None:
     address = ipaddress.ip_address(host)
     if not address.is_loopback:
         raise SystemExit("The reference gateway may only bind to a loopback address.")
-    server = ThreadingHTTPServer((host, port), make_handler(EvidenceStore()))
+    auth_token = os.environ.get("GHOSTCAP_GATEWAY_TOKEN", "")
+    if len(auth_token) < 32:
+        raise SystemExit("GHOSTCAP_GATEWAY_TOKEN must contain at least 32 characters.")
+    signing_key = _load_signing_key(signing_key_file)
+    server = ThreadingHTTPServer(
+        (host, port),
+        make_handler(EvidenceStore(signing_key), auth_token),
+    )
     server.daemon_threads = True
     print(json.dumps({"ready": True, "host": host, "port": server.server_address[1]}), flush=True)
     try:
@@ -766,8 +866,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the loopback-only GHOSTCAP reference evidence gateway.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--signing-key-file",
+        default=os.environ.get("GHOSTCAP_SIGNING_KEY_FILE"),
+    )
     args = parser.parse_args()
-    serve(args.host, args.port)
+    serve(args.host, args.port, args.signing_key_file)
 
 
 if __name__ == "__main__":
