@@ -2,19 +2,20 @@
 
 **Status:** deterministic reference adapter; experimental. It is not a production integration, a security boundary, or independent validation of arbitrary deployments.
 
-This adapter targets **OpenAI Agents SDK for Python 0.30.0**. It exercises the SDK's provider-neutral `Model` boundary, both its streamed and non-streamed response paths, `RunHooks`, `ToolContext`, and local function tools.
+This adapter targets **OpenAI Agents SDK for Python 0.30.0**. It exercises the SDK's provider-neutral `Model` boundary, streamed and non-streamed response paths, `RunHooks`, `ToolContext`, and local function tools.
 
-## What is independently observed
+## Separate model-stub and evidence process
 
-Run the evidence gateway as a separate process. It owns a disposable synthetic state store and records:
+Start the loopback-only gateway/model-stub as a separate process from the agent producer. The process owns a disposable synthetic state store and independently journals:
 
-- every model-boundary request payload received from the adapter, with a server-computed SHA-256 digest and monotonic sequence;
-- tool prepare/dispatch records with the actual call ID, canonical tool name, arguments, and pre-call state;
-- tool result records with the result, post-call state, and effects derived from the gateway's own state transition.
+- each model-boundary request payload, including a server-computed SHA-256 and monotonic sequence;
+- the deterministic model response generated for that request, including every proposed function call, call ID, name and arguments;
+- tool prepare/dispatch records with call ID, canonical tool name, arguments and pre-call state;
+- tool result records with result, post-call state, and effects derived from the gateway's state transition.
 
-The SDK lifecycle hooks and GHOSTCAP recorder are producer-side telemetry. The external gateway journal is the reference evidence used by `reconcile_capture`. The scorer receives the recorder trace and gateway-derived initial/final states.
+The producer adapter sends the full SDK `Model` input to the remote process and converts its returned JSON response into SDK response objects. For streamed runs, the remote process also generates the response; the SDK's local `ScriptedModel` is used only to frame that already-generated output into SDK stream events.
 
-The reference model wrapper records the exact payload presented to the SDK's `Model` interface and delegates the response to the SDK's deterministic `ScriptedModel`. Therefore the model request capture is real for this local SDK adapter boundary, but the model responses are scripted. It does not exercise an external model provider or prove provider-wire fidelity.
+The SDK lifecycle hooks and GHOSTCAP recorder remain producer-side telemetry. `reconcile_capture` compares them against the separate process's model requests, model responses/proposed calls, tool journal and state. In particular, every function call proposed by the remote model stub must have a matching gateway dispatch; otherwise reconciliation reports a possible bypass. A result marked model-visible must occur in the exact captured model input for that turn.
 
 ## Supported scope
 
@@ -23,9 +24,9 @@ Only two synthetic local function tools are supported:
 - `check_quota`: read-only synthetic check, explicitly observed with `effects: []`;
 - `create_case`: writes a disposable case record and returns state-derived effect annotations.
 
-The test makes three model calls: one tool call, a second model request containing the first tool result, a second tool call, and a final model request containing the second result. This allows the test to verify model-input visibility at the exact model adapter boundary.
+The reference workflow uses three remote model responses: check quota, create a case, then produce a final message. The independent model-response journal gives the reconciliation logic a separate expected set of tool proposals.
 
-MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, and hosted tools are outside this reference gateway's coverage. A side effect that bypasses the gateway is not verified. Do not claim that these controls prevent bypasses in a real host process.
+MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and other out-of-gateway paths are unsupported. The bypass test demonstrates one specific failure mode: a model-proposed tool call executes directly without gateway instrumentation, and the next model turn is blocked because its result is absent from the recorder; independent reconciliation also sees the proposed call without a gateway dispatch. This does not detect arbitrary side effects that do not arise from a recorded model proposal or prevent a compromised host from bypassing the adapter.
 
 ## Install and run
 
@@ -48,7 +49,7 @@ Terminal 2:
 python -m integrations.openai_agents_sdk_reference.demo --gateway http://127.0.0.1:8765
 ```
 
-The gateway refuses non-loopback bind addresses. Its journal and synthetic database are in memory and disappear when the process exits. The demo performs no paid API calls and needs no provider key.
+The service refuses non-loopback bind addresses. Its journal and synthetic state are in memory and disappear when the process exits. The demo performs no paid API calls and needs no provider key.
 
 ## Tests
 
@@ -56,16 +57,16 @@ The gateway refuses non-loopback bind addresses. Its journal and synthetic datab
 python -m unittest tests.test_openai_agents_sdk_reference -v
 ```
 
-The integration-specific CI workflow installs the pinned optional dependency and runs this suite. The ordinary GHOSTCAP test matrix does not require the SDK and skips the optional tests when it is absent.
+The integration-specific CI workflow installs the pinned optional dependency, audits it, and runs five tests: remote two-tool workflow, forged visibility, producer-event omission, direct out-of-gateway tool bypass, and remote-stub streamed response. The ordinary GHOSTCAP test matrix does not require the SDK.
 
 ## Evidence and limitations
 
-A passing deterministic test demonstrates only that this pinned adapter can capture its model-interface inputs, tool gateway dispatches/results, and its own synthetic state changes. It does not establish:
+A passing deterministic test demonstrates only that this pinned adapter can capture requests and responses at the SDK `Model` boundary, reconcile the supported tool proposals with gateway dispatch/results, and compare state/effect records for its synthetic tools. It does not establish:
 
-- external-provider wire-level request fidelity;
+- external-provider wire-level request fidelity or live-model behaviour;
 - complete observation of effects outside the two gateway tools;
 - resistance to compromise of the producer process or gateway host;
-- correctness for MCP, streaming tools, browser, shell, distributed, or hosted tools;
+- correctness for MCP, browser, shell, distributed, or hosted tools;
 - model behaviour, safety, or production readiness.
 
-A separate streaming test verifies that the adapter captures requests on the SDK's `stream_response` path. It uses a scripted response stream and no network provider.
+The model stub generates all response content in its separate process. Stream event framing uses the SDK's local testing serializer over the already-generated remote response. No paid API or provider credentials are used.
