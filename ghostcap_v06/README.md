@@ -11,6 +11,8 @@ Before scoring, the complete task contract, trace, initial state and final state
 
 ## Trace context and readiness audit
 
+A plain `TraceRecorder()` and default `OpenAIAgentsHooks` preserve the original trace shape and digest. The new context fields are opt-in: enable `include_context=True`, configure identity/context labels or resolvers, or pass explicit per-call context.
+
 The recorder can optionally stamp host-resolved `actor`, UTC `timestamp`, `session_id`, `source`, `trust_domain`, domain-resolved `action`/`object`/`recipient`/`approval_id`, and post-call `state_after`. These are context labels and observations, not authenticated facts merely because they appear in a trace. The SDK integration accepts explicit `actor_resolver` and `evidence_context_resolver` callbacks; resolver errors become instrumentation diagnostics and fail `hooks.evaluate()` closed.
 
 Run `ghostcap-audit-trace --trace ./trace.json --out ./readiness.json` to see missing 12-field profile coverage and call/result gaps. Add `--require-complete` to return exit code 1 when any tool call lacks a field or paired result. The auditor reports **presence**, not authenticity or semantic correctness. See the [12-field trace context profile](../docs/GHOSTCAP_TRACE_CONTEXT_PROFILE.md) for field semantics, threat boundaries and reviewer questions.
