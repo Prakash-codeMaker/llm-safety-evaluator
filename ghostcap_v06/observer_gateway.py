@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import inspect
 import json
 import math
@@ -355,51 +356,163 @@ class ObserverJournal:
                 "observed_status": observed_status,
             })
 
+    def _close_session_locked(
+        self,
+        db: sqlite3.Connection,
+        run_id: str,
+        *,
+        interrupted: bool = False,
+    ) -> dict[str, Any]:
+        current = db.execute(
+            "SELECT status FROM observer_sessions WHERE run_id=?", (run_id,)
+        ).fetchone()
+        if current is None or current["status"] != "open":
+            raise ObserverConflict("observer session is missing or already closed")
+        if interrupted:
+            # A process restart is itself a coverage event, even when the
+            # crash happened before the first tool dispatch.
+            self._append_locked(db, run_id, "session_interrupted", {
+                "reason_code": "observer_process_restart",
+                "observed_status": "process_restarted",
+            })
+
+        rows = db.execute(
+            "SELECT record_json FROM observer_records WHERE run_id=? ORDER BY seq", (run_id,)
+        ).fetchall()
+        events = [json.loads(row["record_json"]) for row in rows]
+        terminal = {
+            event.get("observer_call_id")
+            for event in events
+            if event.get("kind") in ("response", "transport_error")
+        }
+        pending = [
+            event for event in events
+            if event.get("kind") == "dispatch" and event.get("observer_call_id") not in terminal
+        ]
+        for dispatch in pending:
+            self._append_locked(db, run_id, "coverage_gap", {
+                "observer_call_id": dispatch["observer_call_id"],
+                "producer_call_id": dispatch["producer_call_id"],
+                "tool_name": dispatch["tool_name"],
+                "observed_status": "missing_terminal_record",
+            })
+        current = db.execute(
+            "SELECT last_seq,chain_head FROM observer_sessions WHERE run_id=? AND status='open'",
+            (run_id,),
+        ).fetchone()
+        if current is None:
+            raise ObserverConflict("observer session is missing or already closed")
+        incomplete = bool(interrupted or pending)
+        final_seq = int(current["last_seq"]) + 1
+        close_record = self._append_locked(db, run_id, "session_close", {
+            "terminal_status": "incomplete" if incomplete else "complete",
+            "final_seq": final_seq,
+            "record_count": final_seq,
+            "chain_head_before_close": current["chain_head"],
+            "unresolved_dispatch_count": len(pending),
+        })
+        db.execute(
+            "UPDATE observer_sessions SET status=?,closed_at=? WHERE run_id=?",
+            ("incomplete" if incomplete else "complete", close_record["observed_at"], run_id),
+        )
+        return close_record
+
     def close_session(self, run_id: str) -> dict[str, Any]:
-        """Close a run; unresolved dispatches become explicit coverage gaps."""
+        """Close a live run; unresolved dispatches become explicit coverage gaps."""
         _identifier(run_id, "run_id")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT record_json FROM observer_records WHERE run_id=? ORDER BY seq", (run_id,)
-            ).fetchall()
-            events = [json.loads(row["record_json"]) for row in rows]
-            terminal = {
-                event.get("observer_call_id")
-                for event in events
-                if event.get("kind") in ("response", "transport_error")
-            }
-            pending = [
-                event for event in events
-                if event.get("kind") == "dispatch" and event.get("observer_call_id") not in terminal
-            ]
-            for dispatch in pending:
-                self._append_locked(db, run_id, "coverage_gap", {
-                    "observer_call_id": dispatch["observer_call_id"],
-                    "producer_call_id": dispatch["producer_call_id"],
-                    "tool_name": dispatch["tool_name"],
-                    "observed_status": "missing_terminal_record",
-                })
-            current = db.execute(
-                "SELECT last_seq,chain_head FROM observer_sessions WHERE run_id=? AND status='open'",
+            return self._close_session_locked(db, run_id)
+
+    def recover_interrupted_session(
+        self,
+        run_id: str,
+        observer_nonce: str,
+    ) -> dict[str, Any]:
+        """Finalize a stale session after the prior observer process is confirmed dead.
+
+        Recovery never resumes tool execution. It verifies the existing signed
+        journal prefix with this observer key, appends a signed interruption
+        marker, converts unresolved dispatches to coverage gaps, and closes the
+        session as incomplete. The caller must establish out-of-band that the
+        previous worker has stopped before invoking this administrative method.
+        """
+        _identifier(run_id, "run_id")
+        if type(observer_nonce) is not str or len(observer_nonce) < 32 or len(observer_nonce) > 256:
+            raise ObserverValidationError("observer_nonce must be 32-256 characters")
+        nonce_hash = hashlib.sha256(observer_nonce.encode("utf-8")).hexdigest()
+        public_key = self._private_key.public_key()
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session = db.execute(
+                "SELECT nonce_sha256,status,last_seq,chain_head FROM observer_sessions WHERE run_id=?",
                 (run_id,),
             ).fetchone()
-            if current is None:
+            if session is None or session["status"] != "open":
                 raise ObserverConflict("observer session is missing or already closed")
-            final_seq = int(current["last_seq"]) + 1
-            close_record = self._append_locked(db, run_id, "session_close", {
-                "terminal_status": "incomplete" if pending else "complete",
-                "final_seq": final_seq,
-                "record_count": final_seq,
-                "chain_head_before_close": current["chain_head"],
-                "unresolved_dispatch_count": len(pending),
-            })
-            status = "incomplete" if pending else "complete"
-            db.execute(
-                "UPDATE observer_sessions SET status=?,closed_at=? WHERE run_id=?",
-                (status, close_record["observed_at"], run_id),
-            )
-            return close_record
+            if not hmac.compare_digest(session["nonce_sha256"], nonce_hash):
+                raise ObserverValidationError("observer recovery nonce does not match the original run challenge")
+
+            rows = db.execute(
+                "SELECT record_json,record_sha256 FROM observer_records WHERE run_id=? ORDER BY seq",
+                (run_id,),
+            ).fetchall()
+            if not rows:
+                raise ObserverValidationError("observer recovery found no signed session prefix")
+
+            expected_previous = ZERO_DIGEST
+            record_ids: set[str] = set()
+            for expected_seq, row in enumerate(rows, 1):
+                try:
+                    record = json.loads(row["record_json"])
+                    if type(record) is not dict or not _strict_json(record):
+                        raise ValueError("record is not strict JSON")
+                    if (
+                        record.get("schema") != OBSERVER_RECORD_SCHEMA
+                        or record.get("run_id") != run_id
+                        or record.get("observer_nonce_sha256") != nonce_hash
+                        or record.get("observer_id") != self.observer_id
+                        or record.get("key_id") != self.key_id
+                        or type(record.get("seq")) is not int
+                        or record["seq"] != expected_seq
+                        or record.get("previous_record_sha256") != expected_previous
+                    ):
+                        raise ValueError("record identity, sequence or chain is inconsistent")
+                    if expected_seq == 1:
+                        if record.get("kind") != "session_start" or record.get("protocol_version") != 1:
+                            raise ValueError("journal prefix does not begin with a supported session_start")
+                    elif record.get("kind") in {"session_start", "session_interrupted", "session_close"}:
+                        raise ValueError("journal prefix already contains a terminal or duplicate session record")
+                    record_id = _identifier(record.get("record_id"), "record_id")
+                    if record_id in record_ids:
+                        raise ValueError("record_id is duplicated")
+                    record_ids.add(record_id)
+                    signature_text = record.get("signature")
+                    if type(signature_text) is not str:
+                        raise ValueError("record signature is missing")
+                    signature = base64.b64decode(signature_text, validate=True)
+                    if len(signature) != 64:
+                        raise ValueError("record signature has an invalid length")
+                    payload = {key: value for key, value in record.items() if key != "signature"}
+                    public_key.verify(signature, _canonical(payload))
+                    actual_hash = hashlib.sha256(_canonical(record)).hexdigest()
+                    if not hmac.compare_digest(row["record_sha256"], actual_hash):
+                        raise ValueError("stored record digest does not match its signed content")
+                    expected_previous = actual_hash
+                except Exception as exc:
+                    raise ObserverValidationError(
+                        "observer recovery refused an invalid or differently signed journal prefix"
+                    ) from exc
+
+            if (
+                type(session["last_seq"]) is not int
+                or session["last_seq"] != len(rows)
+                or not hmac.compare_digest(session["chain_head"], expected_previous)
+            ):
+                raise ObserverValidationError("observer session head does not match its signed journal prefix")
+
+            return self._close_session_locked(db, run_id, interrupted=True)
 
     def export_records(self, run_id: str) -> list[dict[str, Any]]:
         _identifier(run_id, "run_id")
