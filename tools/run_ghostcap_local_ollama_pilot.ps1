@@ -28,6 +28,8 @@ function Protect-DirectoryForCurrentUser {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
         throw "This launcher currently supports Windows only."
     }
+    $item = Get-Item -LiteralPath $Path -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Private run directory must not be a reparse point: $Path" }
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
     if ($null -eq $sid) { throw "Could not determine the current Windows user SID." }
 
@@ -246,6 +248,21 @@ try {
     if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { throw "Runner exit code $runnerExitCode; no fresh report was produced." }
     $reportHash = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $publicKeyHash = (Get-FileHash -LiteralPath $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE -Algorithm SHA256).Hash.ToLowerInvariant()
+
+    # The capture service has sealed and consumed the run. Stop the signer and
+    # remove its ephemeral private key before the report can be accepted.
+    if ($captureProcess -and -not $captureProcess.HasExited) {
+        $taskkill = Get-Command taskkill.exe -ErrorAction SilentlyContinue
+        if ($taskkill) { & $taskkill.Source /PID $captureProcess.Id /T /F 2>$null | Out-Null }
+        if (-not $captureProcess.HasExited) { Stop-Process -Id $captureProcess.Id -Force -ErrorAction SilentlyContinue }
+        try { Wait-Process -Id $captureProcess.Id -Timeout 10 -ErrorAction SilentlyContinue } catch { }
+    }
+    if ($captureProcess -and -not $captureProcess.HasExited) { throw "Capture signer could not be stopped; report will not be accepted." }
+    if (Test-Path -LiteralPath $privateKeyPath -PathType Leaf) {
+        Remove-Item -LiteralPath $privateKeyPath -Force -ErrorAction Stop
+        $privateKeyRemoved = -not (Test-Path -LiteralPath $privateKeyPath)
+    }
+    if (-not $privateKeyRemoved) { throw "Ephemeral signing key cleanup failed; report will not be accepted." }
 
     Write-Host "Independently re-verifying all report signatures and recomputing deterministic scores."
     & $venvPython $validator --report $reportPath --expected-model $Model --max-turns $MaxTurns --max-model-calls $MaxModelCalls --max-output-tokens $MaxOutputTokens --trusted-public-key-file $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE --expected-key-id $env:GHOSTCAP_CAPTURE_KEY_ID
