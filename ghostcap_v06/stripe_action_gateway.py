@@ -43,6 +43,7 @@ except ImportError:
     _FastAPIRequest = Any  # FastAPI is an optional runtime extra.
 
 _MAX_PENDING_RETRY_SECONDS = 20 * 60 * 60
+_MAX_STRIPE_WEBHOOK_BODY_BYTES = 1024 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _CURRENCY_RE = re.compile(r"[a-z]{3}")
@@ -1119,7 +1120,11 @@ def verify_stripe_webhook_signature(
     now_unix: int | None = None,
 ) -> dict[str, Any]:
     """Verify Stripe's timestamped v1 HMAC signature over the exact raw body."""
-    if type(raw_body) is not bytes or not raw_body or len(raw_body) > 1024 * 1024:
+    if (
+        type(raw_body) is not bytes
+        or not raw_body
+        or len(raw_body) > _MAX_STRIPE_WEBHOOK_BODY_BYTES
+    ):
         raise ValueError("Stripe webhook body must be 1 byte to 1 MiB")
     if (
         type(endpoint_secret) is not str
@@ -1211,7 +1216,10 @@ def create_stripe_action_app(
         raise ValueError("webhook_endpoint_secret must be a non-empty whsec_ secret")
     credentials = _validate_principal_tokens(principal_tokens)
     app = FastAPI(title="GHOSTCAP Stripe Connect action service", version="0.1.0")
-    app.add_middleware(_RequestBodyLimitMiddleware, max_body_bytes=64 * 1024)
+    app.add_middleware(
+        _RequestBodyLimitMiddleware,
+        max_body_bytes=_MAX_STRIPE_WEBHOOK_BODY_BYTES,
+    )
 
     def authenticate(authorization: str | None) -> str:
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
