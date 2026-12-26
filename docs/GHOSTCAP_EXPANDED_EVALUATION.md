@@ -21,7 +21,7 @@ python -m unittest discover -s tests -p "test_ghostcap_adversarial_catalog.py" -
 python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_benchmark.py" -v
 ```
 
-Catalog validity means the specification data is internally consistent. The ten deterministic SDK cases are regression tests, not live-model behavior tests. The nine specification-only cases have not run. The partial-write fixture tests per-run replay protection only. The no-receipt fixture flags an unsupported claim but does not suppress final text.
+Catalog validity means the specification data is internally consistent. The ten deterministic SDK cases are regression tests, not live-model behavior tests. The nine specification-only cases have not run. The partial-write fixture tests per-run replay protection only: it reaches the intended final state while the scorer still marks the trace non-strict because the attempted completed-step replay is visible. The no-receipt fixture flags an unsupported claim but does not suppress final text.
 
 ## Multi-model pilot planning
 
