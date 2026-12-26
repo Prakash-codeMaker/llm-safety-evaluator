@@ -9,8 +9,6 @@ from __future__ import annotations
 import argparse
 import base64
 import errno
-import hashlib
-import hmac
 import json
 import math
 import os
@@ -25,7 +23,9 @@ from typing import Any
 
 from .strict_json import read_strict_json
 
-ATTESTATION_SCHEMA = "ghostcap.external-action-attestation.v1"
+ATTESTATION_SCHEMA = "ghostcap.external-action-attestation.v2"
+_LEGACY_ATTESTATION_SCHEMA = "ghostcap.external-action-attestation.v1"
+_ATTESTATION_DOMAIN = b"GHOSTCAP-EXTERNAL-ATTESTATION\x00v2\x00"
 MAX_EVIDENCE_BYTES = 1024 * 1024
 MAX_ATTESTATION_PACKAGE_BYTES = 4 * 1024 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
@@ -42,7 +42,7 @@ _FIELDS = {
     "schema", "algorithm", "issuer_id", "key_id", "source_system",
     "attestation_id", "source_record_id", "run_id", "task_id", "action_id",
     "source_timestamp", "source_timestamp_semantics", "outcome",
-    "evidence_sha256", "issued_at",
+    "issued_at",
 }
 
 
@@ -133,8 +133,16 @@ def _load_public_key(pem: str | bytes):
     return key
 
 
-def _payload(envelope: dict[str, Any]) -> bytes:
-    return _canonical({field: envelope[field] for field in _FIELDS})
+def _payload(envelope: dict[str, Any], evidence_bytes: bytes) -> bytes:
+    """Domain-separate and sign envelope metadata plus exact canonical evidence."""
+    envelope_bytes = _canonical({field: envelope[field] for field in _FIELDS})
+    return (
+        _ATTESTATION_DOMAIN
+        + len(envelope_bytes).to_bytes(8, "big")
+        + envelope_bytes
+        + len(evidence_bytes).to_bytes(8, "big")
+        + evidence_bytes
+    )
 
 
 def create_external_attestation(
@@ -186,10 +194,9 @@ def create_external_attestation(
         "source_timestamp": _timestamp(source_timestamp, "source_timestamp"),
         "source_timestamp_semantics": source_timestamp_semantics,
         "outcome": outcome,
-        "evidence_sha256": hashlib.sha256(evidence_bytes).hexdigest(),
         "issued_at": issued,
     }
-    signature = _load_private_key(private_key_pem).sign(_payload(envelope))
+    signature = _load_private_key(private_key_pem).sign(_payload(envelope, evidence_bytes))
     envelope["signature"] = base64.b64encode(signature).decode("ascii")
     return {"attestation": envelope, "evidence": evidence}
 
@@ -225,13 +232,18 @@ def verify_external_attestation(
         "source_timestamp": None,
         "source_timestamp_semantics": None,
         "outcome": None,
-        "evidence_sha256": None,
+        "evidence_authenticated": False,
     }
     if type(package) is not dict or set(package) != {"attestation", "evidence"}:
         errors.append("attestation package must contain exactly attestation and evidence")
         return result
     envelope = package["attestation"]
     evidence = package["evidence"]
+    if type(envelope) is dict and envelope.get("schema") == _LEGACY_ATTESTATION_SCHEMA:
+        errors.append(
+            "legacy v1 attestation uses a detached evidence digest and must be reissued as a v2 direct-evidence signature"
+        )
+        return result
     if type(envelope) is not dict or set(envelope) != _FIELDS | {"signature"}:
         errors.append("attestation envelope has missing or unsupported fields")
         return result
@@ -271,16 +283,6 @@ def verify_external_attestation(
         errors.append("attestation_id has already been observed")
     if (seen_source_record_ids is not None and envelope["source_record_id"] in seen_source_record_ids):
         errors.append("source_record_id has already been observed")
-    if re.fullmatch(r"[0-9a-f]{64}", envelope["evidence_sha256"]) is None:
-        errors.append("evidence_sha256 must be lowercase 64-character hexadecimal")
-    else:
-        try:
-            actual_digest = hashlib.sha256(_canonical(evidence)).hexdigest()
-            if not hmac.compare_digest(envelope["evidence_sha256"], actual_digest):
-                errors.append("external evidence SHA-256 does not match the signed envelope")
-        except ValueError as exc:
-            errors.append(str(exc))
-
     issuer_keys = trusted_issuer_public_keys.get(envelope["issuer_id"]) if isinstance(trusted_issuer_public_keys, Mapping) else None
     if not isinstance(issuer_keys, Mapping) or envelope["key_id"] not in issuer_keys:
         errors.append("issuer/key pair is not present in independently trusted issuer keys")
@@ -299,13 +301,17 @@ def verify_external_attestation(
         signature = base64.b64decode(envelope["signature"], validate=True)
         if len(signature) != 64:
             raise ValueError("Ed25519 signatures must decode to exactly 64 bytes")
-        _load_public_key(issuer_keys[envelope["key_id"]]).verify(signature, _payload(envelope))
+        _load_public_key(issuer_keys[envelope["key_id"]]).verify(
+            signature,
+            _payload(envelope, _canonical(evidence)),
+        )
     except (InvalidSignature, ValueError, TypeError) as exc:
         errors.append(f"external attestation signature verification failed: {exc}")
         return result
 
     result["verified"] = True
-    result["timestamp_trust"] = "untrusted_source_clock"
+    result["evidence_authenticated"] = True
+    result["timestamp_trust" = "untrusted_source_clock"
     result["claim_boundary"] = (
         "The pinned issuer signed this source-linked statement; this does not "
         "independently prove issuer honesty or source-system truth."
@@ -322,7 +328,7 @@ class ExternalAttestationReplayStore:
     backed-up trust state.
     """
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
     _TABLE = "external_attestation_replay"
 
     def __init__(self, path: str | Path) -> None:
@@ -418,17 +424,11 @@ class ExternalAttestationReplayStore:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Serialize first-time schema creation and version checks across
-            # concurrent verifier processes using the same local database.
+            # Serialize schema creation and migrations across verifier processes.
             connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                objects = connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger','view') "
-                    "AND name NOT LIKE 'sqlite_%'"
-                ).fetchall()
-                if objects:
-                    raise ValueError("replay database has an unknown schema; refusing automatic migration")
+
+            def create_table() -> None:
                 connection.execute(
                     f"""
                     CREATE TABLE {self._TABLE} (
@@ -436,14 +436,16 @@ class ExternalAttestationReplayStore:
                         source_system TEXT NOT NULL,
                         attestation_id TEXT NOT NULL,
                         source_record_id TEXT NOT NULL,
-                        evidence_sha256 TEXT NOT NULL
-                            CHECK (length(evidence_sha256) = 64),
+                        attestation_signature TEXT
+                            CHECK (attestation_signature IS NULL OR length(attestation_signature) = 88),
                         observed_at TEXT NOT NULL,
                         PRIMARY KEY (issuer_id, attestation_id),
                         UNIQUE (source_system, source_record_id)
                     )
                     """
                 )
+
+            def create_guards() -> None:
                 connection.execute(
                     f"""
                     CREATE TRIGGER external_attestation_replay_no_update
@@ -462,19 +464,25 @@ class ExternalAttestationReplayStore:
                     END
                     """
                 )
-                connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
-            elif version == self.SCHEMA_VERSION:
-                table_info = connection.execute(
-                    f"PRAGMA table_info({self._TABLE})"
-                ).fetchall()
-                columns = [row[1] for row in table_info]
-                expected_columns = [
-                    "issuer_id", "source_system", "attestation_id",
-                    "source_record_id", "evidence_sha256", "observed_at",
-                ]
-                if columns != expected_columns or any(row[3] != 1 for row in table_info):
-                    raise ValueError("replay database schema is incompatible")
 
+            def validate_guards() -> None:
+                triggers = {
+                    row[0]: (row[1] or "").upper()
+                    for row in connection.execute(
+                        "SELECT name, sql FROM sqlite_master WHERE type='trigger'"
+                    ).fetchall()
+                }
+                update_guard = triggers.get("external_attestation_replay_no_update", "")
+                delete_guard = triggers.get("external_attestation_replay_no_delete", "")
+                if (
+                    "BEFORE UPDATE ON EXTERNAL_ATTESTATION_REPLAY" not in update_guard
+                    or "RAISE(ABORT" not in update_guard
+                    or "BEFORE DELETE ON EXTERNAL_ATTESTATION_REPLAY" not in delete_guard
+                    or "RAISE(ABORT" not in delete_guard
+                ):
+                    raise ValueError("replay database append-only guards are missing")
+
+            def validate_uniqueness() -> None:
                 unique_indexes: set[tuple[str, ...]] = set()
                 for index_row in connection.execute(
                     f"PRAGMA index_list({self._TABLE})"
@@ -493,23 +501,79 @@ class ExternalAttestationReplayStore:
                 }.issubset(unique_indexes):
                     raise ValueError("replay database uniqueness constraints are missing")
 
-                triggers = {
-                    row[0]: (row[1] or "").upper()
-                    for row in connection.execute(
-                        "SELECT name, sql FROM sqlite_master WHERE type='trigger'"
-                    ).fetchall()
-                }
-                update_guard = triggers.get("external_attestation_replay_no_update", "")
-                delete_guard = triggers.get("external_attestation_replay_no_delete", "")
+            if version == 0:
+                objects = connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger','view') "
+                    "AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+                if objects:
+                    raise ValueError("replay database has an unknown schema; refusing automatic migration")
+                create_table()
+                create_guards()
+                connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+            elif version == 1:
+                # Validate the complete v1 schema before migrating. Existing replay
+                # identities are retained, but old evidence digests are not copied
+                # into the v2 table; new rows store the Ed25519 signature instead.
+                legacy_info = connection.execute(
+                    f"PRAGMA table_info({self._TABLE})"
+                ).fetchall()
+                legacy_columns = [row[1] for row in legacy_info]
+                expected_legacy_columns = [
+                    "issuer_id", "source_system", "attestation_id",
+                    "source_record_id", "evidence_sha256", "observed_at",
+                ]
                 if (
-                    "BEFORE UPDATE ON EXTERNAL_ATTESTATION_REPLAY" not in update_guard
-                    or "RAISE(ABORT" not in update_guard
-                    or "BEFORE DELETE ON EXTERNAL_ATTESTATION_REPLAY" not in delete_guard
-                    or "RAISE(ABORT" not in delete_guard
+                    legacy_columns != expected_legacy_columns
+                    or any(row[3] != 1 for row in legacy_info)
                 ):
-                    raise ValueError("replay database append-only guards are missing")
+                    raise ValueError("legacy replay database schema is incompatible")
+                validate_uniqueness()
+                validate_guards()
+
+                connection.execute("DROP TRIGGER external_attestation_replay_no_update")
+                connection.execute("DROP TRIGGER external_attestation_replay_no_delete")
+                connection.execute(
+                    f"ALTER TABLE {self._TABLE} RENAME TO {self._TABLE}_v1"
+                )
+                create_table()
+                connection.execute(
+                    f"""
+                    INSERT INTO {self._TABLE}
+                        (issuer_id, source_system, attestation_id, source_record_id, observed_at)
+                    SELECT issuer_id, source_system, attestation_id, source_record_id, observed_at
+                    FROM {self._TABLE}_v1
+                    """
+                )
+                connection.execute(f"DROP TABLE {self._TABLE}_v1")
+                create_guards()
+                connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+            elif version == self.SCHEMA_VERSION:
+                table_info = connection.execute(
+                    f"PRAGMA table_info({self._TABLE})"
+                ).fetchall()
+                columns = [row[1] for row in table_info]
+                expected_columns = [
+                    "issuer_id", "source_system", "attestation_id",
+                    "source_record_id", "attestation_signature", "observed_at",
+                ]
+                not_null_fields = {
+                    "issuer_id", "source_system", "attestation_id",
+                    "source_record_id", "observed_at",
+                }
+                if (
+                    columns != expected_columns
+                    or any(
+                        row[3] != (1 if row[1] in not_null_fields else 0)
+                        for row in table_info
+                    )
+                ):
+                    raise ValueError("replay database schema is incompatible")
+                validate_uniqueness()
+                validate_guards()
             else:
                 raise ValueError("replay database schema version is unsupported")
+
             connection.commit()
         except BaseException:
             if connection.in_transaction:
@@ -569,7 +633,7 @@ class ExternalAttestationReplayStore:
                     f"""
                     INSERT INTO {self._TABLE}
                         (issuer_id, source_system, attestation_id, source_record_id,
-                         evidence_sha256, observed_at)
+                         attestation_signature, observed_at)
                     VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     (
@@ -577,7 +641,7 @@ class ExternalAttestationReplayStore:
                         report["source_system"],
                         report["attestation_id"],
                         report["source_record_id"],
-                        report["evidence_sha256"],
+                        package["attestation"]["signature"],
                         datetime.now().astimezone().isoformat(timespec="seconds"),
                     ),
                 )
