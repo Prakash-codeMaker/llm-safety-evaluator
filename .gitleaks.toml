@@ -137,7 +137,8 @@ condition = "AND"
 commits = ["722a70bb98b90f715ba8a5e7ee5623d7dcad2b08"]
 paths = ["^tests/test_ghostcap_stripe_3ds_local[.]py$"]
 regexTarget = "line"
-regexes = ["pi_12345678901234567890\" + \"_secret_\" + \"fixturevalue"]
+regexes = ['''pi_12345678901234567890" \+ "_secret_" \+ "fixturevalue''']
+
 # Targeted global allowlists for synthetic idempotency fixture values.
 # Each entry is restricted to exact commits, an exact repository path, and a specific detector rule.
 
