@@ -40,9 +40,11 @@ def fake_bundle(model: str, digest: str, prefix: str, pass_indices=()):
 
 class ModelMatrixAnalysisTests(unittest.TestCase):
     def _patch_bundles(self, fake_results):
-        def side_effect(report_path, manifest_path, public_key_path, fingerprint):
+        def side_effect(report_path, manifest_path, public_key_path, fingerprint, model_digest):
             key = Path(report_path).stem
-            return fake_results[key]
+            result = fake_results[key]
+            self.assertTrue(model_digest)
+            return result
         return patch("tools.analyze_ghostcap_model_matrix._load_bundle", side_effect=side_effect)
 
     def test_groups_results_by_exact_model_digest_and_scenario(self):
