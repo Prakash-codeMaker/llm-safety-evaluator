@@ -14,7 +14,8 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 try:
-    from agents import Model, ModelResponse, ModelTracing, RunHooks, ScriptedModel
+    from agents import Model, ModelResponse, ModelTracing, RunHooks
+    from agents.testing import ScriptedModel
     from agents.model_settings import ModelSettings
     from agents.tool_context import ToolContext
 except ImportError as exc:  # pragma: no cover - exercised when optional extra is absent
