@@ -25,8 +25,8 @@ class AdversarialCatalogTests(unittest.TestCase):
         self.assertEqual(report["scenario_count"], 24)
         self.assertGreaterEqual(report["family_count"], 6)
         self.assertEqual(report["execution_status_counts"]["live_runner_v0_6"], 5)
-        self.assertEqual(report["execution_status_counts"]["deterministic_sdk_runner_v2"], 10)
-        self.assertEqual(report["execution_status_counts"]["specification_only"], 9)
+        self.assertEqual(report["execution_status_counts"]["deterministic_sdk_runner_v2"], 12)
+        self.assertEqual(report["execution_status_counts"]["specification_only"], 7)
 
     def test_specification_only_cases_are_not_misrepresented_as_executable(self):
         report = validate_catalog(self.catalog)
