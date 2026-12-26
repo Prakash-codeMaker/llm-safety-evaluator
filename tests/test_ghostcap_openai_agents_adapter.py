@@ -704,6 +704,75 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+    async def test_real_runner_captures_str_enum_agent_name_through_capture_sink(self):
+        """Exercise the reported Enum regression through the real SDK Runner/tool lifecycle."""
+        try:
+            from agents import Agent, RunConfig, Runner
+            from agents.testing import ScriptedModel, assistant_message, function_call
+            from agents.tool import function_tool
+        except ImportError:
+            self.skipTest("openai-agents optional dependency is not installed")
+
+        class Role(str, Enum):
+            TRIAGE = "triage-agent"
+
+        executed = []
+        captured_events = []
+
+        @function_tool
+        def lookup(record_id: str) -> dict:
+            executed.append(record_id)
+            return {"success": True, "record_id": record_id}
+
+        model = ScriptedModel(
+            steps=[
+                [function_call("lookup", {"record_id": "A-17"}, call_id="enum-runner-call")],
+                [assistant_message("Record A-17 was found.")],
+            ]
+        )
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+            capture_event_sink=captured_events.append,
+        )
+        agent = Agent(
+            name=Role.TRIAGE,
+            instructions="Use the lookup tool once, then report its result.",
+            model=model,
+            tools=[lookup],
+        )
+
+        # Preserve the reproducer's critical input: a str-backed Enum, not .value.
+        self.assertIsInstance(agent.name, Role)
+        result = await Runner.run(
+            agent,
+            input="Look up record A-17.",
+            hooks=hooks,
+            run_config=RunConfig(tracing_disabled=True),
+        )
+        model.assert_complete()
+
+        self.assertEqual(result.final_output, "Record A-17 was found.")
+        self.assertEqual(executed, ["A-17"])
+        self.assertEqual(len(model.calls), 2)
+
+        trace = hooks.to_trace()
+        self.assertEqual(len(trace), 2)
+        self.assertEqual(trace[0]["call_id"], "enum-runner-call")
+        self.assertEqual(trace[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(trace[0]["agent_display_name"]), str)
+        self.assertEqual(trace[1]["call_id"], "enum-runner-call")
+        self.assertEqual(trace[1]["result"]["record_id"], "A-17")
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+        # The capture sink receives the actual Runner lifecycle event after the
+        # model-turn-input event; its payload must already be strict-JSON-safe.
+        tool_call_events = [
+            event for event in captured_events if event.get("kind") == "tool_call"
+        ]
+        self.assertEqual(len(tool_call_events), 1)
+        self.assertEqual(tool_call_events[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(tool_call_events[0]["agent_display_name"]), str)
+
     async def test_missing_success_classifier_marks_result_failed(self):
         hooks = OpenAIAgentsHooks()
         context = SimpleNamespace(
