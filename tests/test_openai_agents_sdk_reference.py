@@ -231,7 +231,12 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             any("possible bypass" in item for item in reconciliation["mismatches"]),
             reconciliation,
         )
-        self.assertEqual(evidence["tool_dispatches"], [])
+        self.assertEqual(len(evidence["tool_dispatches"]), 1)
+        self.assertEqual(evidence["tool_results"], [])
+        self.assertIn(
+            "possible bypass",
+            " ".join(reconciliation["mismatches"]),
+        )
         self.assertEqual(evidence["model_responses"][0]["output"][0]["name"], "check_quota")
 
     def test_remote_stub_generates_streamed_response_and_captures_request(self):
