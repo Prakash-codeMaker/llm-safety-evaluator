@@ -136,7 +136,7 @@ The new source and test commits are `5e175ee3157b77a63d81e4a0b45fd9c86f9581e1` a
 
 ## Follow-on validation snapshot — 26 December 2026
 
-The current PR #53 branch head at the time of this note is `9b8be000442581fe4f94f959b61a91110805a04c`. This is a documentation-only descendant of source/test commit `bf6a8d88dfea6d913976e41f843aa42381a39aaf`; the implementation and regression test are unchanged between those commits.
+The source-and-test validation target is commit `bf6a8d88dfea6d913976e41f843aa42381a39aaf`. Subsequent commits on this PR branch have only updated reviewer documentation; they do not change the implementation or tests. Reviewers should fetch the live PR head before testing and compare its source/test tree with this validation target.
 
 On the exact source/test commit `bf6a8d88dfea6d913976e41f843aa42381a39aaf`, the following individual jobs completed successfully in Tests run [#51921737841](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51921737841):
 
