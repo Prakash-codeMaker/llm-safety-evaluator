@@ -1,0 +1,42 @@
+name: OpenAI Agents SDK reference
+
+on:
+  push:
+    paths:
+      - "integrations/openai_agents_sdk_reference/**"
+      - "tests/test_openai_agents_sdk_reference.py"
+      - "requirements-openai-agents-reference.txt"
+      - ".github/workflows/openai-agents-reference.yml"
+  pull_request:
+    paths:
+      - "integrations/openai_agents_sdk_reference/**"
+      - "tests/test_openai_agents_sdk_reference.py"
+      - "requirements-openai-agents-reference.txt"
+      - ".github/workflows/openai-agents-reference.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install optional integration
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install -r requirements-openai-agents-reference.txt
+          python -m pip install pip-audit
+      - name: Audit optional integration dependencies
+        run: pip-audit -r requirements-openai-agents-reference.txt --progress-spinner=off
+      - name: Run reference integration tests
+        run: python -m unittest tests.test_openai_agents_sdk_reference -v
