@@ -25,15 +25,20 @@ BUNDLE_FILES = {
 BUNDLE_OPTIONAL_FILES = {
     "action_receipts": "action_receipts.json",
 }
-RECEIPT_SCHEMA = "ghostcap.verification-receipt.v1"
+RECEIPT_SCHEMA_V1 = "ghostcap.verification-receipt.v1"
+RECEIPT_SCHEMA = "ghostcap.verification-receipt.v2"
 MAX_FILE_BYTES = 25 * 1024 * 1024
 _VERIFIER_KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
-_RECEIPT_PAYLOAD_FIELDS = {
+_RECEIPT_PAYLOAD_FIELDS_V1 = {
     "schema", "algorithm", "verifier_key_id", "run_id", "task_id",
     "bundle_manifest_sha256", "evidence_file_sha256",
     "verification_report_sha256", "strict_success",
     "trace_signature_verified", "trace_signing_key_id",
     "evaluator_schema_version", "issued_at",
+}
+_RECEIPT_PAYLOAD_FIELDS = _RECEIPT_PAYLOAD_FIELDS_V1 | {"action_receipt_assurance"}
+_ACTION_ASSURANCE_STATUSES = {
+    "not_required", "not_evaluated", "complete", "partial", "missing", "invalid",
 }
 
 
@@ -249,6 +254,71 @@ def verify_bundle(
     return report
 
 
+def _receipt_action_assurance_summary(
+    bundle_dir: Path,
+    report: dict[str, Any],
+    bundle: dict[str, Any],
+) -> dict[str, Any]:
+    """Return the action-assurance scope carried by a v2 verifier receipt.
+
+    Task-contract strict_success and backend-action assurance are deliberately
+    separate. If the contract declares protected backend actions but the
+    caller has not attached their assurance result, the signed receipt records
+    not_evaluated and execution_assured=false rather than implying a pass.
+    """
+    contract_path = bundle_dir.resolve(strict=True) / BUNDLE_FILES["contract"]
+    expected_digest = bundle.get("file_sha256", {}).get("contract.json")
+    if type(expected_digest) is not str or _sha256(contract_path) != expected_digest:
+        raise ValueError("bundle contract changed after verification")
+    contract = _read_json(contract_path)
+    if type(contract) is not dict:
+        raise ValueError("verified bundle contract must be an object")
+    contract_actions = contract.get("required_backend_actions", [])
+    if type(contract_actions) is not list:
+        raise ValueError("contract.required_backend_actions must be a list")
+    declared_actions = bool(contract_actions)
+
+    assurance = report.get("action_receipt_assurance")
+    if assurance is not None and type(assurance) is not dict:
+        raise ValueError("action_receipt_assurance must be an object when present")
+    if assurance is None:
+        if declared_actions:
+            return {
+                "required": True,
+                "status": "not_evaluated",
+                "execution_assured": False,
+            }
+        return {
+            "required": False,
+            "status": "not_required",
+            "execution_assured": None,
+        }
+
+    raw_status = assurance.get("status")
+    status = raw_status if type(raw_status) is str and raw_status in {
+        "not_configured", "complete", "partial", "missing", "invalid",
+    } else "not_evaluated"
+    if status == "not_configured" and not declared_actions:
+        return {
+            "required": False,
+            "status": "not_required",
+            "execution_assured": None,
+        }
+    if declared_actions and status == "not_configured":
+        status = "not_evaluated"
+
+    execution_assured = (
+        status == "complete"
+        and assurance.get("execution_assured") is True
+        and report.get("strict_success") is True
+    )
+    return {
+        "required": True,
+        "status": status,
+        "execution_assured": bool(execution_assured),
+    }
+
+
 def create_verification_receipt(
     bundle_dir: Path,
     report: dict[str, Any],
@@ -259,8 +329,10 @@ def create_verification_receipt(
 ) -> dict[str, Any]:
     """Sign the verifier's result for one exact evidence bundle.
 
-    This attests what the verifier reported; it is not a trusted timestamp or
-    proof that the capture signer observed real-world actions truthfully.
+    The v2 receipt carries task strict_success separately from declared
+    backend-action assurance. This attests what the verifier reported; it is
+    not a trusted timestamp or proof that the capture signer observed
+    real-world actions truthfully.
     """
     if type(verifier_key_id) is not str or _VERIFIER_KEY_ID_RE.fullmatch(verifier_key_id) is None:
         raise ValueError("verifier_key_id must contain 1-128 letters, digits, dot, underscore, colon or hyphen")
@@ -306,6 +378,9 @@ def create_verification_receipt(
         "trace_signing_key_id": report.get("trace_signature_key_id"),
         "evaluator_schema_version": report.get("schema_version"),
         "issued_at": timestamp,
+        "action_receipt_assurance": _receipt_action_assurance_summary(
+            bundle_dir, report, bundle,
+        ),
     }
     private_key = _load_private_key(verifier_private_key_pem)
     receipt = dict(payload)
@@ -325,10 +400,21 @@ def verify_verification_receipt(
     result: dict[str, Any] = {
         "verified": False, "errors": errors, "verifier_key_id": None, "run_id": None,
     }
-    if type(receipt) is not dict or set(receipt) != _RECEIPT_PAYLOAD_FIELDS | {"signature"}:
+    if type(receipt) is not dict:
         errors.append("verification receipt has missing or unsupported fields")
         return result
-    if receipt.get("schema") != RECEIPT_SCHEMA or receipt.get("algorithm") != "Ed25519":
+    receipt_schema = receipt.get("schema")
+    if receipt_schema == RECEIPT_SCHEMA_V1:
+        payload_fields = _RECEIPT_PAYLOAD_FIELDS_V1
+    elif receipt_schema == RECEIPT_SCHEMA:
+        payload_fields = _RECEIPT_PAYLOAD_FIELDS
+    else:
+        errors.append("verification receipt schema or algorithm is unsupported")
+        return result
+    if set(receipt) != payload_fields | {"signature"}:
+        errors.append("verification receipt has missing or unsupported fields")
+        return result
+    if receipt.get("algorithm") != "Ed25519":
         errors.append("verification receipt schema or algorithm is unsupported")
 
     key_id = receipt.get("verifier_key_id")
@@ -372,6 +458,32 @@ def verify_verification_receipt(
         errors.append("verification_report_sha256 must be lowercase 64-character SHA-256")
     if type(receipt.get("strict_success")) is not bool or type(receipt.get("trace_signature_verified")) is not bool:
         errors.append("verification receipt result fields must be booleans")
+    action_assurance_summary = None
+    if receipt_schema == RECEIPT_SCHEMA:
+        action_assurance_summary = receipt.get("action_receipt_assurance")
+        if (
+            type(action_assurance_summary) is not dict
+            or set(action_assurance_summary) != {"required", "status", "execution_assured"}
+        ):
+            errors.append("action_receipt_assurance must contain exactly required, status and execution_assured")
+        else:
+            required = action_assurance_summary.get("required")
+            status = action_assurance_summary.get("status")
+            execution_assured = action_assurance_summary.get("execution_assured")
+            if type(required) is not bool:
+                errors.append("action_receipt_assurance.required must be a boolean")
+            if type(status) is not str or status not in _ACTION_ASSURANCE_STATUSES:
+                errors.append("action_receipt_assurance.status is unsupported")
+            if required is False:
+                if status != "not_required" or execution_assured is not None:
+                    errors.append("non-required action assurance must use not_required status and null execution_assured")
+            else:
+                if status == "not_required" or type(execution_assured) is not bool:
+                    errors.append("required action assurance must include a status and boolean execution_assured")
+                if execution_assured is True and (
+                    status != "complete" or receipt.get("strict_success") is not True
+                ):
+                    errors.append("execution_assured can be true only for complete action assurance and strict task success")
     if receipt.get("trace_signing_key_id") is not None and type(receipt.get("trace_signing_key_id")) is not str:
         errors.append("trace_signing_key_id must be a string or null")
     try:
@@ -392,7 +504,7 @@ def verify_verification_receipt(
         if len(signature) != 64:
             raise ValueError("Ed25519 signatures must decode to exactly 64 bytes")
         public_key = _load_public_key(trusted_verifier_public_keys[key_id])
-        payload = {field: receipt[field] for field in _RECEIPT_PAYLOAD_FIELDS}
+        payload = {field: receipt[field] for field in payload_fields}
         public_key.verify(signature, _canonical_json_bytes(payload))
     except (ImportError, RuntimeError) as exc:
         errors.append(str(exc))
@@ -408,6 +520,25 @@ def verify_verification_receipt(
     result["strict_success"] = receipt["strict_success"]
     result["bundle_manifest_sha256"] = receipt["bundle_manifest_sha256"]
     result["issued_at"] = receipt["issued_at"]
+    if receipt_schema == RECEIPT_SCHEMA:
+        result["action_receipt_assurance"] = action_assurance_summary
+        result["assured_success"] = bool(
+            receipt["strict_success"] is True
+            and (
+                action_assurance_summary["required"] is False
+                or action_assurance_summary["execution_assured"] is True
+            )
+        )
+        result["assurance_scope"] = (
+            "task_contract_and_declared_backend_actions"
+            if action_assurance_summary["required"]
+            else "task_contract_only_no_backend_actions_declared"
+        )
+    else:
+        # v1 receipts did not carry backend-action assurance. They remain
+        # cryptographically verifiable, but their overall assurance is unknown.
+        result["assured_success"] = None
+        result["assurance_scope"] = "legacy_v1_task_contract_only"
     return result
 
 
