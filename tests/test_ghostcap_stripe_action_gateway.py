@@ -831,6 +831,75 @@ class StripeActionGatewayTests(unittest.TestCase):
         )
         self.assertEqual(refund_gets_final, refund_gets_after)
 
+    def test_failed_webhook_processing_releases_claim_for_immediate_retry(self):
+        self.execute()
+        self.transport.refunds[REFUND_ID]["status"] = "failed"
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_providerretry123456",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {
+                "object": {
+                    "id": REFUND_ID,
+                    "object": "refund",
+                    "status": "failed",
+                    "metadata": self.transport.refunds[REFUND_ID]["metadata"],
+                }
+            },
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        header = f"t={now},v1={signature}"
+        original_transport = self.stripe._transport
+        failed_once = {"value": False}
+
+        def fail_first_provider_read(method, url, headers, timeout):
+            if "/v1/refunds/" in url and not failed_once["value"]:
+                failed_once["value"] = True
+                return 503, b"", "application/json"
+            return original_transport(method, url, headers, timeout)
+
+        self.stripe._transport = fail_first_provider_read
+        with self.assertRaises(StripeAdapterError):
+            self.backend.process_webhook(
+                raw_body,
+                header,
+                endpoint_secret=endpoint_secret,
+                now_unix=now,
+            )
+
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            claim = connection.execute(
+                "SELECT status, claim_token FROM stripe_webhook_events WHERE event_id=?",
+                (event["id"],),
+            ).fetchone()
+        self.assertIsNone(claim, "failed work must release its own processing claim")
+
+        self.stripe._transport = original_transport
+        retried = self.backend.process_webhook(
+            raw_body,
+            header,
+            endpoint_secret=endpoint_secret,
+            now_unix=now,
+        )
+        self.assertFalse(retried["duplicate"])
+        self.assertEqual(retried["refund_status"], "failed")
+
+        with sqlite3.connect(self.root / "stripe-actions.sqlite3") as connection:
+            status, claim_token = connection.execute(
+                "SELECT status, claim_token FROM stripe_webhook_events WHERE event_id=?",
+                (event["id"],),
+            ).fetchone()
+        self.assertEqual(status, "processed")
+        self.assertIsNone(claim_token)
+
     def test_webhook_for_unrelated_stripe_refund_is_ignored(self):
         endpoint_secret = "whsec_test_endpoint_secret_1234567890"
         now = int(time.time())
