@@ -99,6 +99,10 @@ def verify_signed_audit_log(
 
         sequence = event.get("sequence")
         event_type = event.get("event_type")
+        if not isinstance(sequence, int) or isinstance(sequence, bool):
+            errors.append(f"{prefix}.sequence must be an integer")
+        if not isinstance(event_type, str):
+            errors.append(f"{prefix}.event_type must be a string")
         event_run_id = event.get("run_id")
         event_nonce = event.get("run_nonce")
         payload = event.get("payload")
@@ -147,7 +151,7 @@ def verify_signed_audit_log(
 
         if isinstance(event_type, str) and event_type in grouped and isinstance(payload, dict):
             grouped[event_type].append(payload)
-        elif event_type not in EVENT_RECORD_FIELDS:
+        elif not isinstance(event_type, str) or event_type not in EVENT_RECORD_FIELDS:
             errors.append(f"{prefix}.event_type is unsupported")
 
         if isinstance(supplied_hash, str) and len(supplied_hash) == 64:
