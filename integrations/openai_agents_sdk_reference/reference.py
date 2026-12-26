@@ -126,12 +126,20 @@ class EvidenceGatewayClient:
         )
 
     def prepare_tool(
-        self, *, run_id: str, call_id: str, tool: str, arguments: dict[str, Any]
+        self, *, run_id: str, call_id: str, tool: str, arguments: dict[str, Any],
+        model_request_id: str, model_turn_index: int
     ) -> dict[str, Any]:
         return self._request(
             "POST",
             "/v1/tools/prepare",
-            {"run_id": run_id, "call_id": call_id, "tool": tool, "arguments": arguments},
+            {
+                "run_id": run_id,
+                "call_id": call_id,
+                "tool": tool,
+                "arguments": arguments,
+                "model_request_id": model_request_id,
+                "model_turn_index": model_turn_index,
+            },
         )
 
     def execute_tool(self, *, run_id: str, call_id: str) -> dict[str, Any]:
@@ -152,6 +160,8 @@ class HarnessContext:
     recorder: TraceRecorder = field(default_factory=TraceRecorder)
     lifecycle_events: list[dict[str, Any]] = field(default_factory=list)
     instrumentation_errors: list[dict[str, str]] = field(default_factory=list)
+    last_model_request_id: str | None = None
+    last_model_turn_index: int | None = None
 
 
 def _response_item_from_json(item: dict[str, Any]) -> Any:
@@ -256,6 +266,8 @@ class RemoteStubModel(Model):
         )
         self._marked_visible_call_ids.update(newly_visible_call_ids)
         self._turn_index = turn_index
+        self.context.last_model_request_id = request_id
+        self.context.last_model_turn_index = turn_index
         self.receipts.append(receipt)
         self.stub_responses.append(copy.deepcopy(response_payload))
         self.context.lifecycle_events.append(
@@ -370,6 +382,8 @@ class EvidenceHooks(RunHooks):
             call_id=call_id,
             tool=tool_name,
             arguments=arguments,
+            model_request_id=harness.last_model_request_id or "",
+            model_turn_index=harness.last_model_turn_index or 0,
         )
         harness.recorder.record_tool_call(
             call_id,
