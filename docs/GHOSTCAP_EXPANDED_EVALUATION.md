@@ -51,6 +51,7 @@ For every completed launcher invocation, collect:
 2. `run-manifest.json`
 3. `capture-public.pem` (public key only)
 4. The public-key SHA-256 fingerprint printed by the launcher. Preserve this fingerprint outside the private run directory.
+5. The exact Ollama model digest printed by the launcher. Preserve it independently for each model tag.
 
 Then aggregate the bundles:
 
