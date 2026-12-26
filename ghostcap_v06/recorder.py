@@ -55,7 +55,7 @@ class TraceRecorder:
         self._seq = 0
         self._turn_index: int | None = None
         self._lock = RLock()
-        context_configured = any(
+        context_configured = clock is not None or any(
             value is not None for value in (session_id, actor, source, trust_domain)
         )
         if include_context is not None and type(include_context) is not bool:
