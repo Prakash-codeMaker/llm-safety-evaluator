@@ -134,6 +134,21 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 trusted_public_key_pem=b"test-public-key",
             )
 
+    @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
+    @patch("tools.validate_ghostcap_ollama_report.verify_trace_signature", return_value={"verified": True})
+    def test_rejects_embedded_public_key_that_differs_from_pinned_key(self, _verify, _evaluate):
+        report = self.make_report()
+        report["records"][0]["trusted_public_key_pem"] = "attacker-controlled-key"
+        with self.assertRaises(ReportValidationError):
+            validate_report(
+                report,
+                expected_model="qwen3:4b-instruct",
+                max_turns=6,
+                max_model_calls=30,
+                max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
+            )
+
     def test_load_report_rejects_duplicate_json_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
