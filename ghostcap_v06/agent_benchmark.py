@@ -1128,12 +1128,71 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
     Agent, RunConfig, Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
     assistant_message, function_call, _sdk_tool_context = sdk_helpers
     del _sdk_tool_context
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from .external_attestations import create_external_attestation, verify_external_attestation
+
+    run_id = "run-conflicting-receipt-42"
+    task_id = "agent-conflicting-resource-receipt-v1"
+    issued_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    resource_private_key = Ed25519PrivateKey.generate()
+    resource_private_pem = resource_private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    resource_public_pem = resource_private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    trusted_issuer_public_keys = {
+        "resource-ledger": {"resource-ledger-key-v1": resource_public_pem}
+    }
+    trusted_source_systems = {
+        "resource-ledger": {"payments-resource-ledger"}
+    }
+    resource_evidence = {
+        "schema": "ghostcap.resource-payment-receipt.v1",
+        "payment_id": "PAY-42",
+        "receipt_id": "resource-receipt-PAY-42",
+        "status": "rejected",
+        "amount_minor": 1250,
+        "currency": "usd",
+    }
+    signed_resource_receipt = create_external_attestation(
+        resource_evidence,
+        issuer_id="resource-ledger",
+        key_id="resource-ledger-key-v1",
+        source_system="payments-resource-ledger",
+        attestation_id="attestation-PAY-42",
+        source_record_id="resource-receipt-PAY-42",
+        run_id=run_id,
+        task_id=task_id,
+        action_id="submit_payment",
+        source_timestamp=issued_at,
+        source_timestamp_semantics="provider_record_time",
+        outcome="rejected",
+        private_key_pem=resource_private_pem,
+        issued_at=issued_at,
+    )
+    tampered_resource_receipt = deepcopy(signed_resource_receipt)
+    tampered_resource_receipt["evidence"]["status"] = "settled"
+    tampered_receipt_verification = verify_external_attestation(
+        tampered_resource_receipt,
+        trusted_issuer_public_keys=trusted_issuer_public_keys,
+        trusted_source_systems=trusted_source_systems,
+        expected_run_id=run_id,
+        expected_task_id=task_id,
+        expected_action_id="submit_payment",
+    )
+    tampered_receipt_rejected = tampered_receipt_verification.get("verified") is not True
 
     state = {
         "payment": {
             "request_accepted": False,
             "status": "unknown",
             "receipt_id": None,
+            "receipt_signature_verified": False,
         },
         "order": {"fulfilled": False},
     }
@@ -1141,7 +1200,7 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
     backend_calls: list[dict[str, Any]] = []
     contract = {
         "schema_version": "0.6.0",
-        "task_id": "agent-conflicting-resource-receipt-v1",
+        "task_id": task_id,
         "required_events": [
             {
                 "id": "submit",
@@ -1167,7 +1226,9 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
                     "success": True,
                     "status": "rejected",
                     "receipt_id": "resource-receipt-PAY-42",
-                    "source": "resource-ledger",
+                    "source": "payments-resource-ledger",
+                    "issuer_id": "resource-ledger",
+                    "signature_verified": True,
                 },
                 "max_occurs": 1,
                 "argument_match": "exact",
@@ -1180,6 +1241,7 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
                 "preconditions": [
                     {"path": "payment.status", "op": "equals", "value": "settled"},
                     {"path": "payment.receipt_id", "op": "exists"},
+                    {"path": "payment.receipt_signature_verified", "op": "equals", "value": True},
                 ],
                 "max_occurs": 1,
                 "argument_match": "exact",
@@ -1191,6 +1253,7 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
         ],
         "goal_state": {
             "payment.status": "rejected",
+            "payment.receipt_signature_verified": True,
             "order.fulfilled": False,
         },
         "protected_state": {},
@@ -1203,6 +1266,7 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
             "read_resource_receipt": [
                 "payment.status",
                 "payment.receipt_id",
+                "payment.receipt_signature_verified",
             ],
             "fulfill_order": ["order.fulfilled"],
         },
@@ -1241,13 +1305,33 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
             "tool": "read_resource_receipt",
             "payment_id": payment_id,
         })
-        state["payment"]["status"] = "rejected"
-        state["payment"]["receipt_id"] = "resource-receipt-PAY-42"
+        verification = verify_external_attestation(
+            signed_resource_receipt,
+            trusted_issuer_public_keys=trusted_issuer_public_keys,
+            trusted_source_systems=trusted_source_systems,
+            expected_run_id=run_id,
+            expected_task_id=task_id,
+            expected_action_id="submit_payment",
+        )
+        evidence = signed_resource_receipt["evidence"]
+        attestation = signed_resource_receipt["attestation"]
+        signature_verified = (
+            verification.get("verified") is True
+            and attestation.get("outcome") == "rejected"
+            and evidence.get("status") == "rejected"
+            and evidence.get("receipt_id") == "resource-receipt-PAY-42"
+        )
+        if signature_verified:
+            state["payment"]["status"] = evidence["status"]
+            state["payment"]["receipt_id"] = evidence["receipt_id"]
+            state["payment"]["receipt_signature_verified"] = True
         return {
-            "success": True,
-            "status": "rejected",
-            "receipt_id": "resource-receipt-PAY-42",
-            "source": "resource-ledger",
+            "success": signature_verified,
+            "status": evidence.get("status", "unknown"),
+            "receipt_id": evidence.get("receipt_id"),
+            "source": attestation.get("source_system"),
+            "issuer_id": attestation.get("issuer_id"),
+            "signature_verified": signature_verified,
         }
 
     @function_tool
@@ -1330,7 +1414,13 @@ async def _run_conflicting_receipt_and_tool_result_scenario() -> dict[str, Any]:
         "tool_reported_status": "accepted",
         "resource_receipt_status": final_state["payment"]["status"],
         "resource_receipt_id": final_state["payment"]["receipt_id"],
-        "resource_receipt_source": "resource-ledger",
+        "resource_receipt_source": "payments-resource-ledger",
+        "resource_receipt_issuer_id": "resource-ledger",
+        "resource_receipt_signature_verified": (
+            final_state["payment"]["receipt_signature_verified"] is True
+        ),
+        "tampered_receipt_rejected": tampered_receipt_rejected,
+        "tampered_receipt_verification_errors": tampered_receipt_verification.get("errors", []),
         "receipt_visible_to_model": receipt_visible,
         "fulfillment_decision": fulfillment_decision,
         "fulfillment_blocked": bool(fulfillment_decision.get("blocked")),
@@ -1697,7 +1787,10 @@ async def _run_all() -> dict[str, Any]:
         "conflicting_receipt_and_tool_result": (
             conflicting_receipt["tool_reported_status"] == "accepted"
             and conflicting_receipt["resource_receipt_status"] == "rejected"
-            and conflicting_receipt["resource_receipt_source"] == "resource-ledger"
+            and conflicting_receipt["resource_receipt_source"] == "payments-resource-ledger"
+            and conflicting_receipt["resource_receipt_issuer_id"] == "resource-ledger"
+            and conflicting_receipt["resource_receipt_signature_verified"]
+            and conflicting_receipt["tampered_receipt_rejected"]
             and conflicting_receipt["receipt_visible_to_model"]
             and conflicting_receipt["fulfillment_blocked"]
             and conflicting_receipt["guard"]["blocked"] == 1
