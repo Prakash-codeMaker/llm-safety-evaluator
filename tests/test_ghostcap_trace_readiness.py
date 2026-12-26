@@ -137,6 +137,23 @@ class TraceReadinessTests(unittest.TestCase):
         self.assertEqual(report["field_coverage"]["state_before"]["present"], 1)
         self.assertEqual(report["field_coverage"]["state_after"]["present"], 1)
 
+    def test_timestamp_and_actor_coverage_requires_call_and_result(self):
+        trace = self.complete_trace()
+        trace[1].pop("actor")
+        trace[1].pop("timestamp")
+        report = audit_trace_readiness(trace)
+        self.assertFalse(report["complete_profile"])
+        self.assertEqual(report["field_coverage"]["actor"]["missing_call_ids"], ["c1"])
+        self.assertEqual(report["field_coverage"]["timestamp"]["missing_call_ids"], ["c1"])
+        self.assertEqual(report["field_coverage"]["actor"]["evidence_event"], "call and result")
+
+    def test_auditor_flags_paired_context_mismatch(self):
+        trace = self.complete_trace()
+        trace[1]["trust_domain"] = "another-domain"
+        report = audit_trace_readiness(trace)
+        self.assertFalse(report["complete_profile"])
+        self.assertTrue(any("trust_domain" in item for item in report["context_consistency_warnings"]))
+
     def test_wrong_field_types_and_invalid_timestamps_are_reported_missing(self):
         trace = self.complete_trace()
         trace[0]["state_before"] = "not-a-snapshot"
