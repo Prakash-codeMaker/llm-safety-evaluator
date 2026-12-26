@@ -26,6 +26,27 @@ The integration should not reconstruct traces after an execution from model narr
 
 The adapter never infers result visibility from call order. A result omitted from all later model contexts retains `visible_before_turn: null`. The scorer rejects an observation-dependent action if the predecessor's result was never exposed before the dependent model turn.
 
+
+## Optional actor and semantic context
+
+Default hooks preserve the original trace schema and hashes. Supplying either resolver or explicit context configuration enables enriched context capture automatically; pass `include_context=True` to enable timestamps/session/source fields without an actor resolver.
+
+The host may provide stable identity and domain-specific context resolvers. These callbacks must use the runtime identity provider and authoritative lookup/approval services; they must not read actor, recipient, object or approval values from model prose or tool arguments.
+
+```python
+hooks = OpenAIAgentsHooks(
+    state_snapshot=read_authoritative_sandbox_state,
+    result_success=classify_tool_result,
+    actor_resolver=lambda agent: workload_identity.subject_for_agent(agent),
+    evidence_context_resolver=resolve_context_from_trusted_records,
+    session_id=run_registry.current_session_id(),
+    source="orders-agent-adapter-v2",
+    trust_domain="orders-sandbox",
+)
+```
+
+`evidence_context_resolver(agent, tool_name, arguments)` may return only `action`, `object`, `recipient`, and `approval_id` string fields, or `None`. Bind each field to the exact invocation and the trusted source call/result/approval record. Missing fields remain missing; resolver errors are instrumentation diagnostics and cause evaluation to fail closed. Recorder timestamps are host clock observations, not trusted timestamps. The `session_id`, `source` and `trust_domain` values are labels, not authenticated isolation boundaries. See the [12-field trace context profile](GHOSTCAP_TRACE_CONTEXT_PROFILE.md) for the required trust bindings and the coverage auditor.
+
 ## State and side-effect capture
 
 The example smoke runner uses a nested in-memory state dictionary and a leaf-path diff observer. This demonstrates the adapter contract, but it is not a general database change-data-capture implementation.
