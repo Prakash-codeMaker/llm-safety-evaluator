@@ -154,7 +154,7 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "field_coverage": field_coverage,
         "overall_field_coverage": completeness,
-        "complete_profile": len(complete_call_ids) == len(calls) and not missing_results and not orphan_results,
+        "complete_profile": bool(calls) and len(complete_call_ids) == len(calls) and not missing_results and not orphan_results,
         "structural_warnings": structural_warnings,
         "recommended_trust_bindings": {
             "actor": "Resolve from authenticated runtime/workload identity; never from agent display name or model text.",
