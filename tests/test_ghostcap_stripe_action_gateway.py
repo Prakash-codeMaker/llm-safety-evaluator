@@ -400,6 +400,37 @@ class StripeActionGatewayTests(unittest.TestCase):
             server_thread.join(timeout=5)
 
 
+    def test_webhook_signature_rejects_ambiguous_duplicate_timestamp_parameters(self):
+        from ghostcap_v06.stripe_action_gateway import verify_stripe_webhook_signature
+
+        raw_body = json.dumps(
+            {"id": "evt_ambiguous12345678", "object": "event", "type": "refund.updated"},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        # Both variants would previously be accepted using the first t= field.
+        # The second includes whitespace to exercise parameter normalization.
+        headers = (
+            f"t={now},t={now},v1={signature}",
+            f"t={now}, t={now + 1},v1={signature}",
+        )
+        for header in headers:
+            with self.subTest(header=header):
+                with self.assertRaisesRegex(ValueError, "duplicate timestamp"):
+                    verify_stripe_webhook_signature(
+                        raw_body,
+                        header,
+                        endpoint_secret=endpoint_secret,
+                        now_unix=now,
+                    )
+
     def test_signed_webhook_refreshes_provider_status_and_preserves_immutable_receipt_history(self):
         self.transport.status = "pending"
         initial = self.execute()
