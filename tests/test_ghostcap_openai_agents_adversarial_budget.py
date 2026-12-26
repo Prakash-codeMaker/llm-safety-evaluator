@@ -1,6 +1,7 @@
 """Regression tests for the local GHOSTCAP adversarial suite hard budgets."""
 from __future__ import annotations
 
+import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from run_ghostcap_openai_agents_adversarial import (  # noqa: E402
     MAX_OUTPUT_TOKENS_DEFAULT,
     SCENARIOS,
     build_plan,
+    run_suite,
 )
 
 
@@ -41,6 +43,7 @@ class TestAdversarialSuiteBudget(unittest.TestCase):
         self.assertEqual(plan["planned_run_count"], 2)
         self.assertEqual(plan["maximum_planned_model_requests"], 8)
         self.assertEqual(plan["maximum_generated_output_tokens"], 8 * 256)
+        self.assertEqual(plan["absolute_output_token_ceiling_from_request_cap"], 8 * 256)
 
     def test_exact_request_ceiling_is_accepted(self) -> None:
         plan = build_plan(
@@ -73,6 +76,31 @@ class TestAdversarialSuiteBudget(unittest.TestCase):
                     build_plan(max_output_tokens=value)
         self.assertEqual(build_plan(max_output_tokens=64)["max_output_tokens_per_request"], 64)
         self.assertEqual(build_plan(max_output_tokens=2048)["max_output_tokens_per_request"], 2048)
+
+    def test_planned_output_token_bound_is_not_inflated_by_unused_request_budget(self) -> None:
+        plan = build_plan(
+            scenario_count=1,
+            max_turns=2,
+            repetitions=1,
+            max_model_calls=30,
+            max_output_tokens=64,
+        )
+        self.assertEqual(plan["maximum_planned_model_requests"], 2)
+        self.assertEqual(plan["maximum_generated_output_tokens"], 128)
+        self.assertEqual(plan["absolute_output_token_ceiling_from_request_cap"], 1920)
+
+    def test_run_suite_rejects_excess_budget_before_sdk_or_capture_setup(self) -> None:
+        with self.assertRaisesRegex(ValueError, "upper bound exceeds"):
+            asyncio.run(
+                run_suite(
+                    "qwen3:4b-instruct",
+                    6,
+                    {},
+                    list(SCENARIOS),
+                    repetitions=1,
+                    max_model_calls=29,
+                )
+            )
 
     def test_invalid_scenario_count_is_rejected(self) -> None:
         for value in (0, len(SCENARIOS) + 1, True, "5"):
