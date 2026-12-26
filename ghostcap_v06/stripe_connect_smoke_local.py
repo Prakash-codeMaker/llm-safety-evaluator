@@ -29,6 +29,7 @@ def _validate_configuration(
     webhook_timeout: int,
     currency: str,
     payment_method: str,
+    authentication_timeout: int = 180,
 ) -> tuple[str, str]:
     secret_key = environ.get("GHOSTCAP_STRIPE_TEST_SECRET_KEY", "")
     connected_account_id = environ.get("GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID", "")
@@ -61,6 +62,8 @@ def _validate_configuration(
         raise ValueError("currency must be a lowercase three-letter code")
     if type(webhook_timeout) is not int or not 10 <= webhook_timeout <= 300:
         raise ValueError("webhook_timeout must be between 10 and 300 seconds")
+    if type(authentication_timeout) is not int or not 30 <= authentication_timeout <= 600:
+        raise ValueError("authentication_timeout must be between 30 and 600 seconds")
     if payment_method not in {"pm_card_in", "pm_card_visa", "pm_card_threeDSecure2Required"}:
         raise ValueError("unsupported Stripe test PaymentMethod fixture")
     if payment_method == "pm_card_threeDSecure2Required":
@@ -84,6 +87,7 @@ def check_local_smoke_configuration(
     amount_minor: int = 5000,
     webhook_timeout: int = 90,
     payment_method: str = "pm_card_in",
+    authentication_timeout: int = 180,
     environ: Mapping[str, str] | None = None,
     stripe_cli: str | None = None,
 ) -> dict[str, Any]:
@@ -101,8 +105,10 @@ def check_local_smoke_configuration(
         webhook_timeout=webhook_timeout,
         currency=currency,
         payment_method=payment_method,
+        authentication_timeout=authentication_timeout,
     )
     _resolve_stripe_cli(stripe_cli)
+    publishable_key = source_env.get("GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY", "")
     return {
         "status": "ready",
         "stripe_mode": "test",
@@ -115,6 +121,7 @@ def check_local_smoke_configuration(
         "requires_browser_authentication": payment_method == "pm_card_threeDSecure2Required",
         "publishable_test_key_present": bool(publishable_key) if payment_method == "pm_card_threeDSecure2Required" else False,
         "webhook_timeout_seconds": webhook_timeout,
+        "authentication_timeout_seconds": authentication_timeout,
         "network_calls_made": 0,
         "payment_intents_created": 0,
         "refunds_created": 0,
@@ -196,6 +203,7 @@ def run_local_smoke(
     amount_minor: int = 5000,
     webhook_timeout: int = 90,
     payment_method: str = "pm_card_in",
+    authentication_timeout: int = 180,
     environ: Mapping[str, str] | None = None,
     stripe_cli: str | None = None,
 ) -> int:
@@ -208,6 +216,7 @@ def run_local_smoke(
         webhook_timeout=webhook_timeout,
         currency=currency,
         payment_method=payment_method,
+        authentication_timeout=authentication_timeout,
     )
     cli_path = _resolve_stripe_cli(stripe_cli)
 
@@ -269,7 +278,7 @@ def run_local_smoke(
             "--payment-method",
             payment_method,
             "--authentication-timeout",
-            "180",
+            str(authentication_timeout),
         ]
         # Bound the child process independently of its internal webhook wait.
         # The extra margin covers PaymentIntent/refund API work and local teardown.
@@ -277,7 +286,7 @@ def run_local_smoke(
             command,
             env=smoke_env,
             check=False,
-            timeout=webhook_timeout + 120,
+            timeout=webhook_timeout + authentication_timeout + 120,
         )
         return result.returncode
     finally:
@@ -307,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         default="pm_card_in",
     )
     parser.add_argument("--webhook-timeout", type=int, default=90)
+    parser.add_argument("--authentication-timeout", type=int, default=180)
     args = parser.parse_args(argv)
     try:
         if args.check_config:
@@ -316,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
                 amount_minor=args.amount_minor,
                 webhook_timeout=args.webhook_timeout,
                 payment_method=args.payment_method,
+                authentication_timeout=args.authentication_timeout,
                 stripe_cli=args.stripe_cli,
             )
             print(json.dumps(report, indent=2, sort_keys=True))
@@ -326,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
             amount_minor=args.amount_minor,
             webhook_timeout=args.webhook_timeout,
             payment_method=args.payment_method,
+            authentication_timeout=args.authentication_timeout,
             stripe_cli=args.stripe_cli,
         )
     except KeyboardInterrupt:
