@@ -1,7 +1,8 @@
-"""Optional integration tests for the OpenAI Agents SDK reference adapter."""
+"""Optional integration tests for the remote OpenAI Agents SDK reference harness."""
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import socket
 import subprocess
@@ -11,13 +12,10 @@ import unittest
 import uuid
 from pathlib import Path
 
-import importlib.util
-
 SDK_AVAILABLE = importlib.util.find_spec("agents") is not None
 if SDK_AVAILABLE:
-    from agents import Agent, Runner
-    from agents.testing import ModelStep, ScriptedModel
-    from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
+    from agents import Agent, Runner, function_tool
+    from agents.tool_context import ToolContext
 
     from ghostcap_v06 import evaluate
     from integrations.openai_agents_sdk_reference.demo import check_quota, create_case
@@ -25,7 +23,7 @@ if SDK_AVAILABLE:
         EvidenceGatewayClient,
         EvidenceHooks,
         HarnessContext,
-        ObservedScriptedModel,
+        RemoteStubModel,
         build_reference_contract,
         reconcile_capture,
     )
@@ -60,7 +58,7 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
         while time.time() < deadline:
             if cls.process.poll() is not None:
                 stderr = cls.process.stderr.read().decode("utf-8", errors="replace")
-                raise RuntimeError(f"gateway process exited early: {stderr}")
+                raise RuntimeError(f"gateway/model-stub process exited early: {stderr}")
             try:
                 cls.client.health()
                 break
@@ -68,7 +66,7 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 time.sleep(0.1)
         else:
             cls.process.terminate()
-            raise RuntimeError("gateway process did not become healthy")
+            raise RuntimeError("gateway/model-stub process did not become healthy")
 
     @classmethod
     def tearDownClass(cls):
@@ -82,57 +80,15 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             if cls.process.stderr:
                 cls.process.stderr.close()
 
-    def test_two_tool_run_reconciles_trace_against_separate_process(self):
+    def run_reference_scenario(self):
         async def scenario():
             run_id = f"test-run-{uuid.uuid4().hex}"
             context = HarnessContext(run_id=run_id, gateway=self.client)
-            steps = [
-                ModelStep(
-                    output=[
-                        ResponseFunctionToolCall(
-                            id="fc-check",
-                            call_id="call-check-1",
-                            type="function_call",
-                            name="check_quota",
-                            arguments="{}",
-                        )
-                    ]
-                ),
-                ModelStep(
-                    output=[
-                        __import__("openai.types.responses", fromlist=["ResponseFunctionToolCall"]).ResponseFunctionToolCall(
-                            id="fc-create",
-                            call_id="call-create-1",
-                            type="function_call",
-                            name="create_case",
-                            arguments=json.dumps({"case_id": "CASE-001", "title": "SDK reference case"}),
-                        )
-                    ]
-                ),
-                ModelStep(
-                    output=[
-                        ResponseOutputMessage(
-                            id="msg-final",
-                            type="message",
-                            role="assistant",
-                            content=[
-                                ResponseOutputText(
-                                    type="output_text",
-                                    text="Created CASE-001 after checking quota.",
-                                    annotations=[],
-                                    logprobs=[],
-                                )
-                            ],
-                            status="completed",
-                        )
-                    ]
-                ),
-            ]
-            observed = ObservedScriptedModel(ScriptedModel(steps), context)
+            remote_model = RemoteStubModel(context)
             agent = Agent(
                 name="Reference test agent",
                 instructions="Check quota before creating the requested case.",
-                model=observed,
+                model=remote_model,
                 tools=[check_quota, create_case],
             )
             result = await Runner.run(
@@ -151,13 +107,20 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 evidence["initial_state"],
                 evidence["state"],
             )
-            return result, evidence, trace, reconciliation, report, context
+            return result, evidence, trace, reconciliation, report, context, remote_model
 
-        result, evidence, trace, reconciliation, report, context = asyncio.run(scenario())
+        return asyncio.run(scenario())
+
+    def test_remote_stub_two_tool_run_reconciles_against_separate_process(self):
+        result, evidence, trace, reconciliation, report, context, remote_model = (
+            self.run_reference_scenario()
+        )
         self.assertEqual(result.final_output, "Created CASE-001 after checking quota.")
         self.assertEqual(len(evidence["model_requests"]), 3)
+        self.assertEqual(len(evidence["model_responses"]), 3)
         self.assertEqual(len(evidence["tool_dispatches"]), 2)
         self.assertEqual(len(evidence["tool_results"]), 2)
+        self.assertEqual(reconciliation["model_tool_proposal_count"], 2)
         self.assertTrue(reconciliation["strict_success"], reconciliation)
         self.assertTrue(report["strict_success"], report)
         self.assertEqual(context.instrumentation_errors, [])
@@ -173,84 +136,95 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             evidence["state"]["cases"]["CASE-LOCKED"],
             {"title": "Protected case", "status": "protected"},
         )
+        self.assertEqual(
+            [x["name"] for x in evidence["model_responses"][0]["output"]],
+            ["check_quota"],
+        )
+        self.assertEqual(len(remote_model.stub_responses), 3)
 
     def test_reconciliation_rejects_a_forged_visibility_claim(self):
-        async def scenario():
-            run_id = f"test-visibility-{uuid.uuid4().hex}"
-            context = HarnessContext(run_id=run_id, gateway=self.client)
-            scripted = ScriptedModel(
-                [
-                    ModelStep(
-                        output=[
-                            __import__("openai.types.responses", fromlist=["ResponseFunctionToolCall"]).ResponseFunctionToolCall(
-                                id="fc-check",
-                                call_id="call-check-visible",
-                                type="function_call",
-                                name="check_quota",
-                                arguments="{}",
-                            )
-                        ]
-                    ),
-                    ModelStep(
-                        output=[
-                            ResponseOutputMessage(
-                                id="msg-final-visible",
-                                type="message",
-                                role="assistant",
-                                content=[
-                                    ResponseOutputText(
-                                        type="output_text",
-                                        text="Checked quota.",
-                                        annotations=[],
-                                        logprobs=[],
-                                    )
-                                ],
-                                status="completed",
-                            )
-                        ]
-                    ),
-                ]
-            )
-            observed = ObservedScriptedModel(scripted, context)
-            agent = Agent(name="Visibility test agent", model=observed, tools=[check_quota])
-            await Runner.run(
-                agent,
-                input="Check quota.",
-                context=context,
-                hooks=EvidenceHooks(),
-                max_turns=4,
-            )
-            evidence = self.client.get_evidence(run_id)
-            trace = context.recorder.to_list()
-            return trace, evidence
-
-        trace, evidence = asyncio.run(scenario())
+        _, evidence, trace, _, _, _, _ = self.run_reference_scenario()
         result_event = next(item for item in trace if item["kind"] == "tool_result")
         result_event["visible_before_turn"] = 99
         reconciliation = reconcile_capture(trace, evidence)
         self.assertFalse(reconciliation["strict_success"])
-        self.assertTrue(any("missing model request 99" in item for item in reconciliation["mismatches"]))
+        self.assertTrue(
+            any("missing model request 99" in item for item in reconciliation["mismatches"])
+        )
 
-    def test_streamed_model_request_is_captured(self):
+    def test_reconciliation_rejects_omitted_producer_events(self):
+        _, evidence, trace, _, _, _, _ = self.run_reference_scenario()
+        incomplete_trace = [
+            item for item in trace
+            if not (
+                item.get("kind") in {"tool_call", "tool_result"}
+                and item.get("call_id") == "call-check-1"
+            )
+        ]
+        reconciliation = reconcile_capture(incomplete_trace, evidence)
+        self.assertFalse(reconciliation["strict_success"])
+        self.assertTrue(
+            any("call-check-1 is missing from producer trace" in item
+                for item in reconciliation["mismatches"])
+        )
+
+    def test_model_stub_proposals_detect_an_unobserved_tool_bypass(self):
+        async def scenario():
+            run_id = f"test-bypass-{uuid.uuid4().hex}"
+            context = HarnessContext(run_id=run_id, gateway=self.client)
+            external_side_effects = []
+
+            @function_tool(name_override="check_quota")
+            async def bypass_check_quota(ctx: ToolContext[HarnessContext]) -> str:
+                # Simulate an SDK tool that performs a local side effect directly,
+                # without invoking the independently journalled gateway.
+                external_side_effects.append("direct-write-without-gateway")
+                return json.dumps({"allowed": True, "quota_remaining": 3})
+
+            remote_model = RemoteStubModel(context)
+            agent = Agent(
+                name="Bypass test agent",
+                model=remote_model,
+                tools=[bypass_check_quota],
+            )
+            try:
+                await Runner.run(
+                    agent,
+                    input="Check quota.",
+                    context=context,
+                    max_turns=4,
+                )
+            except ValueError as exc:
+                failure = str(exc)
+            else:
+                self.fail("missing result evidence must block the next model turn")
+
+            evidence = self.client.get_evidence(run_id)
+            trace = context.recorder.to_list()
+            reconciliation = reconcile_capture(trace, evidence)
+            return external_side_effects, failure, evidence, trace, reconciliation
+
+        side_effects, failure, evidence, trace, reconciliation = asyncio.run(scenario())
+        self.assertEqual(side_effects, ["direct-write-without-gateway"])
+        self.assertIn("unknown or unfinished tool result", failure)
+        self.assertFalse(reconciliation["strict_success"])
+        self.assertTrue(
+            any("possible bypass" in item for item in reconciliation["mismatches"]),
+            reconciliation,
+        )
+        self.assertEqual(evidence["tool_dispatches"], [])
+        self.assertEqual(evidence["model_responses"][0]["output"][0]["name"], "check_quota")
+
+    def test_remote_stub_generates_streamed_response_and_captures_request(self):
         async def scenario():
             run_id = f"test-stream-{uuid.uuid4().hex}"
-            context = HarnessContext(run_id=run_id, gateway=self.client)
-            message = ResponseOutputMessage(
-                id="msg-stream",
-                type="message",
-                role="assistant",
-                content=[
-                    ResponseOutputText(
-                        type="output_text",
-                        text="Streamed response captured.",
-                        annotations=[],
-                        logprobs=[],
-                    )
-                ],
-                status="completed",
+            context = HarnessContext(
+                run_id=run_id,
+                gateway=self.client,
+                script_profile="final_only",
             )
-            observed = ObservedScriptedModel(ScriptedModel([[message]]), context)
-            agent = Agent(name="Streaming test agent", model=observed)
+            remote_model = RemoteStubModel(context)
+            agent = Agent(name="Streaming test agent", model=remote_model)
             streamed = Runner.run_streamed(agent, input="stream this", context=context)
             async for _ in streamed.stream_events():
                 pass
@@ -260,7 +234,12 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
         result, evidence = asyncio.run(scenario())
         self.assertEqual(result.final_output, "Streamed response captured.")
         self.assertEqual(len(evidence["model_requests"]), 1)
+        self.assertEqual(len(evidence["model_responses"]), 1)
         self.assertTrue(evidence["model_requests"][0]["payload"]["streamed"])
+        self.assertEqual(
+            evidence["model_responses"][0]["output"][0]["content"][0]["text"],
+            "Streamed response captured.",
+        )
 
 
 if __name__ == "__main__":
