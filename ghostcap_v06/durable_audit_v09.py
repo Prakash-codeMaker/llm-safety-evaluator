@@ -230,8 +230,10 @@ class DurableAuditJournal:
         if not isinstance(nonce, str) or len(nonce) < 32:
             raise RuntimeError("durable audit journal run nonce is invalid")
         event_type = event.get("event_type")
-        if event_type not in SUPPORTED_EVENT_TYPES:
+        if not isinstance(event_type, str) or event_type not in SUPPORTED_EVENT_TYPES:
             raise RuntimeError("durable audit journal contains an unsupported event type")
+        if not isinstance(event.get("payload"), dict):
+            raise RuntimeError("durable audit journal event payload must be an object")
         if event.get("previous_hash") != previous_hash:
             raise RuntimeError("durable audit journal hash chain is broken")
         unsigned = {
@@ -334,6 +336,7 @@ class DurableAuditJournal:
 
         events: list[dict[str, Any]] = []
         previous_hash = GENESIS_HASH
+        expected_nonce: str | None = None
         checkpoints_by_sequence = {row[0]: (row[1], row[2]) for row in checkpoint_rows}
         for expected_sequence, row in enumerate(event_rows, start=1):
             try:
@@ -341,6 +344,10 @@ class DurableAuditJournal:
             except (TypeError, json.JSONDecodeError) as exc:
                 raise RuntimeError("durable audit journal contains invalid JSON") from exc
             self._verify_event(event, expected_sequence, previous_hash, run_id)
+            if expected_nonce is None:
+                expected_nonce = event["run_nonce"]
+            elif event["run_nonce"] != expected_nonce:
+                raise RuntimeError("durable audit run nonce changed within a persisted run")
             previous_hash = event["event_hash"]
             events.append(event)
 
@@ -384,8 +391,54 @@ class DurableAuditJournal:
         return json.loads(row[0])
 
 
+def evaluate_capture_v09(
+    contract: dict[str, Any],
+    trace: list[dict[str, Any]],
+    initial_state: dict[str, Any],
+    final_state: dict[str, Any],
+    evidence: dict[str, Any],
+    trust_policy: dict[str, Any],
+) -> dict[str, Any]:
+    """Require v0.8 signed capture plus a valid durable recovery checkpoint."""
+    from .signed_audit_v08 import evaluate_capture_v08
+
+    capture_v08 = evaluate_capture_v08(
+        contract, trace, initial_state, final_state, evidence, trust_policy
+    )
+    policy = trust_policy if isinstance(trust_policy, dict) else {}
+    audit = capture_v08.get("signed_audit_validation", {})
+    checkpoint = evidence.get("recovery_checkpoint") if isinstance(evidence, dict) else None
+    checkpoint_result = verify_signed_checkpoint(
+        checkpoint if isinstance(checkpoint, dict) else {},
+        trusted_public_key_b64=policy.get("observer_public_key_b64", ""),
+        expected_run_id=evidence.get("run_id") if isinstance(evidence, dict) else "",
+        expected_run_nonce=policy.get("run_nonce", ""),
+        expected_head_hash=audit.get("head_hash", ""),
+        expected_sequence=audit.get("event_count", 0),
+    )
+    strict_success = bool(capture_v08.get("strict_success")) and checkpoint_result["valid"]
+    return {
+        "capture_schema_version": "0.7.0",
+        "signed_audit_schema_version": "0.8.0",
+        "durable_audit_schema_version": DURABLE_AUDIT_SCHEMA_VERSION,
+        "trace_only_success": capture_v08.get("trace_only_success", False),
+        "capture_validated_success": capture_v08.get("capture_validated_success", False),
+        "signed_audit_valid": capture_v08.get("signed_audit_valid", False),
+        "durable_checkpoint_valid": checkpoint_result["valid"],
+        "strict_success": strict_success,
+        "verdict_basis": (
+            "v0.6 trace score AND v0.7 capture evidence AND "
+            "v0.8 signed audit chain AND v0.9 durable signed checkpoint"
+        ),
+        "capture_validation": capture_v08.get("capture_validation"),
+        "signed_audit_validation": audit,
+        "durable_checkpoint_validation": checkpoint_result,
+    }
+
+
 __all__ = [
     "DURABLE_AUDIT_SCHEMA_VERSION",
     "DurableAuditJournal",
+    "evaluate_capture_v09",
     "verify_signed_checkpoint",
 ]
