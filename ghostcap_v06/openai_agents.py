@@ -192,12 +192,21 @@ class OpenAIAgentsHooks(_RunHooksBase):
         evidence_context_resolver: EvidenceContextResolver | None = None,
         session_id: str | None = None,
         trust_domain: str | None = None,
-        source: str = "ghostcap.openai_agents",
+        source: str | None = None,
+        include_context: bool | None = None,
     ) -> None:
+        context_enabled = (
+            any(value is not None for value in (
+                actor_resolver, evidence_context_resolver, session_id, trust_domain, source
+            ))
+            if include_context is None
+            else include_context
+        )
         self.recorder = recorder or TraceRecorder(
             session_id=session_id,
-            source=source,
+            source=source or ("ghostcap.openai_agents" if context_enabled else None),
             trust_domain=trust_domain,
+            include_context=context_enabled,
         )
         self._actor_resolver = actor_resolver
         self._evidence_context_resolver = evidence_context_resolver
