@@ -344,7 +344,7 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
         )
         timeout_error = subprocess.TimeoutExpired(
             cmd=["python", "-m", "ghostcap_v06.stripe_connect_smoke"],
-            timeout=210,
+            timeout=390,
         )
 
         with (
@@ -366,7 +366,7 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
 
         self.assertEqual(run.call_count, 2)
         smoke_call = run.call_args_list[1]
-        self.assertEqual(smoke_call.kwargs["timeout"], 210)
+        self.assertEqual(smoke_call.kwargs["timeout"], 390)
         self.assertTrue(listener.terminated)
 
     def test_main_reports_bounded_smoke_timeout_without_secrets(self):
