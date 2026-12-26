@@ -162,22 +162,24 @@ The schedule is a target window and will shift to the actual award start date; m
 
 ## Requested funding / API credits / resources needed
 
-**Request: $500 USD equivalent in OpenAI API credits only. I am not requesting cash or salary support.** This is intentionally a small, 16-week pilot rather than a broad benchmark programme.
+**Request: $150 USD equivalent in OpenAI API credits only. I am not requesting cash or salary support.** This is a deliberately small, 16-week pilot rather than a broad benchmark programme.
 
-The core design is up to six task packages, two general-purpose models, and three repetitions per task/model condition (up to 36 core episodes). For planning, I cap an ordinary end-to-end episode at approximately 250,000 input tokens and 20,000 output tokens, including tool-use turns and test interpretation. At the current posted standard rates, that is approximately $2.80 per GPT-6.3 Astra episode and $0.70 per GPT-6.2 Sol episode. An optional GPT-6 Cyber episode at current posted rates would be approximately $7.00 and would run only if Daybreak Red is approved. Actual usage will be metered; these are planning estimates, not guaranteed spend.
+The core design is up to six task packages, two general-purpose models, and three repetitions per task/model condition (up to 36 core episodes). For planning, an ordinary end-to-end episode is capped at approximately 250,000 input tokens and 20,000 output tokens, including tool-use turns and test interpretation. At current standard rates, this is approximately $2.80 per GPT-6.3 Astra episode ($8/M input and $40/M output) and $0.70 per GPT-6.2 Sol episode ($2/M input and $10/M output). For 18 episodes per model, the planned two-model comparison is approximately $63. These are planning estimates; actual usage will be metered and prices may change.
+
+A limited optional GPT-6 Cyber condition would cover up to six episodes, approximately $42 at current standard rates ($20/M input and $100/M output). It will run only if Daybreak Red access is separately approved. Without that access, the comparison will be omitted and those credits will remain unused or support additional standard-model repetitions within the same task scope.
 
 Indicative API-credit allocation:
-- **$250 (50%) — GPT-6.3 Astra:** higher-capability reasoning and patch proposals across the task set, including controlled repeats.
-- **$100 (20%) — GPT-6.2 Sol:** cost-efficient baseline comparison on identical task inputs.
-- **$100 (20%) — GPT-6 Cyber, conditional on Daybreak Red:** a small specialist comparison on selected tasks. If access is not approved, these credits will be used for additional standard-model repetitions.
-- **$50 (10%) — reruns and reproducibility reserve:** repeated failed/inconclusive runs, longer-than-expected traces and held-out verification.
+- **$65 — GPT-6.3 Astra:** up to 18 higher-capability reasoning and patch-proposal episodes.
+- **$20 — GPT-6.2 Sol:** up to 18 cost-efficient baseline episodes on identical task inputs.
+- **$42 — GPT-6 Cyber, conditional on Daybreak Red:** up to six specialist episodes on selected tasks; this allocation is not spent without approval.
+- **$23 — reruns and reproducibility reserve:** failed/inconclusive runs, longer-than-expected traces and held-out verification.
 
-The request includes a reserve above the estimated baseline token cost to allow for agent retries, context growth and API price changes during the project. Per-task spending caps will be enforced, and actual token/cost logs will be published in aggregate. Credits will not be used for unrelated work. Maintainer review and external adjudication are not budgeted as paid services; they will be requested as voluntary participation unless a separate approved support mechanism exists.
+Per-task spending caps will be enforced, and actual token/cost logs will be published in aggregate. Credits will not be used for unrelated work. Maintainer review and external adjudication are not budgeted as paid services; they will be requested as voluntary participation unless a separate approved support mechanism exists.
 
 What different levels would enable:
-- **$250 API credits:** synthetic controls plus up to two real maintainer-authorized tasks, primarily one model configuration and limited repeats.
-- **$500 API credits (requested):** 4–6 task packages, GPT-6.2 Sol / GPT-6.3 Astra comparison with three repeats where feasible, and a limited GPT-6 Cyber subset only if Daybreak Red is granted.
-- **$1,000 API credits:** additional repetitions, more independent maintainer-authorized tasks, and a larger specialist-model comparison if authorized. I would expand the sample only when maintainer permissions and task quality support it.
+- **$75 API credits:** synthetic controls plus up to two real maintainer-authorized tasks, with limited repetitions and primarily one general-purpose model.
+- **$150 API credits (requested):** 4–6 task packages, GPT-6.2 Sol / GPT-6.3 Astra comparison with three repeats where feasible, and up to six GPT-6 Cyber episodes only if Daybreak Red is granted.
+- **$300 API credits:** additional repetitions, more independently authorized tasks and a larger specialist-model comparison if access and maintainer permissions allow. I would expand the sample only when task quality supports it.
 
 No tier includes production access, automatic merges, deployment, or payment for vulnerability disclosure. No credits will be used to test systems without written authorization.
 
