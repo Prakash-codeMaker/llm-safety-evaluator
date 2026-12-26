@@ -31,6 +31,53 @@ GHOSTCAP's existing `strict_success` calculation. Observer reconciliation is a
 separate result and must not be treated as part of strict success until a
 runtime integration enforces coverage.
 
+## Crash recovery after observer-process loss
+
+A worker crash is different from a normal controller-requested close. A stale
+session must not be reopened or silently completed: even if the crash happened
+before the first tool call, the run did not reach its normal shutdown protocol.
+
+After the process supervisor has independently confirmed that the prior
+observer worker is stopped, an operator recovery process can load the same
+observer database and the same pinned Ed25519 private key, then finalize the
+stale run:
+
+```python
+restarted_journal = ObserverJournal(
+    "observer-data/observer.sqlite3",
+    private_key_pem=observer_private_key_pem,
+    observer_id="local-python-observer",
+    key_id="observer-key-2026-01",
+)
+
+restarted_journal.recover_interrupted_session(
+    run_id=stale_run_id,
+    observer_nonce=controller_issued_nonce,
+)
+records = restarted_journal.export_records(stale_run_id)
+```
+
+Recovery verifies the stored signed journal prefix, sequence, hash chain,
+record digests, observer identity, key and original nonce before appending
+anything. A wrong nonce, different signing key, modified prefix, or already
+closed session is rejected without appending a recovery record.
+
+A successful recovery appends a signed `session_interrupted` marker, writes
+`coverage_gap` records for dispatches without terminal observer records, and
+closes the stream with `terminal_status=incomplete`. The verifier treats the
+session as incomplete even when no tool dispatch occurred before the crash.
+The marker is terminal: no subsequent dispatch or response record is accepted.
+
+**Important recovery boundary:** the caller must establish out-of-band that
+the old observer process has stopped; this method is not a process-liveness
+detector or distributed lease. Recovery never resumes or retries a tool call.
+When a crash happens after an external system accepted a write but before the
+observer recorded its response, the external side effect may be uncertain.
+Reconcile against the authoritative backend using the original idempotency
+identity before taking any further action. Never infer that the write failed
+or blindly submit it again. A recovered incomplete stream cannot satisfy
+observer-bound execution assurance.
+
 ## Minimal local usage
 
 Install the optional signing dependency:
