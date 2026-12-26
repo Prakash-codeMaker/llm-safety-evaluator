@@ -47,7 +47,7 @@ The tasks will use synthetic calendar/booking and order/refund workflows already
 
 Before a task is included, it must pass a documented quality gate: a reference/oracle solution satisfies all expected checks; a no-op baseline fails the task as intended; state reset and test execution are deterministic across repeated local runs; the instruction is unambiguous and solvable; and the tests inspect environment/trace evidence rather than trusting the agent's final self-report. Tasks that fail these gates remain unpublished until corrected.
 
-The benchmark will use first-party synthetic identities, records, secrets and mock tool APIs. Task code will be released under Apache-2.0 and task descriptions/rubrics plus synthetic task data under CC BY 4.0, subject to a licence/provenance audit before release. It will not require production services, real user data, live credentials or unauthorized external systems.
+The benchmark will use first-party synthetic identities, records, secrets and mock tool APIs. To remain consistent with the repository's existing licence, the task code, instructions, tests, solutions and synthetic examples will be released under Apache-2.0, with licence and provenance metadata included in the task pack. No third-party dataset or proprietary material will be included. It will not require production services, real user data, live credentials or unauthorized external systems.
 
 ## Methodology and evaluation
 
