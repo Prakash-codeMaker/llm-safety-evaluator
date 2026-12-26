@@ -122,6 +122,9 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
                 + body
             )
             try:
+                # This write runs in the accept loop, not a worker thread.
+                # Bound it too so a non-reading peer cannot stall admission.
+                request.settimeout(1.0)
                 request.sendall(response)
             except OSError:
                 pass
