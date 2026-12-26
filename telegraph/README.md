@@ -50,3 +50,7 @@ The output JSONL is for review only. It is not uploaded, signed or submitted aut
 ## Scope boundary
 
 GHOSTCAP currently has deterministic offline tests and scripted examples. The repository explicitly does not claim a live model experiment or independent human-annotation study. This bridge preserves that boundary; it does not convert offline tests into live network results.
+
+## Run a low-budget testnet MCP proof
+
+The end-to-end checklist is in [MCP_TEST_CHECKLIST.md](MCP_TEST_CHECKLIST.md). It covers the official supported integration flow, free Intent inspection, a single-miner $0.01 testnet spend cap, the Mission 10 request objective, and evidence capture. Do not report a live MCP run until the participant's supported local client actually returns one.
