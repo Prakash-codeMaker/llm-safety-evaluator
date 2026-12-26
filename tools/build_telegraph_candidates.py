@@ -179,10 +179,10 @@ def main() -> int:
 
     rows = build_rows(args.output_dir)
     output = args.output_dir / "telegraph_task_execution_quality_general_drafts.jsonl"
-    with output.open("w", encoding="utf-8", newline="\\n") as handle:
+    with output.open("w", encoding="utf-8", newline="\n") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
-            handle.write("\\n")
+            handle.write("\n")
 
     print(f"Wrote {len(rows)} UNVERIFIED draft rows to {output}")
     print("All rows are source_kind=generated. Do not upload as eligible or verified.")
