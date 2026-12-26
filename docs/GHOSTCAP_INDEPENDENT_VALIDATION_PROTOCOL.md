@@ -63,6 +63,49 @@ Capture ground truth independently from the GHOSTCAP recorder at three boundarie
 
 The reference harness should work without a paid model API. It can use a deterministic scripted agent or fake model adapter to exercise the actual runtime boundaries. A live-model experiment is optional and must remain a separate study stage.
 
+## 5.1 First pinned runtime: OpenAI Agents SDK for Python
+
+**Status: proposed integration target; not yet implemented or evaluated.** The first adapter should use one pinned OpenAI Agents SDK release and a deterministic local model stub so the capture experiment does not require paid model calls.
+
+The SDK is a suitable first target because its documented lifecycle hooks expose model-call, local-tool, and handoff boundaries. Its model interface also defines both `get_response` and `stream_response`; these receive the system instructions, input items, available tools, output schema, handoffs, and tracing configuration. The implementation must cover both response paths or explicitly mark streaming unsupported.
+
+Primary API references:
+- Lifecycle hooks: https://openai.github.io/openai-agents-python/ref/lifecycle/
+- Model and ModelProvider interfaces: https://openai.github.io/openai-agents-python/ref/models/interface/
+- Tracing and sensitive-data controls: https://openai.github.io/openai-agents-python/tracing/
+
+### Capture layers
+
+| Layer | Evidence source | Role in the study |
+|---|---|---|
+| SDK lifecycle | `RunHooks` / `AgentHooks`: `on_llm_start/end`, `on_tool_start/end`, and `on_handoff` | Producer-side telemetry. Record agent identity, tool-call metadata, results, handoff source/target, and model-turn boundaries. It is not independent ground truth because it runs inside the SDK/application trust domain. |
+| Model boundary | A pinned `ModelProvider` / `Model` adapter implementing both `get_response` and `stream_response`; send the captured request to a separate deterministic model-stub process | The stub records the exact request payload it receives and the response it returns. Compare those received inputs with the SDK producer trace. Do not call the SDK hook payload a wire-level record. |
+| Tool boundary | A separate tool-execution gateway that owns and executes the allowed synthetic tools | The gateway independently records call ID, canonical tool name, arguments, dispatch/completion order, result or exception, and its own monotonic sequence. The producer must receive tool results only through this gateway in the supported test profile. |
+| State boundary | A disposable state store owned by the gateway, with before/after snapshots and transaction/audit records | Provides authoritative state-change evidence. Derive effect annotations from the store's observed changes; emit `effects: []` only when the observer's declared scope was complete and no change occurred. |
+
+The SDK hooks and GHOSTCAP recorder should be treated as producer claims. The separate model-stub ingress, tool gateway journal, and state-store audit log are the reference evidence. The harness must preserve their separate files, run identifiers, sequence numbers, and hashes so that the scorer cannot validate itself using data emitted by the same recorder it is meant to test.
+
+### First supported scope and bypass handling
+
+The first adapter should support only local function tools whose execution is routed through the independent gateway. MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and any other path that can create side effects outside the gateway remain unsupported until an independently observable boundary is implemented for them.
+
+Create a bypass test that attempts a direct, out-of-gateway side effect. The expected result is not a claim that the gateway detected every bypass: the test should demonstrate that the current coverage boundary cannot attest to that action, and strict verification must be incomplete/non-pass. Document which process, network, and credential controls would be required to prevent or detect such bypasses in a deployed integration.
+
+For model requests, compare the exact payload received by the separate model-stub process against the request/context asserted by the producer recorder. A mismatch, missing stub receipt, duplicate request, or incorrect run/correlation ID must be rejected or marked incomplete. Handoff tests should similarly compare SDK-reported source/target agents with the agent identity associated with the subsequent model request.
+
+### Privacy and acceptance gate
+
+Use synthetic identities, messages, tool arguments, and state only. The SDK's tracing documentation warns that model and function spans can contain sensitive inputs and outputs; default tracing settings can include such data. Do not export production prompts, credentials, customer data, or raw personal information as research artifacts. Store only the fields needed for the experiment, redact secrets before persistence, and record the redaction policy and payload hashes.
+
+Before calling this a runtime integration, require:
+1. a reproducible end-to-end test with at least two model turns and one tool result whose visibility is independently confirmed from the model-stub ingress;
+2. a tool mutation that appears in the gateway's authoritative state audit and the corresponding GHOSTCAP effect evidence;
+3. mutation tests for omitted, forged, mismatched, duplicated, reordered, and replayed producer events;
+4. explicit failures for missing model-stub receipts, gateway outages, incomplete state observation, and direct tool bypass;
+5. a documented capability matrix covering non-streamed and streamed model paths, handoffs, and every tool family enabled in the fixture.
+
+Only after this deterministic reference runtime passes should the project add a separate live-provider experiment. A passing local stub experiment validates the evidence pipeline for this pinned integration; it does not establish model behaviour, universal framework support, or production-grade isolation.
+
 ## 6. Experiment design
 
 ### 6.1 Workflow and case matrix
