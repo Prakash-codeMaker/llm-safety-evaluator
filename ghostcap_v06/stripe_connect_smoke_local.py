@@ -6,6 +6,7 @@ child process environment, and kept out of terminal output and persistent files.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
