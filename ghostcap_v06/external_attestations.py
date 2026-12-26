@@ -310,7 +310,7 @@ def verify_external_attestation(
 
     result["verified"] = True
     result["evidence_authenticated"] = True
-    result["timestamp_trust" = "untrusted_source_clock"
+    result["timestamp_trust"] = "untrusted_source_clock"
     result["claim_boundary"] = (
         "The pinned issuer signed this source-linked statement; this does not "
         "independently prove issuer honesty or source-system truth."
