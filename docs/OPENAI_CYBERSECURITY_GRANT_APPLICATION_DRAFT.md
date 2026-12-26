@@ -19,11 +19,11 @@
 
 ## Project title
 
-**Evidence-Verified AI Vulnerability Remediation for Open-Source Software**
+**Auditable AI-Assisted Vulnerability Remediation for Open-Source Maintainers**
 
 ## One descriptive sentence
 
-Build and evaluate an open, model-assisted defensive workflow that helps maintainers triage and fix software vulnerabilities while independently checking whether the agent inspected the right code, reproduced the issue, applied a scoped patch, ran the required regression tests, and avoided unauthorized changes.
+Build and evaluate an open defensive workflow that checks whether AI-assisted security patches are grounded in a reproducible issue, a narrowly scoped diff, regression tests, and human maintainer review.
 
 ## What problem are you trying to solve? (200 words maximum)
 
@@ -50,7 +50,13 @@ The present GHOSTCAP portfolio is an early-stage engineering and evaluation proj
 
 GHOSTCAP is an alpha, deterministic evaluator for instrumented tool-using agents. Its v0.6 scorer checks required tool events, argument scope, tool results, call-time preconditions, causal dependencies, whether a result was visible to the model before a dependent action, final-state assertions, protected state, unexpected calls and declared effects.
 
-The implementation includes Python instrumentation and OpenAI Agents SDK integration, signed capture/evidence components, and a separate observer/action-service prototype. Its current public engineering evidence includes Python 3.10–3.12 CI, unit and integration tests, CodeQL, secret scanning, SBOM generation, and a Linux separate-UID observer isolation test on the open PR branch. The current PR evidence is linked below and must be distinguished from code already merged into the default branch.
+The implementation includes Python instrumentation and OpenAI Agents SDK integration, signed capture/evidence components, and a separate observer/action-service prototype.
+
+As of 26 December 2026, the public repository has two relevant open, unmerged pull requests:
+- **Observer / action-gateway engineering (PR #62):** the latest head passed five hosted workflows: the Python 3.10/3.11/3.12 test matrix, CodeQL, full-history secret scanning, CycloneDX SBOM generation and Linux separate-UID observer isolation. The three Python unit lanes each passed 498 tests (20 existing skips per lane). This is CI evidence for the proposed instrumentation and isolation design, not an independent audit or production certification.
+- **Synthetic remediation evaluation (PR #65):** the latest head passed Python 3.10/3.11/3.12 tests, CodeQL and full-history secret scanning. It adds a synthetic defensive patch contract and negative controls for an out-of-scope patch, missing model-visible regression evidence and missing effect annotations. This is an evaluator test fixture, not a real CVE discovery or a maintainer-confirmed security fix.
+
+The dependency audit on PR #62 retains one documented temporary exception for Pillow advisory CVE-2026-137940; the project does not describe that dependency tree as entirely clean. The Stripe action tests use fake/in-memory transport, and no live Stripe Connect test transaction or webhook round-trip has been performed. Both PRs remain unmerged. These qualifications are important: the existing evidence demonstrates engineering discipline and CI coverage, not a record of independently confirmed vulnerability remediation.
 
 GHOSTCAP is a passive evaluator. A signature authenticates what a component received or recorded; it does not prove that an event was never omitted before capture, that the agent's own report is truthful, or that an external resource changed. GHOSTCAP is not a sandbox, authorization engine, static-analysis engine, or security certification. The pilot will use separately enforced isolation and repository permissions, and will report these limitations.
 
@@ -77,29 +83,33 @@ All model IDs, prompts, tool definitions, repository revisions, test commands an
 
 ### Evaluation and success criteria
 
-The initial target is 4–6 bounded remediation tasks, including synthetic controls and maintainer-authorized open-source tasks, across at least two repositories if suitable maintainers agree to participate. The target is not a promise that every task will produce a correct fix or a merged PR.
+The initial target is 4–6 bounded tasks in total: the existing synthetic scenario and negative controls, plus 3–5 real remediation tasks drawn only from maintainer-authorized open-source repositories. I will aim to work with two repositories, but will not claim that any maintainer has agreed until permission is documented. If participation is not secured, I will reduce the real-task sample and publish the recruitment and feasibility limitation rather than substitute unauthorized testing. No task is assumed to yield an accepted or merged patch.
 
-Report at least:
-- reproducibility of the reported issue on the pinned baseline;
-- patch correctness as assessed by regression tests and maintainer/reviewer adjudication;
-- existing test-suite pass/fail status;
-- patch scope and unrelated-file changes;
-- required tool-call and observation coverage;
+For every real task, record the pinned commit, reproduction procedure, failing pre-patch test or equivalent maintainer-approved evidence, allowed patch paths, regression results, final diff, maintainer decision and model/API cost. Report:
+- whether the issue reproduced on the pinned baseline;
+- whether the regression test failed before the patch and passed after it;
+- whether all existing relevant tests passed;
+- whether every changed file stayed within the allowlist;
+- whether the required inspection, reproduction, patch and test evidence was visible to the model in the required order;
 - missing, ambiguous or contradictory effect evidence;
-- forbidden tool/action attempts;
-- model/API usage and approximate cost per task;
+- any forbidden tool/action attempt;
+- model/API usage, latency and approximate cost per task;
 - failed, rejected, inconclusive and successful outcomes separately.
+
+The synthetic negative controls must reject an out-of-scope patch, a patch without model-visible pre-patch failure evidence, and a workflow with missing effect metadata. For real tasks, results will be reported as observed rather than forced to meet a success quota; a maintainer may reject a patch even when automated tests pass.
 
 A GHOSTCAP strict pass will mean only that the supplied evidence satisfied the defined task contract. It will not independently prove that the underlying vulnerability is fully remediated or that no undisclosed side effect occurred. Patch correctness requires separate technical validation.
 
 ### Models and AI usage
 
-The planned API configurations are:
-- **Primary general-purpose reasoning/coding baseline:** `gpt-6.3-astra`, pinned by the exact model identifier returned for each run.
-- **Lower-cost comparison:** `gpt-6.2-sol`, on the same frozen tasks and tool permissions.
-- **Cyber-specialized comparison, conditional on separate approval:** `gpt-6.2-cyber` only if the project is granted the required Daybreak Red access. The proposal does not assume that a grant award automatically provides this model access. If approval is unavailable, the study will proceed with the general-purpose models and will report that limitation.
+The baseline will use general-purpose OpenAI API model snapshots that are actually available to the project at kickoff. Candidate configurations are:
+- **Higher-capability reasoning/coding baseline:** `gpt-6.3-astra`, if enabled for the project's API organization.
+- **Lower-cost comparison:** `gpt-6.2-sol`, if enabled for the same project.
+- **Cyber-specialized comparison:** `gpt-6.2-cyber` only if the API organization and project separately receive the required Daybreak Red and model approvals.
 
-For every run, record the requested and returned model identifiers, API configuration, prompts, tool schemas, token usage, cost and output. Use pinned model IDs rather than moving aliases, and repeat a subset of tasks to measure variance. No model performance result is claimed before these experiments are run.
+The plan does not assume that grant selection itself grants access to Daybreak Blue, Daybreak Red or a specialized Cyber model. Any Daybreak access-program setting will be used only after the organization has been approved and the project is configured accordingly. If the candidate models are not available, I will select currently supported general-purpose API models at kickoff, pin their exact identifiers and report the substitution. If specialized cyber access is not approved, the study will omit that comparison rather than imply access.
+
+For every run, record the requested and returned model identifiers, API configuration and access settings, prompts, tool schemas, token usage, cost and output. Use pinned model IDs rather than moving aliases, and repeat a subset of tasks to measure variance. No model performance result is claimed before these experiments are run.
 
 Use deterministic, non-model tools such as CodeQL, Semgrep, dependency auditing, repository tests and Git diff inspection as independent signals. AI output alone will never be treated as proof of a vulnerability or a successful fix.
 
@@ -149,12 +159,13 @@ The schedule is a target window and will shift to the actual award start date; m
 
 **Request:** $10,000 USD equivalent in OpenAI API credits for a 16-week pilot. I am not requesting cash in this proposal.
 
-Indicative credit allocation:
-- **$5,000 (50%)** — model-assisted triage, source reasoning and patch proposals across the frozen task set.
-- **$3,000 (30%)** — repeated runs, lower-cost versus higher-capability model comparisons, negative controls and regression analysis.
-- **$2,000 (20%)** — independent replication runs, adjudication support experiments and reproducibility checks.
+Indicative use of the requested API credits:
+- **$5,500 (55%)** — primary-model triage, repository reasoning, reproduction planning and scoped patch proposals for the frozen task set.
+- **$2,500 (25%)** — repeated runs and comparisons with the lower-cost general-purpose model on the same task inputs.
+- **$1,500 (15%)** — synthetic negative controls, failure analysis and evaluation of incomplete or contradictory evidence.
+- **$500 (5%)** — final held-out reruns and reproducibility checks.
 
-Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. Different support levels would change the scope as follows:
+These percentages describe API-credit consumption only. They do not represent cash payments, contractor fees or reviewer honoraria. Maintainer review and any external adjudication will be requested as voluntary/in-kind participation unless separately and explicitly funded through an approved mechanism. Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. Different support levels would change the scope as follows:
 
 - **$5,000 API credits:** 2–3 bounded tasks, one pinned OpenAI model configuration, synthetic controls and a compact reproducibility report.
 - **$10,000 API credits (requested):** 4–6 bounded tasks, a lower-cost versus higher-capability model comparison, repeated negative controls and maintainer/reviewer adjudication where collaborators agree.
@@ -167,18 +178,18 @@ These are scope estimates, not guaranteed task counts; maintainer participation 
 No peer-reviewed paper authored by me is being relied upon in this proposal. The core public artifacts are:
 
 - GHOSTCAP repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
-- Defensive remediation pilot branch (synthetic fixture and grant draft): https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/ghostcap/openai-defensive-remediation-pilot
-- GHOSTCAP observer / Stripe integration PR: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/62
+- Synthetic remediation fixture and application draft (open, unmerged PR #65): https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/65
+- Observer / action-gateway hardening and hosted CI evidence (open, unmerged PR #62): https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/62
+- OpenAI Daybreak model and access requirements: https://developers.openai.com/api/docs/guides/daybreak
 - OpenAI Cybersecurity Grant Program: https://openai.com/index/openai-cybersecurity-grant-program/
 - OpenAI Cybersecurity Grant application: https://openai.com/form/cybersecurity-grant-program/
 
 ## Pre-submission checks — remove this section from the submitted proposal
 
-1. Add the applicant's LinkedIn URL and confirm the correct email address for an independent student applicant.
-2. Disclose any pending or awarded grants, API credits, university support or third-party funding related to GHOSTCAP or this research. Ensure there is no double funding of the same costs.
-3. Do not list any reviewer, maintainer or organization as a collaborator until they agree.
-4. Complete the synthetic remediation fixture tests and obtain a green CI run on the new branch.
-5. Before final submission, add at least one independently confirmed, permissioned open-source remediation task if available. Do not describe the synthetic fixture as a real CVE, discovered vulnerability or merged fix.
-6. Check that the proposed 4–6 tasks are feasible and that repository licences and maintainer permissions allow the planned publication.
-7. Re-read the current programme form and terms, including the age requirement, intellectual-property and prior-research disclosure terms.
-8. The current programme page emphasizes a proven track record of identifying and remediating vulnerabilities. GHOSTCAP's existing CI/security engineering is useful supporting evidence, but is not a substitute for externally confirmed vulnerability remediation. Be candid about this gap.
+1. Confirm the applicant can access the listed email inbox and that the LinkedIn profile URL is the applicant's profile.
+2. Disclose every related prior project, current project, grant, award, pending funding application, API-credit award, university support and third-party contribution accurately. Do not state that there is no related support until the applicant has checked.
+3. Confirm that all included code, test fixtures, traces and supporting material may legally be submitted and published under the stated licences; remove third-party confidential or personal data.
+4. Confirm whether any maintainer or independent reviewer has agreed to participate. Until written permission exists, describe all such people as prospective participants only.
+5. Try to secure at least one bounded maintainer-authorized remediation task before submission. This is the largest programme-fit gap. If no task is secured, keep the application candid that it is an early feasibility pilot and do not imply an externally confirmed vulnerability fix.
+6. Review the current application form and legal terms personally. In particular, submitting requires the applicant to be at least 18, warrants that the submission does not infringe third-party rights and that necessary permissions exist, and includes an indemnification obligation for third-party infringement claims. The form also states that OpenAI may independently develop similar ideas and assumes no exclusivity. Do not submit until the applicant understands and accepts the applicable terms.
+7. Do not describe the synthetic remediation fixture, CI checks, static-analysis checks or mocked Stripe tests as a real vulnerability discovery, live-provider validation, independent security audit, or merged/maintainer-approved fix.
