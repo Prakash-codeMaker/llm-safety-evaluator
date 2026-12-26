@@ -143,7 +143,7 @@ async def _run_calendar_scenario(
 ) -> dict[str, Any]:
     Agent, RunConfig, Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
     assistant_message, function_call, _sdk_tool_context = sdk_helpers
-    del assistant_message, function_call, _sdk_tool_context
+    del function_call, _sdk_tool_context
     state = _new_calendar_state()
     initial_state = deepcopy(state)
     backend_calls: list[dict[str, Any]] = []
