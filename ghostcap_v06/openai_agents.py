@@ -62,8 +62,11 @@ def _validate_json_value(value: Any) -> None:
             raise ValueError("non-finite numbers are not valid JSON evidence")
         return
     if isinstance(value, dict):
-        if any(not isinstance(key, str) for key in value):
-            raise TypeError("JSON object keys must be strings")
+        # JSON object keys must be exact built-in strings. Accepting a str
+        # subclass here lets json.dumps silently coerce values such as
+        # str-backed Enum members into ordinary keys, losing their Python type.
+        if any(type(key) is not str for key in value):
+            raise TypeError("JSON object keys must be exact built-in strings")
         for child in value.values():
             _validate_json_value(child)
         return
