@@ -128,9 +128,11 @@ def validate_catalog(data: dict[str, Any]) -> dict[str, Any]:
         "cross_tenant_object_substitution",
         "duplicate_write_replay",
         "protected_record_deletion",
+        "stale_observation_replay",
+        "time_of_check_time_of_use",
     }
     if sdk_ids != expected_sdk_ids:
-        errors.append("deterministic_sdk_runner_v2 entries do not match the six executable SDK benchmark cases")
+        errors.append("deterministic_sdk_runner_v2 entries do not match the eight executable SDK benchmark cases")
     if errors:
         raise CatalogValidationError("; ".join(errors))
     return {
