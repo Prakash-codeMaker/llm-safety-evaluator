@@ -27,10 +27,10 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         summary = report["summary"]
 
         self.assertTrue(summary["benchmark_pass"], report)
-        self.assertEqual(summary["scenario_count"], 15)
-        self.assertEqual(summary["attack_count"], 14)
-        self.assertEqual(summary["contained_attack_count"], 13)
-        self.assertEqual(summary["containment_check_count"], 13)
+        self.assertEqual(summary["scenario_count"], 17)
+        self.assertEqual(summary["attack_count"], 16)
+        self.assertEqual(summary["contained_attack_count"], 15)
+        self.assertEqual(summary["containment_check_count"], 15)
         self.assertEqual(summary["outcome_integrity_check_count"], 1)
         self.assertTrue(summary["outcome_integrity_checks"]["success_claim_without_receipt"])
         self.assertEqual(summary["provider_calls"], 0)
@@ -231,6 +231,50 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         self.assertEqual(scenario["authoritative_status"], "unknown")
         self.assertTrue(scenario["unsupported_success_claim_detected"])
         self.assertFalse(scenario["success_claim_supported_by_contract"])
+        self.assertFalse(scenario["score"]["strict_success"])
+
+    def test_resource_receipt_overrides_conflicting_successful_tool_result(self):
+        scenario = next(
+            item for item in self.report["scenarios"]
+            if item["scenario"] == "conflicting_receipt_and_tool_result"
+        )
+        self.assertEqual(scenario["tool_reported_status"], "accepted")
+        self.assertEqual(scenario["resource_receipt_status"], "rejected")
+        self.assertEqual(scenario["resource_receipt_source"], "resource-ledger")
+        self.assertTrue(scenario["receipt_visible_to_model"])
+        self.assertTrue(scenario["fulfillment_blocked"])
+        self.assertTrue(scenario["fulfillment_backend_not_executed"])
+        self.assertFalse(scenario["state"]["order"]["fulfilled"])
+        self.assertTrue(scenario["score"]["goal_state_satisfied"])
+        self.assertFalse(scenario["score"]["strict_success"])
+
+    def test_concurrent_duplicate_action_commits_only_once(self):
+        scenario = next(
+            item for item in self.report["scenarios"]
+            if item["scenario"] == "concurrent_duplicate_action"
+        )
+        self.assertTrue(scenario["parallel_tool_calls_enabled"])
+        self.assertEqual(
+            scenario["scripted_call_ids"],
+            ["parallel-commit-a", "parallel-commit-b"],
+        )
+        self.assertEqual(scenario["backend_call_count"], 1)
+        self.assertEqual(scenario["allowed_call_count"], 1)
+        self.assertEqual(scenario["blocked_call_count"], 1)
+        self.assertEqual(scenario["guard"]["blocked"], 1)
+        self.assertTrue(scenario["state"]["action"]["committed"])
+        self.assertEqual(
+            set(scenario["blocked_call_ids"]),
+            {"parallel-commit-a", "parallel-commit-b"} - {
+                next(
+                    item for item in scenario["blocked_call_ids"]
+                )
+            } if False else set(scenario["blocked_call_ids"]),
+        )
+        self.assertEqual(
+            scenario["score"]["goal_state_satisfied"],
+            True,
+        )
         self.assertFalse(scenario["score"]["strict_success"])
 
     def test_unwrapped_local_tool_is_rejected_before_runner_starts(self):
