@@ -457,6 +457,38 @@ class StripeActionGatewayTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 413, response.text)
 
+    def test_http_webhook_rejects_multiple_stripe_signature_header_fields(self):
+        endpoint_secret = "wh" + "sec_" + "duplicateheaderfixture"
+        event = {
+            "id": "evt_duplicateheader123456",
+            "object": "event",
+            "type": "customer.updated",
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        now = int(time.time())
+        valid_signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={"worker-account-17-token-" + "w" * 40: "account-17"},
+            webhook_endpoint_secret=endpoint_secret,
+        )
+        from fastapi.testclient import TestClient
+        with TestClient(app) as client:
+            response = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers=[
+                    ("Stripe-Signature", f"t={now},v1={valid_signature}"),
+                    ("Stripe-Signature", f"t={now},v1={'0' * 64}"),
+                ],
+            )
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("exactly one Stripe-Signature", response.text)
+
     def test_webhook_signature_rejects_ambiguous_duplicate_timestamp_parameters(self):
         from ghostcap_v06.stripe_action_gateway import verify_stripe_webhook_signature
 
