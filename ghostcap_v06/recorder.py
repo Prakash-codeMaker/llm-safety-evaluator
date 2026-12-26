@@ -59,9 +59,15 @@ class TraceRecorder:
             value is not None for value in (session_id, actor, source, trust_domain)
         )
         self._include_context = context_configured if include_context is None else bool(include_context)
-        self._session_id = self._identity(session_id or str(uuid4()), "session_id")
+        self._session_id = self._identity(
+            str(uuid4()) if session_id is None else session_id,
+            "session_id",
+        )
         self._default_actor = self._optional_identity(actor, "actor")
-        self._source = self._identity(source or "ghostcap.trace_recorder", "source")
+        self._source = self._identity(
+            "ghostcap.trace_recorder" if source is None else source,
+            "source",
+        )
         self._trust_domain = self._optional_identity(trust_domain, "trust_domain")
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
