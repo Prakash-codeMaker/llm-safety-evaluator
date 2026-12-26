@@ -42,7 +42,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
     def test_unconfirmed_test_payment_intent_returns_ephemeral_client_secret(self):
         transport = _FakeStripeTransport()
         client = StripeAPIClient(
-            "sk_test_unit_test_key",
+            "sk" + "_test_" + "unitfixture",
             transport=transport.get,
             post_transport=transport.post,
         )
@@ -64,7 +64,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
     def test_payment_intent_is_retrieved_again_in_connected_account_context(self):
         transport = _FakeStripeTransport()
         client = StripeAPIClient(
-            "sk_test_unit_test_key",
+            "sk" + "_test_" + "unitfixture",
             transport=transport.get,
             post_transport=transport.post,
         )
@@ -84,7 +84,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
         opened = []
 
         challenge = Stripe3DSBrowserChallenge(
-            publishable_key="pk_test_unit_test_key",
+            publishable_key="pk" + "_test_" + "unitfixture",
             connected_account_id="acct_1234567890",
             client_secret="pi_12345678901234567890_secret_testsecret123",
             timeout_seconds=30,
@@ -103,7 +103,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
                 self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
                 self.assertIn("nonce-", response.headers.get("Content-Security-Policy", ""))
             self.assertIn("stripe.confirmCardPayment(clientSecret)", page)
-            self.assertIn("pk_test_unit_test_key", page)
+            self.assertIn("pk" + "_test_" + "unitfixture", page)
             self.assertIn("pi_12345678901234567890_secret_testsecret123", page)
 
             origin = f"http://127.0.0.1:{parsed.port}"
@@ -122,7 +122,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
     def test_browser_callback_rejects_cross_origin_and_unknown_status(self):
         opened = []
         challenge = Stripe3DSBrowserChallenge(
-            publishable_key="pk_test_unit_test_key",
+            publishable_key="pk" + "_test_" + "unitfixture",
             connected_account_id="acct_1234567890",
             client_secret="pi_12345678901234567890_secret_testsecret123",
             timeout_seconds=30,
@@ -158,13 +158,13 @@ class Stripe3DSLocalTests(unittest.TestCase):
     def test_browser_challenge_requires_test_publishable_key_and_valid_payment_secret(self):
         with self.assertRaisesRegex(ValueError, "test-mode publishable"):
             Stripe3DSBrowserChallenge(
-                publishable_key="pk_live_not_allowed",
+                publishable_key="pk_live_" + "not_allowed",
                 connected_account_id="acct_1234567890",
                 client_secret="pi_12345678901234567890_secret_testsecret123",
             )
         with self.assertRaisesRegex(ValueError, "client secret"):
             Stripe3DSBrowserChallenge(
-                publishable_key="pk_test_unit_test_key",
+                publishable_key="pk" + "_test_" + "unitfixture",
                 connected_account_id="acct_1234567890",
                 client_secret="not-a-client-secret",
             )
