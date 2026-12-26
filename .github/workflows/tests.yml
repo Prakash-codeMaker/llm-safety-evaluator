@@ -77,4 +77,147 @@ jobs:
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+        # Temporary, narrowly scoped risk acceptance: Streamlit brings Pillow transitively;
+        # this repository does not use Pillow ImageMath. Upstream merged the fix in
+        # python-pillow/Pillow commit f1d7ae17507a9131ee5f7599dd045a6ef4d40e08, but
+        # the GitHub advisory still lists no patched PyPI release. Re-check by 2027-01-09.
+        # All other vulnerability IDs remain enforced by pip-audit.
+        run: >-
+          pip-audit -r requirements-test.txt -r backend/requirements.txt
+          -r frontend/requirements.txt --ignore-vuln CVE-2026-137940
+          --progress-spinner=off
+
+  telegraph-mcp-free-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Syntax-check the capped API-key runner
+        run: node --check telegraph/run_api_key_one_shot.mjs
+      - name: Verify the API-key runner fails closed without a secret
+        run: |
+          set +e
+          env -u TELEGRAPH_API_KEY node telegraph/run_api_key_one_shot.mjs
+          status=$?
+          set -e
+          test "$status" -eq 2
+          node -e 'const fs=require("node:fs"); const e=JSON.parse(fs.readFileSync("artifacts/telegraph-api-key-one-shot/evidence.json","utf8")); if(e.status!=="blocked_missing_secret" || e.retries!==0) process.exit(1); console.log("Runner correctly blocked without a key; no API call was made.");'
+      - name: Install official Telegraph MCP client and server
+        run: |
+          mkdir -p "$RUNNER_TEMP/telegraph-mcp-preflight"
+          cd "$RUNNER_TEMP/telegraph-mcp-preflight"
+          npm init -y
+          npm install --no-audit --no-fund @telegraphprotocol/telegraph-protocol-mcp@2.4.4 @modelcontextprotocol/sdk@1.29.0
+      - name: Run free-only MCP schema preflight
+        working-directory: ${{ runner.temp }}/telegraph-mcp-preflight
+        env:
+          TELEGRAPH_URL: https://devnode.telegraphprotocol.com
+          TELEGRAPH_MAX_ASK_USD: "0.01"
+          TELEGRAPH_DAILY_LIMIT_USD: "0.01"
+          TELEGRAPH_MAX_BUDGET_USDC: "10000"
+          TELEGRAPH_HOME: ${{ runner.temp }}/telegraph-mcp-preflight/no-wallet-home
+        run: |
+          cat > mcp-preflight.mjs <<'NODE'
+          import { createRequire } from "node:module";
+          import { writeFile } from "node:fs/promises";
+          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+          const require = createRequire(import.meta.url);
+          const serverEntry = require.resolve("@telegraphprotocol/telegraph-protocol-mcp");
+          const childEnv = {
+            PATH: process.env.PATH || "",
+            HOME: process.env.HOME || "/tmp",
+            TELEGRAPH_HOME: process.env.TELEGRAPH_HOME,
+            TELEGRAPH_URL: process.env.TELEGRAPH_URL,
+            TELEGRAPH_MAX_ASK_USD: process.env.TELEGRAPH_MAX_ASK_USD,
+            TELEGRAPH_DAILY_LIMIT_USD: process.env.TELEGRAPH_DAILY_LIMIT_USD,
+            TELEGRAPH_MAX_BUDGET_USDC: process.env.TELEGRAPH_MAX_BUDGET_USDC
+          };
+          const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: [serverEntry],
+            env: childEnv,
+            stderr: "inherit"
+          });
+          const client = new Client({ name: "telegraph-actions-preflight", version: "1.0.0" });
+          const results = {
+            package: "@telegraphprotocol/telegraph-protocol-mcp@2.4.4",
+            client: "@modelcontextprotocol/sdk over stdio",
+            network: process.env.TELEGRAPH_URL,
+            payment_credentials_provided: false,
+            paid_tools_called: false,
+            checks: {}
+          };
+          const unpack = (r) => ({
+            isError: Boolean(r.isError),
+            text: (r.content || []).filter((x) => x.type === "text").map((x) => x.text).join("\n")
+          });
+          try {
+            await client.connect(transport);
+            const listed = await client.listTools();
+            const names = new Set(listed.tools.map((t) => t.name));
+            for (const name of ["telegraph_find_intents", "telegraph_intent", "telegraph_find_miners"]) {
+              if (!names.has(name)) throw new Error("Missing expected free MCP tool: " + name);
+            }
+            const askTool = listed.tools.find((tool) => tool.name === "telegraph_ask");
+            const accountTool = listed.tools.find((tool) => tool.name === "telegraph_account");
+            if (!askTool || !accountTool) throw new Error("Official paid/account MCP tools are missing.");
+            const askProperties = askTool.inputSchema?.properties || {};
+            for (const field of ["intent", "params", "max_budget_usd"]) {
+              if (!(field in askProperties)) throw new Error("telegraph_ask schema is missing " + field);
+            }
+            results.checks.server_started = true;
+            results.checks.mcp_tool_count = listed.tools.length;
+            results.checks.free_tools_present = true;
+            results.checks.official_paid_mcp_tool_present = true;
+            results.checks.telegraph_account_tool_present = true;
+            results.checks.telegraph_ask_input_fields = Object.keys(askProperties);
+
+            const search = unpack(await client.callTool({
+              name: "telegraph_find_intents",
+              arguments: { search: "task execution quality", limit: 25 }
+            }));
+            results.checks.intent_search = search;
+
+            const detail = unpack(await client.callTool({
+              name: "telegraph_intent",
+              arguments: { intent: "TASK_EXECUTION_QUALITY_GENERAL" }
+            }));
+            results.checks.target_intent = detail;
+
+            const miners = unpack(await client.callTool({
+              name: "telegraph_find_miners",
+              arguments: { intent: "TASK_EXECUTION_QUALITY_GENERAL", limit: 5 }
+            }));
+            results.checks.target_miners = miners;
+
+            const failures = [search, detail, miners].filter((x) => x.isError);
+            results.success = failures.length === 0;
+            await writeFile("telegraph-mcp-preflight.json", JSON.stringify(results, null, 2) + "\n");
+            console.log(JSON.stringify(results, null, 2));
+            if (failures.length) process.exitCode = 1;
+          } catch (error) {
+            results.success = false;
+            results.error = String(error?.stack || error);
+            await writeFile("telegraph-mcp-preflight.json", JSON.stringify(results, null, 2) + "\n");
+            console.error(results.error);
+            process.exitCode = 1;
+          } finally {
+            await client.close().catch(() => {});
+          }
+          NODE
+          node mcp-preflight.mjs
+      - name: Upload live MCP preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegraph-mcp-free-preflight-${{ github.sha }}
+          path: ${{ runner.temp }}/telegraph-mcp-preflight/telegraph-mcp-preflight.json
+          if-no-files-found: warn
+          retention-days: 14
