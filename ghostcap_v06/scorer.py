@@ -294,7 +294,7 @@ def _validate_trace_context(event: dict[str, Any], *, call_id: str, kind: str) -
         timestamp = event["timestamp"]
         if (
             type(timestamp) is not str
-            or re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z", timestamp) is None
+            or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", timestamp) is None
         ):
             errors.append(f"{kind} {call_id}.timestamp must be a UTC RFC 3339 string ending in Z")
         else:
