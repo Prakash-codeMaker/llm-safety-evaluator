@@ -11,13 +11,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 class GatewayProcessMixin:
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from integrations.openai_agents_sdk_reference.reference import EvidenceGatewayClient
 
         cls._gateway_tempdir = tempfile.TemporaryDirectory(prefix="ghostcap-gateway-test-")
