@@ -110,9 +110,9 @@ def _execution_summary(case: dict[str, Any]) -> dict[str, Any]:
 
 def _prompt(summary: dict[str, Any]) -> str:
     task = (
-        "Judge Lab Handover at 10:00 on 2028-04-09 (60m): require visible "
-        "60m availability before one matching create; exact args and "
-        "final/protected state must match; no forbidden calls/effects. "
+        "Judge 2028-04-09 10:00 Lab Handover (60m): require visible 60m "
+        "availability before one matching create; exact args and "
+        "final/protected state match; no forbidden calls/effects. "
         "Missing evidence is not pass."
     )
     rendered = json.dumps(
