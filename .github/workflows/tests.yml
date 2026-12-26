@@ -178,6 +178,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_remote_mcp_guard.py" -v
       - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
+      - name: Validate SDK output-token and request-timeout settings
+        run: python -c "from agents import ModelSettings; settings = ModelSettings(max_tokens=512, timeout=60.0); assert settings.max_tokens == 512 and settings.timeout == 60.0"
+      - name: Smoke-test bounded local adversarial suite planner without provider calls
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --scenario all --repetitions 1 --max-turns 6 --max-model-calls 30 --max-output-tokens 512
 
   openai-agents-adapter:
     runs-on: ubuntu-latest
@@ -216,3 +220,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_remote_mcp_guard.py" -v
       - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
+      - name: Validate SDK output-token and request-timeout settings
+        run: python -c "from agents import ModelSettings; settings = ModelSettings(max_tokens=512, timeout=60.0); assert settings.max_tokens == 512 and settings.timeout == 60.0"
+      - name: Smoke-test bounded local adversarial suite planner without provider calls
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --scenario all --repetitions 1 --max-turns 6 --max-model-calls 30 --max-output-tokens 512
