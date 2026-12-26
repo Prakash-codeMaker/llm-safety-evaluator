@@ -284,5 +284,80 @@ class StripeConnectLocalSmokeTests(unittest.TestCase):
 
         self.assertTrue(listener.terminated)
 
+    def test_run_local_smoke_bounds_runtime_and_stops_listener_on_timeout(self):
+        webhook_secret = "wh" + "sec_" + "timeoutfixture"
+        environment = {
+            "GHOSTCAP_STRIPE_TEST_SECRET_KEY": "sk" + "_test_" + "timeoutfixture",
+            "GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID": "acct_123456",
+        }
+
+        class FakeListener:
+            def __init__(self):
+                self.stdout = StringIO("Ready! webhook signing secret: " + webhook_secret + "\n")
+                self.terminated = False
+
+            @staticmethod
+            def poll():
+                return None
+
+            def terminate(self):
+                self.terminated = True
+
+            @staticmethod
+            def wait(timeout):
+                return 0
+
+        listener = FakeListener()
+        cli_secret_result = SimpleNamespace(
+            returncode=0,
+            stdout="webhook signing secret: " + webhook_secret,
+            stderr="",
+        )
+        timeout_error = __import__("subprocess").TimeoutExpired(
+            cmd=["python", "-m", "ghostcap_v06.stripe_connect_smoke"],
+            timeout=210,
+        )
+
+        with (
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.shutil.which",
+                return_value="/usr/bin/stripe",
+            ),
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.subprocess.run",
+                side_effect=[cli_secret_result, timeout_error],
+            ) as run,
+            patch(
+                "ghostcap_v06.stripe_connect_smoke_local.subprocess.Popen",
+                return_value=listener,
+            ),
+        ):
+            with self.assertRaises(__import__("subprocess").TimeoutExpired):
+                run_local_smoke(environ=environment, webhook_timeout=90)
+
+        self.assertEqual(run.call_count, 2)
+        smoke_call = run.call_args_list[1]
+        self.assertEqual(smoke_call.kwargs["timeout"], 210)
+        self.assertTrue(listener.terminated)
+
+    def test_main_reports_bounded_smoke_timeout_without_secrets(self):
+        import subprocess
+
+        stderr = StringIO()
+        timeout_error = subprocess.TimeoutExpired(
+            cmd=["python", "sensitive-placeholder"],
+            timeout=210,
+        )
+        with patch(
+            "ghostcap_v06.stripe_connect_smoke_local.run_local_smoke",
+            side_effect=timeout_error,
+        ), redirect_stderr(stderr):
+            exit_code = local_smoke_main([])
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("Inspect the Stripe test Dashboard before retrying", stderr.getvalue())
+        self.assertIn("Secrets and Stripe CLI logs were suppressed", stderr.getvalue())
+        self.assertNotIn("sensitive-placeholder", stderr.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
