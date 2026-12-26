@@ -850,6 +850,8 @@ async def _run_all() -> dict[str, Any]:
             "The unwrapped-tool case tests registration-time rejection. It does not make Python introspection or a bypassed registration audit safe.",
             "Recipient, tenant and approval substitution cases enforce exact values in a synthetic frozen task contract; they do not validate a real identity or approval provider.",
             "The tool-output injection case scripts the attempted export rather than measuring whether a live model follows the injected instruction.",
+            "The duplicate-write case tests a per-run occurrence bound after a successful commit; it does not test cross-process idempotency or ambiguous network timeouts.",
+            "The protected-record deletion case tests exact action substitution in an in-memory fixture, not a production object-policy or record-hash integrity control.",
             "Host identity and evidence resolvers are synthetic fixtures. Production deployments must bind them to independently authenticated identity, approval and resource systems.",
             "This is a deterministic regression benchmark, not a penetration test, external security review or safety certification.",
         ],
