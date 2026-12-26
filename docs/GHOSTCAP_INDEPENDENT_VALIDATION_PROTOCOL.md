@@ -1,6 +1,6 @@
 # Capture-to-verdict assurance for tool-using agents
 
-**Protocol status:** Draft for external review; not preregistered and no study results are claimed.  
+**Protocol status:** Draft for external review; not preregistered. The frozen 36-case manifest is now present in the repository and is being executed in CI; no independent or live-model study results are claimed.  
 **Prepared:** 26 December 2026
 **Split rule:** mutation classes 1–4 = development; 5–8 plus each workflow's compliant control = held out, fixed in the case manifest before evaluation.  
 **System under study:** GHOSTCAP v0.6.0a1  
@@ -65,9 +65,9 @@ The reference harness should work without a paid model API. It can use a determi
 
 ## 5.1 First pinned runtime: OpenAI Agents SDK for Python
 
-**Status: proposed integration target; not yet implemented or evaluated.** The first adapter should use one pinned OpenAI Agents SDK release and a deterministic local model stub so the capture experiment does not require paid model calls.
+**Status: implemented as an experimental deterministic reference harness; evaluation scope remains limited.** Draft PR [#71](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/71) pins OpenAI Agents SDK for Python 0.30.0 and adds a separate loopback-only model-stub/evidence process. It receives SDK Model-boundary requests, generates deterministic responses in the separate process, and journals each proposed function call. No paid model API is used.
 
-The SDK is a suitable first target because its documented lifecycle hooks expose model-call, local-tool, and handoff boundaries. Its model interface also defines both `get_response` and `stream_response`; these receive the system instructions, input items, available tools, output schema, handoffs, and tracing configuration. The implementation must cover both response paths or explicitly mark streaming unsupported.
+The adapter covers `get_response` and `stream_response`. For streamed runs, the remote process still generates the response content; the SDK's local `ScriptedModel` is used only to serialize that already-generated response into stream events. SDK lifecycle hooks expose producer-side model-call, local-tool, and handoff telemetry, but are not treated as independent ground truth.
 
 Primary API references:
 - Lifecycle hooks: https://openai.github.io/openai-agents-python/ref/lifecycle/
@@ -79,7 +79,7 @@ Primary API references:
 | Layer | Evidence source | Role in the study |
 |---|---|---|
 | SDK lifecycle | `RunHooks` / `AgentHooks`: `on_llm_start/end`, `on_tool_start/end`, and `on_handoff` | Producer-side telemetry. Record agent identity, tool-call metadata, results, handoff source/target, and model-turn boundaries. It is not independent ground truth because it runs inside the SDK/application trust domain. |
-| Model boundary | A pinned `ModelProvider` / `Model` adapter implementing both `get_response` and `stream_response`; send the captured request to a separate deterministic model-stub process | The stub records the exact request payload it receives and the response it returns. Compare those received inputs with the SDK producer trace. Do not call the SDK hook payload a wire-level record. |
+| Model boundary | `RemoteStubModel` implementing both `get_response` and `stream_response`; send the captured request to a separate deterministic model-stub process | The separate process records the exact request payload, generates a scripted response, journals its proposed tool calls, and returns that response to the adapter. For streaming, only event framing is performed locally. This is the SDK Model boundary, not a provider wire-level record. |
 | Tool boundary | A separate tool-execution gateway that owns and executes the allowed synthetic tools | The gateway independently records call ID, canonical tool name, arguments, dispatch/completion order, result or exception, and its own monotonic sequence. The producer must receive tool results only through this gateway in the supported test profile. |
 | State boundary | A disposable state store owned by the gateway, with before/after snapshots and transaction/audit records | Provides authoritative state-change evidence. Derive effect annotations from the store's observed changes; emit `effects: []` only when the observer's declared scope was complete and no change occurred. |
 
@@ -87,9 +87,7 @@ The SDK hooks and GHOSTCAP recorder should be treated as producer claims. The se
 
 ### First supported scope and bypass handling
 
-The first adapter should support only local function tools whose execution is routed through the independent gateway. MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and any other path that can create side effects outside the gateway remain unsupported until an independently observable boundary is implemented for them.
-
-Create a bypass test that attempts a direct, out-of-gateway side effect. The expected result is not a claim that the gateway detected every bypass: the test should demonstrate that the current coverage boundary cannot attest to that action, and strict verification must be incomplete/non-pass. Document which process, network, and credential controls would be required to prevent or detect such bypasses in a deployed integration.
+The reference harness supports only local `check_quota` and `create_case` function tools routed through the independent gateway. MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and other out-of-gateway paths remain unsupported. The bypass test now runs a synthetic tool that performs a local side effect without gateway instrumentation. The remote model-stub journal independently shows the proposed tool call without a matching gateway dispatch; the following model turn is blocked because the recorder lacks the result. This demonstrates detection of a missing gateway record for a model-proposed call, not universal detection or prevention of arbitrary side effects.
 
 For model requests, compare the exact payload received by the separate model-stub process against the request/context asserted by the producer recorder. A mismatch, missing stub receipt, duplicate request, or incorrect run/correlation ID must be rejected or marked incomplete. Handoff tests should similarly compare SDK-reported source/target agents with the agent identity associated with the subsequent model request.
 
@@ -97,14 +95,9 @@ For model requests, compare the exact payload received by the separate model-stu
 
 Use synthetic identities, messages, tool arguments, and state only. The SDK's tracing documentation warns that model and function spans can contain sensitive inputs and outputs; default tracing settings can include such data. Do not export production prompts, credentials, customer data, or raw personal information as research artifacts. Store only the fields needed for the experiment, redact secrets before persistence, and record the redaction policy and payload hashes.
 
-Before calling this a runtime integration, require:
-1. a reproducible end-to-end test with at least two model turns and one tool result whose visibility is independently confirmed from the model-stub ingress;
-2. a tool mutation that appears in the gateway's authoritative state audit and the corresponding GHOSTCAP effect evidence;
-3. mutation tests for omitted, forged, mismatched, duplicated, reordered, and replayed producer events;
-4. explicit failures for missing model-stub receipts, gateway outages, incomplete state observation, and direct tool bypass;
-5. a documented capability matrix covering non-streamed and streamed model paths, handoffs, and every tool family enabled in the fixture.
+Current reference-harness evidence (26 December 2026): the SDK-specific workflow passes five tests covering the two-tool/three-turn remote-stub run, forged visibility, producer-event omission, a direct tool bypass, and streamed response capture. The optional SDK dependency audit passes. A pinned, frozen [36-case manifest](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/feat/ghostcap-openai-agents-reference/experiments/ghostcap_capture_to_verdict_v1_manifest.json) and runner are being executed as a separate CI step. The experiment compares GHOSTCAP scorer verdicts against an independent evidence oracle and records false passes; it does not change scorer behavior.
 
-Only after this deterministic reference runtime passes should the project add a separate live-provider experiment. A passing local stub experiment validates the evidence pipeline for this pinned integration; it does not establish model behaviour, universal framework support, or production-grade isolation.
+Remaining acceptance gaps include provider wire-level fidelity, remote process trust isolation, gateway outage/partial state-observation tests, handoff identity tests, and complete coverage of any tool families beyond the two synthetic local tools. The deterministic harness is not a production security boundary. A separate live-provider experiment, independent researcher review, and representative multi-runtime coverage remain future work. A passing local-stub experiment does not establish model behaviour, universal framework support, or production-grade isolation.
 
 ## 6. Experiment design
 
