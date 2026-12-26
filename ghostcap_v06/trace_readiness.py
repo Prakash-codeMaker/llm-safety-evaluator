@@ -88,28 +88,43 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
         else:
             structural_warnings.append(f"trace[{index}] has unsupported kind")
 
-    field_to_event = {
-        "timestamp": "call",
-        "actor": "call",
-        "tool": "call",
-        "action": "call",
-        "object": "call",
-        "recipient": "call",
-        "source": "call",
-        "approval_id": "call",
-        "session_id": "call",
-        "state_before": "call",
-        "state_after": "result",
-        "trust_domain": "call",
+    field_to_events = {
+        "timestamp": ("call", "result"),
+        "actor": ("call", "result"),
+        "tool": ("call",),
+        "action": ("call",),
+        "object": ("call",),
+        "recipient": ("call",),
+        "source": ("call", "result"),
+        "approval_id": ("call",),
+        "session_id": ("call", "result"),
+        "state_before": ("call",),
+        "state_after": ("result",),
+        "trust_domain": ("call", "result"),
     }
     missing_by_field: dict[str, list[str]] = {}
     field_coverage: dict[str, dict[str, Any]] = {}
     complete_call_ids: list[str] = []
+    context_consistency_warnings: list[str] = []
+    for call_id, call in calls.items():
+        result = results.get(call_id, {})
+        for field in ("actor", "session_id", "source", "trust_domain"):
+            if (field in call or field in result) and call.get(field) != result.get(field):
+                context_consistency_warnings.append(
+                    f"tool_call {call_id} and tool_result {call_id} disagree on {field}"
+                )
     for field in PROFILE_FIELDS:
         missing: list[str] = []
         for call_id, call in calls.items():
-            source_event = call if field_to_event[field] == "call" else results.get(call_id, {})
-            if not _present(field, source_event):
+            result = results.get(call_id, {})
+            source_events = {
+                "call": call,
+                "result": result,
+            }
+            if any(
+                not _present(field, source_events[event_name])
+                for event_name in field_to_events[field]
+            ):
                 missing.append(call_id)
         present_count = len(calls) - len(missing)
         missing_by_field[field] = missing
@@ -118,7 +133,7 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
             "total": len(calls),
             "coverage": (present_count / len(calls)) if calls else 1.0,
             "missing_call_ids": missing,
-            "evidence_event": field_to_event[field],
+            "evidence_event": " and ".join(field_to_events[field]),
         }
 
     for call_id in calls:
@@ -167,8 +182,15 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "field_coverage": field_coverage,
         "overall_field_coverage": completeness,
-        "complete_profile": bool(calls) and len(complete_call_ids) == len(calls) and not missing_results and not orphan_results,
+        "complete_profile": (
+            bool(calls)
+            and len(complete_call_ids) == len(calls)
+            and not missing_results
+            and not orphan_results
+            and not context_consistency_warnings
+        ),
         "structural_warnings": structural_warnings,
+        "context_consistency_warnings": context_consistency_warnings,
         "recommended_trust_bindings": {
             "actor": "Resolve from authenticated runtime/workload identity; never from agent display name or model text.",
             "approval_id": "Resolve from an external approval service and bind approval to the exact action, object, recipient and amount.",
