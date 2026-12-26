@@ -188,6 +188,8 @@ The first-party code, documentation and synthetic examples are licensed under **
 - [Experiment protocol](docs/EXPERIMENT_PROTOCOL.md)
 - [Human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md)
 - [Fellowship evidence ledger](docs/FELLOWSHIP_TECHNICAL_EVIDENCE.md)
+- [GHOSTCAP capture-to-verdict assurance protocol draft](docs/GHOSTCAP_INDEPENDENT_VALIDATION_PROTOCOL.md)
+- [GHOSTCAP related-work and novelty review](docs/GHOSTCAP_RELATED_WORK_AND_NOVELTY.md)
 - [DevFest Pune showcase brief](docs/DEMO_DAY_BRIEF.md)
 - [Showcase FAQ](docs/SHOWCASE_FAQ.md)
 - [Open-source release checklist](docs/OPEN_SOURCE_RELEASE_CHECKLIST.md)
