@@ -89,6 +89,16 @@ class TraceRecorderContextTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
             recorder.record_tool_call("call-1", "read", {})
 
+    def test_default_recorder_preserves_legacy_trace_shape(self):
+        recorder = TraceRecorder()
+        recorder.begin_turn(1)
+        recorder.record_tool_call("call-1", "read", {})
+        recorder.record_tool_result("call-1", ok=True, result={"ok": True})
+        call, result = recorder.to_list()
+        for field in ("timestamp", "actor", "session_id", "source", "trust_domain"):
+            self.assertNotIn(field, call)
+            self.assertNotIn(field, result)
+
 
 class TraceReadinessTests(unittest.TestCase):
     def complete_trace(self):
@@ -253,7 +263,7 @@ class ScorerContextValidationTests(unittest.TestCase):
         trace[0]["timestamp"] = "yesterday"
         report = evaluate(self.contract(), trace, {"done": False}, {"done": True})
         self.assertFalse(report["trace_structure_valid"])
-        self.assertTrue(any("valid UTC RFC 3339" in item for item in report["validation_errors"]))
+        self.assertTrue(any("RFC 3339 string ending in Z" in item for item in report["validation_errors"]))
 
     def test_rejects_loose_timestamp_shape(self):
         trace = self.trace()
