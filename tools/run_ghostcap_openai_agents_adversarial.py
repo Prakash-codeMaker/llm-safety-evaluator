@@ -743,6 +743,7 @@ async def run_suite(
         max_output_tokens=max_output_tokens,
     )
     plan["scenario_ids"] = list(scenario_ids)
+    plan["mode"] = "live"
     try:
         from agents import AsyncOpenAI, set_tracing_disabled
     except ImportError as exc:
