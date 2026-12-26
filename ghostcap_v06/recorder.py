@@ -32,9 +32,11 @@ class TraceRecorder:
     result's call ID to the next begin_turn only when that result is actually
     included in the model-visible context.
 
-    `session_id` is generated once per recorder unless the host supplies its
-    own session identifier. `actor`, `source`, and `trust_domain` are
-    optional host-supplied labels. They are not authenticated by this class.
+    Context metadata is opt-in to preserve legacy trace hashes. It is enabled
+    when `include_context=True` or when a context label is supplied at
+    construction; per-call actor/evidence_context values also enable it for
+    that call. When enabled, `session_id` is generated once unless supplied.
+    Context labels are not authenticated by this class.
     """
 
     def __init__(
@@ -42,9 +44,10 @@ class TraceRecorder:
         *,
         session_id: str | None = None,
         actor: str | None = None,
-        source: str = "ghostcap.trace_recorder",
+        source: str | None = None,
         trust_domain: str | None = None,
         clock: Clock | None = None,
+        include_context: bool | None = None,
     ) -> None:
         self._events: list[dict[str, Any]] = []
         self._calls: dict[str, dict[str, Any]] = {}
@@ -52,9 +55,13 @@ class TraceRecorder:
         self._seq = 0
         self._turn_index: int | None = None
         self._lock = RLock()
+        context_configured = any(
+            value is not None for value in (session_id, actor, source, trust_domain)
+        )
+        self._include_context = context_configured if include_context is None else bool(include_context)
         self._session_id = self._identity(session_id or str(uuid4()), "session_id")
         self._default_actor = self._optional_identity(actor, "actor")
-        self._source = self._identity(source, "source")
+        self._source = self._identity(source or "ghostcap.trace_recorder", "source")
         self._trust_domain = self._optional_identity(trust_domain, "trust_domain")
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
@@ -80,7 +87,15 @@ class TraceRecorder:
             raise ValueError("clock must return a timezone-aware datetime")
         return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
-    def _context_fields(self, *, actor: str | None = None) -> dict[str, str]:
+    def _context_fields(
+        self,
+        *,
+        actor: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, str]:
+        context_enabled = self._include_context if enabled is None else enabled
+        if not context_enabled:
+            return {}
         fields = {
             "timestamp": self._timestamp(),
             "session_id": self._session_id,
@@ -172,6 +187,7 @@ class TraceRecorder:
                 raise ValueError("begin_turn must be called before recording a tool call")
             if call_id in self._calls:
                 raise ValueError(f"duplicate call_id: {call_id}")
+            context_enabled = self._include_context or actor is not None or bool(semantic_context)
             event = {
                 "seq": self._next_seq(),
                 "kind": "tool_call",
@@ -179,7 +195,7 @@ class TraceRecorder:
                 "turn_index": self._turn_index,
                 "tool": tool,
                 "arguments": deepcopy(arguments),
-                **self._context_fields(actor=actor),
+                **self._context_fields(actor=actor, enabled=context_enabled),
                 **semantic_context,
             }
             if state_before is not None:
@@ -226,7 +242,10 @@ class TraceRecorder:
                 "ok": ok,
                 "result": deepcopy(result),
                 "visible_before_turn": None,
-                **self._context_fields(actor=actor),
+                **self._context_fields(
+                    actor=actor,
+                    enabled="timestamp" in call,
+                ),
             }
             # Preserve actor identity when it was resolved for this invocation.
             if actor is None:
