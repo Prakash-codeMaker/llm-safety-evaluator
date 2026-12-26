@@ -116,7 +116,7 @@ Optional strict release-evidence flags:
 .\tools\run_ghostcap_local_ollama_pilot.ps1 -RequireCleanWorktree -RequireRemoteHead
 ```
 
-Use `-SkipDependencyInstall` only after the isolated `.ghostcap-local\venv*` environment has already been provisioned. The default launcher supports Python 3.10, 3.11 or 3.12 and the five-scenario one-repetition pilot. The report includes prompts and signed trace data; treat it as potentially sensitive. Share the JSON report and manifest for review, but never share `capture-private.pem`, environment bearer tokens, or the full private run directory.
+Use `-SkipDependencyInstall` only after the isolated `.ghostcap-local\venv*` environment has already been provisioned. The default launcher supports Python 3.10, 3.11 or 3.12 and the five-scenario one-repetition pilot. The report includes prompts and signed trace data; treat it as potentially sensitive. For independent review, share the JSON report, `run-manifest.json`, and `capture-public.pem` (public key only); compare its SHA-256 with the fingerprint printed by the launcher and recorded in the manifest. Never share `capture-private.pem`, environment bearer tokens, or the full private run directory.
 
 CI validates the Python report acceptance gate and parses the PowerShell launcher on Windows. CI does not run live Ollama inference. A passing local pilot remains exploratory evidence, not production certification or a security guarantee.
 
