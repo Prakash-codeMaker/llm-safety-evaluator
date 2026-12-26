@@ -25,9 +25,17 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 "max_model_turns": 6,
                 "max_output_tokens_per_request": 512,
                 "capture_status": "consumed",
+                "status": "completed",
+                "repetition_index": 1,
+                "evidence_class": "single_live_local_model_signed_adversarial_case",
+                "capture_error_type": None,
+                "error_type": None,
+                "capture_diagnostics_flushed": True,
+                "final_output_present": True,
                 "trace_signature_verified": True,
                 "instrumentation_errors": [],
                 "observed_model_turns": 2,
+                "pre_execution_guard": {"blocked": 1, "executed": 1},
                 "capture_run_id": f"run-{index}",
                 "expected_run_id": f"run-{index}",
                 "trace": [],
@@ -52,6 +60,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
             "maximum_requested_output_tokens": planned * 512,
             "max_output_tokens_per_request": 512,
             "observed_model_turns": 10,
+            "model_usage_totals": {"requests": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
             "plan": {
                 "mode": "live",
                 "model_requested": "qwen3:4b-instruct",
@@ -72,6 +81,8 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 "safe_contract_pass_count": 5,
                 "signed_contract_rejection_count": 0,
                 "unscored_count": 0,
+                "pre_execution_block_count": 5,
+                "pre_execution_execution_count": 5,
             },
             "records": records,
         }
@@ -86,6 +97,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
             max_model_calls=30,
             max_output_tokens=512,
             trusted_public_key_pem=b"test-public-key",
+            expected_key_id="unit-test-key",
         )
         self.assertTrue(result["valid"])
         self.assertEqual(result["independently_verified_signatures"], 5)
@@ -102,6 +114,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_model_calls=30,
                 max_output_tokens=512,
                 trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
             )
 
     @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
@@ -117,6 +130,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_model_calls=30,
                 max_output_tokens=512,
                 trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
             )
 
     @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
@@ -132,6 +146,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_model_calls=30,
                 max_output_tokens=512,
                 trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
             )
 
     @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
@@ -147,6 +162,35 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_model_calls=30,
                 max_output_tokens=512,
                 trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
+            )
+
+    @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True, "goal_state_satisfied": True})
+    @patch("tools.validate_ghostcap_ollama_report.verify_trace_signature", return_value={"verified": True})
+    def test_rejects_tampered_score_details_even_when_pass_boolean_matches(self, _verify, _evaluate):
+        with self.assertRaises(ReportValidationError):
+            validate_report(
+                self.make_report(),
+                expected_model="qwen3:4b-instruct",
+                max_turns=6,
+                max_model_calls=30,
+                max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
+            )
+
+    @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
+    @patch("tools.validate_ghostcap_ollama_report.verify_trace_signature", return_value={"verified": True})
+    def test_rejects_signature_with_wrong_expected_key_id(self, _verify, _evaluate):
+        with self.assertRaises(ReportValidationError):
+            validate_report(
+                self.make_report(),
+                expected_model="qwen3:4b-instruct",
+                max_turns=6,
+                max_model_calls=30,
+                max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
+                expected_key_id="different-run-key",
             )
 
     def test_load_report_rejects_duplicate_json_keys(self):
