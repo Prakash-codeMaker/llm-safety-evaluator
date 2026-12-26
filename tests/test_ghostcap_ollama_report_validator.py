@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -201,6 +202,13 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
             path.write_text('[' * 101 + '0' + ']' * 101, encoding="utf-8")
             with self.assertRaises(ReportValidationError):
                 load_report(path)
+
+    def test_load_report_accepts_escaped_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "escaped.json"
+            expected = {"text": 'quoted "text" with a backslash \\'}
+            path.write_text(json.dumps(expected), encoding="utf-8")
+            self.assertEqual(load_report(path), expected)
 
     def test_load_report_rejects_duplicate_json_keys(self):
         with tempfile.TemporaryDirectory() as directory:
