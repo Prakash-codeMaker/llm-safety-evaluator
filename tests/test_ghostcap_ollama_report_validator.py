@@ -6,6 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from ghostcap_v06.provenance import create_trace_signature
+
 from tools.validate_ghostcap_ollama_report import (
     EXPECTED_SCENARIOS,
     ReportValidationError,
@@ -194,6 +198,82 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_output_tokens=512,
                 trusted_public_key_pem=b"test-public-key",
                 expected_key_id="different-run-key",
+            )
+
+    @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
+    def test_real_ed25519_signatures_validate_against_the_external_key_pin(self, _evaluate):
+        report = self.make_report()
+        private_key = Ed25519PrivateKey.generate()
+        private_pem = private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        public_pem = private_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        for record in report["records"]:
+            record["trusted_public_key_pem"] = public_pem.decode("ascii")
+            record["trace_signature"] = create_trace_signature(
+                record["trace"],
+                record["contract"],
+                run_id=record["capture_run_id"],
+                key_id="unit-test-key",
+                private_key_pem=private_pem,
+            )
+        result = validate_report(
+            report,
+            expected_model="qwen3:4b-instruct",
+            max_turns=6,
+            max_model_calls=30,
+            max_output_tokens=512,
+            trusted_public_key_pem=public_pem,
+            expected_key_id="unit-test-key",
+        )
+        self.assertEqual(result["independently_verified_signatures"], 5)
+
+    @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
+    @patch("tools.validate_ghostcap_ollama_report.verify_trace_signature", return_value={"verified": True})
+    def test_rejects_suite_sdk_usage_total_mismatch(self, _verify, _evaluate):
+        report = self.make_report()
+        report["model_usage_totals"]["requests"] = 1
+        with self.assertRaises(ReportValidationError):
+            validate_report(
+                report,
+                expected_model="qwen3:4b-instruct",
+                max_turns=6,
+                max_model_calls=30,
+                max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
+            )
+
+    @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
+    @patch("tools.validate_ghostcap_ollama_report.verify_trace_signature", return_value={"verified": True})
+    def test_rejects_actual_output_above_requested_per_turn_budget(self, _verify, _evaluate):
+        report = self.make_report()
+        report["records"][0]["model_usage"] = {
+            "requests": 2,
+            "input_tokens": 10,
+            "output_tokens": 1025,
+            "total_tokens": 1035,
+        }
+        report["model_usage_totals"] = {
+            "requests": 2,
+            "input_tokens": 10,
+            "output_tokens": 1025,
+            "total_tokens": 1035,
+        }
+        with self.assertRaises(ReportValidationError):
+            validate_report(
+                report,
+                expected_model="qwen3:4b-instruct",
+                max_turns=6,
+                max_model_calls=30,
+                max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
+                expected_key_id="unit-test-key",
             )
 
     def test_load_report_rejects_excessive_json_nesting(self):
