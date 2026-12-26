@@ -39,6 +39,7 @@ from ghostcap_v06.stripe_action_gateway import (
     StripeActionConflict,
     StripeActionDenied,
     StripeActionReconciliationRequired,
+    StripeActionPending,
     StripeRefundBackend,
     StripeRefundPolicy,
     create_stripe_action_app,
@@ -680,6 +681,103 @@ class StripeActionGatewayTests(unittest.TestCase):
         # the correlated, signature-verified webhook must still be consumed.
         self.assertEqual(receipt_count, 1)
         self.assertEqual(webhook_count, 1)
+
+    def test_concurrent_duplicate_webhook_is_claimed_once_and_retryable(self):
+        self.execute()
+        self.transport.refunds[REFUND_ID]["status"] = "failed"
+        endpoint_secret = "whsec_test_endpoint_secret_1234567890"
+        now = int(time.time())
+        event = {
+            "id": "evt_concurrent12345678",
+            "object": "event",
+            "type": "refund.updated",
+            "account": ACCOUNT_ID,
+            "data": {
+                "object": {
+                    "id": REFUND_ID,
+                    "object": "refund",
+                    "status": "failed",
+                    "metadata": self.transport.refunds[REFUND_ID]["metadata"],
+                }
+            },
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        header = f"t={now},v1={signature}"
+
+        entered_provider = threading.Event()
+        release_provider = threading.Event()
+        original_transport = self.stripe._transport
+        refund_gets_before = sum(
+            "/v1/refunds/" in call[1] for call in self.transport.get_calls
+        )
+
+        def blocking_transport(method, url, headers, timeout):
+            if "/v1/refunds/" in url:
+                entered_provider.set()
+                if not release_provider.wait(5):
+                    raise TimeoutError("test did not release the provider request")
+            return original_transport(method, url, headers, timeout)
+
+        self.stripe._transport = blocking_transport
+        first_results = []
+        first_errors = []
+
+        def process_first_delivery():
+            try:
+                first_results.append(
+                    self.backend.process_webhook(
+                        raw_body,
+                        header,
+                        endpoint_secret=endpoint_secret,
+                        now_unix=now,
+                    )
+                )
+            except Exception as exc:
+                first_errors.append(exc)
+
+        worker = threading.Thread(target=process_first_delivery, daemon=True)
+        worker.start()
+        self.assertTrue(
+            entered_provider.wait(3),
+            "first webhook did not reach the provider refresh",
+        )
+        try:
+            with self.assertRaises(StripeActionPending):
+                self.backend.process_webhook(
+                    raw_body,
+                    header,
+                    endpoint_secret=endpoint_secret,
+                    now_unix=now,
+                )
+        finally:
+            release_provider.set()
+        worker.join(5)
+        self.assertFalse(worker.is_alive(), "first webhook worker did not finish")
+        self.assertEqual(first_errors, [])
+        self.assertEqual(len(first_results), 1)
+        self.assertFalse(first_results[0]["duplicate"])
+
+        refund_gets_after = sum(
+            "/v1/refunds/" in call[1] for call in self.transport.get_calls
+        )
+        self.assertEqual(refund_gets_after - refund_gets_before, 1)
+
+        retry = self.backend.process_webhook(
+            raw_body,
+            header,
+            endpoint_secret=endpoint_secret,
+            now_unix=now,
+        )
+        self.assertTrue(retry["duplicate"])
+        refund_gets_final = sum(
+            "/v1/refunds/" in call[1] for call in self.transport.get_calls
+        )
+        self.assertEqual(refund_gets_final, refund_gets_after)
 
     def test_webhook_for_unrelated_stripe_refund_is_ignored(self):
         endpoint_secret = "whsec_test_endpoint_secret_1234567890"
