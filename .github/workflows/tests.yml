@@ -59,6 +59,8 @@ jobs:
         run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
       - name: Test adversarial suite request and token budgets
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_budget.py" -v
+      - name: Test local Ollama signed-report acceptance gate
+        run: python -m unittest discover -s tests -p "test_ghostcap_ollama_report_validator.py" -v
       - name: Smoke-test runtime-to-pack bridge without provider calls
         run: python tools/run_ghostcap_openai_agents_scenario_pack.py --model qwen3:4b-instruct --max-turns 6 --repetitions 1
       - name: Smoke-test offline runtime-pack replay CLI
@@ -224,3 +226,31 @@ jobs:
         run: python -c "from agents import ModelSettings; settings = ModelSettings(max_tokens=512, timeout=60.0); assert settings.max_tokens == 512 and settings.timeout == 60.0"
       - name: Smoke-test bounded local adversarial suite planner without provider calls
         run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --scenario all --repetitions 1 --max-turns 6 --max-model-calls 30 --max-output-tokens 512
+
+
+  windows-local-pilot-script:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile local Ollama report validator
+        run: python -m py_compile tools/validate_ghostcap_ollama_report.py
+      - name: Parse Windows pilot launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "tools/run_ghostcap_local_ollama_pilot.ps1"),
+            [ref]$tokens,
+            [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | Format-List
+            exit 1
+          }
+          Write-Host "PowerShell parser accepted the local pilot launcher."
