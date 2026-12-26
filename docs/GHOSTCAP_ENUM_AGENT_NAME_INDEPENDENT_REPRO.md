@@ -1,0 +1,104 @@
+# Independent reproduction: SDK Enum agent-name serialization
+
+**Target:** [PR #53](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/53)  
+**Current test commit:** `3fec14d0abf5139316a6e8af506243f5aa92cc69`  
+**Base under test:** [PR #38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38)  
+**Scope:** one focused OpenAI Agents SDK hook/capture regression  
+**Prepared:** 26 December 2026
+
+## Original finding
+
+In a real OpenAI Agents SDK `Runner` execution, an agent constructed as:
+
+```python
+class Role(str, Enum):
+    TRIAGE = "triage-agent"
+
+agent = Agent(name=Role.TRIAGE, ...)
+```
+
+ran its local function tool, but the hook attempted to pass the `str`-backed Enum value through a strict JSON capture boundary that accepts only exact built-in strings. The capture path raised a `TypeError`, leaving the execution unsealable and strict scoring unsuccessful. The corresponding `Agent(name=Role.TRIAGE.value, ...)` plain-string control reached the signed bundle. This was reported by Huseyin Buldurgan after testing OpenAI Agents SDK 0.28.0 and 0.29.0.
+
+## Narrow correction
+
+The adapter now converts only the optional descriptive `agent.name` metadata using `str.__str__(reported_agent_name)` before it enters the strict JSON boundary. The general strict JSON validator has not been weakened. The label remains optional, bounded to 1–256 characters, and explicitly non-authoritative: it is not an authenticated agent identity, principal or delegation proof.
+
+Implementation: `ghostcap_v06/openai_agents.py`, inside `OpenAIAgentsHooks.on_tool_start`.
+
+## Paired end-to-end regression
+
+The test `test_real_runner_enum_and_plain_string_survive_signed_capture_and_strict_scoring` in `tests/test_ghostcap_openai_agents_adapter.py` now runs two otherwise equivalent executions:
+
+1. `Agent(name=Role.TRIAGE)` where `Role` inherits from both `str` and `Enum`.
+2. `Agent(name="triage-agent")` using an ordinary built-in string.
+
+For both cases the test uses:
+
+- the actual OpenAI Agents SDK `Runner.run` lifecycle;
+- SDK `ScriptedModel` responses, not a hosted provider;
+- one local synthetic `FunctionTool` lookup;
+- a fresh temporary SQLite `CaptureLedger`;
+- an ephemeral Ed25519 key created inside the test;
+- actual capture-sink event delivery, ledger sealing and one-time evidence consumption;
+- detached signature verification against the trusted public key and expected run ID;
+- deterministic strict contract scoring.
+
+Both cases must preserve the label in the consumed signed trace, verify the signature, and achieve strict success. The test asserts the Python type of `Agent.name` before execution so the Enum case cannot silently become `.value`.
+
+## Reproduce
+
+Use separate clean virtual environments so the SDK versions cannot contaminate one another.
+
+### OpenAI Agents SDK 0.28.0 (project's pinned integration version)
+
+```bash
+python -m venv .venv-sdk028
+# Activate .venv-sdk028 using your shell's activation command.
+python -m pip install --upgrade pip
+python -m pip install -r requirements-test.txt ".[openai-agents,capture-service]"
+python -c "import importlib.metadata as m; print(m.version('openai-agents'))"
+python -m unittest tests.test_ghostcap_openai_agents_adapter.OpenAIAgentsHooksTests.test_real_runner_enum_and_plain_string_survive_signed_capture_and_strict_scoring -v
+python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+```
+
+The printed SDK version must be `0.28.0`.
+
+### OpenAI Agents SDK 0.29.0 (forward-compatibility version)
+
+Create another clean environment, install the same project/test dependencies, then install the forward-compatibility SDK:
+
+```bash
+python -m venv .venv-sdk029
+# Activate .venv-sdk029 using your shell's activation command.
+python -m pip install --upgrade pip
+python -m pip install -r requirements-test.txt .
+python -m pip install "openai-agents==0.29.0"
+python -m pip install ".[capture-service]"
+python -c "import importlib.metadata as m; print(m.version('openai-agents'))"
+python -m unittest tests.test_ghostcap_openai_agents_adapter.OpenAIAgentsHooksTests.test_real_runner_enum_and_plain_string_survive_signed_capture_and_strict_scoring -v
+python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+```
+
+The printed SDK version must be `0.29.0`.
+
+The focused test should pass in both environments, followed by the complete adapter test module. Record the actual installed versions, Python version, OS, exact commit SHA and full test output. Do not infer a pass from a workflow name or a different commit.
+
+## Current automated verification
+
+Before the paired test was added, the exact PR #53 head `de7f4e6a9f97d1de6d6d232cb483097ab3293ef3` had all reported checks completed successfully: Python 3.10/3.11/3.12 unit tests, capture-service tests, pinned SDK adapter, 0.29.0 forward compatibility, dependency audit, CodeQL, secret scan and SBOM.
+
+The paired Enum/plain-string signed-ledger test was added in commit `3fec14d0abf5139316a6e8af506243f5aa92cc69`. Its CI results must be checked on that exact commit before calling this new paired regression verified. The previous head's green checks do not automatically validate this test addition.
+
+## Reviewer checklist
+
+Please report separately for SDK 0.28.0 and 0.29.0:
+
+- Did the Enum case reach the tool-call capture event and signed evidence bundle?
+- Did the plain-string control reach the same bundle?
+- Did both signatures verify using the pinned public key and expected run ID?
+- Did both strict-score without instrumentation errors?
+- Did the exact focused test and full adapter module pass?
+- Did the strict JSON validator remain unchanged and reject unrelated `str` subclasses in tool-result/evidence data?
+- Did the real SDK preserve the Enum-valued `Agent.name`, as asserted by the test?
+
+If the reviewer's environment differs, report its exact versions. A failure, mismatch or remaining counterexample is valuable. This is a focused regression reproduction, not a full security review or certification. No paid inference, production credentials, customer data or external writes are required.
