@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ghostcap_v06.observer_gateway import ObserverValidationError
 from ghostcap_v06.observer_worker import _load_private_key, _read_config
@@ -94,6 +95,34 @@ class ObserverWorkerProtectedFileTests(unittest.TestCase):
             key_path.chmod(0o600)
         with self.assertRaisesRegex(ObserverValidationError, "between 1 byte"):
             _load_private_key(key_path)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
+    def test_protected_reader_rejects_fifo_without_blocking(self):
+        fifo_path = self.root / "worker.fifo"
+        os.mkfifo(fifo_path)
+        with self.assertRaisesRegex(ObserverValidationError, "regular file"):
+            _read_config(fifo_path)
+
+    def test_private_key_read_rejects_same_size_concurrent_mutation(self):
+        key_path = self.root / "observer.pem"
+        original = b"A" * 128
+        replacement = b"B" * 128
+        key_path.write_bytes(original)
+        if os.name == "posix":
+            key_path.chmod(0o600)
+
+        real_fdopen = os.fdopen
+
+        def mutate_after_open(descriptor, mode):
+            handle = real_fdopen(descriptor, mode)
+            key_path.write_bytes(replacement)
+            if os.name == "posix":
+                key_path.chmod(0o600)
+            return handle
+
+        with patch("ghostcap_v06.observer_worker.os.fdopen", side_effect=mutate_after_open):
+            with self.assertRaisesRegex(ObserverValidationError, "changed or exceeded"):
+                _load_private_key(key_path)
 
 
 if __name__ == "__main__":
