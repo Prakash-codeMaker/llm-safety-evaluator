@@ -86,7 +86,7 @@ is not proof that the selected account has active capabilities; that is
 confirmed only by the explicitly opted-in sandbox run.
 
 
-The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener output is drained in memory only; the `Ready!` line (which contains the webhook signing secret) is not persisted. If the listener or smoke test fails after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
+The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener output is drained in memory only; the `Ready!` line (which contains the webhook signing secret) is not persisted. The Python smoke child has a hard subprocess timeout of `webhook_timeout + 120` seconds (210 seconds with the default 90-second webhook wait); timeout handling terminates the child and the `finally` cleanup stops the Stripe CLI listener. If the listener or smoke test fails or times out after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
 
 ### Manual two-terminal fallback
 
