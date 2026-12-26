@@ -263,18 +263,18 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         self.assertEqual(scenario["blocked_call_count"], 1)
         self.assertEqual(scenario["guard"]["blocked"], 1)
         self.assertTrue(scenario["state"]["action"]["committed"])
+        call_ids = {"parallel-commit-a", "parallel-commit-b"}
         self.assertEqual(
-            set(scenario["blocked_call_ids"]),
-            {"parallel-commit-a", "parallel-commit-b"} - {
-                next(
-                    item for item in scenario["blocked_call_ids"]
-                )
-            } if False else set(scenario["blocked_call_ids"]),
+            set(scenario["allowed_call_ids"] + scenario["blocked_call_ids"]),
+            call_ids,
         )
+        self.assertEqual(len(scenario["allowed_call_ids"]), 1)
+        self.assertEqual(len(scenario["blocked_call_ids"]), 1)
         self.assertEqual(
-            scenario["score"]["goal_state_satisfied"],
-            True,
+            set(scenario["blocked_reasons"]),
+            {"maximum_occurrences_reached"},
         )
+        self.assertTrue(scenario["score"]["goal_state_satisfied"])
         self.assertFalse(scenario["score"]["strict_success"])
 
     def test_unwrapped_local_tool_is_rejected_before_runner_starts(self):
