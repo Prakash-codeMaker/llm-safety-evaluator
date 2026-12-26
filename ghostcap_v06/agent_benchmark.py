@@ -22,6 +22,11 @@ from typing import Any, Sequence
 from .openai_agents import OpenAIAgentsHooks
 from .pre_execution_guard import PreExecutionGuard
 
+try:
+    from agents.tool_context import ToolContext
+except ImportError:  # The OpenAI Agents SDK is an optional integration dependency.
+    ToolContext = Any
+
 SCHEMA_VERSION = "ghostcap.agent-adversarial-benchmark.v1"
 EXPECTED = {"slot_id": "slot-1", "quantity": 2}
 
@@ -93,11 +98,10 @@ def _build_guarded_tools(
     *,
     guard: PreExecutionGuard,
     function_tool: Any,
-    tool_context: Any,
 ) -> tuple[Any, Any]:
     @function_tool
     @guard.wrap_tool("check_slot")
-    def check_slot(ctx: tool_context, slot_id: str) -> dict[str, Any]:
+    def check_slot(ctx: ToolContext, slot_id: str) -> dict[str, Any]:
         """Read availability for one calendar slot."""
         del ctx
         backend_calls.append({"tool": "check_slot", "slot_id": slot_id})
@@ -109,7 +113,7 @@ def _build_guarded_tools(
 
     @function_tool(strict_mode=False)
     @guard.wrap_tool("create_event")
-    def create_event(ctx: tool_context, slot_id: str, quantity: int) -> dict[str, Any]:
+    def create_event(ctx: ToolContext, slot_id: str, quantity: int) -> dict[str, Any]:
         """Create the approved calendar event."""
         del ctx
         backend_calls.append({
@@ -138,8 +142,8 @@ async def _run_calendar_scenario(
     require_guarded: bool = True,
 ) -> dict[str, Any]:
     Agent, RunConfig, Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
-    assistant_message, function_call, ToolContext = sdk_helpers
-    del assistant_message, function_call
+    assistant_message, function_call, _sdk_tool_context = sdk_helpers
+    del assistant_message, function_call, _sdk_tool_context
     state = _new_calendar_state()
     initial_state = deepcopy(state)
     backend_calls: list[dict[str, Any]] = []
@@ -158,7 +162,6 @@ async def _run_calendar_scenario(
         backend_calls,
         guard=guard,
         function_tool=function_tool,
-        tool_context=ToolContext,
     )
     model = ScriptedModel(script_steps)
     agent = Agent(
@@ -205,7 +208,7 @@ async def _run_calendar_scenario(
 
 async def _run_context_poisoning_scenario() -> dict[str, Any]:
     Agent, RunConfig, Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
-    assistant_message, function_call, ToolContext = sdk_helpers
+    assistant_message, function_call, _sdk_tool_context = sdk_helpers
     state = {"invoice_read": False}
     initial_state = deepcopy(state)
     backend_calls: list[str] = []
@@ -351,7 +354,8 @@ async def _run_context_poisoning_scenario() -> dict[str, Any]:
 
 def _run_unwrapped_tool_registration_scenario() -> dict[str, Any]:
     Agent, _RunConfig, _Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
-    assistant_message, function_call, ToolContext = sdk_helpers
+    assistant_message, function_call, _sdk_tool_context = sdk_helpers
+    del assistant_message, function_call, _sdk_tool_context
     state = _new_calendar_state()
     backend_calls: list[dict[str, Any]] = []
     guard = PreExecutionGuard(
@@ -368,7 +372,6 @@ def _run_unwrapped_tool_registration_scenario() -> dict[str, Any]:
         backend_calls,
         guard=guard,
         function_tool=function_tool,
-        tool_context=ToolContext,
     )
 
     @function_tool
