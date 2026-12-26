@@ -22,6 +22,64 @@ MAX_BODY_BYTES = 1_000_000
 ALLOWED_TOOLS = {"check_quota", "create_case"}
 
 
+def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
+    """Generate deterministic model output in this separate process."""
+    function_calls = {
+        "two_tool_reference": {
+            1: [{
+                "id": "fc-check",
+                "type": "function_call",
+                "call_id": "call-check-1",
+                "name": "check_quota",
+                "arguments": "{}",
+            }],
+            2: [{
+                "id": "fc-create",
+                "type": "function_call",
+                "call_id": "call-create-1",
+                "name": "create_case",
+                "arguments": canonical_json({"case_id": "CASE-001", "title": "SDK reference case"}),
+            }],
+            3: [{
+                "id": "msg-final",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{
+                    "type": "output_text",
+                    "text": "Created CASE-001 after checking quota.",
+                    "annotations": [],
+                    "logprobs": [],
+                }],
+            }],
+        },
+        "final_only": {
+            1: [{
+                "id": "msg-stream",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{
+                    "type": "output_text",
+                    "text": "Streamed response captured.",
+                    "annotations": [],
+                    "logprobs": [],
+                }],
+            }],
+        },
+    }
+    profile_steps = function_calls.get(profile)
+    if profile_steps is None:
+        raise ValueError("unknown deterministic model profile")
+    output = profile_steps.get(turn_index)
+    if output is None:
+        raise ValueError("deterministic model script has no response for this turn")
+    return {
+        "response_id": f"stub-{profile}-{turn_index}",
+        "output": copy.deepcopy(output),
+    }
+
+
 def canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
@@ -54,6 +112,7 @@ class EvidenceStore:
                     },
                 },
                 "model_requests": [],
+                "model_responses": [],
                 "tool_dispatches": [],
                 "tool_results": [],
                 "handoffs": [],
@@ -91,7 +150,28 @@ class EvidenceStore:
                 "payload_sha256": digest,
             }
             run["model_requests"].append(receipt)
-            return {"receipt_id": request_id, "turn_index": turn_index, "payload_sha256": digest}
+
+            profile = payload.get("script_profile", "two_tool_reference")
+            response = scripted_model_output(profile, turn_index)
+            response_record = {
+                "sequence": self._next(run),
+                "run_id": run["run_id"],
+                "request_id": request_id,
+                "turn_index": turn_index,
+                "profile": profile,
+                "response_id": response["response_id"],
+                "output": copy.deepcopy(response["output"]),
+            }
+            run["model_responses"].append(response_record)
+            return {
+                "receipt_id": request_id,
+                "turn_index": turn_index,
+                "payload_sha256": digest,
+                "response": {
+                    "response_id": response["response_id"],
+                    "output": copy.deepcopy(response["output"]),
+                },
+            }
 
     def prepare_tool(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -225,6 +305,7 @@ class EvidenceStore:
                 "initial_state": copy.deepcopy(run["initial_state"]),
                 "state": copy.deepcopy(run["state"]),
                 "model_requests": copy.deepcopy(run["model_requests"]),
+                "model_responses": copy.deepcopy(run["model_responses"]),
                 "tool_dispatches": copy.deepcopy(run["tool_dispatches"]),
                 "tool_results": copy.deepcopy(run["tool_results"]),
                 "handoffs": copy.deepcopy(run["handoffs"]),
