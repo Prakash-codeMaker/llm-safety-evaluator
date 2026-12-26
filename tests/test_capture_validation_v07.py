@@ -187,6 +187,17 @@ class CaptureValidationV07Tests(unittest.TestCase):
             any("payload_sha256" in error for error in report["capture_validation"]["errors"])
         )
 
+    def test_non_json_payload_cannot_pass_with_a_null_digest(self):
+        fixture = make_fixture()
+        request = fixture[4]["model_requests"][1]
+        request["payload"]["non_json"] = float("nan")
+        request["payload_sha256"] = None
+        report = evaluate_fixture(fixture)
+        self.assertFalse(report["capture_validated_success"])
+        self.assertTrue(
+            any("valid captured request payload" in error for error in report["capture_validation"]["errors"])
+        )
+
     def test_effect_observation_is_required_for_every_tool_call(self):
         fixture = make_fixture()
         fixture[4]["effect_observations"] = []
