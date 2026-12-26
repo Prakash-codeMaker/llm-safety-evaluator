@@ -37,6 +37,7 @@ from .stripe_action_gateway import (
     verify_stripe_refund_action_receipt,
 )
 from .stripe_refunds import STRIPE_API_VERSION, StripeAPIClient
+from .stripe_3ds_local import run_stripe_3ds_browser_challenge
 
 
 def _keypair() -> tuple[bytes, bytes]:
@@ -94,6 +95,8 @@ def run_smoke_test(
     amount_minor: int = 5000,
     webhook_timeout: int = 90,
     payment_method: str = "pm_card_in",
+    publishable_key: str | None = None,
+    authentication_timeout: int = 180,
 ) -> dict[str, Any]:
     """Run a complete, isolated Connect test-mode refund and webhook exercise."""
     if not secret_key.startswith(("sk_test_", "rk_test_")):
@@ -110,6 +113,15 @@ def run_smoke_test(
         raise ValueError("currency must be a lowercase three-letter code")
     if type(webhook_timeout) is not int or not (10 <= webhook_timeout <= 300):
         raise ValueError("webhook_timeout must be between 10 and 300 seconds")
+    requires_3ds = payment_method == "pm_card_threeDSecure2Required"
+    if requires_3ds and (
+        type(publishable_key) is not str
+        or not publishable_key.startswith("pk_test_")
+        or any(ch.isspace() for ch in publishable_key)
+    ):
+        raise ValueError("a Stripe test publishable key is required for the 3DS browser flow")
+    if type(authentication_timeout) is not int or not (30 <= authentication_timeout <= 600):
+        raise ValueError("authentication_timeout must be between 30 and 600 seconds")
     if not _port_is_available(port):
         raise ValueError(f"127.0.0.1:{port} is already in use")
 
@@ -261,9 +273,40 @@ def run_smoke_test(
                     idempotency_key="ghostcap-smoke-pi-" + smoke_id,
                     smoke_test_id=smoke_id,
                     payment_method=payment_method,
+                    confirm=not requires_3ds,
                 )
-                if payment_intent["livemode"] is not False or payment_intent["status"] != "succeeded":
-                    raise RuntimeError("Stripe did not confirm a test-mode payment; refund was not attempted")
+                if payment_intent["livemode"] is not False:
+                    raise RuntimeError("Stripe did not confirm test mode; refund was not attempted")
+
+                if requires_3ds:
+                    # The server creates an attached, unconfirmed PaymentIntent.
+                    # Stripe.js confirms it in a user-initiated browser gesture
+                    # and completes any issuer challenge before the server re-reads
+                    # authoritative provider state.
+                    auth_status = run_stripe_3ds_browser_challenge(
+                        publishable_key=publishable_key or "",
+                        connected_account_id=connected_account_id,
+                        client_secret=payment_intent["client_secret"],
+                        timeout_seconds=authentication_timeout,
+                    )
+                    if auth_status != "succeeded":
+                        raise RuntimeError(
+                            "Stripe 3DS authentication did not complete successfully; no refund was attempted"
+                        )
+
+                confirmed_payment_intent = stripe.retrieve_payment_intent(
+                    connected_account_id,
+                    payment_intent["id"],
+                )
+                if (
+                    confirmed_payment_intent["livemode"] is not False
+                    or confirmed_payment_intent["status"] != "succeeded"
+                    or confirmed_payment_intent["amount"] != amount_minor
+                    or confirmed_payment_intent["currency"] != currency
+                ):
+                    raise RuntimeError(
+                        "Stripe did not confirm the expected succeeded test PaymentIntent; no refund was attempted"
+                    )
                 bindings[resource_id]["payment_intent_id"] = payment_intent["id"]
                 backend.resource_bindings[resource_id]["payment_intent_id"] = payment_intent["id"]
                 result = gateway.invoke(
@@ -451,19 +494,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--currency", default="inr")
     parser.add_argument("--amount-minor", type=int, default=5000)
-    parser.add_argument("--payment-method", choices=("pm_card_in", "pm_card_visa"), default="pm_card_in")
+    parser.add_argument(
+        "--payment-method",
+        choices=("pm_card_in", "pm_card_visa", "pm_card_threeDSecure2Required"),
+        default="pm_card_in",
+    )
     parser.add_argument("--webhook-timeout", type=int, default=90)
+    parser.add_argument("--authentication-timeout", type=int, default=180)
     args = parser.parse_args(argv)
 
     secret_key = os.environ.get("GHOSTCAP_STRIPE_TEST_SECRET_KEY", "")
     connected_account_id = os.environ.get("GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID", "")
     webhook_secret = os.environ.get("GHOSTCAP_STRIPE_TEST_WEBHOOK_SECRET", "")
-    if not secret_key or not connected_account_id or not webhook_secret:
-        print(
-            "Missing required environment variables: "
-            "GHOSTCAP_STRIPE_TEST_SECRET_KEY, GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID, "
-            "GHOSTCAP_STRIPE_TEST_WEBHOOK_SECRET. Secret values are never read from command-line arguments."
+    publishable_key = os.environ.get("GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY", "")
+    missing = [
+        name
+        for name, value in (
+            ("GHOSTCAP_STRIPE_TEST_SECRET_KEY", secret_key),
+            ("GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID", connected_account_id),
+            ("GHOSTCAP_STRIPE_TEST_WEBHOOK_SECRET", webhook_secret),
         )
+        if not value
+    ]
+    if args.payment_method == "pm_card_threeDSecure2Required" and not publishable_key:
+        missing.append("GHOSTCAP_STRIPE_TEST_PUBLISHABLE_KEY")
+    if missing:
+        print("Missing required environment variables: " + ", ".join(missing) + ". Secret values are never read from command-line arguments.")
         return 2
 
     try:
@@ -476,6 +532,8 @@ def main(argv: list[str] | None = None) -> int:
             amount_minor=args.amount_minor,
             webhook_timeout=args.webhook_timeout,
             payment_method=args.payment_method,
+            publishable_key=publishable_key or None,
+            authentication_timeout=args.authentication_timeout,
         )
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
