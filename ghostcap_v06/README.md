@@ -69,7 +69,7 @@ Important semantics:
 
 - `state_before` is the state snapshot captured immediately before the tool invocation.
 - `visible_before_turn` is set only when the host runtime confirms the result was included in a model-visible turn. A result that was never exposed remains explicit `null`; a dependency requiring observation will fail.
-- `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
+- `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. A non-empty `forbidden_effect_paths` list automatically requires explicit effect annotations for every tool result; missing coverage prevents strict success. Set `require_effect_annotations: true` to require complete effect annotations even when no forbidden paths are declared.
 - The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
 
 ## Wrap actual Python tool calls

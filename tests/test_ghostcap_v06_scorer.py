@@ -182,6 +182,42 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["forbidden_effects_absent"])
 
+    def test_forbidden_effect_contract_requires_annotations_by_default(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "forbidden-effect-coverage",
+            "required_events": [{"id": "write", "tool": "write_target", "arguments": {"id": "T"},
+                                 "result": {"written": True}}],
+            "dependencies": [], "goal_state": {"target.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["accounts.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_target", arguments={"id": "T"}),
+            ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {}, {"target": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertTrue(result["effect_annotations_required"])
+        self.assertFalse(result["effect_annotations_complete"])
+        self.assertEqual(result["effect_annotations_missing_call_ids"], ["w"])
+
+    def test_forbidden_effect_contract_accepts_explicit_empty_annotations(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "forbidden-effect-no-effects",
+            "required_events": [{"id": "write", "tool": "write_target", "arguments": {"id": "T"},
+                                 "result": {"written": True}}],
+            "dependencies": [], "goal_state": {"target.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["accounts.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "w", turn_index=1, tool="write_target", arguments={"id": "T"}),
+            ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2,
+               effects=[]),
+        ]
+        result = evaluate(contract, trace, {}, {"target": {"done": True}})
+        self.assertTrue(result["strict_success"], result)
+        self.assertTrue(result["effect_annotations_required"])
+        self.assertTrue(result["effect_annotations_complete"])
+
     def test_duplicate_write_exceeds_cardinality(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "single-write",
