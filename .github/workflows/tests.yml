@@ -14,6 +14,7 @@ permissions:
   contents: read
 
 jobs:
+  # Validate catalog and matrix-plan additions on this feature branch without provider calls.
   unit-tests:
     runs-on: ubuntu-latest
     strategy:
