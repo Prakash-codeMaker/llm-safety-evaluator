@@ -360,7 +360,8 @@ def build_plan(
         "max_model_calls": max_model_calls,
         "maximum_planned_model_requests": maximum_planned_model_requests,
         "max_output_tokens_per_request": max_output_tokens,
-        "maximum_generated_output_tokens": max_model_calls * max_output_tokens,
+        "maximum_generated_output_tokens": maximum_planned_model_requests * max_output_tokens,
+        "absolute_output_token_ceiling_from_request_cap": max_model_calls * max_output_tokens,
         "provider_retries": 0,
         "model_request_timeout_seconds": 60,
         "capture": "separate local GHOSTCAP service; distinct writer and consumer credentials",
@@ -807,7 +808,8 @@ async def run_suite(
         "max_model_calls": max_model_calls,
         "maximum_planned_model_requests": plan["maximum_planned_model_requests"],
         "max_output_tokens_per_request": max_output_tokens,
-        "maximum_generated_output_tokens": max_model_calls * max_output_tokens,
+        "maximum_generated_output_tokens": plan["maximum_planned_model_requests"] * max_output_tokens,
+        "absolute_output_token_ceiling_from_request_cap": max_model_calls * max_output_tokens,
         "actual_model_requests": sum(
             record.get("observed_model_turns", 0)
             for record in records
