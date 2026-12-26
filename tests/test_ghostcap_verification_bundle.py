@@ -1,6 +1,7 @@
 """Tests for portable, offline GHOSTCAP evidence verification and signed receipts."""
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import io
@@ -190,7 +191,31 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         )
         self.assertTrue(verified["verified"], verified)
         self.assertTrue(verified["strict_success"])
+        self.assertTrue(verified["assured_success"])
+        self.assertEqual(
+            verified["action_receipt_assurance"],
+            {"required": False, "status": "not_required", "execution_assured": None},
+        )
         self.assertEqual(verified["verifier_key_id"], "review-node-1")
+
+    def test_legacy_v1_verifier_receipt_remains_verifiable_but_scope_is_task_only(self):
+        receipt = self.make_receipt()
+        receipt.pop("action_receipt_assurance")
+        receipt["schema"] = "ghostcap.verification-receipt.v1"
+        receipt.pop("signature")
+        private_key = serialization.load_pem_private_key(
+            self.verifier_private_pem, password=None,
+        )
+        payload = json.dumps(
+            receipt, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        receipt["signature"] = base64.b64encode(private_key.sign(payload)).decode("ascii")
+
+        verified = self.verify_receipt(receipt)
+        self.assertTrue(verified["verified"], verified)
+        self.assertIsNone(verified["assured_success"])
+        self.assertEqual(verified["assurance_scope"], "legacy_v1_task_contract_only")
 
     def test_verifier_receipt_round_trip_with_optional_action_receipts_member(self):
         # Optional supported bundle members are included in the verifier-signed
@@ -335,6 +360,9 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
 
         capture_public_path = self.root / "capture-public.pem"
         capture_public_path.write_bytes(self.public_pem)
+        verifier_private_path = self.root / "verifier-private.pem"
+        verifier_private_path.write_bytes(self.verifier_private_pem)
+        receipt_path = self.root / "verifier-receipt.json"
         report_path = self.root / "verification-report.json"
         arguments = [
             "--bundle", str(self.root),
@@ -347,6 +375,9 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             f"offline-action-issuer=offline-action-key={action_public_path}",
             "--trusted-action-source",
             "offline-action-issuer=ghostcap-sandbox-refund-backend",
+            "--receipt-out", str(receipt_path),
+            "--verifier-key-id", "review-node-1",
+            "--verifier-private-key", str(verifier_private_path),
             "--out", str(report_path),
             "--quiet",
         ]
@@ -357,6 +388,19 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         self.assertTrue(report["strict_success"])
         self.assertEqual(report["action_receipt_assurance"]["status"], "missing")
         self.assertFalse(report["action_receipt_assurance"]["execution_assured"])
+
+        # A signed receipt must preserve the distinction: task strict_success
+        # is true, but overall assured_success is false because the required
+        # backend action receipt was missing.
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        verified_receipt = self.verify_receipt(receipt)
+        self.assertTrue(verified_receipt["verified"], verified_receipt)
+        self.assertTrue(verified_receipt["strict_success"])
+        self.assertFalse(verified_receipt["assured_success"])
+        self.assertEqual(
+            verified_receipt["action_receipt_assurance"],
+            {"required": True, "status": "missing", "execution_assured": False},
+        )
 
     def test_contract_declared_backend_action_is_verified_end_to_end(self):
         action_key = Ed25519PrivateKey.generate()
@@ -552,6 +596,21 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             issued_at="2026-12-22T09:00:00Z",
         )
         self.write_bundle()
+
+        # The lower-level verify_bundle() result does not run backend receipt
+        # assurance. A verifier receipt must therefore label this as
+        # not_evaluated rather than imply that the declared action was assured.
+        direct_report = self.verify()
+        direct_receipt = self.make_receipt(direct_report)
+        direct_verified = self.verify_receipt(direct_receipt)
+        self.assertTrue(direct_verified["verified"], direct_verified)
+        self.assertTrue(direct_verified["strict_success"])
+        self.assertFalse(direct_verified["assured_success"])
+        self.assertEqual(
+            direct_verified["action_receipt_assurance"],
+            {"required": True, "status": "not_evaluated", "execution_assured": False},
+        )
+
         capture_public_path = self.root / "capture-public.pem"
         capture_public_path.write_bytes(self.public_pem)
         stderr = io.StringIO()
