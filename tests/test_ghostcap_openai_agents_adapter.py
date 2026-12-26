@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from enum import Enum
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -82,6 +83,92 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         result = hooks.to_trace()[1]
         self.assertIsNone(result["visible_before_turn"])
+
+    async def test_agent_display_name_is_captured_as_descriptive_metadata(self):
+        captured_events = []
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+            capture_event_sink=captured_events.append,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        agent = SimpleNamespace(name="triage-agent")
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, agent, None)
+        await hooks.on_tool_end(context, agent, None, {"status": "ok"})
+
+        trace_call = hooks.to_trace()[0]
+        self.assertEqual(trace_call["agent_display_name"], "triage-agent")
+        self.assertEqual(captured_events[0]["agent_display_name"], "triage-agent")
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_missing_agent_display_name_does_not_block_tool_capture(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label-missing",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertNotIn("agent_display_name", hooks.to_trace()[0])
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_str_enum_agent_display_name_is_normalized_for_capture(self):
+        class AgentName(str, Enum):
+            TRIAGE = "triage-agent"
+
+        captured_events = []
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+            capture_event_sink=captured_events.append,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label-enum",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        agent = SimpleNamespace(name=AgentName.TRIAGE)
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, agent, None)
+        await hooks.on_tool_end(context, agent, None, {"status": "ok"})
+
+        trace_call = hooks.to_trace()[0]
+        self.assertEqual(trace_call["agent_display_name"], "triage-agent")
+        self.assertIs(type(trace_call["agent_display_name"]), str)
+        self.assertEqual(captured_events[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(captured_events[0]["agent_display_name"]), str)
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_agent_display_name_length_limit_is_explicit(self):
+        async def capture_name(name, call_id):
+            captured_events = []
+            hooks = OpenAIAgentsHooks(capture_event_sink=captured_events.append)
+            context = SimpleNamespace(
+                tool_call_id=call_id,
+                tool_name="lookup",
+                tool_arguments="{}",
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            await hooks.on_tool_start(context, SimpleNamespace(name=name), None)
+            return hooks, captured_events
+
+        accepted, accepted_events = await capture_name("x" * 256, "call-agent-name-max")
+        self.assertEqual(accepted.to_trace()[0]["agent_display_name"], "x" * 256)
+        self.assertEqual(accepted_events[0]["agent_display_name"], "x" * 256)
+        self.assertEqual(accepted.instrumentation_errors, [])
+
+        omitted, omitted_events = await capture_name("x" * 257, "call-agent-name-too-long")
+        self.assertNotIn("agent_display_name", omitted.to_trace()[0])
+        self.assertNotIn("agent_display_name", omitted_events[0])
+        self.assertEqual(omitted.instrumentation_errors, [])
 
     async def test_repeated_context_item_does_not_mark_visibility_twice(self):
         hooks = OpenAIAgentsHooks(
