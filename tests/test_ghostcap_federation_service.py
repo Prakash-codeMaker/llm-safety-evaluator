@@ -373,6 +373,16 @@ class FederationApiTests(unittest.TestCase):
         with self.assertRaisesRegex(FederationConfigurationError, "permissions must be 0600"):
             _load_config(config_path)
 
+    def test_config_loader_rejects_excessively_nested_json(self):
+        config_path = self.root / "deep-federation-config.json"
+        config_path.write_text("[" * 101 + "0" + "]" * 101, encoding="utf-8")
+        config_path.chmod(0o600)
+        with self.assertRaisesRegex(
+            FederationConfigurationError,
+            "maximum JSON container nesting depth",
+        ):
+            _load_config(config_path)
+
     def test_configuration_rejects_shared_verifier_key_and_duplicate_tokens(self):
         shared = {
             "org-a": self.organizations["org-a"],

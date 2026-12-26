@@ -21,6 +21,7 @@ from .capture_service import (
     _strict_json_object_pairs,
     _reject_nonstandard_json_constant,
 )
+from .strict_json import read_strict_json
 from .transparency_log import (
     _connect_log,
     append_receipt,
@@ -396,18 +397,11 @@ def create_federation_app(
 def _load_config(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         raise FederationConfigurationError("config path must be a regular non-symlink file")
-    if path.stat().st_size > MAX_CONFIG_BYTES:
-        raise FederationConfigurationError("config file exceeds 1 MiB")
     if os.name == "posix" and path.stat().st_mode & 0o077:
         raise FederationConfigurationError("federation config file permissions must be 0600 or stricter")
-    raw = path.read_bytes()
     try:
-        config = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_strict_json_object_pairs,
-            parse_constant=_reject_nonstandard_json_constant,
-        )
-    except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        config = read_strict_json(path, max_bytes=MAX_CONFIG_BYTES)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
         raise FederationConfigurationError(f"invalid federation config JSON: {exc}") from exc
     if type(config) is not dict:
         raise FederationConfigurationError("federation config must be a JSON object")
