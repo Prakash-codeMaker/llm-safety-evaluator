@@ -1,4 +1,4 @@
-"""Audit trace coverage against an enforcement-ready 12-field event profile.
+"""Audit trace coverage against a 12-field event-context profile.
 
 The audit measures field presence only. It never upgrades caller-supplied labels
 into trusted identity, approval, clock, source-system or state evidence.
@@ -151,7 +151,7 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
     event_timestamps_present = sum(
         1 for event in trace
         if type(event) is dict and event.get("kind") in {"tool_call", "tool_result"}
-        and _present(event.get("timestamp"))
+        and _present("timestamp", event)
     )
     lifecycle_event_count = sum(
         1 for event in trace
