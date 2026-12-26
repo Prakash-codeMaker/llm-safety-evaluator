@@ -77,7 +77,15 @@ jobs:
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+        # Temporary, narrowly scoped risk acceptance: Streamlit brings Pillow transitively;
+        # this repository does not use Pillow ImageMath. Upstream merged the fix in
+        # python-pillow/Pillow commit f1d7ae17507a9131ee5f7599dd045a6ef4d40e08, but
+        # the GitHub advisory still lists no patched PyPI release. Re-check by 2027-01-09.
+        # All other vulnerability IDs remain enforced by pip-audit.
+        run: >-
+          pip-audit -r requirements-test.txt -r backend/requirements.txt
+          -r frontend/requirements.txt --ignore-vuln CVE-2026-137940
+          --progress-spinner=off
 
   telegraph-mcp-free-preflight:
     runs-on: ubuntu-latest
