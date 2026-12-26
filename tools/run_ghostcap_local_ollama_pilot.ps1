@@ -28,10 +28,30 @@ function Protect-DirectoryForCurrentUser {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
         throw "This launcher currently supports Windows only."
     }
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $sid = $identity.User.Value
-    $null = & icacls.exe $Path /inheritance:r /grant:r "*$($sid):(OI)(CI)F"
-    if ($LASTEXITCODE -ne 0) { throw "Could not restrict access to the private run directory: $Path" }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    if ($null -eq $sid) { throw "Could not determine the current Windows user SID." }
+
+    # Replace, rather than merely append to, any pre-existing ACL entries.
+    $security = [System.Security.AccessControl.DirectorySecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    $security.SetOwner($sid)
+    $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        $sid,
+        [System.Security.AccessControl.FileSystemRights]::FullControl,
+        $inheritance,
+        [System.Security.AccessControl.PropagationFlags]::None,
+        [System.Security.AccessControl.AccessControlType]::Allow
+    )
+    $security.AddAccessRule($rule)
+    Set-Acl -LiteralPath $Path -AclObject $security
+
+    $verified = Get-Acl -LiteralPath $Path
+    if (-not $verified.AreAccessRulesProtected) { throw "Private directory still inherits access rules: $Path" }
+    foreach ($entry in $verified.Access) {
+        $entrySid = $entry.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($entrySid -ne $sid.Value) { throw "Private directory has an unexpected access principal: $($entry.IdentityReference)" }
+    }
 }
 
 function Get-FreeLoopbackPort {
@@ -154,6 +174,8 @@ $dependencyFreezeHash = $null
 $runnerExitCode = $null
 $validatorExitCode = $null
 $publicKeyHash = $null
+$privateKeyRemoved = $false
+$privateKeyPath = Join-Path $runDir "capture-private.pem"
 $launcherHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
 try {
@@ -192,7 +214,7 @@ try {
 
     $env:GHOSTCAP_CAPTURE_URL = "http://127.0.0.1:$port"
     $env:GHOSTCAP_CAPTURE_KEY_ID = "ghostcap-local-$runId"
-    $env:GHOSTCAP_CAPTURE_SIGNING_KEY_FILE = Join-Path $runDir "capture-private.pem"
+    $env:GHOSTCAP_CAPTURE_SIGNING_KEY_FILE = $privateKeyPath
     $env:GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE = Join-Path $runDir "capture-public.pem"
     $env:GHOSTCAP_CAPTURE_BEARER_TOKEN = New-GhostcapToken
     $env:GHOSTCAP_CAPTURE_CONSUMER_TOKEN = New-GhostcapToken
@@ -245,6 +267,13 @@ try {
         $taskkill = Get-Command taskkill.exe -ErrorAction SilentlyContinue
         if ($taskkill) { & $taskkill.Source /PID $captureProcess.Id /T /F 2>$null | Out-Null }
         if (-not $captureProcess.HasExited) { Stop-Process -Id $captureProcess.Id -Force -ErrorAction SilentlyContinue }
+        try { Wait-Process -Id $captureProcess.Id -Timeout 10 -ErrorAction SilentlyContinue } catch { }
+    }
+    if (Test-Path -LiteralPath $privateKeyPath -PathType Leaf) {
+        try {
+            Remove-Item -LiteralPath $privateKeyPath -Force -ErrorAction Stop
+            $privateKeyRemoved = -not (Test-Path -LiteralPath $privateKeyPath)
+        } catch { Write-Warning "The temporary private key could not be removed: $($_.Exception.Message)" }
     }
     foreach ($name in $envNames) {
         $previous = $oldEnv[$name]
@@ -264,7 +293,7 @@ try {
         repository = [ordered]@{ path = $repoRoot; branch = $branch; commit = $commit; remote_head_verified = [bool]$RequireRemoteHead; remote_head = $remoteHead; worktree_porcelain = $worktreeState }
         runtime = [ordered]@{ os = [Environment]::OSVersion.VersionString; powershell = $PSVersionTable.PSVersion.ToString(); python = $pythonVersionText; python_packages_file = "python-environment.txt"; python_environment_sha256 = $dependencyFreezeHash; launcher_sha256 = $launcherHash }
         model = [ordered]@{ provider = "ollama"; name_requested = $Model; digest = $modelInfo.digest; size_bytes = $modelInfo.size; modified_at = $modelInfo.modified_at; ollama_version = $ollamaVersionInfo.version; endpoint = "http://127.0.0.1:11434" }
-        capture = [ordered]@{ endpoint = "http://127.0.0.1:$port"; key_id = "ghostcap-local-$runId"; database = "capture.sqlite3"; private_key_file = "capture-private.pem"; public_key_file = "capture-public.pem"; public_key_sha256 = $publicKeyHash; credentials_written_to_manifest = $false }
+        capture = [ordered]@{ endpoint = "http://127.0.0.1:$port"; key_id = "ghostcap-local-$runId"; database = "capture.sqlite3"; private_key_file = $null; private_key_removed_after_service_shutdown = $privateKeyRemoved; public_key_file = "capture-public.pem"; public_key_sha256 = $publicKeyHash; credentials_written_to_manifest = $false }
         budget = [ordered]@{ scenario_count = 5; repetitions = 1; max_turns_per_case = $MaxTurns; suite_max_model_calls = $MaxModelCalls; requested_output_tokens_per_call = $MaxOutputTokens; note = "Output token cap is requested from the local model and depends on provider/model honoring it." }
         report = [ordered]@{ path = if (Test-Path -LiteralPath $reportPath -PathType Leaf) { "ghostcap_ollama_adversarial_suite.json" } else { $null }; sha256 = $reportHash }
         logs = [ordered]@{ capture_stdout = "capture.stdout.log"; capture_stderr = "capture.stderr.log"; launcher_transcript = "launcher-transcript.txt" }
