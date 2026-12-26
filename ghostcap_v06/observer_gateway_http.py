@@ -9,10 +9,11 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import socket
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import BoundedSemaphore, Thread
 from urllib.parse import urlsplit
 from typing import Any
 
@@ -27,6 +28,8 @@ from .observer_gateway import (
 
 _MAX_HTTP_BODY = 1024 * 1024
 _MAX_HTTP_RESPONSE = 16 * 1024 * 1024
+_DEFAULT_REQUEST_TIMEOUT_SECONDS = 10.0
+_DEFAULT_MAX_CONCURRENT_REQUESTS = 32
 
 
 class ObserverGatewayRemoteError(RuntimeError):
@@ -91,6 +94,54 @@ def _validate_client_config(base_url: str, token: str, timeout: float, label: st
     return base_url.rstrip("/")
 
 
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Threaded server with a hard cap on admitted requests."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        request_handler: type[BaseHTTPRequestHandler],
+        *,
+        max_concurrent_requests: int,
+    ) -> None:
+        self._request_slots = BoundedSemaphore(max_concurrent_requests)
+        super().__init__(server_address, request_handler)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._request_slots.acquire(blocking=False):
+            body = b'{"error_type":"Overloaded","message":"observer gateway request capacity is full"}'
+            response = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json; charset=utf-8\r\n"
+                b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n"
+                b"Cache-Control: no-store\r\n"
+                b"Connection: close\r\n"
+                b"Retry-After: 1\r\n\r\n"
+                + body
+            )
+            try:
+                request.sendall(response)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
+
+
 def create_observer_gateway_server(
     gateway: LocalPythonToolGateway,
     *,
@@ -99,8 +150,15 @@ def create_observer_gateway_server(
     host: str = "127.0.0.1",
     port: int = 0,
     shutdown_on_close: bool = False,
+    request_timeout_seconds: float = _DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    max_concurrent_requests: int = _DEFAULT_MAX_CONCURRENT_REQUESTS,
 ) -> ThreadingHTTPServer:
-    """Create a loopback-only server with separate producer and controller credentials."""
+    """Create a bounded loopback server with separate producer/controller credentials.
+
+    Incomplete or slow HTTP requests are limited by request_timeout_seconds.
+    At most max_concurrent_requests handler threads are admitted at once;
+    excess connections receive a retryable HTTP 503 without creating a thread.
+    """
     if not isinstance(gateway, LocalPythonToolGateway):
         raise TypeError("gateway must be a LocalPythonToolGateway")
     if type(producer_token) is not str or len(producer_token) < 32 or len(producer_token) > 512:
@@ -115,10 +173,21 @@ def create_observer_gateway_server(
         raise ValueError("port must be an integer between 0 and 65535")
     if type(shutdown_on_close) is not bool:
         raise ValueError("shutdown_on_close must be a boolean")
+    if (
+        type(request_timeout_seconds) not in (int, float)
+        or not 0.1 <= request_timeout_seconds <= 120
+    ):
+        raise ValueError("request_timeout_seconds must be between 0.1 and 120 seconds")
+    if (
+        type(max_concurrent_requests) is not int
+        or not 1 <= max_concurrent_requests <= 128
+    ):
+        raise ValueError("max_concurrent_requests must be an integer between 1 and 128")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "GHOSTCAPObserver/1"
         sys_version = ""
+        timeout = float(request_timeout_seconds)
 
         def log_message(self, _format: str, *args: Any) -> None:
             # Do not log request headers, bearer tokens, tool arguments or outputs.
@@ -217,6 +286,12 @@ def create_observer_gateway_server(
                 self._send(200, response)
                 if shutdown_on_close:
                     Thread(target=self.server.shutdown, daemon=True).start()
+            except TimeoutError:
+                self.close_connection = True
+                try:
+                    self._send(408, {"error_type": "RequestTimeout", "message": "request body was not received in time"})
+                except OSError:
+                    pass
             except (ValueError, ObserverValidationError) as exc:
                 self._send(400, {"error_type": type(exc).__name__, "message": str(exc)[:256]})
             except KeyError:
@@ -237,10 +312,11 @@ def create_observer_gateway_server(
         def do_DELETE(self) -> None:
             self._send(405, {"error_type": "MethodNotAllowed", "message": "method not allowed"})
 
-    server = ThreadingHTTPServer((host, port), Handler)
-    server.daemon_threads = True
-    server.allow_reuse_address = True
-    return server
+    return _BoundedThreadingHTTPServer(
+        (host, port),
+        Handler,
+        max_concurrent_requests=max_concurrent_requests,
+    )
 
 
 class _LoopbackHTTPClient:
