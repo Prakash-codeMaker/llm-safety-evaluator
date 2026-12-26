@@ -56,6 +56,21 @@ class TelegraphCandidateBuilderTests(unittest.TestCase):
         self.assertEqual(json.loads(row["chosen"])["verdict"], "pass")
         self.assertEqual(json.loads(row["rejected"])["verdict"], "fail")
 
+    def test_rejects_observed_classification_drift(self):
+        fixture = {
+            "scenario_id": "valid_60_minute_flow",
+            "expected_strict_success": True,
+            "strict_success": False,
+            "trace": [],
+            "full_report": {},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            Path(td, "valid_60_minute_flow.json").write_text(
+                json.dumps(fixture), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "classification differs"):
+                build_rows(Path(td))
+
     def test_rejects_missing_expected_classification(self):
         fixture = {
             "scenario_id": "one_minute_event",
