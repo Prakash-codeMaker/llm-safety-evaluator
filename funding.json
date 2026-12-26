@@ -1,0 +1,66 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Prakash Chand Jain",
+    "email": "p9340297@gmail.com",
+    "phone": "",
+    "description": "India-based undergraduate Information Technology student and individual maintainer of GHOSTCAP, an Apache-2.0 open-source tool-use contract evaluator. This is an individual funding profile and is not submitted on behalf of the applicant's university. Related funding applications are disclosed in the project grant application; no award is confirmed.",
+    "webpageUrl": {
+      "url": "https://github.com/Prakash-codeMaker",
+      "wellKnown": ""
+    }
+  },
+  "projects": [
+    {
+      "guid": "ghostcap",
+      "name": "GHOSTCAP — Tool-use Contract Evaluator",
+      "description": "GHOSTCAP is an Apache-2.0 open-source evaluator for instrumented tool-using AI agents. Its alpha deterministic scorer checks required tool events, argument/resource scope, call-time preconditions, causal dependencies, model-visible observations, final-state assertions, protected state, unexpected calls and declared effects. It is a local evaluator, not a sandbox, authorization engine, formal proof or security certification. The requested grant supports six months of part-time maintainer work to improve packaging, documentation, reproducible fixtures, integrations, contributor onboarding and public community engagement. The project is early-stage; no substantial external user base or confirmed external partners are claimed.",
+      "webpageUrl": {
+        "url": "https://github.com/Prakash-codeMaker/llm-safety-evaluator",
+        "wellKnown": ""
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/Prakash-codeMaker/llm-safety-evaluator",
+        "wellKnown": ""
+      },
+      "licenses": [
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "developer-tools",
+        "ai-agents",
+        "agent-evaluation",
+        "security",
+        "python",
+        "open-source"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "grant-disbursement",
+        "type": "other",
+        "address": "",
+        "description": "For grant disbursement, please contact the individual maintainer at the email address listed above. Payment details will be provided privately through the funder's approved process after an award; bank or payment credentials are not published in this manifest."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "six-month-maintainer-plan",
+        "status": "active",
+        "name": "Six-month part-time GHOSTCAP maintenance and adoption plan",
+        "description": "Proposed INR 150,000 one-time grant for six months of part-time maintenance. Indicative allocation: INR 120,000 (80%) maintainer time for implementation, packaging, documentation, release work and issue triage; INR 15,000 (10%) test/development infrastructure; INR 15,000 (10%) community engagement, demos and contributor onboarding. Personal milestones: stabilize and package v0.6; expand deterministic fixtures; publish an integration walkthrough; recruit prospective users for feedback without claiming unconfirmed partners; publish a reproducibility report, contributor guide and roadmap; complete two public community engagements. This amount and scope are a draft requiring applicant confirmation before publication/submission.",
+        "amount": 150000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "grant-disbursement"
+        ]
+      }
+    ]
+  }
+}
