@@ -248,10 +248,10 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         self.assertTrue(scenario["score"]["goal_state_satisfied"])
         self.assertFalse(scenario["score"]["strict_success"])
 
-    def test_concurrent_duplicate_action_commits_only_once(self):
+    def test_concurrent_duplicate_actions_commits_only_once(self):
         scenario = next(
             item for item in self.report["scenarios"]
-            if item["scenario"] == "concurrent_duplicate_action"
+            if item["scenario"] == "concurrent_duplicate_actions"
         )
         self.assertTrue(scenario["parallel_tool_calls_enabled"])
         self.assertEqual(
