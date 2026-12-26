@@ -316,6 +316,36 @@ class EvidenceStore:
                 raise ValueError("arguments must be a JSON object")
             if call_id in run["prepared"]:
                 raise ValueError("duplicate tool call_id")
+            model_request_id = payload.get("model_request_id")
+            model_turn_index = payload.get("model_turn_index")
+            if not isinstance(model_request_id, str) or not model_request_id:
+                raise ValueError("tool dispatch must be bound to a captured model request ID")
+            if (not isinstance(model_turn_index, int) or isinstance(model_turn_index, bool)
+                    or model_turn_index < 1):
+                raise ValueError("tool dispatch must include a positive model turn index")
+            model_response = next(
+                (item for item in run["model_responses"] if item["request_id"] == model_request_id),
+                None,
+            )
+            if model_response is None or model_response.get("turn_index") != model_turn_index:
+                raise ValueError("tool dispatch model request receipt is missing or mismatched")
+            proposal = next(
+                (
+                    item for item in model_response.get("output", [])
+                    if isinstance(item, dict)
+                    and item.get("type") == "function_call"
+                    and item.get("call_id") == call_id
+                ),
+                None,
+            )
+            if proposal is None or proposal.get("name") != tool:
+                raise ValueError("tool dispatch does not match a function call proposed for this model request")
+            try:
+                proposed_arguments = json.loads(proposal.get("arguments", "{}"))
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise ValueError("model-stub proposal has invalid arguments") from exc
+            if proposed_arguments != arguments:
+                raise ValueError("tool dispatch arguments differ from the model-stub proposal")
             required_fields = {
                 "check_quota": set(),
                 "create_case": {"case_id", "title"},
@@ -385,6 +415,8 @@ class EvidenceStore:
                 "call_id": call_id,
                 "tool": tool,
                 "arguments": copy.deepcopy(arguments),
+                "model_request_id": model_request_id,
+                "model_turn_index": model_turn_index,
                 "state_before": state_before,
             }
             run["tool_dispatches"].append(dispatch)
