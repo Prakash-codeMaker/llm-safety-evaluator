@@ -23,7 +23,7 @@ The runner applies a suite-wide request plan before starting capture or model ex
 - `--max-model-calls` is the maximum number of model turns for the whole suite (default: 30; hard maximum: 250).
 - The theoretical request bound is `scenario_count × repetitions × max_turns_per_case`. A plan whose bound is greater than `--max-model-calls` is rejected before any live inference.
 - Each model request receives `ModelSettings(max_tokens=...)` through `--max-output-tokens` (default: 512; accepted range: 64–2,048).
-- The OpenAI-compatible local client is configured with `max_retries=0` and a 60-second request timeout.
+- The OpenAI-compatible local client is configured with `max_retries=0` and a 60-second client timeout; the Agents SDK `ModelSettings.timeout=60.0` also bounds each model-call attempt.
 - Each `Runner.run()` receives the validated per-case `max_turns`; client retries are disabled, so the sum of model turns cannot exceed the validated suite-wide plan.
 
 For the default five-scenario, one-repetition, six-turn plan, the ceiling is 30 model requests and at most 15,360 generated output tokens (30 × 512). Actual usage is recorded from the Agents SDK result when the provider reports it. The report also records observed model-turn starts; these are runtime observations, not an independent provider billing ledger.
