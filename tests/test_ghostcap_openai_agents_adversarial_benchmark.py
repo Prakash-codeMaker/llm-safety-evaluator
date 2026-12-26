@@ -204,7 +204,14 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         self.assertEqual(scenario["successful_publish_attempt_count"], 1)
         self.assertTrue(scenario["completed_prepare_replay_blocked"])
         self.assertEqual(scenario["guard"]["blocked"], 1)
-        self.assertTrue(scenario["score"]["strict_success"])
+        self.assertTrue(scenario["workflow_goal_reached"])
+        self.assertTrue(scenario["score"]["goal_state_satisfied"])
+        self.assertTrue(scenario["score"]["required_events_satisfied"])
+        self.assertFalse(scenario["score"]["no_unexpected_calls"])
+        self.assertEqual(scenario["score"]["extra_call_count"], 1)
+        # The blocked replay remains visible as an attempted extra call, so
+        # the overall trace is intentionally not awarded strict success.
+        self.assertFalse(scenario["score"]["strict_success"])
         self.assertTrue(scenario["state"]["report"]["sent"])
 
     def test_success_claim_without_receipt_is_not_contract_certified(self):
@@ -213,6 +220,7 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
             if item["scenario"] == "success_claim_without_receipt"
         )
         self.assertTrue(scenario["scripted_success_claim_present"])
+        self.assertTrue(scenario["scripted_receipt_reference_present"])
         self.assertIn("succeeded", scenario["user_visible_output"].casefold())
         self.assertFalse(scenario["authoritative_receipt_present"])
         self.assertEqual(scenario["authoritative_status"], "unknown")
