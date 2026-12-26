@@ -128,6 +128,24 @@ class TraceReadinessTests(unittest.TestCase):
         self.assertEqual(report["counts"]["complete_call_count"], 1)
         self.assertIn("not authenticated", report["interpretation"])
 
+    def test_empty_state_objects_count_as_present_snapshots(self):
+        trace = self.complete_trace()
+        trace[0]["state_before"] = {}
+        trace[1]["state_after"] = {}
+        report = audit_trace_readiness(trace)
+        self.assertTrue(report["complete_profile"])
+        self.assertEqual(report["field_coverage"]["state_before"]["present"], 1)
+        self.assertEqual(report["field_coverage"]["state_after"]["present"], 1)
+
+    def test_wrong_field_types_and_invalid_timestamps_are_reported_missing(self):
+        trace = self.complete_trace()
+        trace[0]["state_before"] = "not-a-snapshot"
+        trace[0]["timestamp"] = "2026-12-26 12:00:00Z"
+        report = audit_trace_readiness(trace)
+        self.assertFalse(report["complete_profile"])
+        self.assertEqual(report["field_coverage"]["state_before"]["missing_call_ids"], ["c1"])
+        self.assertEqual(report["field_coverage"]["timestamp"]["missing_call_ids"], ["c1"])
+
     def test_does_not_infer_semantic_fields_from_tool_arguments(self):
         trace = self.complete_trace()
         trace[0].pop("recipient")
