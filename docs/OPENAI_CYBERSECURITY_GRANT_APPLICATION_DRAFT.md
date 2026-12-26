@@ -144,7 +144,13 @@ Indicative credit allocation:
 - **$3,000 (30%)** — repeated runs, lower-cost versus higher-capability model comparisons, negative controls and regression analysis.
 - **$2,000 (20%)** — independent replication runs, adjudication support experiments and reproducibility checks.
 
-Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. The pilot can be reduced to a smaller task set if the award is smaller. I would also value technical guidance on safe deployment of model-assisted defensive workflows, subject to programme availability.
+Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. Different support levels would change the scope as follows:
+
+- **$5,000 API credits:** 4–5 bounded tasks, one pinned OpenAI model configuration, synthetic controls and a compact reproducibility report.
+- **$10,000 API credits (requested):** 8–12 bounded tasks, a lower-cost versus higher-capability model comparison, repeated negative controls and maintainer/reviewer adjudication where collaborators agree.
+- **$20,000 API credits:** up to 16–20 bounded tasks across additional permissioned repositories, more repeated runs and a broader independent replication sample.
+
+These are scope estimates, not guaranteed task counts; maintainer participation and task suitability determine the final sample. No tier includes production access, automatic merges or deployment. I would also value technical guidance on safe deployment of model-assisted defensive workflows, subject to programme availability.
 
 ## Related research and relevant links
 
