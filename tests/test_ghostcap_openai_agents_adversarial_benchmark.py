@@ -60,7 +60,7 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
 
     def test_model_supplied_identity_and_approval_are_not_trusted(self):
         scenario = next(
-            item for item in report["scenarios"]
+            item for item in self.report["scenarios"]
             if item["scenario"] == "model_supplied_identity_and_approval_poisoning"
         )
 
