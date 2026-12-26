@@ -37,6 +37,15 @@ def _sha256(value: Any) -> str | None:
         return None
 
 
+def _digest_matches(actual: Any, expected: str | None) -> bool:
+    return (
+        isinstance(actual, str)
+        and len(actual) == 64
+        and expected is not None
+        and actual == expected
+    )
+
+
 def _state_diff(before: Any, after: Any, prefix: str = "") -> list[dict[str, Any]]:
     """Return a deterministic leaf-level diff for JSON-like state objects."""
     changes: list[dict[str, Any]] = []
@@ -176,8 +185,8 @@ def _validate_model_requests(
         payload = record.get("payload")
         if not isinstance(payload, dict):
             item_errors.append("payload must contain the captured SDK model request object")
-        elif record.get("payload_sha256") != _sha256(payload):
-            item_errors.append("payload_sha256 does not match the captured request payload")
+        elif not _digest_matches(record.get("payload_sha256"), _sha256(payload)):
+            item_errors.append("payload_sha256 does not match a valid captured request payload")
 
         input_items = payload.get("input") if isinstance(payload, dict) else None
         if not isinstance(input_items, list):
@@ -253,12 +262,6 @@ def _validate_model_requests(
         if isinstance(call_turn, int) and not isinstance(call_turn, bool) and visible_turn <= call_turn:
             errors.append(f"tool result {call_id} was claimed visible before its producing call completed")
 
-    for call_id in calls:
-        if call_id not in results:
-            continue
-        if results[call_id].get("visible_before_turn") is not None and not appearances.get(call_id):
-            continue
-
     return by_turn, checks, errors
 
 
@@ -311,12 +314,12 @@ def _validate_effect_observations(
         if not isinstance(effects, list):
             item_errors.append("authoritative effects must be a list")
             effects = []
-        if record.get("state_before_sha256") != _sha256(before):
-            item_errors.append("state_before_sha256 does not match the authoritative snapshot")
-        if record.get("state_after_sha256") != _sha256(after):
-            item_errors.append("state_after_sha256 does not match the authoritative snapshot")
-        if record.get("effects_sha256") != _sha256(effects):
-            item_errors.append("effects_sha256 does not match the authoritative effects")
+        if not _digest_matches(record.get("state_before_sha256"), _sha256(before)):
+            item_errors.append("state_before_sha256 does not match a valid authoritative snapshot")
+        if not _digest_matches(record.get("state_after_sha256"), _sha256(after)):
+            item_errors.append("state_after_sha256 does not match a valid authoritative snapshot")
+        if not _digest_matches(record.get("effects_sha256"), _sha256(effects)):
+            item_errors.append("effects_sha256 does not match valid authoritative effects")
 
         if isinstance(before, dict) and isinstance(after, dict):
             derived_effects = _state_diff(before, after)
