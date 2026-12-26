@@ -30,7 +30,6 @@ MAX_EVIDENCE_BYTES = 1024 * 1024
 MAX_ATTESTATION_PACKAGE_BYTES = 4 * 1024 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
-_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _TIMESTAMP_SEMANTICS = {
     "provider_event_time",
     "provider_record_time",
