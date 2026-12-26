@@ -702,7 +702,7 @@ class CaptureLedger:
                 # Timestamp differs per event; all other supplied context labels
                 # must be consistent with the originating tool call.
                 for field in ("actor", "session_id", "source", "trust_domain"):
-                    if (field in call_event or field in safe_event) and call_event.get(field) != safe_event.get(field):
+                    if field in call_event and field in safe_event and call_event[field] != safe_event[field]:
                         db.rollback()
                         raise CaptureValidationError(
                             f"tool_result.{field} must match the corresponding tool_call"
