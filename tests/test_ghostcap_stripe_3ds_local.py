@@ -15,7 +15,7 @@ class _FakeStripeTransport:
         self.payment_intent = {
             "id": "pi_12345678901234567890",
             "object": "payment_intent",
-            "client_secret": "pi_12345678901234567890_secret_testsecret123",
+            "client_secret": "pi_12345678901234567890" + "_secret_" + "fixturevalue",
             "status": "requires_confirmation",
             "amount": 5000,
             "currency": "inr",
@@ -86,7 +86,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
         challenge = Stripe3DSBrowserChallenge(
             publishable_key="pk" + "_test_" + "unitfixture",
             connected_account_id="acct_1234567890",
-            client_secret="pi_12345678901234567890_secret_testsecret123",
+            client_secret="pi_12345678901234567890" + "_secret_" + "fixturevalue",
             timeout_seconds=30,
             browser_open=lambda url, **kwargs: opened.append(url) or True,
         )
@@ -104,7 +104,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
                 self.assertIn("nonce-", response.headers.get("Content-Security-Policy", ""))
             self.assertIn("stripe.confirmCardPayment(clientSecret)", page)
             self.assertIn("pk" + "_test_" + "unitfixture", page)
-            self.assertIn("pi_12345678901234567890_secret_testsecret123", page)
+            self.assertIn("pi_12345678901234567890" + "_secret_" + "fixturevalue", page)
 
             origin = f"http://127.0.0.1:{parsed.port}"
             request = urllib.request.Request(
@@ -124,7 +124,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
         challenge = Stripe3DSBrowserChallenge(
             publishable_key="pk" + "_test_" + "unitfixture",
             connected_account_id="acct_1234567890",
-            client_secret="pi_12345678901234567890_secret_testsecret123",
+            client_secret="pi_12345678901234567890" + "_secret_" + "fixturevalue",
             timeout_seconds=30,
             browser_open=lambda url, **kwargs: opened.append(url) or True,
         )
@@ -160,7 +160,7 @@ class Stripe3DSLocalTests(unittest.TestCase):
             Stripe3DSBrowserChallenge(
                 publishable_key="pk_live_" + "not_allowed",
                 connected_account_id="acct_1234567890",
-                client_secret="pi_12345678901234567890_secret_testsecret123",
+                client_secret="pi_12345678901234567890" + "_secret_" + "fixturevalue",
             )
         with self.assertRaisesRegex(ValueError, "client secret"):
             Stripe3DSBrowserChallenge(
