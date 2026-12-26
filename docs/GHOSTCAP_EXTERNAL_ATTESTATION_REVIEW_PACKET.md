@@ -18,7 +18,7 @@ The Stripe adapter is read-only and uses mocked provider transport in CI. No liv
 
 ## Security claims and boundaries
 
-A valid attestation demonstrates that a private Ed25519 key corresponding to an independently pinned issuer/key pair signed an envelope binding:
+A valid v2 attestation demonstrates that a private Ed25519 key corresponding to an independently pinned issuer/key pair signed a domain-separated payload containing the canonical envelope metadata and the exact canonical strict-JSON evidence bytes. The detached v1 evidence-digest format is no longer accepted; legacy packages must be reissued by the signing issuer.
 
 - issuer and key identity;
 - source-system identity authorized for that issuer;
@@ -26,7 +26,7 @@ A valid attestation demonstrates that a private Ed25519 key corresponding to an 
 - expected run, task and action identifiers;
 - source timestamp plus explicit timestamp semantics;
 - normalized outcome; and
-- SHA-256 of canonical strict-JSON evidence.
+- the exact canonical strict-JSON evidence bytes, directly covered by the Ed25519 signature (no public evidence digest is emitted).
 
 The verifier does **not** prove that the issuer is honest, that the provider record is true, that an external action happened, or that the source clock is trustworthy. The expected run/task/action IDs and issuer/source allow-list must be supplied independently of the package.
 
@@ -35,7 +35,7 @@ The verifier does **not** prove that the issuer is honest, that the provider rec
 The CLI accepts an optional `--replay-db PATH`. With that option, the verifier:
 
 1. Opens a local SQLite database after checking that the path is a regular non-symlink file, its parent exists and is not group/world writable, and the database file has private permissions on POSIX.
-2. Checks SQLite integrity and validates the versioned table, uniqueness constraints and append-only triggers. Unknown/corrupt schemas fail closed; no repair or migration is attempted.
+2. Checks SQLite integrity and validates the versioned table, uniqueness constraints and append-only triggers. Unknown/corrupt schemas fail closed. The v1 replay-store migration validates the old schema and guards, preserves consumed issuer/attestation and source/source-record identifiers, and drops the legacy digest column when rebuilding the v2 table.
 3. Starts `BEGIN IMMEDIATE`, loads previously observed attestation IDs for the issuer and source-record IDs for the source system, verifies the package, and inserts replay identifiers only after successful verification.
 4. Commits verification and replay-ID consumption in one transaction. Failed verification does not consume IDs; concurrent local verifications serialize through SQLite's write lock.
 
@@ -47,12 +47,12 @@ The CLI refuses an output path that aliases the attestation package, trusted pub
 
 The focused tests cover:
 
-- evidence/envelope tampering, invalid signatures, unknown or wrongly scoped issuer keys, and run/task/action mismatch;
+- direct evidence/envelope tampering, unsupported legacy v1 packages, invalid signatures, unknown or wrongly scoped issuer keys, and run/task/action mismatch;
 - caller-supplied replay sets and persistent replay across verifier restarts;
 - repeated source-record IDs under a new attestation ID;
 - failed verification not consuming replay identifiers;
 - concurrent duplicate verification accepting exactly one submission;
-- replay DB update/delete guards, missing uniqueness constraints, unsupported/corrupt schema, symlink/non-regular paths, weak permissions and unsafe parent-directory permissions;
+- replay DB update/delete guards, missing uniqueness constraints, v1-to-v2 migration and replay-ID preservation, unsupported/corrupt schema, symlink/non-regular paths, weak permissions and unsafe parent-directory permissions;
 - CLI replay database behavior and output-path collision protection; and
 - negative/conflicting external outcomes remaining separate from `strict_success`.
 
