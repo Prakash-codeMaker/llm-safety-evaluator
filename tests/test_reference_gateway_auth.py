@@ -1,13 +1,21 @@
 """HTTP authentication tests for the reference evidence gateway."""
 from __future__ import annotations
 
+import importlib.util
 import urllib.error
 import urllib.request
 import unittest
 
 from tests.reference_gateway_test_support import GatewayProcessMixin
 
+SDK_AVAILABLE = importlib.util.find_spec("agents") is not None
+CRYPTO_AVAILABLE = importlib.util.find_spec("cryptography") is not None
 
+
+@unittest.skipUnless(
+    SDK_AVAILABLE and CRYPTO_AVAILABLE,
+    "install requirements-openai-agents-reference.txt",
+)
 class ReferenceGatewayAuthenticationTests(GatewayProcessMixin, unittest.TestCase):
     def test_health_endpoint_is_public_but_contains_no_run_evidence(self):
         request = urllib.request.Request(self.base_url + "/health", method="GET")
