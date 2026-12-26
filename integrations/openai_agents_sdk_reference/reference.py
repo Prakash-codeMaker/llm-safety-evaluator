@@ -473,6 +473,9 @@ def build_capture_validation_evidence(evidence: dict[str, Any]) -> dict[str, Any
         "run_nonce": evidence.get("run_nonce"),
         "audit_events": copy.deepcopy(evidence.get("audit_events", [])),
         "model_requests": copy.deepcopy(evidence.get("model_requests", [])),
+        "model_responses": copy.deepcopy(evidence.get("model_responses", [])),
+        "tool_dispatches": copy.deepcopy(evidence.get("tool_dispatches", [])),
+        "tool_results": copy.deepcopy(evidence.get("tool_results", [])),
         "effect_observations": copy.deepcopy(evidence.get("tool_results", [])),
     }
 
