@@ -102,14 +102,14 @@ A GHOSTCAP strict pass will mean only that the supplied evidence satisfied the d
 
 ### Models and AI usage
 
-The baseline will use general-purpose OpenAI API model snapshots that are actually available to the project at kickoff. Candidate configurations are:
-- **Higher-capability reasoning/coding baseline:** `gpt-6.3-astra`, if enabled for the project's API organization.
-- **Lower-cost comparison:** `gpt-6.2-sol`, if enabled for the same project.
-- **Cyber-specialized comparison:** `gpt-6.2-cyber` only if the API organization and project separately receive the required Daybreak Red and model approvals.
+The primary experiment will use a general-purpose OpenAI model available to the applicant's API organization at project kickoff. The preferred cyber-defensive configuration is:
+- **General-purpose baseline:** `gpt-6-sol` with Daybreak Blue, if OpenAI approves the applicant's organization and enables Blue on the named API project. OpenAI's current API documentation also lists this model under Daybreak Red.
+- **Standard-access fallback:** If Daybreak Blue is not approved, use a currently supported general-purpose model available to the applicant under standard safeguards. Record the exact model identifier and do not imply that trusted-access controls are enabled.
+- **Optional specialized comparison:** `gpt-6.2-cyber` only if the API organization has Daybreak Red approval and separate GPT-6.2 Cyber model approval. Otherwise, this comparison will be omitted. The project will not assume a grant award grants Daybreak access.
 
-The plan does not assume that grant selection itself grants access to Daybreak Blue, Daybreak Red or a specialized Cyber model. Any Daybreak access-program setting will be used only after the organization has been approved and the project is configured accordingly. If the candidate models are not available, I will select currently supported general-purpose API models at kickoff, pin their exact identifiers and report the substitution. If specialized cyber access is not approved, the study will omit that comparison rather than imply access.
+For general-purpose models using reduced-refusal Daybreak access, the Responses API must set `access_programs.cyber` to `daybreak_blue`. For GPT-6.2 Cyber, the request must use `daybreak_red` and an approved project. API access to Daybreak requires organization approval and an enabled named (non-default) project; individual Daybreak Blue approval alone does not grant API-key access. The study will confirm actual access before freezing the model plan and will not attempt restricted calls.
 
-For every run, record the requested and returned model identifiers, API configuration and access settings, prompts, tool schemas, token usage, cost and output. Use pinned model IDs rather than moving aliases, and repeat a subset of tasks to measure variance. No model performance result is claimed before these experiments are run.
+For every run, record the exact requested and returned model identifiers, access setting, API configuration, prompts, tool schemas, token usage, cost and output. Pin model IDs rather than moving aliases, repeat a subset of tasks to measure variance, and report any model substitution. No model performance result is claimed before experiments are run.
 
 Use deterministic, non-model tools such as CodeQL, Semgrep, dependency auditing, repository tests and Git diff inspection as independent signals. AI output alone will never be treated as proof of a vulnerability or a successful fix.
 
