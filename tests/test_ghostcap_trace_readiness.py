@@ -154,6 +154,19 @@ class TraceReadinessTests(unittest.TestCase):
         self.assertFalse(report["complete_profile"])
         self.assertTrue(any("trust_domain" in item for item in report["context_consistency_warnings"]))
 
+    def test_duplicate_or_unknown_events_block_complete_profile(self):
+        trace = self.complete_trace()
+        trace.append(dict(trace[0]))
+        report = audit_trace_readiness(trace)
+        self.assertFalse(report["complete_profile"])
+        self.assertTrue(any("duplicate tool_call" in item for item in report["structural_warnings"]))
+
+        trace = self.complete_trace()
+        trace.append({"kind": "unrecognized", "call_id": "noise"})
+        report = audit_trace_readiness(trace)
+        self.assertFalse(report["complete_profile"])
+        self.assertTrue(report["structural_warnings"])
+
     def test_wrong_field_types_and_invalid_timestamps_are_reported_missing(self):
         trace = self.complete_trace()
         trace[0]["state_before"] = "not-a-snapshot"
