@@ -705,19 +705,35 @@ def verify_observer_stream(
     if close.get("chain_head_before_close") != prior_hash:
         raise ObserverValidationError("session_close does not bind the prior chain head")
 
-    allowed_kinds = {"session_start", "dispatch", "response", "transport_error", "coverage_gap", "session_close"}
+    allowed_kinds = {
+        "session_start", "session_interrupted", "dispatch", "response",
+        "transport_error", "coverage_gap", "session_close",
+    }
     calls: dict[str, dict[str, str]] = {}
     terminal: set[str] = set()
     response_count = 0
     transport_error_count = 0
     gap_calls: set[str] = set()
+    interrupted = False
     for event in parsed:
         kind = event.get("kind")
         if kind not in allowed_kinds:
             raise ObserverValidationError("observer record has an unsupported kind")
+        if interrupted and kind not in {"coverage_gap", "session_close"}:
+            raise ObserverValidationError("observer records continue after the signed interruption marker")
         if kind == "session_start":
             if event.get("protocol_version") != 1:
                 raise ObserverValidationError("unsupported observer protocol version")
+            continue
+        if kind == "session_interrupted":
+            if interrupted:
+                raise ObserverValidationError("observer interruption marker is duplicated")
+            if (
+                event.get("reason_code") != "observer_process_restart"
+                or event.get("observed_status") != "process_restarted"
+            ):
+                raise ObserverValidationError("observer interruption marker is malformed")
+            interrupted = True
             continue
         if kind == "session_close":
             continue
@@ -762,12 +778,14 @@ def verify_observer_stream(
         raise ObserverValidationError("session_close has an incorrect unresolved dispatch count")
     if close.get("terminal_status") not in ("complete", "incomplete"):
         raise ObserverValidationError("session_close has an invalid terminal status")
-    if (close.get("terminal_status") == "complete") != (unresolved == 0):
-        raise ObserverValidationError("session_close terminal status contradicts observer coverage")
+    expected_complete = unresolved == 0 and not interrupted
+    if (close.get("terminal_status") == "complete") != expected_complete:
+        raise ObserverValidationError("session_close terminal status contradicts observer coverage or restart state")
     return {
         "observer_signature_verified": True,
         "observer_sequence_valid": True,
         "observer_session_complete": close["terminal_status"] == "complete",
+        "observer_session_interrupted": interrupted,
         "observer_id": observer_id,
         "key_id": key_id,
         "record_count": len(parsed),
@@ -791,6 +809,7 @@ def reconcile_observer_trace(
     result = {
         "observer_signature_verified": False,
         "observer_session_complete": False,
+        "observer_session_interrupted": False,
         "observer_sequence_valid": False,
         "observer_reconciliation_complete": False,
         "observed_dispatch_count": 0,
@@ -810,6 +829,7 @@ def reconcile_observer_trace(
             "observer_signature_verified": verified["observer_signature_verified"],
             "observer_sequence_valid": verified["observer_sequence_valid"],
             "observer_session_complete": verified["observer_session_complete"],
+            "observer_session_interrupted": verified["observer_session_interrupted"],
             "observed_dispatch_count": verified["observed_dispatch_count"],
             "observed_response_count": verified["observed_response_count"],
             "observed_transport_error_count": verified["observed_transport_error_count"],
