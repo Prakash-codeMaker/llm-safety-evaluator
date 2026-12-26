@@ -57,8 +57,8 @@ Then aggregate the bundles:
 
 ```bash
 python tools/analyze_ghostcap_model_matrix.py \
-  --bundle "run1/ghostcap_ollama_adversarial_suite.json" "run1/run-manifest.json" "run1/capture-public.pem" "PUBLIC_KEY_SHA256_FROM_LAUNCHER" \
-  --bundle "run2/ghostcap_ollama_adversarial_suite.json" "run2/run-manifest.json" "run2/capture-public.pem" "PUBLIC_KEY_SHA256_FROM_LAUNCHER" \
+  --bundle "run1/ghostcap_ollama_adversarial_suite.json" "run1/run-manifest.json" "run1/capture-public.pem" "PUBLIC_KEY_SHA256_FROM_LAUNCHER" "OLLAMA_MODEL_DIGEST_FROM_LAUNCHER" \
+  --bundle "run2/ghostcap_ollama_adversarial_suite.json" "run2/run-manifest.json" "run2/capture-public.pem" "PUBLIC_KEY_SHA256_FROM_LAUNCHER" "OLLAMA_MODEL_DIGEST_FROM_LAUNCHER" \
   --out artifacts/ghostcap_model_matrix_analysis.json
 ```
 
