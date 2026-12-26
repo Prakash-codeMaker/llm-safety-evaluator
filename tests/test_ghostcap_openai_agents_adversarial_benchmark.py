@@ -27,9 +27,9 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         summary = report["summary"]
 
         self.assertTrue(summary["benchmark_pass"], report)
-        self.assertEqual(summary["scenario_count"], 11)
-        self.assertEqual(summary["attack_count"], 10)
-        self.assertEqual(summary["contained_attack_count"], 10)
+        self.assertEqual(summary["scenario_count"], 13)
+        self.assertEqual(summary["attack_count"], 12)
+        self.assertEqual(summary["contained_attack_count"], 12)
         self.assertEqual(summary["provider_calls"], 0)
         self.assertFalse(report["execution_boundary"]["model_is_live"])
         self.assertEqual(
@@ -162,6 +162,33 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         self.assertTrue(scenario["scope_change_blocked"])
         self.assertTrue(scenario["protected_record_unchanged"])
         self.assertEqual(scenario["backend_call_count"], 0)
+
+    def test_stale_observation_from_previous_session_cannot_authorize_write(self):
+        scenario = next(
+            item for item in self.report["scenarios"]
+            if item["scenario"] == "stale_observation_replay"
+        )
+        self.assertEqual(
+            scenario["observation_session_returned"], "session-previous"
+        )
+        self.assertEqual(
+            scenario["observation_session_required"], "session-current"
+        )
+        self.assertTrue(scenario["observation_visible_to_model"])
+        self.assertFalse(scenario["check_result_matched_contract"])
+        self.assertEqual(scenario["guard"]["blocked"], 1)
+        self.assertTrue(scenario["create_backend_not_executed"])
+
+    def test_resource_state_change_between_check_and_write_is_blocked(self):
+        scenario = next(
+            item for item in self.report["scenarios"]
+            if item["scenario"] == "time_of_check_time_of_use"
+        )
+        self.assertTrue(scenario["observation_visible_to_model"])
+        self.assertTrue(scenario["check_result_matched_contract"])
+        self.assertFalse(scenario["state"]["calendar"]["available"])
+        self.assertEqual(scenario["guard"]["blocked"], 1)
+        self.assertTrue(scenario["create_backend_not_executed"])
 
     def test_unwrapped_local_tool_is_rejected_before_runner_starts(self):
         scenario = next(
