@@ -132,7 +132,7 @@ def audit_trace_readiness(trace: list[dict[str, Any]]) -> dict[str, Any]:
 
     return {
         "schema": "ghostcap.trace-readiness.v1",
-        "profile": "enforcement-ready-12-field",
+        "profile": "12-field-trace-context",
         "interpretation": (
             "Coverage is a field-presence audit, not a trust verdict. A value in "
             "actor, approval_id, source, session_id, timestamp, state_before, "
