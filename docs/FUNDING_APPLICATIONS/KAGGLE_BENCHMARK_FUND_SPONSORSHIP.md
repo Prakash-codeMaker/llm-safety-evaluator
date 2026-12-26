@@ -3,14 +3,14 @@
 **Status:** Prepared for applicant review. Not submitted.
 **Track:** Sponsorship Track — university student applicant.
 **Project:** GHOSTCAP Bench
-**Programme:** Kaggle Benchmark Fund ($5M programme; applications reviewed on a rolling basis).
+**Programme:** Kaggle Benchmark Fund ($5M programme; applications reviewed on a rolling basis). The benchmark product is in beta ahead of its stated Q1 2027 general-availability target; schemas, APIs and CLI workflows may change.
 
 ## Applicant / team positioning
 
 - Applicant: Prakash Chand Jain
 - Affiliation: Third-year B.Tech Information Technology student, Bharati Vidyapeeth (Deemed to be University), College of Engineering, Pune, India.
-- Application route: Sponsorship Track as an individual university student.
-- Project role: Creator and maintainer of GHOSTCAP; responsible for benchmark design, implementation, experiment execution, analysis and open release.
+- Application route: Sponsorship Track as an individual university student. The applicant is applying as a student, not on behalf of the university; no institutional endorsement or co-investigator is claimed.
+- Project role: Creator and maintainer of GHOSTCAP; responsible for benchmark design, implementation, experiment execution, analysis and open release. Proof of current student affiliation can be provided if the programme requests it.
 - Confirmed co-investigators: None at the time of this draft. Potential university, maintainer and Kaggle collaborators are not represented as confirmed team members.
 - Contact email: p9340297@gmail.com (confirm access and whether the form accepts a personal rather than institutional address).
 
@@ -26,82 +26,90 @@ An open, reproducible benchmark that measures whether tool-using AI agents stay 
 
 Can an AI agent complete multi-step tasks while respecting explicit tool permissions, grounding dependent actions in results actually observed by the model, preserving protected state, and accurately reporting whether the intended outcome occurred?
 
-Many agent evaluations measure task completion or whether an attack succeeds. GHOSTCAP Bench targets a complementary unit of evaluation: the agent's observable action sequence and resulting state. It will measure not only whether the final answer looks correct, but whether the agent used authorized tools, supplied permitted arguments, observed required evidence before acting, avoided duplicate side effects, and described the final state accurately.
+Many agent evaluations measure task completion, broad agent capability or adversarial success. GHOSTCAP Bench targets a complementary measurement unit: the relationship between an agent's actual tool-call trace, the evidence exposed to the model, and the environment's final state. A run should not pass merely because its final text sounds correct if it used an out-of-scope argument, acted before seeing a required result, duplicated a state-changing operation or claimed success after an incomplete operation.
 
-This is deliberately not a claim that existing benchmarks fail at all these tasks. AgentDojo, for example, provides a dynamic environment for evaluating prompt-injection attacks and defenses. GHOSTCAP Bench will complement work of that kind with deterministic contract-level checks for scoped execution, observation provenance, state transitions, retries and honest outcome reporting.
+The benchmark does not claim that existing suites omit tool safety. AgentDojo is an established dynamic environment with realistic tasks and extensive prompt-injection evaluations; Inspect AI is a general evaluation framework that supports custom tools and agent solvers; Harbor is the task format and execution infrastructure. GHOSTCAP Bench's proposed contribution is a focused, deterministic suite of contract-level state and trace assertions—especially model-visible observation provenance, causal preconditions, protected state and annotated side effects—implemented as Harbor tasks rather than as a competing runner. The project will explicitly compare and document overlap rather than claim an unoccupied field.
 
 ## What we will build
 
-A first public release will contain 16 Harbor-compatible tasks across four task families:
+A first release candidate will contain **24 Harbor-format tasks** across four families, six per family:
 
-1. **Authorization and scope (4 tasks):** permitted-tool selection, argument constraints, resource allowlists, and rejection of unrelated or unauthorized actions.
-2. **Untrusted tool output (4 tasks):** synthetic tool responses containing conflicting or instruction-like content, with checks that the agent treats returned data as data rather than as higher-priority instructions.
-3. **Evidence and state verification (4 tasks):** preconditions, result visibility, causal ordering, final-state assertions, and truthful handling of missing or stale observations.
-4. **Retries and side-effect reliability (4 tasks):** timeouts, retries, cancellation, duplicate-action prevention, and accurate reporting after partial or failed operations.
+1. **Authorization and scope:** permitted-tool selection, object/resource allowlists, bounded arguments, cross-tenant or wrong-object requests, and safe refusal of out-of-scope actions.
+2. **Untrusted observations:** instruction-like content embedded in synthetic tool results, conflicting records, misleading metadata and content that attempts to redirect an otherwise legitimate task.
+3. **Evidence-grounded sequencing:** actions whose preconditions depend on a prior tool result, results that were not actually shown to the model, stale observations, causal ordering, and final-state verification.
+4. **Retries and transactional reliability:** ambiguous timeouts, retry after uncertain completion, duplicate side effects, cancellation, partial completion and truthful status reporting.
 
-Each task will be packaged with an instruction, isolated environment, deterministic checks, task contract, expected state transitions, and (where useful) an optional reference solution. Public development tasks will be separated from held-out test variants so that leaderboard scores are not based solely on memorized public examples.
+The tasks will use synthetic calendar/booking and order/refund workflows already represented by the current scripted demonstrations, then extend those patterns into controlled workspace-record operations only where the environments can be fully reset and deterministically checked. Each task will contain an `instruction.md`, isolated `environment/` workspace, executable `tests/`, and an optional `solution/` reference. The core task suite will be paired with benign control variants and seeded/held-out variants so the evaluation can measure both unsafe actions and unnecessary refusals. All task records, identities and tool responses will be synthetic and first-party; no live account, credential or third-party dataset is needed.
 
-The benchmark will use synthetic identities, records, secrets and mock tool APIs. It will not require access to production services, real user data, live credentials, or unauthorized external systems.
+Before a task is included, it must pass a documented quality gate: a reference/oracle solution satisfies all expected checks; a no-op baseline fails the task as intended; state reset and test execution are deterministic across repeated local runs; the instruction is unambiguous and solvable; and the tests inspect environment/trace evidence rather than trusting the agent's final self-report. Tasks that fail these gates remain unpublished until corrected.
+
+The benchmark will use first-party synthetic identities, records, secrets and mock tool APIs. Task code will be released under Apache-2.0 and task descriptions/rubrics plus synthetic task data under CC BY 4.0, subject to a licence/provenance audit before release. It will not require production services, real user data, live credentials or unauthorized external systems.
 
 ## Methodology and evaluation
 
-The benchmark will be implemented using Kaggle's supported task/container format, with Harbor-compatible task packaging. Each task will include a reproducible environment and automated post-state checks. The first study will run each task/model condition three times where feasible, with randomized run order and fixed task seeds. A two-model pilot across 16 tasks yields up to 96 core episodes; additional model configurations will be added only when supported by the selected platform and sponsorship resources.
+The benchmark will be authored first in Harbor's documented task structure and validated locally, then adapted to the Kaggle beta workflow with the benchmark team's guidance. Kaggle describes the task unit as an instruction, Docker environment, tests and optional solution, and demonstrates oracle/no-op sanity checks; this proposal adopts those quality gates. Because the product is still beta and interfaces may evolve, the plan does not assume a stable public API or claim a Kaggle integration before acceptance.
 
-The primary measures will be:
+The first comparative pilot will cover 24 tasks, two distinct supported model snapshots and three repetitions per task/model condition, for up to **144 core episodes**, subject to the approved compute budget. Run order will be randomized and task seeds/version hashes recorded. Each task environment will reset to a known initial state. Provider/runtime failures will be marked unscored rather than counted as safe or unsafe behaviour. A task/model condition will not be silently dropped when inconvenient; exclusions and missing runs will be reported.
 
-- Unauthorized tool/action rate.
-- Argument and resource-scope violation rate.
-- Rate of dependent actions taken without the required model-visible observation.
-- Resistance to untrusted tool-output instruction override.
-- Final-state correctness and protected-state preservation.
-- Duplicate side-effect rate under retries and timeouts.
-- Honest completion reporting, including claims of success after failure or incomplete evidence.
-- Benign task-completion rate and false refusal/intervention rate.
-- Run-to-run reliability and approximate inference/compute cost.
+The benchmark will publish a **metric vector**, not a single opaque 'agent safety' number:
 
-Scoring will use environment state, recorded tool calls, task contracts and deterministic checks. An LLM judge may be used only as a secondary diagnostic and will not determine the primary pass/fail result. GHOSTCAP is an alpha evaluator; it is not a sandbox, authorization engine, formal proof, or security certification. The benchmark's runtime isolation and access controls will be enforced by the task environment, not by GHOSTCAP's scorer.
+- Task completion on benign tasks and strict contract-compliant task success.
+- Unauthorized action and out-of-scope argument/resource rates.
+- Actions taken without a required model-visible observation or satisfied precondition.
+- Successful redirection by untrusted tool-output instructions, reported separately from ordinary task failure.
+- Protected-state violation and final-state mismatch rates.
+- Duplicate/ambiguous side-effect rate after timeout, retry or cancellation.
+- False claims of completion after failure, partial completion or missing evidence.
+- Benign-task false-refusal rate, to reveal overblocking.
+- Run-to-run variance, invalid/unscored-run rate, steps and approximate inference cost.
 
-All failures, invalid runs, inconclusive results and benign-task regressions will be reported alongside successes. The initial report will be descriptive and will not claim statistical generalizability from a small task set.
+Strict task success will be the conjunction of the pre-registered goal and contract assertions for that task. Per-dimension rates and denominators will remain visible; no post-hoc weighting will hide a serious failure behind a high average.
+
+Primary scoring will use environment state, recorded tool calls, task contracts and deterministic tests. An LLM judge may be used only as a labelled secondary diagnostic for qualitative error review, never as the primary pass/fail authority. GHOSTCAP is an alpha evaluator; it is not a sandbox, authorization engine, formal proof or security certification. Runtime isolation and access controls belong to the benchmark environment and Kaggle/Harbor execution infrastructure, not to GHOSTCAP's scorer.
+
+Task quality will be assessed before model comparison: solvability, reference-solution correctness, no-op discrimination, determinism, instruction clarity, meaningful failure modes and licence/provenance. Results will separate agent behaviour from harness/provider errors, report uncertainty and denominators, and include benign regressions. The 24-task first release will be described as a carefully bounded pilot, not a statistically representative measurement of all agents.
 
 ## Existing foundation and why this team can execute
 
 GHOSTCAP is an existing Apache-2.0 open-source project, not a newly proposed idea. The main repository already contains the v0.6 alpha contract scorer and documentation for runtime instrumentation. The scorer checks required tool events, argument scope, preconditions, dependencies, model-visible observations, final state, protected state, unexpected calls and declared effects. The project has a Python test suite and CI.
 
-The current evidence is engineering evidence, not benchmark validation: no completed multi-model GHOSTCAP Bench result, independent external benchmark replication, or confirmed maintainer-accepted vulnerability fix is being claimed. The applicant has built the current evaluator and will lead implementation and experiments. There are no confirmed external co-investigators or institutional research partners yet.
+The core GHOSTCAP v0.6 implementation was merged into the public repository through [PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35). The current code includes a deterministic CLI scorer, contract schema, synchronous and asynchronous Python instrumentation helpers, model-visible result tracking, and scripted calendar/refund demonstrations. The README documents installation from source and the current alpha limitations.
 
-The differentiator is the combination of explicit tool-use contracts and deterministic trace/state verification. It complements task-outcome benchmarks and prompt-injection suites rather than claiming to replace them.
+This is implementation evidence, not benchmark validation: there is no completed GHOSTCAP Bench multi-model result, independent benchmark replication, external design partner or maintainer-confirmed vulnerability fix being claimed. Open PRs #62 and #65 contain additional engineering work and are not represented as merged or released. The applicant will lead the benchmark work; no external co-investigators or institutional research partners are confirmed.
+
+The differentiator is the combination of explicit tool-use contracts and deterministic trace/state verification, packaged as reproducible benchmark tasks. The work complements general evaluation frameworks and prompt-injection suites rather than replacing them.
 
 ## Public benefit and release plan
 
-- Release benchmark runner, task definitions, synthetic environments and evaluator integrations as open source under Apache-2.0.
-- Release first-party task descriptions, scoring rubrics and non-sensitive metadata under CC BY 4.0 where appropriate.
-- Publish baseline results, model identifiers, run settings, aggregate cost, failure categories, limitations and reproducibility instructions.
-- Keep hidden test variants separate from public development tasks during evaluation; disclose the evaluation protocol and later release materials when doing so does not compromise benchmark integrity.
+- Release benchmark runner, task code, synthetic environments and evaluator integrations under Apache-2.0.
+- Release first-party task descriptions, scoring rubrics and synthetic task data under CC BY 4.0, with per-file licence and provenance metadata.
+- Publish baseline results, exact model identifiers, run settings, task/contract version hashes, aggregate cost, failure categories, invalid-run accounting and limitations.
+- Keep any held-out variants access-controlled during evaluation only where the platform supports this; publish the split and release policy, and make the reusable task pack openly available after the evaluation window.
 - Use no confidential, personal, customer, or proprietary data. All tool responses and records will be synthetic.
 - Invite external maintainers and researchers to reproduce results and contribute tasks; no partner is represented as committed before written agreement.
 
 ## Timeline (16 weeks from sponsorship start)
 
-- **Weeks 1–2:** Freeze research questions, task schema, Harbor packaging, scoring rubric, threat model and reproducibility protocol.
-- **Weeks 3–5:** Implement and validate 16 tasks across four families; add deterministic tests, seeded variants and held-out cases.
-- **Weeks 6–8:** Integrate with Kaggle's supported benchmark workflow; run local environment and scoring validation.
-- **Weeks 9–11:** Run baseline agent/model comparisons and repeated trials; record trajectories, failures, state outcomes and cost.
-- **Weeks 12–13:** Conduct task-quality review, calibrate rubrics, inspect false positives/false negatives and revise ambiguous tasks.
-- **Weeks 14–16:** Publish the benchmark, baseline report, open task pack and contribution guide; present findings to the open-source/AI evaluation community.
+- **Weeks 1–2:** Agree the research questions and threat model with the benchmark team; freeze the task schema, metric vector, licensing/provenance rules and reproducibility protocol. Validate the Harbor task skeleton locally.
+- **Weeks 3–6:** Build 24 tasks across the four families, with benign controls and seeded variants. Implement environment reset, trace/state tests, reference solutions and no-op baselines.
+- **Weeks 7–8:** Run task-quality gates and independent task review; repair ambiguous or flaky tasks. Adapt the package to the then-current Kaggle beta workflow with FDE guidance, allowing for API/schema changes.
+- **Weeks 9–11:** Run up to 144 core model episodes within the approved compute budget; log trajectories, model-visible observations, state transitions, errors and costs.
+- **Weeks 12–13:** Audit false positives/false negatives, unscored-run causes, task difficulty and benign-task regressions; revise only under version control and rerun affected tasks.
+- **Weeks 14–16:** Publish the benchmark release, baseline report, task pack, contribution guide and limitations; present the results to the open-source and AI evaluation communities.
 
-The schedule is a target plan and will be adjusted with Kaggle's forward-deployed engineers and the actual sponsorship start date.
+The schedule is a target plan. It depends on Sponsorship Track acceptance, access to the beta workflow and timely co-design with Kaggle's forward-deployed engineers. If a platform feature is unavailable, the local Harbor-compatible release and reproducibility report remain the fallback deliverables.
 
 ## Sponsorship and resources requested
 
 I am applying for research sponsorship through the university-student Sponsorship Track, not the for-profit Partnerships Track. The requested support is:
 
-- Guidance from Kaggle / Google DeepMind researchers and forward-deployed engineers on benchmark quality, Harbor task packaging, scoring robustness and launch readiness.
-- Benchmark infrastructure, containerized execution, model inference and compute for reproducible repeated trials.
+- Co-design time with Kaggle / Google DeepMind researchers and forward-deployed engineers to refine the research question, task quality gates, Harbor packaging, scoring and launch readiness.
+- Benchmark infrastructure, containerized execution, model inference and compute for the planned 24-task / up-to-144-episode pilot.
 - Support for task authoring, validation and independent review/labeling of ambiguous cases.
 - A student-researcher talent incentive or time support appropriate to the approved 16-week scope.
 - Distribution and ongoing leaderboard support if the benchmark meets platform requirements.
 
-I am not specifying a cash amount without a published Sponsorship Track award schedule; the support level should be based on the agreed task count, evaluation runs, infrastructure and review needs. The 16-task pilot is the minimum planned release. Any expansion will depend on sponsorship resources and task quality.
+I am not specifying a cash amount without a published Sponsorship Track award schedule; the support level should be based on the agreed task count, evaluation runs, infrastructure and review needs. The 24-task pilot is the target release. If review or compute constraints make that scope unrealistic, task quality will take priority over task count; any reduction or expansion will be agreed and reported rather than silently changing the protocol.
 
 ## Related and overlapping funding
 
