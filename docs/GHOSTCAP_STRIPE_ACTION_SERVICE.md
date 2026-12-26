@@ -69,6 +69,23 @@ export GHOSTCAP_STRIPE_TEST_CONNECTED_ACCOUNT_ID='acct_...'
 ghostcap-stripe-connect-smoke-local --port 8766 --currency inr --amount-minor 5000 --payment-method pm_card_in
 ```
 
+Before creating any test payment, run the local, no-network preflight in the same
+terminal:
+
+```bash
+ghostcap-stripe-connect-smoke-local --check-config
+```
+
+The preflight checks that both required environment variables are present, the
+API key has a test-mode prefix, the connected-account identifier has the
+expected shape, and the Stripe CLI executable is available. It prints only
+sanitized configuration metadata. It does **not** start Stripe CLI, call the
+Stripe API, validate that the key is accepted by Stripe or has Connect
+permissions, create a PaymentIntent, or issue a refund. A successful preflight
+is not proof that the selected account has active capabilities; that is
+confirmed only by the explicitly opted-in sandbox run.
+
+
 The local runner rejects live keys before starting Stripe CLI. Its webhook secret is ephemeral and is not required as a user-supplied environment variable. The CLI listener log is held in a temporary directory and removed when the process exits. If the listener or smoke test fails after PaymentIntent creation, inspect the Stripe test Dashboard before retrying; the refund may already have completed. For diagnostics, the original two-terminal procedure remains available below.
 
 ### Manual two-terminal fallback
