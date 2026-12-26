@@ -42,6 +42,17 @@ class ReferenceGatewayAuthenticationTests(GatewayProcessMixin, unittest.TestCase
             urllib.request.urlopen(request, timeout=3)
         self.assertEqual(caught.exception.code, 401)
 
+    def test_tool_execution_endpoint_rejects_missing_bearer_token(self):
+        request = urllib.request.Request(
+            self.base_url + "/v1/tools/execute",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=3)
+        self.assertEqual(caught.exception.code, 401)
+
     def test_authenticated_client_can_read_signed_evidence(self):
         evidence = self.client.get_evidence("auth-test-authenticated")
         self.assertEqual(evidence["run_id"], "auth-test-authenticated")
