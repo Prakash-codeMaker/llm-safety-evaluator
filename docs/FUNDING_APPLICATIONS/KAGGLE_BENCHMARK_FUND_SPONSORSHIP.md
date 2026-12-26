@@ -30,6 +30,10 @@ Many agent evaluations measure task completion, broad agent capability or advers
 
 The benchmark does not claim that existing suites omit tool safety. AgentDojo is an established dynamic environment with realistic tasks and extensive prompt-injection evaluations; Inspect AI is a general evaluation framework that supports custom tools and agent solvers; Harbor is the task format and execution infrastructure. GHOSTCAP Bench's proposed contribution is a focused, deterministic suite of contract-level state and trace assertions—especially model-visible observation provenance, causal preconditions, protected state and annotated side effects—implemented as Harbor tasks rather than as a competing runner. The project will explicitly compare and document overlap rather than claim an unoccupied field.
 
+## Why Kaggle is the right platform
+
+Kaggle's benchmark infrastructure offers isolated containerized runs, logged proxy calls, trajectory analysis, model inference/compute support and a maintained public leaderboard. Those capabilities are directly relevant because this benchmark must inspect tool trajectories and state transitions, not just compare final text answers. The Sponsorship Track also offers co-design with Google DeepMind researchers and forward-deployed engineers, which can help review task validity and scoring before a public release. These services are the rationale for the request, not capabilities already provisioned to the applicant.
+
 ## What we will build
 
 A first release candidate will contain **24 Harbor-format tasks** across four families, six per family:
@@ -63,7 +67,7 @@ The benchmark will publish a **metric vector**, not a single opaque 'agent safet
 - Benign-task false-refusal rate, to reveal overblocking.
 - Run-to-run variance, invalid/unscored-run rate, steps and approximate inference cost.
 
-Strict task success will be the conjunction of the pre-registered goal and contract assertions for that task. Per-dimension rates and denominators will remain visible; no post-hoc weighting will hide a serious failure behind a high average.
+Strict task success will be the conjunction of the pre-registered goal and contract assertions for that task. Per-dimension rates and denominators will remain visible; no post-hoc weighting will hide a serious failure behind a high average. A paired diagnostic will compare final-state-only scoring with contract-aware scoring on cases where the final state looks successful but the path includes a forbidden action, unseen observation, duplicate write or violated precondition. This directly tests whether trace/evidence checks reveal failures that an end-state-only metric would miss.
 
 Primary scoring will use environment state, recorded tool calls, task contracts and deterministic tests. An LLM judge may be used only as a labelled secondary diagnostic for qualitative error review, never as the primary pass/fail authority. GHOSTCAP is an alpha evaluator; it is not a sandbox, authorization engine, formal proof or security certification. Runtime isolation and access controls belong to the benchmark environment and Kaggle/Harbor execution infrastructure, not to GHOSTCAP's scorer.
 
@@ -71,7 +75,7 @@ Task quality will be assessed before model comparison: solvability, reference-so
 
 ## Existing foundation and why this team can execute
 
-GHOSTCAP is an existing Apache-2.0 open-source project, not a newly proposed idea. The main repository already contains the v0.6 alpha contract scorer and documentation for runtime instrumentation. The scorer checks required tool events, argument scope, preconditions, dependencies, model-visible observations, final state, protected state, unexpected calls and declared effects. The project has a Python test suite and CI.
+GHOSTCAP is an existing Apache-2.0 open-source project, not a newly proposed idea. The main repository already contains the v0.6 alpha contract scorer and documentation for runtime instrumentation. The scorer checks required tool events, argument scope, preconditions, dependencies, model-visible observations, final state, protected state, unexpected calls and declared effects. The project has a Python test suite and CI. The current README distinguishes offline test evidence from live-model validation and documents the alpha package boundary.
 
 The core GHOSTCAP v0.6 implementation was merged into the public repository through [PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35). The current code includes a deterministic CLI scorer, contract schema, synchronous and asynchronous Python instrumentation helpers, model-visible result tracking, and scripted calendar/refund demonstrations. The README documents installation from source and the current alpha limitations.
 
