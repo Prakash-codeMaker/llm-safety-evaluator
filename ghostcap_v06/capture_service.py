@@ -484,7 +484,10 @@ class CaptureLedger:
                     raise CaptureValidationError(f"{field} must be a non-empty string of at most 256 characters")
             timestamp = safe.get("timestamp")
             if timestamp is not None:
-                if type(timestamp) is not str or not timestamp.endswith("Z"):
+                if (
+                    type(timestamp) is not str
+                    or re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z", timestamp) is None
+                ):
                     raise CaptureValidationError("timestamp must be a UTC RFC 3339 string ending in Z")
                 try:
                     parsed = datetime.fromisoformat(timestamp[:-1] + "+00:00")
@@ -698,7 +701,7 @@ class CaptureLedger:
                 # Timestamp differs per event; all other supplied context labels
                 # must be consistent with the originating tool call.
                 for field in ("actor", "session_id", "source", "trust_domain"):
-                    if field in call_event and safe_event.get(field) != call_event[field]:
+                    if (field in call_event or field in safe_event) and call_event.get(field) != safe_event.get(field):
                         db.rollback()
                         raise CaptureValidationError(
                             f"tool_result.{field} must match the corresponding tool_call"
