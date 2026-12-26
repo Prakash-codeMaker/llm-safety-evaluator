@@ -279,12 +279,12 @@ class ObserverGatewayHTTPTests(unittest.TestCase):
         try:
             stalled.settimeout(3)
             stalled.sendall(
-                b"POST /invoke HTTP/1.1\\r\\n"
-                b"Host: 127.0.0.1\\r\\n"
-                + b"Authorization: Bearer " + self.producer_token.encode("ascii") + b"\\r\\n"
-                + b"Content-Type: application/json\\r\\n"
-                + b"Content-Length: 64\\r\\n"
-                + b"Connection: close\\r\\n\\r\\n"
+                b"POST /invoke HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n"
+                + b"Authorization: Bearer " + self.producer_token.encode("ascii") + b"\r\n"
+                + b"Content-Type: application/json\r\n"
+                + b"Content-Length: 64\r\n"
+                + b"Connection: close\r\n\r\n"
                 + b"{"
             )
             # Allow the server to accept the first connection and occupy its
@@ -294,9 +294,9 @@ class ObserverGatewayHTTPTests(unittest.TestCase):
             overloaded = socket.create_connection((host, port), timeout=3)
             overloaded.settimeout(3)
             overloaded.sendall(
-                b"GET /health HTTP/1.1\\r\\n"
-                b"Host: 127.0.0.1\\r\\n"
-                b"Connection: close\\r\\n\\r\\n"
+                b"GET /health HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Connection: close\r\n\r\n"
             )
             overload_response = overloaded.recv(4096)
             self.assertIn(b"503 Service Unavailable", overload_response)
