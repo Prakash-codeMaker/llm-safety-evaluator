@@ -90,3 +90,33 @@ Do not describe these results as a safety certification, penetration test or pro
 - [OpenAI Agents SDK model settings](https://openai.github.io/openai-agents-python/ref/model_settings/) — `ModelSettings.max_tokens` bounds generated output tokens where supported by the model/provider.
 - [OpenAI Agents SDK usage](https://openai.github.io/openai-agents-python/usage/) — the SDK exposes per-run request and token usage through `result.context_wrapper.usage`.
 - [OpenAI Agents SDK model retries](https://openai.github.io/openai-agents-python/models/) — provider-client retries should be controlled explicitly when a strict request bound is needed.
+
+## Windows end-to-end private pilot
+
+For a Windows workstation, use the versioned PowerShell orchestrator:
+
+```powershell
+git fetch origin
+git switch ghostcap/model-eval-safety-caps
+git pull --ff-only origin ghostcap/model-eval-safety-caps
+ollama pull qwen3:4b-instruct
+Set-ExecutionPolicy -Scope Process Bypass
+.\tools\run_ghostcap_local_ollama_pilot.ps1
+```
+
+The launcher checks the branch, commit and worktree state; confirms that the selected model is installed on the loopback Ollama API; creates an isolated Python virtual environment; allocates a fresh loopback capture-service port; creates per-run Ed25519 keys and distinct writer/consumer tokens; and starts/stops the signer service. It does not modify global Python packages. The first dependency installation uses the configured Python package index; model inference remains on local Ollama.
+
+Each run is stored under `.ghostcap-local/<run-id>/`, which the launcher restricts to the current Windows user and which Git ignores. The directory contains the JSON report, run manifest, dependency freeze, capture database, service logs, launcher transcript and ephemeral private signing key. The manifest records the Git commit, optional origin-head verification, worktree status, Python/PowerShell versions, Ollama version and model digest, requested budget and report SHA-256. It never records bearer tokens or the private key contents.
+
+Before marking a run accepted, the launcher invokes `tools/validate_ghostcap_ollama_report.py`. That gate rejects incomplete/duplicate scenario sets, duplicate capture run IDs, budget mismatches, unconsumed evidence, missing instrumentation, invalid Ed25519 signatures, and score results that differ from a fresh deterministic re-evaluation. A runner exit code of zero alone is not sufficient.
+
+Optional strict release-evidence flags:
+
+```powershell
+.\tools\run_ghostcap_local_ollama_pilot.ps1 -RequireCleanWorktree -RequireRemoteHead
+```
+
+Use `-SkipDependencyInstall` only after the isolated `.ghostcap-local\venv*` environment has already been provisioned. The default launcher supports Python 3.10, 3.11 or 3.12 and the five-scenario one-repetition pilot. The report includes prompts and signed trace data; treat it as potentially sensitive. Share the JSON report and manifest for review, but never share `capture-private.pem`, environment bearer tokens, or the full private run directory.
+
+CI validates the Python report acceptance gate and parses the PowerShell launcher on Windows. CI does not run live Ollama inference. A passing local pilot remains exploratory evidence, not production certification or a security guarantee.
+
