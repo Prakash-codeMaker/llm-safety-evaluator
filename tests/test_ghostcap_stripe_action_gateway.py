@@ -400,6 +400,63 @@ class StripeActionGatewayTests(unittest.TestCase):
             server_thread.join(timeout=5)
 
 
+    def test_http_webhook_accepts_valid_signed_body_larger_than_64_kib(self):
+        endpoint_secret = "wh" + "sec_" + "largeeventfixture"
+        event = {
+            "id": "evt_largeevent12345678",
+            "object": "event",
+            "type": "customer.updated",
+            "data": {"object": {"id": "cus_123456789012"}},
+            "padding": "x" * 70_000,
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        self.assertGreater(len(raw_body), 64 * 1024)
+        self.assertLessEqual(len(raw_body), 1024 * 1024)
+        now = int(time.time())
+        signature = hmac.new(
+            endpoint_secret.encode("utf-8"),
+            str(now).encode("ascii") + b"." + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={"worker-account-17-token-" + "w" * 40: "account-17"},
+            webhook_endpoint_secret=endpoint_secret,
+        )
+        from fastapi.testclient import TestClient
+        with TestClient(app) as client:
+            response = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers={"Stripe-Signature": f"t={now},v1={signature}"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["ignored"])
+
+    def test_http_webhook_rejects_body_over_one_mib_before_parsing(self):
+        endpoint_secret = "wh" + "sec_" + "oversizeeventfixture"
+        event = {
+            "id": "evt_oversize12345678",
+            "object": "event",
+            "type": "customer.updated",
+            "padding": "x" * (1024 * 1024),
+        }
+        raw_body = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        self.assertGreater(len(raw_body), 1024 * 1024)
+        app = create_stripe_action_app(
+            self.backend,
+            principal_tokens={"worker-account-17-token-" + "w" * 40: "account-17"},
+            webhook_endpoint_secret=endpoint_secret,
+        )
+        from fastapi.testclient import TestClient
+        with TestClient(app) as client:
+            response = client.post(
+                "/webhooks/stripe",
+                content=raw_body,
+                headers={"Stripe-Signature": "not-validated-because-body-is-too-large"},
+            )
+        self.assertEqual(response.status_code, 413, response.text)
+
     def test_webhook_signature_rejects_ambiguous_duplicate_timestamp_parameters(self):
         from ghostcap_v06.stripe_action_gateway import verify_stripe_webhook_signature
 
