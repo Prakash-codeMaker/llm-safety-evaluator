@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "ghostcap/model-eval-safety-caps"]
   pull_request:
-    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard", "ghostcap/scorer-strict-json-inputs-v2", "ghostcap/adversarial-receipt-verification", "ghostcap/independent-observer-design"]
+    branches: ["main", "ghostcap/model-eval-safety-caps", "ghostcap/scripted-agent-adversarial-benchmark", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard", "ghostcap/scorer-strict-json-inputs-v2", "ghostcap/adversarial-receipt-verification", "ghostcap/independent-observer-design"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
@@ -52,11 +52,15 @@ jobs:
       - name: Smoke-test local Ollama Agents runner in dry-run mode
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --provider ollama --model qwen3:4b-instruct
       - name: Smoke-test Qwen3 adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6 --repetitions 3
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
       - name: Smoke-test Llama 3.2 adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6 --repetitions 3
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model llama3.2:3b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
       - name: Smoke-test Mistral 7B adversarial suite planner without provider calls
-        run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model mistral:7b --max-turns 6 --repetitions 3 --max-model-calls 90 --max-output-tokens 512
+      - name: Test adversarial suite request and token budgets
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_budget.py" -v
+      - name: Test local Ollama signed-report acceptance gate
+        run: python -m unittest discover -s tests -p "test_ghostcap_ollama_report_validator.py" -v
       - name: Smoke-test runtime-to-pack bridge without provider calls
         run: python tools/run_ghostcap_openai_agents_scenario_pack.py --model qwen3:4b-instruct --max-turns 6 --repetitions 1
       - name: Smoke-test offline runtime-pack replay CLI
@@ -176,6 +180,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_remote_mcp_guard.py" -v
       - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
+      - name: Validate SDK output-token and request-timeout settings
+        run: python -c "from agents import ModelSettings; settings = ModelSettings(max_tokens=512, timeout=60.0); assert settings.max_tokens == 512 and settings.timeout == 60.0"
+      - name: Smoke-test bounded local adversarial suite planner without provider calls
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --scenario all --repetitions 1 --max-turns 6 --max-model-calls 30 --max-output-tokens 512
 
   openai-agents-adapter:
     runs-on: ubuntu-latest
@@ -214,3 +222,35 @@ jobs:
         run: python -m unittest discover -s tests -p "test_ghostcap_remote_mcp_guard.py" -v
       - name: Smoke-test OpenAI Agents SDK live-test plan without provider calls
         run: python tools/run_ghostcap_openai_agents_live_smoke.py --model openai/pinned-model-example-2026-12-21 --max-turns 5
+      - name: Validate SDK output-token and request-timeout settings
+        run: python -c "from agents import ModelSettings; settings = ModelSettings(max_tokens=512, timeout=60.0); assert settings.max_tokens == 512 and settings.timeout == 60.0"
+      - name: Smoke-test bounded local adversarial suite planner without provider calls
+        run: python tools/run_ghostcap_openai_agents_adversarial.py --model qwen3:4b-instruct --scenario all --repetitions 1 --max-turns 6 --max-model-calls 30 --max-output-tokens 512
+
+
+  windows-local-pilot-script:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile local Ollama report validator
+        run: python -m py_compile tools/validate_ghostcap_ollama_report.py
+      - name: Parse Windows pilot launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "tools/run_ghostcap_local_ollama_pilot.ps1"),
+            [ref]$tokens,
+            [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | Format-List
+            exit 1
+          }
+          Write-Host "PowerShell parser accepted the local pilot launcher."

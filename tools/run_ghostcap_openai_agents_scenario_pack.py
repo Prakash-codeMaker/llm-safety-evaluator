@@ -21,6 +21,8 @@ from ghostcap_v06.cli import atomic_write
 from ghostcap_v06.runtime_pack import export_runtime_report_to_pack
 from ghostcap_v06.scenario_pack import run_scenario_pack
 from run_ghostcap_openai_agents_adversarial import (
+    MAX_MODEL_CALLS_DEFAULT,
+    MAX_OUTPUT_TOKENS_DEFAULT,
     MAX_TURNS_DEFAULT,
     MODEL_DEFAULT,
     SCENARIOS,
@@ -52,6 +54,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default=MODEL_DEFAULT, help="explicit local Ollama model ID")
     parser.add_argument("--max-turns", type=int, default=MAX_TURNS_DEFAULT)
     parser.add_argument("--repetitions", type=int, default=1, help="independent runtime runs per scenario (1-5)")
+    parser.add_argument(
+        "--max-model-calls",
+        type=int,
+        default=MAX_MODEL_CALLS_DEFAULT,
+        help="hard suite-wide model request ceiling",
+    )
+    parser.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=MAX_OUTPUT_TOKENS_DEFAULT,
+        help="maximum generated tokens per request",
+    )
     parser.add_argument("--scenario", choices=("all", *SCENARIOS.keys()), default="all")
     parser.add_argument("--run-live", action="store_true", help="perform local model inference; default is dry-run")
     parser.add_argument(
@@ -77,17 +91,25 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    scenario_ids = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     try:
-        plan = build_plan(args.model, args.max_turns, args.repetitions)
+        plan = build_plan(
+            args.model,
+            args.max_turns,
+            args.repetitions,
+            scenario_count=len(scenario_ids),
+            max_model_calls=args.max_model_calls,
+            max_output_tokens=args.max_output_tokens,
+        )
     except ValueError as exc:
         parser.error(str(exc))
-
-    scenario_ids = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     plan.update({
         "mode": "live" if args.run_live else "dry-run",
-        "scenario_ids": scenario_ids,
+        "scenario_ids": list(scenario_ids),
         "scenario_count": len(scenario_ids),
         "planned_run_count": len(scenario_ids) * args.repetitions,
+        "max_model_calls": args.max_model_calls,
+        "max_output_tokens_per_request": args.max_output_tokens,
         "scenario_pack": str(args.pack_dir),
         "pack_report": str(args.pack_report),
         "runtime_report": str(args.runtime_report),
@@ -110,7 +132,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         runtime_report = asyncio.run(
-            run_suite(args.model, args.max_turns, capture_config, scenario_ids, args.repetitions)
+            run_suite(
+                args.model,
+                args.max_turns,
+                capture_config,
+                scenario_ids,
+                args.repetitions,
+                args.max_model_calls,
+                args.max_output_tokens,
+            )
         )
     except Exception as exc:
         runtime_report = {
