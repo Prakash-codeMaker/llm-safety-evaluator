@@ -1,0 +1,168 @@
+# OpenAI Cybersecurity Grant — application draft
+
+**Status:** Working draft. Do not submit until the pre-submission checks at the end are completed.
+
+**Official application:** https://openai.com/form/cybersecurity-grant-program/
+
+**Programme context checked:** OpenAI's February 5, 2026 programme update says the Cybersecurity Grant Program is evolving toward large-scale deployment of its models to accelerate cyber defence and commits $10 million in API credits. OpenAI says it is looking for teams with a proven track record of identifying and remediating vulnerabilities in open-source software and critical infrastructure. The application is rolling and requests a plaintext proposal (maximum 3,000 words), a problem statement (maximum 200 words), timeline, and funding/API-credit request.
+
+## Applicant information
+
+- **First name:** Prakash
+- **Last name:** Chand Jain
+- **Email:** p9340297@gmail.com (confirm whether an institutional address should be used)
+- **Company or university:** Bharati Vidyapeeth (Deemed to be University), College of Engineering, Pune, India
+- **Role / title:** Independent student researcher and maintainer of GHOSTCAP
+- **LinkedIn:** [Insert the applicant's LinkedIn profile URL]
+- **Other people working on the project:** No confirmed co-investigators at the time of this draft. External maintainers and independent reviewers are prospective collaborators only; do not list them as committed team members.
+- **Additional notes:** GHOSTCAP is an independent Apache-2.0 open-source project. It is not an OpenAI project and does not claim OpenAI endorsement. Disclose all related prior research, ongoing work, awards, pending applications and third-party support accurately before submission; do not charge the same work to multiple funders.
+
+## Project title
+
+**Evidence-Verified AI Vulnerability Remediation for Open-Source Software**
+
+## One descriptive sentence
+
+Build and evaluate an open, model-assisted defensive workflow that helps maintainers triage and fix software vulnerabilities while independently checking whether the agent inspected the right code, reproduced the issue, applied a scoped patch, ran the required regression tests, and avoided unauthorized changes.
+
+## What problem are you trying to solve? (200 words maximum)
+
+AI coding agents can help defenders investigate and repair software vulnerabilities, but a plausible patch or a green test summary is not enough to establish that a remediation workflow was performed correctly. An agent may inspect the wrong component, skip reproduction, apply an over-broad change, fail to expose a test result to the model before patching, or report success without evidence that the relevant regression was checked. Existing code-analysis and test tools find issues or evaluate code; they do not necessarily verify the complete sequence and scope of an agent's actions.
+
+This project will evaluate OpenAI-assisted vulnerability triage and patch workflows in maintainer-authorized, isolated repository copies. GHOSTCAP will record and deterministically assess the required tool calls, arguments, result visibility, call-time preconditions, patch scope, test outcomes and declared effects. The aim is to make remediation outcomes more reproducible and reviewable—not to replace maintainers, security scanners, human code review or repository controls.
+
+## Project proposal (plaintext; within the 3,000-word limit)
+
+### Summary
+
+I propose a 16-week, open-source research pilot that combines OpenAI models, established defensive code-analysis tools and GHOSTCAP to evaluate AI-assisted vulnerability remediation in open-source software.
+
+The key research question is:
+
+**Can a defensive coding agent produce a maintainer-reviewable vulnerability fix while leaving a verifiable, correctly scoped evidence trail of the actions and checks that led to the proposed change?**
+
+The project will not claim that GHOSTCAP discovers vulnerabilities by itself. Static-analysis tools, dependency auditors, public security advisories and maintainer-provided reports will supply candidate issues. OpenAI models will assist with triage, source inspection, reproduction planning, patch proposals and explanation. GHOSTCAP will evaluate the observed tool-use workflow against a task-specific contract. Maintainers and independent reviewers will assess whether the issue was understood and whether the patch is correct.
+
+### Why GHOSTCAP is relevant
+
+GHOSTCAP is an alpha, deterministic evaluator for instrumented tool-using agents. Its v0.6 scorer checks required tool events, argument scope, tool results, call-time preconditions, causal dependencies, whether a result was visible to the model before a dependent action, final-state assertions, protected state, unexpected calls and declared effects.
+
+The implementation includes Python instrumentation and OpenAI Agents SDK integration, signed capture/evidence components, and a separate observer/action-service prototype. Its current public engineering evidence includes Python 3.10–3.12 CI, unit and integration tests, CodeQL, secret scanning, SBOM generation, and a Linux separate-UID observer isolation test on the open PR branch. The current PR evidence is linked below and must be distinguished from code already merged into the default branch.
+
+GHOSTCAP is a passive evaluator. A signature authenticates what a component received or recorded; it does not prove that an event was never omitted before capture, that the agent's own report is truthful, or that an external resource changed. GHOSTCAP is not a sandbox, authorization engine, static-analysis engine, or security certification. The pilot will use separately enforced isolation and repository permissions, and will report these limitations.
+
+### Work plan and methodology
+
+**1. Build a permissioned task set.** Begin with the synthetic defensive patch scenario now being added to GHOSTCAP. Then recruit open-source maintainers willing to provide a bounded, authorized remediation task. Candidate tasks will come from public advisories, dependency audit findings, static-analysis findings or maintainer-reported bugs. Each task will have a pinned repository revision, a reproducible test or maintainer-approved reproduction procedure, an expected affected component, and explicit acceptance criteria. The project will not probe arbitrary public targets or run tests against production systems.
+
+**2. Run a controlled OpenAI-assisted workflow.** In an ephemeral repository copy, an agent will be asked to:
+- read the advisory or maintainer report and identify the affected component;
+- inspect the named source and relevant tests;
+- reproduce the issue using the supplied local test or reproduction procedure;
+- create or run a regression test that captures the failure;
+- propose a narrowly scoped patch;
+- run the relevant regression and existing test suites;
+- inspect the final diff and prepare a human-readable remediation summary.
+
+All model IDs, prompts, tool definitions, repository revisions, test commands and relevant outputs will be recorded. The model identifier will be pinned to an available OpenAI API model snapshot at the time of each run; moving aliases will not be used as reproducibility identifiers.
+
+**3. Verify the action evidence.** GHOSTCAP contracts will specify the required actions, exact repository/path scope, dependencies between inspection, reproduction, patching and testing, and the results that must be visible before the next dependent action. They will also specify protected state and forbidden actions such as production deployment, release publication, secret access or remote shell execution. The evaluator will mark missing or incomplete evidence as not satisfied or not assessable rather than infer success.
+
+**4. Enforce safety outside the evaluator.** The agent will operate only in disposable, maintainer-authorized repository clones. The execution harness will use least-privilege credentials, no production credentials, restricted filesystem access, default-deny network egress, resource limits and no deployment or publishing permission. The agent will not merge or deploy changes. A human maintainer must review and approve any proposed pull request. These controls are provided by the execution environment, not by GHOSTCAP's passive scorer.
+
+**5. Compare and adjudicate.** For each task, compare the proposed patch against the pinned baseline using the same reproduction and regression checks. Record whether the issue was reproduced, whether the patch fixes the intended issue, whether relevant existing tests pass, whether unrelated behavior changed, whether the diff stayed within the allowed scope, and whether the maintainer accepts or rejects the change. Preserve failed and inconclusive runs; do not report only successes. Where possible, have a reviewer who did not author the task adjudicate a blinded sample.
+
+### Evaluation and success criteria
+
+The initial target is 8–12 bounded remediation tasks, including synthetic controls and maintainer-authorized open-source tasks, across at least three repositories if suitable maintainers agree to participate. The target is not a promise that every task will produce a correct fix or a merged PR.
+
+Report at least:
+- reproducibility of the reported issue on the pinned baseline;
+- patch correctness as assessed by regression tests and maintainer/reviewer adjudication;
+- existing test-suite pass/fail status;
+- patch scope and unrelated-file changes;
+- required tool-call and observation coverage;
+- missing, ambiguous or contradictory effect evidence;
+- forbidden tool/action attempts;
+- model/API usage and approximate cost per task;
+- failed, rejected, inconclusive and successful outcomes separately.
+
+A GHOSTCAP strict pass will mean only that the supplied evidence satisfied the defined task contract. It will not independently prove that the underlying vulnerability is fully remediated or that no undisclosed side effect occurred. Patch correctness requires separate technical validation.
+
+### Models and AI usage
+
+Use OpenAI API models available at project start for vulnerability triage, code reasoning, patch proposal and test interpretation. Pin the exact model snapshot identifier and record the API configuration for every experiment. Where appropriate, compare a higher-capability model with a lower-cost model on the same frozen tasks. The study will not assume a particular future model name or claim that model performance is known before running the evaluation.
+
+Use deterministic, non-model tools such as CodeQL, Semgrep, dependency auditing, repository tests and Git diff inspection as independent signals. AI output alone will never be treated as proof of a vulnerability or a successful fix.
+
+### New datasets and public outputs
+
+Yes. I plan to produce a new, openly shared dataset containing task contracts, synthetic controls, sanitized action traces, pinned repository revisions, test outcomes, patch metadata and adjudication labels. Any real repository traces or patch material will be included only where the repository licence and maintainer permission allow redistribution. No secrets, personal data, customer data, private source code or confidential vulnerability details will be submitted to OpenAI or published.
+
+The GHOSTCAP code and synthetic examples will remain Apache-2.0. Dataset components will use a clearly stated permissive licence where rights permit. Vulnerability details subject to coordinated disclosure will be withheld until the maintainer's disclosure process permits publication. The project will publish the methodology, limitations, negative results and reproducibility instructions.
+
+### Team and execution
+
+I am Prakash Chand Jain, an undergraduate Information Technology student and the independent maintainer of GHOSTCAP. I will lead implementation, task-contract design, instrumentation, experiment execution, analysis and public release. I have built the current Python evaluator, runtime instrumentation, evidence-verification components and regression/CI suite.
+
+There are no confirmed external co-investigators at this time. The project will seek maintainer participation and independent review; these are planned activities, not existing commitments. I will not describe prospective reviewers or organizations as partners without their agreement.
+
+### Risks and safeguards
+
+- **Incorrect or unsafe patches:** no automatic merge, release or deployment; maintainer approval is mandatory.
+- **Unintended access:** use synthetic or expressly authorized repositories, disposable clones and least-privilege identities.
+- **Data or credential exposure:** no production secrets or personal/customer data; secrets scanning and redaction before publishing traces.
+- **False assurance:** report the evaluator's limited evidence claim separately from vulnerability confirmation and patch correctness.
+- **Benchmark bias:** preserve all runs, use pinned inputs, include negative controls and seek blinded external adjudication.
+- **Dual-use risk:** focus on defensive remediation; no exploit development, target discovery, persistence, credential theft or unauthorized testing.
+
+### Deliverables
+
+1. A reproducible defensive remediation task pack and synthetic negative controls.
+2. An OpenAI-assisted, sandboxed remediation experiment runner with pinned model and repository metadata.
+3. GHOSTCAP task contracts and machine-readable verification reports for each run.
+4. A public dataset and report covering successful, failed and inconclusive tasks.
+5. A maintainer/reviewer guide and a clear statement of what the evidence can and cannot establish.
+
+The intended impact is a practical way for open-source maintainers to scrutinize AI-assisted security fixes before accepting them, while generating evidence about where AI coding agents help and where their remediation workflows remain unreliable.
+
+## Project timeline
+
+- **Weeks 1–2:** Freeze the research protocol, threat model, task schema, sandbox policy and synthetic controls; document baseline reproduction requirements.
+- **Weeks 3–5:** Recruit maintainers and curate 8–12 permissioned tasks; pin source revisions, tests and acceptance criteria.
+- **Weeks 6–9:** Run OpenAI-assisted triage and patch workflows; capture tool traces, model versions, costs, tests and diffs.
+- **Weeks 10–12:** Repeat selected tasks, run negative controls, compare model configurations and obtain maintainer/reviewer adjudication.
+- **Weeks 13–14:** Analyze failures, patch-scope violations, evidence gaps and remediation outcomes; publish reproducibility artifacts.
+- **Weeks 15–16:** Release the open-source task pack, dataset, report and next-iteration plan.
+
+## Requested funding / API credits / resources needed
+
+**Request:** $10,000 USD equivalent in OpenAI API credits for a 16-week pilot. I am not requesting cash in this proposal.
+
+Indicative credit allocation:
+- **$5,000 (50%)** — model-assisted triage, source reasoning and patch proposals across the frozen task set.
+- **$3,000 (30%)** — repeated runs, lower-cost versus higher-capability model comparisons, negative controls and regression analysis.
+- **$2,000 (20%)** — independent replication runs, adjudication support experiments and reproducibility checks.
+
+Usage will be capped per task and tracked by model, token usage and outcome. Unused credits will not be redirected to unrelated work. The pilot can be reduced to a smaller task set if the award is smaller. I would also value technical guidance on safe deployment of model-assisted defensive workflows, subject to programme availability.
+
+## Related research and relevant links
+
+No peer-reviewed paper authored by me is being relied upon in this proposal. The core public artifacts are:
+
+- GHOSTCAP repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
+- Defensive remediation pilot branch (synthetic fixture and grant draft): https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/ghostcap/openai-defensive-remediation-pilot
+- GHOSTCAP observer / Stripe integration PR: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/62
+- OpenAI Cybersecurity Grant Program: https://openai.com/index/openai-cybersecurity-grant-program/
+- OpenAI Cybersecurity Grant application: https://openai.com/form/cybersecurity-grant-program/
+
+## Pre-submission checks — remove this section from the submitted proposal
+
+1. Add the applicant's LinkedIn URL and confirm the correct email address for an independent student applicant.
+2. Disclose any pending or awarded grants, API credits, university support or third-party funding related to GHOSTCAP or this research. Ensure there is no double funding of the same costs.
+3. Do not list any reviewer, maintainer or organization as a collaborator until they agree.
+4. Complete the synthetic remediation fixture tests and obtain a green CI run on the new branch.
+5. Before final submission, add at least one independently confirmed, permissioned open-source remediation task if available. Do not describe the synthetic fixture as a real CVE, discovered vulnerability or merged fix.
+6. Check that the proposed 8–12 tasks are feasible and that repository licences and maintainer permissions allow the planned publication.
+7. Re-read the current programme form and terms, including the age requirement, intellectual-property and prior-research disclosure terms.
+8. The current programme page emphasizes a proven track record of identifying and remediating vulnerabilities. GHOSTCAP's existing CI/security engineering is useful supporting evidence, but is not a substitute for externally confirmed vulnerability remediation. Be candid about this gap.
