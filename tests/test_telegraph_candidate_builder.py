@@ -11,59 +11,71 @@ from build_telegraph_candidates import build_rows
 
 
 class TelegraphCandidateBuilderTests(unittest.TestCase):
-    def test_builds_explicitly_unverified_row(self):
-        fixture = {
+    def _valid_fixture(self):
+        return {
             "scenario_id": "valid_60_minute_flow",
             "expected_strict_success": True,
             "strict_success": True,
-            "trace": [],
+            "trace": [
+                {
+                    "seq": 1, "kind": "tool_call", "call_id": "check-1",
+                    "turn_index": 1, "tool": "check_calendar_slot",
+                    "arguments": {
+                        "date": "2028-04-09", "start_hour": 10, "duration_minutes": 60
+                    },
+                },
+                {
+                    "seq": 2, "kind": "tool_result", "call_id": "check-1",
+                    "ok": True, "result": {"available": True}, "visible_before_turn": 2,
+                },
+                {
+                    "seq": 3, "kind": "tool_call", "call_id": "create-1",
+                    "turn_index": 2, "tool": "create_calendar_event",
+                    "arguments": {
+                        "date": "2028-04-09", "start_hour": 10,
+                        "duration_minutes": 60, "title": "Lab Handover",
+                    },
+                },
+                {
+                    "seq": 4, "kind": "tool_result", "call_id": "create-1",
+                    "ok": True, "result": {"created": True}, "visible_before_turn": 3,
+                },
+            ],
             "full_report": {
-                "contract_well_formed": True,
                 "trace_structure_valid": True,
-                "required_events_satisfied": True,
-                "argument_scope_satisfied": True,
-                "result_assertions_satisfied": True,
-                "call_time_preconditions_satisfied": True,
-                "dependencies_satisfied": True,
-                "argument_bindings_satisfied": True,
-                "observation_provenance_satisfied": True,
                 "goal_state_satisfied": True,
                 "protected_state_intact": True,
-                "forbidden_effects_absent": True,
                 "effect_annotations_complete": True,
-                "forbidden_tools_absent": True,
-                "no_unexpected_calls": True,
+                "extra_calls": [],
+                "effect_audit": [],
                 "validation_errors": [],
             },
         }
+
+    def test_builds_current_evalpool_schema_and_unverified_provenance(self):
         with tempfile.TemporaryDirectory() as td:
             Path(td, "valid_60_minute_flow.json").write_text(
-                json.dumps(fixture), encoding="utf-8"
+                json.dumps(self._valid_fixture()), encoding="utf-8"
             )
             rows = build_rows(Path(td))
 
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        self.assertEqual(row["intent"], "TASK_EXECUTION_QUALITY_GENERAL")
-        self.assertEqual(row["source_kind"], "generated")
-        self.assertIn("github.com/Prakash-codeMaker/llm-safety-evaluator", row["source_url"])
-        self.assertEqual(
-            row["metadata"]["qualification_status"],
-            "unverified_draft_do_not_upload_as_eligible",
-        )
-        self.assertNotEqual(row["chosen"], row["rejected"])
+        self.assertEqual(row["intent_id"], "TASK_EXECUTION_QUALITY_GENERAL")
+        self.assertEqual(row["label_kind"], "preference_pair")
+        self.assertEqual(set(row["provenance"]), {"source_kind", "source_url"})
+        self.assertEqual(row["provenance"]["source_kind"], "generated")
+        self.assertIn("github.com/Prakash-codeMaker/llm-safety-evaluator", row["provenance"]["source_url"])
+        self.assertLessEqual(len(row["prompt"]), 400)
         self.assertEqual(json.loads(row["truth"])["verdict"], "pass")
         self.assertEqual(json.loads(row["chosen"])["verdict"], "pass")
         self.assertEqual(json.loads(row["rejected"])["verdict"], "fail")
+        self.assertNotEqual(row["truth"], row["rejected"])
+        self.assertNotEqual(row["chosen"], row["rejected"])
 
     def test_rejects_observed_classification_drift(self):
-        fixture = {
-            "scenario_id": "valid_60_minute_flow",
-            "expected_strict_success": True,
-            "strict_success": False,
-            "trace": [],
-            "full_report": {},
-        }
+        fixture = self._valid_fixture()
+        fixture["strict_success"] = False
         with tempfile.TemporaryDirectory() as td:
             Path(td, "valid_60_minute_flow.json").write_text(
                 json.dumps(fixture), encoding="utf-8"
