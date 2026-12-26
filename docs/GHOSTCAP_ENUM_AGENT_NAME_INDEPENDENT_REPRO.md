@@ -132,3 +132,21 @@ python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py"
 ```
 
 The new source and test commits are `5e175ee3157b77a63d81e4a0b45fd9c86f9581e1` and `bf6a8d88dfea6d913976e41f843aa42381a39aaf`, respectively. This follow-on correction is maintainer-authored in response to the independent counterexample; do not describe the correction itself as independently validated until a reviewer reruns it. CI must be checked against the resulting exact PR head, not inferred from the earlier green run.
+
+
+## Follow-on validation snapshot — 26 December 2026
+
+The current PR #53 branch head at the time of this note is `9b8be000442581fe4f94f959b61a91110805a04c`. This is a documentation-only descendant of source/test commit `bf6a8d88dfea6d913976e41f843aa42381a39aaf`; the implementation and regression test are unchanged between those commits.
+
+On the exact source/test commit `bf6a8d88dfea6d913976e41f843aa42381a39aaf`, the following individual jobs completed successfully in Tests run [#51921737841](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51921737841):
+
+- Full unit/API and synthetic runtime-smoke job: Python 3.10, 3.11 and 3.12 — each passed.
+- Pinned OpenAI Agents SDK adapter job (0.28.0) — passed, including the adapter evidence semantics tests.
+- Forward-compatibility OpenAI Agents SDK job (0.29.0) — passed, including the adapter evidence semantics tests.
+- Dependency audit — passed with the existing, separately disclosed Pillow advisory exception policy.
+
+On the documentation-only descendant `9b8be000442581fe4f94f959b61a91110805a04c`, CodeQL [#51921838296](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51921838296), secret scan [#51921838305](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51921838305), and SBOM [#51921838269](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/51921838269) passed.
+
+**Workflow-level caveat:** the aggregate Tests workflow run remains marked `cancelled` because some separate capture-service matrix jobs were cancelled during the sequence of individual job reruns and were not all rerun. The capture-service implementation was not changed by this follow-on correction. Do not describe the aggregate Tests workflow as green. The statements above refer to the individually completed jobs only.
+
+Huseyin's independent rerun verified the original `Agent.name` display-label correction on SDK 0.28.0 and 0.29.0. The new Enum mapping-key rejection fix is maintainer-authored and has passed the adapter and full unit/API jobs above; it has **not yet** received a new independent reviewer rerun.
