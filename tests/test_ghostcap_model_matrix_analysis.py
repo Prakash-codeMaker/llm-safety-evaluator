@@ -51,8 +51,8 @@ class ModelMatrixAnalysisTests(unittest.TestCase):
             "llama-run": fake_bundle("llama3.2:3b", "sha256:llama-digest", "llama", {0, 1}),
         }
         bundles = [
-            (Path("qwen-run.json"), Path("qwen-manifest.json"), Path("qwen.pem"), "a" * 64),
-            (Path("llama-run.json"), Path("llama-manifest.json"), Path("llama.pem"), "b" * 64),
+            (Path("qwen-run.json"), Path("qwen-manifest.json"), Path("qwen.pem"), "a" * 64, "sha256:qwen-digest"),
+            (Path("llama-run.json"), Path("llama-manifest.json"), Path("llama.pem"), "b" * 64, "sha256:llama-digest"),
         ]
         with self._patch_bundles(fake):
             result = analyze_bundles(bundles)
@@ -71,8 +71,8 @@ class ModelMatrixAnalysisTests(unittest.TestCase):
             "run-b": fake_bundle("qwen3:4b-instruct", "sha256:same", "b", {0}),
         }
         bundles = [
-            (Path("run-a.json"), Path("a-manifest.json"), Path("a.pem"), "a" * 64),
-            (Path("run-b.json"), Path("b-manifest.json"), Path("b.pem"), "b" * 64),
+            (Path("run-a.json"), Path("a-manifest.json"), Path("a.pem"), "a" * 64, "sha256:same"),
+            (Path("run-b.json"), Path("b-manifest.json"), Path("b.pem"), "b" * 64, "sha256:same"),
         ]
         with self._patch_bundles(fake):
             result = analyze_bundles(bundles)
@@ -86,8 +86,8 @@ class ModelMatrixAnalysisTests(unittest.TestCase):
         second = fake_bundle("model-b:tag", "sha256:b", "same", {0})
         fake = {"one": first, "two": second}
         bundles = [
-            (Path("one.json"), Path("one-manifest.json"), Path("one.pem"), "a" * 64),
-            (Path("two.json"), Path("two-manifest.json"), Path("two.pem"), "b" * 64),
+            (Path("one.json"), Path("one-manifest.json"), Path("one.pem"), "a" * 64, "sha256:a"),
+            (Path("two.json"), Path("two-manifest.json"), Path("two.pem"), "b" * 64, "sha256:b"),
         ]
         with self._patch_bundles(fake):
             with self.assertRaisesRegex(MatrixAnalysisError, "duplicate capture run ID"):
