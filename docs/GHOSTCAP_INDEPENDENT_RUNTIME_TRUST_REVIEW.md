@@ -31,11 +31,13 @@ The workflow tests exercise complete three-turn SDK runs, not post-hoc construct
 
 ## Adversarial findings
 
-### F-01 — Observer identity and digest are not authentication (high)
+### F-01 — Observer signatures authenticate a key, not observer truth (high)
 
-observer_id values are fixed identifiers and caller-supplied trust-policy strings. A string match does not prove which process emitted a record. SHA-256 digests detect inconsistent or accidental content changes; they do not authenticate the observer or protect evidence from an actor who can replace both a payload and its digest.
+The v0.8 follow-on now signs canonical audit events using Ed25519 and verifies them against a public key pinned outside the evidence. This detects payload alteration, event substitution, chain breaks and use of a different signing key, assuming the private key remains controlled. SHA-256 alone was not sufficient; the signature is now part of the verifier.
 
-**Disposition:** accurately documented as a limitation. Do not present v0.7 as cryptographic attestation.
+The signature does not prove the observer implementation is correct or that the process was uncompromised. An attacker controlling the gateway process or private key can forge a new valid chain. The verifier must also protect the public-key pin and expected nonce from replacement by the producer.
+
+**Disposition:** v0.8 provides signed evidence authenticity relative to the pinned key and nonce. It is not a proof of observer honesty, complete external state coverage, or a trusted execution environment.
 
 ### F-02 — Loopback binding is not local-process isolation (high)
 
