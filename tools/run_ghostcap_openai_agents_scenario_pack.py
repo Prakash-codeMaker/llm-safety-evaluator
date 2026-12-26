@@ -105,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     plan.update({
         "mode": "live" if args.run_live else "dry-run",
+        "scenario_ids": list(scenario_ids),
         "scenario_ids": scenario_ids,
         "scenario_count": len(scenario_ids),
         "planned_run_count": len(scenario_ids) * args.repetitions,
