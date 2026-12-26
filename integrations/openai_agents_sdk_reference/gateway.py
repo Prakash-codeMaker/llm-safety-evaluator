@@ -21,6 +21,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from ghostcap_v06.durable_audit_v09 import DurableAuditJournal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -188,7 +189,11 @@ def canonical_digest(value: Any) -> str:
 class EvidenceStore:
     """In-memory independent journal and synthetic state store."""
 
-    def __init__(self, signing_key: Ed25519PrivateKey) -> None:
+    def __init__(
+        self,
+        signing_key: Ed25519PrivateKey,
+        journal_path: str | None = None,
+    ) -> None:
         if not isinstance(signing_key, Ed25519PrivateKey):
             raise TypeError("signing_key must be an Ed25519 private key")
         self.signing_key = signing_key
@@ -197,8 +202,20 @@ class EvidenceStore:
             format=serialization.PublicFormat.Raw,
         )
         self.key_id = hashlib.sha256(public_bytes).hexdigest()
+        self.journal = DurableAuditJournal(journal_path, signing_key) if journal_path else None
         self._runs: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
+        self._poisoned = False
+        # Validate and rehydrate every persisted run before accepting requests.
+        if self.journal is not None:
+            for persisted_run_id in self.journal.list_run_ids():
+                self._run(persisted_run_id)
+
+    def _ensure_healthy(self) -> None:
+        if self._poisoned:
+            raise RuntimeError(
+                "durable audit journal write failed; gateway is fail-closed and must restart"
+            )
 
     def _run(self, run_id: str) -> dict[str, Any]:
         if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
@@ -268,6 +285,34 @@ class EvidenceStore:
                 "run_nonce": None,
                 "audit_events": [],
             }
+            if self.journal is not None:
+                for event in self.journal.load_events(run_id):
+                    record = copy.deepcopy(event["payload"])
+                    event_type = event["event_type"]
+                    run["audit_events"].append(copy.deepcopy(event))
+                    run["run_nonce"] = event["run_nonce"]
+                    run["sequence"] = max(run["sequence"], record["sequence"])
+                    if event_type == "model_request":
+                        run["model_requests"].append(record)
+                    elif event_type == "model_response":
+                        run["model_responses"].append(record)
+                    elif event_type == "tool_dispatch":
+                        run["tool_dispatches"].append(record)
+                        run["prepared"][record["call_id"]] = {
+                            "dispatch": record,
+                            "result_recorded": False,
+                            "recovered_without_result": True,
+                        }
+                    elif event_type == "tool_result":
+                        run["tool_results"].append(record)
+                        run["state"] = copy.deepcopy(record["state_after"])
+                        prepared = run["prepared"].get(record["call_id"])
+                        if prepared is None:
+                            raise RuntimeError(
+                                "durable tool result has no preceding dispatch record"
+                            )
+                        prepared["result_recorded"] = True
+                        prepared["recovered_without_result"] = False
             self._runs[run_id] = run
         return run
 
@@ -293,15 +338,23 @@ class EvidenceStore:
         }
         event_hash = hashlib.sha256(canonical_json(unsigned).encode("utf-8")).hexdigest()
         signature = self.signing_key.sign(bytes.fromhex(event_hash))
-        run["audit_events"].append({
+        event = {
             **unsigned,
             "event_hash": event_hash,
             "signature_ed25519": base64.b64encode(signature).decode("ascii"),
             "key_id": self.key_id,
-        })
+        }
+        if self.journal is not None:
+            try:
+                self.journal.append_event(event)
+            except Exception:
+                self._poisoned = True
+                raise
+        run["audit_events"].append(event)
 
     def record_model_request(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
+            self._ensure_healthy()
             run = self._run(payload.get("run_id"))
             run_nonce = payload.get("run_nonce")
             if not isinstance(run_nonce, str) or len(run_nonce) < 32:
@@ -362,6 +415,7 @@ class EvidenceStore:
 
     def prepare_tool(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
+            self._ensure_healthy()
             run = self._run(payload.get("run_id"))
             call_id = payload.get("call_id")
             tool = payload.get("tool")
@@ -529,6 +583,7 @@ class EvidenceStore:
 
     def execute_tool(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
+            self._ensure_healthy()
             run = self._run(payload.get("run_id"))
             call_id = payload.get("call_id")
             prepared = run["prepared"].get(call_id)
@@ -536,6 +591,11 @@ class EvidenceStore:
                 raise ValueError("tool execution has no independently recorded prepare event")
             if prepared["result_recorded"]:
                 raise ValueError("tool call has already completed")
+            if prepared.get("recovered_without_result"):
+                raise ValueError(
+                    "tool dispatch was interrupted by a gateway restart; "
+                    "refusing automatic replay without reconciliation"
+                )
             dispatch = prepared["dispatch"]
             before = copy.deepcopy(run["state"])
             if before != dispatch["state_before"]:
@@ -707,6 +767,7 @@ class EvidenceStore:
 
     def get_tool_event(self, run_id: str, call_id: str) -> dict[str, Any] | None:
         with self._lock:
+            self._ensure_healthy()
             run = self._run(run_id)
             dispatch = next((x for x in run["tool_dispatches"] if x["call_id"] == call_id), None)
             result = next((x for x in run["tool_results"] if x["call_id"] == call_id), None)
@@ -716,6 +777,7 @@ class EvidenceStore:
 
     def evidence(self, run_id: str) -> dict[str, Any]:
         with self._lock:
+            self._ensure_healthy()
             run = self._run(run_id)
             return {
                 "run_id": run["run_id"],
@@ -728,7 +790,20 @@ class EvidenceStore:
                 "tool_dispatches": copy.deepcopy(run["tool_dispatches"]),
                 "tool_results": copy.deepcopy(run["tool_results"]),
                 "handoffs": copy.deepcopy(run["handoffs"]),
+                "recovery_checkpoint": (
+                    self.journal.latest_checkpoint(run_id)
+                    if self.journal is not None else None
+                ),
             }
+
+    def checkpoint(self, run_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            self._ensure_healthy()
+            self._run(run_id)
+            return (
+                self.journal.latest_checkpoint(run_id)
+                if self.journal is not None else None
+            )
 
 
 def make_handler(store: EvidenceStore, auth_token: str):
@@ -768,6 +843,9 @@ def make_handler(store: EvidenceStore, auth_token: str):
                     "ok": True,
                     "service": "ghostcap-reference-gateway",
                     "signed_audit_schema_version": "0.8.0",
+                    "durable_audit_schema_version": (
+                        "0.9.0" if store.journal is not None else None
+                    ),
                 })
                 return
             if not self._authorized():
@@ -779,6 +857,17 @@ def make_handler(store: EvidenceStore, auth_token: str):
                     self._send(400, {"error": "run_id is required"})
                     return
                 self._send(200, store.evidence(run_id))
+                return
+            if parsed.path == "/v1/checkpoint":
+                run_id = parse_qs(parsed.query).get("run_id", [""])[0]
+                if not run_id:
+                    self._send(400, {"error": "run_id is required"})
+                    return
+                checkpoint = store.checkpoint(run_id)
+                if checkpoint is None:
+                    self._send(404, {"error": "durable checkpoint is not enabled or not found"})
+                else:
+                    self._send(200, checkpoint)
                 return
             if parsed.path.startswith("/v1/tools/"):
                 call_id = parsed.path.rsplit("/", 1)[-1]
@@ -842,6 +931,7 @@ def serve(
     host: str = "127.0.0.1",
     port: int = 8765,
     signing_key_file: str | None = None,
+    journal_db: str | None = None,
 ) -> None:
     address = ipaddress.ip_address(host)
     if not address.is_loopback:
@@ -850,9 +940,10 @@ def serve(
     if len(auth_token) < 32:
         raise SystemExit("GHOSTCAP_GATEWAY_TOKEN must contain at least 32 characters.")
     signing_key = _load_signing_key(signing_key_file)
+    store = EvidenceStore(signing_key, journal_path=journal_db)
     server = ThreadingHTTPServer(
         (host, port),
-        make_handler(EvidenceStore(signing_key), auth_token),
+        make_handler(store, auth_token),
     )
     server.daemon_threads = True
     print(json.dumps({"ready": True, "host": host, "port": server.server_address[1]}), flush=True)
@@ -870,8 +961,13 @@ def main() -> None:
         "--signing-key-file",
         default=os.environ.get("GHOSTCAP_SIGNING_KEY_FILE"),
     )
+    parser.add_argument(
+        "--journal-db",
+        default=os.environ.get("GHOSTCAP_JOURNAL_DB"),
+        help="optional owner-only SQLite path for durable signed audit journaling",
+    )
     args = parser.parse_args()
-    serve(args.host, args.port, args.signing_key_file)
+    serve(args.host, args.port, args.signing_key_file, args.journal_db)
 
 
 if __name__ == "__main__":
