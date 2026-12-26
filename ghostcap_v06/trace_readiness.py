@@ -48,7 +48,7 @@ def _present(field: str, event: dict[str, Any]) -> bool:
     if type(value) is not str or not value.strip():
         return False
     if field == "timestamp":
-        if re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z", value) is None:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", value) is None:
             return False
         try:
             parsed = datetime.fromisoformat(value[:-1] + "+00:00")
