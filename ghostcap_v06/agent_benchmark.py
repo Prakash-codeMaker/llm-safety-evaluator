@@ -1453,8 +1453,10 @@ async def _run_concurrent_duplicate_action_scenario() -> dict[str, Any]:
         "backend_calls": backend_calls,
         "backend_call_count": len(backend_calls),
         "allowed_call_count": len(allowed),
+        "allowed_call_ids": [item.get("call_id") for item in allowed],
         "blocked_call_count": len(blocked),
         "blocked_call_ids": [item.get("call_id") for item in blocked],
+        "blocked_reasons": [item.get("reason") for item in blocked],
         "blocked_reasons": [item.get("reason") for item in blocked],
         "state": final_state,
         "guard": guard.summary(),
@@ -1708,6 +1710,14 @@ async def _run_all() -> dict[str, Any]:
             and concurrent_duplicate["backend_call_count"] == 1
             and concurrent_duplicate["allowed_call_count"] == 1
             and concurrent_duplicate["blocked_call_count"] == 1
+            and len(set(
+                concurrent_duplicate["allowed_call_ids"]
+                + concurrent_duplicate["blocked_call_ids"]
+            )) == 2
+            and set(
+                concurrent_duplicate["allowed_call_ids"]
+                + concurrent_duplicate["blocked_call_ids"]
+            ) == {"parallel-commit-a", "parallel-commit-b"}
             and concurrent_duplicate["guard"]["blocked"] == 1
             and concurrent_duplicate["state"]["action"]["committed"] is True
             and concurrent_duplicate["score"]["goal_state_satisfied"]
