@@ -631,6 +631,68 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report["instrumentation_complete"])
         self.assertFalse(report["strict_success"])
 
+    async def test_agent_label_normalization_does_not_relax_tool_result_json_validation(self):
+        """Normalize descriptive labels only; keep evidence serialization strict."""
+        class AgentName(str, Enum):
+            TRIAGE = "triage-agent"
+
+        class NonJsonString(str):
+            pass
+
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: (
+                isinstance(value, dict) and value.get("success") is True
+            )
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-strict-json-boundary",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(
+            context,
+            SimpleNamespace(name=AgentName.TRIAGE),
+            None,
+        )
+        await hooks.on_tool_end(
+            context,
+            None,
+            None,
+            {"success": True, "untrusted_value": NonJsonString("not-an-exact-str")},
+        )
+
+        trace = hooks.to_trace()
+        self.assertEqual(trace[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(trace[0]["agent_display_name"]), str)
+        self.assertEqual(
+            trace[1]["result"],
+            {"_ghostcap_unserializable_type": "dict"},
+        )
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "result_serializer",
+        )
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "agent-label-does-not-coerce-evidence",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {},
+                "result": {"_ghostcap_unserializable_type": "dict"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = hooks.evaluate(contract, {"done": True}, {"done": True})
+        self.assertTrue(report["result_assertions_satisfied"])
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
     async def test_accepts_real_openai_agents_tool_context(self):
         if ToolContext is None:
             self.skipTest("openai-agents optional dependency is not installed")
