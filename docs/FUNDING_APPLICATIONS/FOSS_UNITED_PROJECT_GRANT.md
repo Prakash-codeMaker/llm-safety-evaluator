@@ -1,9 +1,9 @@
 # FOSS United Project Grant — Application Draft
 
-**Status:** Prepared for applicant review. Not submitted.
+**Status:** Prepared for final applicant review. Not submitted.
 **Programme:** FOSS United Project Grants (funding.json application route).
 **Applicant type:** Individual Indian FOSS maintainer.
-**Proposed request:** INR 150,000 for a six-month, part-time maintainer plan. This amount is a proposed planning figure and must be personally confirmed before the manifest is submitted.
+**Confirmed proposed request:** INR 150,000 for a six-month, part-time maintainer plan. The applicant has confirmed the requested amount; submission is still pending final review of the form declarations and grant terms.
 
 ## Applicant / entity
 
@@ -50,14 +50,14 @@ These are personal milestones and targets, not claims of confirmed collaborators
 
 ## Funding request and use
 
-**Proposed request: INR 150,000 as a one-time project/maintainer grant supporting six months of part-time work.**
+**Confirmed proposed request: INR 150,000 as a one-time project/maintainer grant supporting six months of part-time work.**
 
 Indicative budget:
 - **INR 120,000 (80%) — maintainer time:** part-time implementation, packaging, documentation, issue triage, releases and community support across six months.
 - **INR 15,000 (10%) — test and development infrastructure:** CI/test execution, storage and small development-service costs not covered by free tiers.
 - **INR 15,000 (10%) — community and release work:** documentation production, demo materials and contributor onboarding.
 
-This is a proposed budget for review, not a prior award or confirmed income. The amount and use should be revised if FOSS United prefers infrastructure support, a different duration, or a milestone-based grant.
+This is the applicant-confirmed requested budget, not a prior award or confirmed income. The scope can be revised if FOSS United prefers infrastructure support, a different duration, or a milestone-based grant.
 
 ## Sustainability
 
