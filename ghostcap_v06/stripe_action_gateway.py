@@ -43,6 +43,9 @@ except ImportError:
     _FastAPIRequest = Any  # FastAPI is an optional runtime extra.
 
 _MAX_PENDING_RETRY_SECONDS = 20 * 60 * 60
+# Stripe's HTTP client is bounded to at most 60 seconds. The longer claim lease
+# leaves room for signing and SQLite work while allowing crashed claims to heal.
+_WEBHOOK_PROCESSING_LEASE_SECONDS = 180
 _MAX_STRIPE_WEBHOOK_BODY_BYTES = 1024 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -316,7 +319,10 @@ class StripeRefundBackend:
                 );
                 CREATE TABLE IF NOT EXISTS stripe_webhook_events (
                     event_id TEXT PRIMARY KEY,
-                    processed_at REAL NOT NULL
+                    processed_at REAL NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'processed'
+                        CHECK(status IN ('processing', 'processed')),
+                    claim_token TEXT
                 );
                 CREATE TABLE IF NOT EXISTS stripe_refund_receipt_history (
                     attestation_id TEXT PRIMARY KEY,
@@ -355,6 +361,23 @@ class StripeRefundBackend:
                     connection.execute(
                         f"ALTER TABLE stripe_refund_action_ledger ADD COLUMN {column} {sql_type}"
                     )
+            webhook_columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(stripe_webhook_events)"
+                ).fetchall()
+            }
+            # Existing processed rows remain terminal when upgrading databases
+            # created before durable in-progress webhook claims existed.
+            if "status" not in webhook_columns:
+                connection.execute(
+                    "ALTER TABLE stripe_webhook_events ADD COLUMN status "
+                    "TEXT NOT NULL DEFAULT 'processed' "
+                    "CHECK(status IN ('processing', 'processed'))"
+                )
+            if "claim_token" not in webhook_columns:
+                connection.execute(
+                    "ALTER TABLE stripe_webhook_events ADD COLUMN claim_token TEXT"
+                )
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS stripe_refund_action_identity_unique "
                 "ON stripe_refund_action_ledger(run_id, task_id, action_id) "
@@ -884,6 +907,81 @@ class StripeRefundBackend:
                 raise
         return refreshed
 
+    def _claim_webhook_event(self, event_id: str) -> str | None:
+        """Atomically claim a provider event; return None only when already processed."""
+        now = time.time()
+        claim_token = os.urandom(16).hex()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT status, processed_at FROM stripe_webhook_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if row is not None and row[0] == "processed":
+                    connection.commit()
+                    return None
+                if (
+                    row is not None
+                    and row[0] == "processing"
+                    and now - float(row[1]) < _WEBHOOK_PROCESSING_LEASE_SECONDS
+                ):
+                    connection.commit()
+                    raise StripeActionPending(
+                        "the same Stripe webhook event is already being processed"
+                    )
+                if row is None:
+                    connection.execute(
+                        "INSERT INTO stripe_webhook_events "
+                        "(event_id, processed_at, status, claim_token) VALUES (?, ?, 'processing', ?)",
+                        (event_id, now, claim_token),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE stripe_webhook_events SET processed_at=?, status='processing', claim_token=? "
+                        "WHERE event_id=?",
+                        (now, claim_token, event_id),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return claim_token
+
+    def _finish_webhook_event(self, event_id: str, claim_token: str) -> None:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                updated = connection.execute(
+                    "UPDATE stripe_webhook_events "
+                    "SET processed_at=?, status='processed', claim_token=NULL "
+                    "WHERE event_id=? AND status='processing' AND claim_token=?",
+                    (time.time(), event_id, claim_token),
+                )
+                if updated.rowcount != 1:
+                    raise StripeActionConflict(
+                        "Stripe webhook processing claim changed before completion"
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def _release_webhook_event(self, event_id: str, claim_token: str) -> None:
+        """Release only this worker's incomplete claim so Stripe can retry it."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "DELETE FROM stripe_webhook_events "
+                    "WHERE event_id=? AND status='processing' AND claim_token=?",
+                    (event_id, claim_token),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
     def process_webhook(
         self,
         raw_body: bytes,
@@ -893,7 +991,7 @@ class StripeRefundBackend:
         tolerance_seconds: int = 300,
         now_unix: int | None = None,
     ) -> dict[str, Any]:
-        """Verify a webhook, correlate only GHOSTCAP refunds and refresh provider state."""
+        """Verify, atomically claim, correlate and refresh a GHOSTCAP refund event."""
         event = verify_stripe_webhook_signature(
             raw_body,
             signature_header,
@@ -936,50 +1034,49 @@ class StripeRefundBackend:
             raise ValueError("Stripe refund webhook is missing its connected account or refund ID")
 
         with self._connect() as connection:
-            seen = connection.execute(
-                "SELECT 1 FROM stripe_webhook_events WHERE event_id=?",
-                (event_id,),
-            ).fetchone()
             reservation = connection.execute(
                 "SELECT request_sha256, status, refund_id, first_seen_at, request_json "
                 "FROM stripe_refund_action_ledger WHERE idempotency_key_sha256=?",
                 (idempotency_hash,),
             ).fetchone()
-        if seen is not None:
-            return {"received": True, "duplicate": True, "event_id": event_id}
         if reservation is None:
             raise StripeActionPending(
                 "Stripe delivered a GHOSTCAP-tagged refund before its action reservation became visible"
             )
         if not hmac.compare_digest(reservation[0], request_hash):
             raise StripeActionDenied("Stripe webhook correlation metadata does not match the reserved request")
-        if reservation[1] != "complete" or reservation[2] is None:
+        recover_pending = reservation[1] != "complete" or reservation[2] is None
+        if recover_pending:
             if time.time() - float(reservation[3]) <= _MAX_PENDING_RETRY_SECONDS:
                 raise StripeActionPending(
                     "Stripe refund event arrived while the matching GHOSTCAP action was still pending"
                 )
-            package = self._recover_pending_refund_from_webhook(
-                idempotency_key_sha256=idempotency_hash,
-                request_sha256=request_hash,
-                request_json=reservation[4],
-                account_id=account_id,
-                refund_id=refund_id,
-            )
-        else:
-            if reservation[2] != refund_id:
-                raise StripeActionDenied("Stripe webhook refund ID does not match the completed GHOSTCAP action")
-            package = self.refresh_refund_status(account_id, refund_id)
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                connection.execute(
-                    "INSERT OR IGNORE INTO stripe_webhook_events(event_id, processed_at) VALUES (?, ?)",
-                    (event_id, time.time()),
+        elif reservation[2] != refund_id:
+            raise StripeActionDenied("Stripe webhook refund ID does not match the completed GHOSTCAP action")
+
+        claim_token = self._claim_webhook_event(event_id)
+        if claim_token is None:
+            return {"received": True, "duplicate": True, "event_id": event_id}
+        try:
+            if recover_pending:
+                package = self._recover_pending_refund_from_webhook(
+                    idempotency_key_sha256=idempotency_hash,
+                    request_sha256=request_hash,
+                    request_json=reservation[4],
+                    account_id=account_id,
+                    refund_id=refund_id,
                 )
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
+            else:
+                package = self.refresh_refund_status(account_id, refund_id)
+            self._finish_webhook_event(event_id, claim_token)
+        except Exception:
+            try:
+                self._release_webhook_event(event_id, claim_token)
+            except sqlite3.Error:
+                # A failed cleanup leaves a processing lease, which safely
+                # rejects concurrent delivery and can be reclaimed after expiry.
+                pass
+            raise
         return {
             "received": True,
             "duplicate": False,
