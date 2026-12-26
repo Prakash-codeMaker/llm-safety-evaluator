@@ -327,12 +327,12 @@ class StripeAPIClient:
         idempotency_key: str,
         smoke_test_id: str,
         payment_method: str = "pm_card_in",
+        confirm: bool = True,
     ) -> dict[str, Any]:
-        """Create a confirmed, card-based direct charge only with a Stripe test key.
+        """Create a narrowly scoped direct charge with a Stripe test key only.
 
-        This narrow helper exists for the opt-in Connect integration smoke test.
-        It uses a fixed Stripe test PaymentMethod fixture and never accepts
-        customer, card, account or payment identifiers from an untrusted model.
+        When confirm=False, the returned client secret is intended only for a
+        short-lived, loopback browser handoff using Stripe.js to complete 3DS.
         """
         if self._mode != "test":
             raise ValueError("GHOSTCAP smoke tests refuse to create PaymentIntents outside Stripe test mode")
@@ -344,8 +344,12 @@ class StripeAPIClient:
             raise ValueError("smoke-test currency must be a lowercase three-letter code")
         if type(smoke_test_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", smoke_test_id):
             raise ValueError("smoke_test_id must be a 32-character lowercase hexadecimal identifier")
-        if type(payment_method) is not str or payment_method not in {"pm_card_in", "pm_card_visa"}:
-            raise ValueError("smoke-test payment method must be pm_card_in or pm_card_visa")
+        if type(payment_method) is not str or payment_method not in {
+            "pm_card_in", "pm_card_visa", "pm_card_threeDSecure2Required"
+        }:
+            raise ValueError("unsupported Stripe test PaymentMethod fixture")
+        if type(confirm) is not bool:
+            raise ValueError("confirm must be a boolean")
         if type(idempotency_key) is not str or not re.fullmatch(r"ghostcap-smoke-pi-[a-f0-9]{32}", idempotency_key):
             raise ValueError("smoke-test PaymentIntent idempotency key is malformed")
 
@@ -356,7 +360,7 @@ class StripeAPIClient:
                 "amount": amount_minor,
                 "currency": currency,
                 "payment_method": payment_method,
-                "confirm": "true",
+                "confirm": "true" if confirm else "false",
                 "capture_method": "automatic",
                 "description": "GHOSTCAP automated Stripe test-mode smoke payment",
                 "metadata[ghostcap_smoke_test]": smoke_test_id,
@@ -365,27 +369,66 @@ class StripeAPIClient:
             account_context=account_id,
         )
         payment_intent_id = payment_intent.get("id")
+        expected_status = "succeeded" if confirm else "requires_confirmation"
+        client_secret = payment_intent.get("client_secret")
         if (
             payment_intent.get("object") != "payment_intent"
             or type(payment_intent_id) is not str
             or not re.fullmatch(r"pi_[A-Za-z0-9]{8,80}", payment_intent_id)
         ):
             raise StripeAdapterError("Stripe did not return a valid test PaymentIntent identity")
-        if payment_intent.get("status") != "succeeded":
-            raise StripeAdapterError(
-                "Stripe test PaymentIntent did not reach succeeded; no refund action was attempted"
-            )
+        if payment_intent.get("status") != expected_status:
+            raise StripeAdapterError("Stripe test PaymentIntent did not enter its expected initial state")
+        if (
+            type(client_secret) is not str
+            or not re.fullmatch(re.escape(payment_intent_id) + r"_secret_[A-Za-z0-9]+", client_secret)
+        ):
+            raise StripeAdapterError("Stripe test PaymentIntent did not return a valid client secret")
         if payment_intent.get("amount") != amount_minor or payment_intent.get("currency") != currency:
             raise StripeAdapterError("Stripe test PaymentIntent amount or currency did not match")
         if payment_intent.get("livemode") is not False:
             raise StripeAdapterError("Stripe test PaymentIntent response did not explicitly report livemode=false")
         return {
             "id": payment_intent_id,
-            "status": "succeeded",
+            "status": expected_status,
             "amount": amount_minor,
             "currency": currency,
             "livemode": False,
             "payment_method": payment_method,
+            "client_secret": client_secret,
+        }
+
+    def retrieve_payment_intent(self, account_id: str, payment_intent_id: str) -> dict[str, Any]:
+        """Re-read a connected-account PaymentIntent and return allow-listed state."""
+        if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:
+            raise ValueError("Stripe account ID must have the acct_ prefix and a valid identifier")
+        if type(payment_intent_id) is not str or not re.fullmatch(r"pi_[A-Za-z0-9]{8,80}", payment_intent_id):
+            raise ValueError("Stripe PaymentIntent ID must have the pi_ prefix and a valid identifier")
+        self.retrieve_account(account_id)
+        payment_intent = self._get_json(
+            "/v1/payment_intents/" + payment_intent_id,
+            account_context=account_id,
+        )
+        if payment_intent.get("object") != "payment_intent" or payment_intent.get("id") != payment_intent_id:
+            raise StripeAdapterError("Stripe PaymentIntent response identity did not match the requested object")
+        amount = payment_intent.get("amount")
+        currency = payment_intent.get("currency")
+        status = payment_intent.get("status")
+        livemode = payment_intent.get("livemode")
+        if type(amount) is not int or amount <= 0:
+            raise StripeAdapterError("Stripe PaymentIntent amount is malformed")
+        if type(currency) is not str or re.fullmatch(r"[a-z]{3}", currency) is None:
+            raise StripeAdapterError("Stripe PaymentIntent currency is malformed")
+        if type(status) is not str or not status or len(status) > 64:
+            raise StripeAdapterError("Stripe PaymentIntent status is malformed")
+        if type(livemode) is not bool:
+            raise StripeAdapterError("Stripe PaymentIntent livemode flag is malformed")
+        return {
+            "id": payment_intent_id,
+            "status": status,
+            "amount": amount,
+            "currency": currency,
+            "livemode": livemode,
         }
 
     def retrieve_account(self, account_id: str) -> dict[str, Any]:
