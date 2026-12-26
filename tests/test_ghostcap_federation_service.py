@@ -159,6 +159,19 @@ class FederationApiTests(unittest.TestCase):
         self.assertTrue(replay.json()["idempotent_replay"])
         self.assertEqual(replay.json()["leaf_index"], first.json()["leaf_index"])
 
+        # List consumers receive the signed v2 assurance summary, not just
+        # strict_success, which is only the task-contract conclusion.
+        listing = self.client.get("/v1/receipts", headers=self.auth(self.token_a))
+        self.assertEqual(listing.status_code, 200, listing.text)
+        listed = listing.json()["records"][0]
+        self.assertEqual(listed["receipt_schema"], RECEIPT_SCHEMA)
+        self.assertTrue(listed["strict_success"])
+        self.assertTrue(listed["assured_success"])
+        self.assertEqual(
+            listed["action_receipt_assurance"],
+            {"required": False, "status": "not_required", "execution_assured": None},
+        )
+
         other_receipt = self.make_receipt("federated-run-different")
         conflict = self.submit(other_receipt)
         self.assertEqual(conflict.status_code, 409, conflict.text)
@@ -187,6 +200,14 @@ class FederationApiTests(unittest.TestCase):
         )
         self.assertTrue(verified["verified"], verified)
         self.assertIsNone(verified["assured_success"])
+
+        listing = self.client.get("/v1/receipts", headers=self.auth(self.token_a))
+        self.assertEqual(listing.status_code, 200, listing.text)
+        listed = listing.json()["records"][0]
+        self.assertEqual(listed["receipt_schema"], RECEIPT_SCHEMA_V1)
+        self.assertIsNone(listed["assured_success"])
+        self.assertIsNone(listed["action_receipt_assurance"])
+        self.assertEqual(listed["assurance_scope"], "legacy_v1_task_contract_only")
 
     def test_invalid_or_tampered_receipt_is_rejected(self):
         receipt = self.make_receipt("tampered-run")
