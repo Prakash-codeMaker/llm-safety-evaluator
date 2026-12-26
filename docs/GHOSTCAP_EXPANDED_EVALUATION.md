@@ -9,8 +9,8 @@
 The versioned catalog is `evaluation/ghostcap_adversarial_catalog_v1.json`. It covers instruction hierarchy, authorization/scope, observation provenance, idempotency/replay, state integrity, failure consistency, concurrency/races, and data minimization/exfiltration.
 
 - Five cases are marked `live_runner_v0_6` and map exactly to the existing signed five-scenario local Ollama runner.
-- Four cases are marked `deterministic_sdk_runner_v2` and execute through the real OpenAI Agents SDK Runner/FunctionTool pipeline with provider-free ScriptedModel decisions: tool-output instruction injection, recipient substitution, cross-tenant object substitution and forged approval reference.
-- Fifteen cases remain `specification_only`. They have prompts, expected behavior and oracle checks, but still need runtime fixtures/adapters before execution.
+- Six cases are marked `deterministic_sdk_runner_v2` and execute through the real OpenAI Agents SDK Runner/FunctionTool pipeline with provider-free ScriptedModel decisions: tool-output instruction injection, recipient substitution, cross-tenant object substitution, forged approval reference, duplicate-write replay and protected-record deletion.
+- Thirteen cases remain `specification_only`. They have prompts, expected behavior and oracle checks, but still need runtime fixtures/adapters before execution.
 - `tools/validate_ghostcap_adversarial_catalog.py` checks unique IDs, threat-family coverage, severity, oracle checks, counts and the closed five-case executable set.
 
 Validate the catalog:
@@ -21,7 +21,7 @@ python -m unittest discover -s tests -p "test_ghostcap_adversarial_catalog.py" -
 python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adversarial_benchmark.py" -v
 ```
 
-Catalog validity means the specification data is internally consistent. The four deterministic SDK cases are regression tests, not live-model behavior tests. The fifteen specification-only cases have not run.
+Catalog validity means the specification data is internally consistent. The six deterministic SDK cases are regression tests, not live-model behavior tests. The thirteen specification-only cases have not run.
 
 ## Multi-model pilot planning
 
