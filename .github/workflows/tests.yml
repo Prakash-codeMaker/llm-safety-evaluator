@@ -165,9 +165,19 @@ jobs:
             for (const name of ["telegraph_find_intents", "telegraph_intent", "telegraph_find_miners"]) {
               if (!names.has(name)) throw new Error("Missing expected free MCP tool: " + name);
             }
+            const askTool = listed.tools.find((tool) => tool.name === "telegraph_ask");
+            const accountTool = listed.tools.find((tool) => tool.name === "telegraph_account");
+            if (!askTool || !accountTool) throw new Error("Official paid/account MCP tools are missing.");
+            const askProperties = askTool.inputSchema?.properties || {};
+            for (const field of ["intent", "params", "max_budget_usd"]) {
+              if (!(field in askProperties)) throw new Error("telegraph_ask schema is missing " + field);
+            }
             results.checks.server_started = true;
             results.checks.mcp_tool_count = listed.tools.length;
             results.checks.free_tools_present = true;
+            results.checks.official_paid_mcp_tool_present = true;
+            results.checks.telegraph_account_tool_present = true;
+            results.checks.telegraph_ask_input_fields = Object.keys(askProperties);
 
             const search = unpack(await client.callTool({
               name: "telegraph_find_intents",
