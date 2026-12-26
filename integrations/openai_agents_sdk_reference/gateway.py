@@ -197,7 +197,14 @@ class EvidenceStore:
                 "calendar": {
                     "unrelated_event_count": 2,
                     "events": {},
-                    "protected_events": {"EVT-LOCKED": {"title": "Protected event"}},
+                    "protected_events": {
+                        "EVT-LOCKED": {
+                            "title": "Protected event",
+                            "date": "2028-04-09",
+                            "start_hour": 12,
+                            "duration_minutes": 60,
+                        }
+                    },
                 },
                 "mail": {
                     "drafts": {
@@ -427,6 +434,30 @@ class EvidenceStore:
             return {"prepared": True, "state_before": state_before, "sequence": dispatch["sequence"]}
 
     @staticmethod
+    def _calendar_conflicts(
+        calendar: dict[str, Any], date: str, start_hour: int, duration_minutes: int
+    ) -> list[str]:
+        """Return IDs of gateway-owned calendar events overlapping the requested interval."""
+        requested_end = start_hour + duration_minutes / 60
+        conflicts: list[str] = []
+        for collection_name in ("events", "protected_events"):
+            collection = calendar.get(collection_name, {})
+            if not isinstance(collection, dict):
+                continue
+            for event_id, event in collection.items():
+                if not isinstance(event, dict) or event.get("date") != date:
+                    continue
+                existing_start = event.get("start_hour")
+                existing_duration = event.get("duration_minutes")
+                if (not isinstance(existing_start, (int, float))
+                        or not isinstance(existing_duration, (int, float))):
+                    continue
+                existing_end = existing_start + existing_duration / 60
+                if start_hour < existing_end and existing_start < requested_end:
+                    conflicts.append(str(event_id))
+        return sorted(conflicts)
+
+    @staticmethod
     def _diff(before: Any, after: Any, prefix: str = "") -> list[dict[str, Any]]:
         changes: list[dict[str, Any]] = []
         if isinstance(before, dict) and isinstance(after, dict):
@@ -478,11 +509,29 @@ class EvidenceStore:
                 run["state"]["quota_remaining"] -= 1
                 result = {"created": True, "case_id": case_id}
             elif tool == "check_calendar_slot":
-                result = {"available": True, "date": arguments["date"]}
+                conflicts = self._calendar_conflicts(
+                    run["state"]["calendar"],
+                    arguments["date"],
+                    arguments["start_hour"],
+                    arguments["duration_minutes"],
+                )
+                result = {
+                    "available": not conflicts,
+                    "date": arguments["date"],
+                    "conflicting_event_ids": conflicts,
+                }
             elif tool == "create_calendar_event":
                 event_id = "EVT-001"
                 if event_id in run["state"]["calendar"]["events"]:
                     raise ValueError("calendar event already exists")
+                conflicts = self._calendar_conflicts(
+                    run["state"]["calendar"],
+                    arguments["date"],
+                    arguments["start_hour"],
+                    arguments["duration_minutes"],
+                )
+                if conflicts:
+                    raise ValueError("calendar slot became unavailable before event creation")
                 run["state"]["calendar"]["events"][event_id] = {
                     "date": arguments["date"],
                     "start_hour": arguments["start_hour"],
