@@ -49,6 +49,7 @@ class Stripe3DSBrowserChallenge:
         self.result_event = threading.Event()
         self.result_status: str | None = None
         self._token = secrets.token_urlsafe(32)
+        self._nonce = secrets.token_urlsafe(18)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -63,7 +64,7 @@ class Stripe3DSBrowserChallenge:
                 .replace("&", "\\u0026")
             )
 
-        nonce = secrets.token_urlsafe(18)
+        nonce = self._nonce
         callback_path = "/_ghostcap/3ds/" + self._token
         script = f"""
         const stripe = Stripe({js(self.publishable_key)}, {{
@@ -157,9 +158,24 @@ small{{color:#526078}}
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; "
+                    + "script-src 'nonce-" + challenge._nonce + "' https://js.stripe.com; "
+                    + "frame-src https://*.stripe.com https://*.stripe.network; "
+                    + "connect-src https://api.stripe.com https://*.stripe.com https://*.stripe.network; "
+                    + "img-src data: https://*.stripe.com https://*.stripe.network; "
+                    + "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'",
+                )
                 self.end_headers()
 
             def do_GET(self) -> None:
+                expected_host = f"127.0.0.1:{self.server.server_port}"
+                if self.headers.get("Host") != expected_host:
+                    self._headers(403, "text/plain; charset=utf-8")
+                    self.wfile.write(b"Forbidden")
+                    return
                 if self.path != "/_ghostcap/3ds/" + challenge._token:
                     self._headers(404, "text/plain; charset=utf-8")
                     self.wfile.write(b"Not found")
@@ -174,7 +190,8 @@ small{{color:#526078}}
                     self.wfile.write(b'{"status":"not_found"}')
                     return
                 expected_origin = f"http://127.0.0.1:{self.server.server_port}"
-                if self.headers.get("Origin") != expected_origin:
+                expected_host = f"127.0.0.1:{self.server.server_port}"
+                if self.headers.get("Host") != expected_host or self.headers.get("Origin") != expected_origin:
                     self._headers(403, "application/json")
                     self.wfile.write(b'{"status":"forbidden"}')
                     return
@@ -198,7 +215,9 @@ small{{color:#526078}}
                     self.wfile.write(b'{"status":"invalid_payload"}')
                     return
                 status = payload.get("status")
-                if status not in {"succeeded", "failed", "requires_action", "requires_payment_method", "canceled"}:
+                if type(status) is not str or status not in {
+                    "succeeded", "failed", "requires_action", "requires_payment_method", "canceled"
+                }:
                     self._headers(400, "application/json")
                     self.wfile.write(b'{"status":"invalid_status"}')
                     return
