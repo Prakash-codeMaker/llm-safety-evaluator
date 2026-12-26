@@ -71,7 +71,7 @@ The model stub generates all response content in its separate process. Stream ev
 
 The current branch adds a second set of executable reference workflows, all using gateway-owned synthetic state:
 
-- **Calendar:** check an available slot, then create a calendar event.
+- **Calendar:** check a requested interval against existing and protected events, then create an event only if the slot remains conflict-free.
 - **Email-like send:** read a synthetic draft, then mark it sent and add an outbox record.
 - **Workspace:** read a synthetic notes file, then update it using an expected-content SHA-256 version check.
 - **Order/refund:** read a synthetic paid order, then issue a bounded refund in the gateway-owned ledger.
