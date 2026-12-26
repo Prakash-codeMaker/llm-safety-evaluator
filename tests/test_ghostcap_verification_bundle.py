@@ -523,6 +523,9 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         capture_public_path.write_bytes(self.public_pem)
         action_public_path = self.root / "action-backend-public.pem"
         action_public_path.write_bytes(action_public_pem)
+        verifier_private_path = self.root / "verifier-private.pem"
+        verifier_private_path.write_bytes(self.verifier_private_pem)
+        receipt_path = self.root / "verifier-receipt.json"
         report_path = self.root / "verification-report.json"
 
         arguments = [
@@ -534,6 +537,9 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             f"offline-action-issuer=offline-action-key={action_public_path}",
             "--trusted-action-source",
             "offline-action-issuer=ghostcap-sandbox-refund-backend",
+            "--receipt-out", str(receipt_path),
+            "--verifier-key-id", "review-node-1",
+            "--verifier-private-key", str(verifier_private_path),
             "--out", str(report_path),
             "--quiet",
         ]
@@ -544,6 +550,16 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
         self.assertEqual(report["action_receipt_assurance"]["status"], "complete")
         self.assertTrue(report["action_receipt_assurance"]["execution_assured"])
         self.assertEqual(report["action_receipt_assurance"]["verified_action_count"], 1)
+
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        verified_receipt = self.verify_receipt(receipt)
+        self.assertTrue(verified_receipt["verified"], verified_receipt)
+        self.assertTrue(verified_receipt["strict_success"])
+        self.assertTrue(verified_receipt["assured_success"])
+        self.assertEqual(
+            verified_receipt["action_receipt_assurance"],
+            {"required": True, "status": "complete", "execution_assured": True},
+        )
 
     def test_contract_declared_backend_action_cannot_be_skipped(self):
         self.contract["required_events"] = [{
