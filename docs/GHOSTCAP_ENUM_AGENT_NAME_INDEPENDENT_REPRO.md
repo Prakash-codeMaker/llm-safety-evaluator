@@ -102,3 +102,33 @@ Please report separately for SDK 0.28.0 and 0.29.0:
 - Did the real SDK preserve the Enum-valued `Agent.name`, as asserted by the test?
 
 If the reviewer's environment differs, report its exact versions. A failure, mismatch or remaining counterexample is valuable. This is a focused regression reproduction, not a full security review or certification. No paid inference, production credentials, customer data or external writes are required.
+
+
+## Follow-on finding: str-backed Enum keys in tool-result mappings
+
+**Independent rerun received:** 26 December 2026. Huseyin Buldurgan reports that the paired `Agent.name` test passed on both OpenAI Agents SDK 0.28.0 and 0.29.0: the Enum and plain-string cases reached the signed bundle, passed Ed25519 verification and strict scoring. He also reports that all nine additional local capture cases passed on both versions, with no regression in strict evidence validation from the display-label fix.
+
+The same rerun identified a separate, pre-existing serializer edge case. A tool result mapping such as:
+
+```python
+{Role.TRIAGE: "ok"}
+```
+
+where `Role` inherits from `str, Enum`, could be accepted by the validator's `isinstance(key, str)` check and then have its key silently converted by `json.dumps` into an ordinary string. The reviewer reports reproducing this on both the earlier and current revisions; it is distinct from the `Agent.name` correction above.
+
+**Maintainer correction:** the strict JSON evidence validator now requires exact built-in `str` mapping keys (`type(key) is str`). This does not coerce the Enum key or relax the strict validator. A new regression, `test_str_enum_tool_result_mapping_key_is_rejected_without_coercion`, verifies all of the following:
+
+- the Enum-key mapping becomes an explicit `result_serializer` instrumentation error and diagnostic placeholder;
+- the equivalent mapping using `Role.TRIAGE.value` remains valid JSON evidence;
+- the instrumentation error forces `instrumentation_complete=false` and `strict_success=false`, even if a contract matches the diagnostic placeholder.
+
+The fix is in `ghostcap_v06/openai_agents.py`; the regression is in `tests/test_ghostcap_openai_agents_adapter.py`. The strictness is intentionally aligned with the existing rule for string-subclass values: Python subclasses are not silently treated as JSON primitives.
+
+Reproduce the new focused regression from the repository root:
+
+```bash
+python -m unittest tests.test_ghostcap_openai_agents_adapter.OpenAIAgentsHooksTests.test_str_enum_tool_result_mapping_key_is_rejected_without_coercion -v
+python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+```
+
+The new source and test commits are `5e175ee3157b77a63d81e4a0b45fd9c86f9581e1` and `bf6a8d88dfea6d913976e41f843aa42381a39aaf`, respectively. This follow-on correction is maintainer-authored in response to the independent counterexample; do not describe the correction itself as independently validated until a reviewer reruns it. CI must be checked against the resulting exact PR head, not inferred from the earlier green run.
