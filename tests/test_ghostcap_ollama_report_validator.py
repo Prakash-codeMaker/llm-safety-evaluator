@@ -101,6 +101,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_turns=6,
                 max_model_calls=30,
                 max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
             )
 
     @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
@@ -115,6 +116,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_turns=6,
                 max_model_calls=30,
                 max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
             )
 
     @patch("tools.validate_ghostcap_ollama_report.evaluate", return_value={"strict_success": True})
@@ -129,6 +131,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
                 max_turns=6,
                 max_model_calls=30,
                 max_output_tokens=512,
+                trusted_public_key_pem=b"test-public-key",
             )
 
     def test_load_report_rejects_duplicate_json_keys(self):
