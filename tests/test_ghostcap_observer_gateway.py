@@ -355,8 +355,8 @@ class ObserverGatewayTests(unittest.TestCase):
         nonce = "f" * 64
         tool_invocations = []
 
-        def interrupted_tool():
-            tool_invocations.append("called")
+        def interrupted_tool(amount_minor):
+            tool_invocations.append(amount_minor)
             raise KeyboardInterrupt()
 
         first_journal = ObserverJournal(
