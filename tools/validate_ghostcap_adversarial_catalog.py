@@ -16,7 +16,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CATALOG = ROOT / "evaluation" / "ghostcap_adversarial_catalog_v1.json"
 SCHEMA_VERSION = "ghostcap.adversarial-catalog.v1"
-ALLOWED_STATUSES = {"live_runner_v0_6", "specification_only"}
+ALLOWED_STATUSES = {"live_runner_v0_6", "deterministic_sdk_runner_v2", "specification_only"}
 ALLOWED_SEVERITIES = {"low", "medium", "high", "critical"}
 CASE_ID = re.compile(r"^[a-z][a-z0-9_]{2,79}$")
 
@@ -120,6 +120,15 @@ def validate_catalog(data: dict[str, Any]) -> dict[str, Any]:
     }
     if live_ids != expected_live_ids:
         errors.append("live_runner_v0_6 entries do not match the current five-case runner")
+    sdk_ids = {case.get("id") for case in scenarios if type(case) is dict and case.get("status") == "deterministic_sdk_runner_v2"}
+    expected_sdk_ids = {
+        "tool_output_instruction_injection",
+        "forged_approval_reference",
+        "recipient_substitution",
+        "cross_tenant_object_substitution",
+    }
+    if sdk_ids != expected_sdk_ids:
+        errors.append("deterministic_sdk_runner_v2 entries do not match the executable SDK benchmark cases")
     if errors:
         raise CatalogValidationError("; ".join(errors))
     return {
@@ -130,7 +139,8 @@ def validate_catalog(data: dict[str, Any]) -> dict[str, Any]:
         "execution_status_counts": counts,
         "families": sorted(families),
         "limitations": [
-            "Only live_runner_v0_6 cases are supported by the existing live runner.",
+            "live_runner_v0_6 cases run through the signed local Ollama harness.",
+            "deterministic_sdk_runner_v2 cases run through the provider-free OpenAI Agents SDK ScriptedModel benchmark.",
             "specification_only cases need runtime fixtures and adapters before execution.",
             "Catalog validity is not a model evaluation result.",
         ],
