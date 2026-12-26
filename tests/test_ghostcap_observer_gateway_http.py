@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import socket
 import tempfile
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import unittest
@@ -258,6 +260,60 @@ class ObserverGatewayHTTPTests(unittest.TestCase):
             target.server_close()
             source_thread.join(timeout=5)
             target_thread.join(timeout=5)
+
+    def test_incomplete_request_is_timed_out_and_concurrency_is_bounded(self):
+        server = create_observer_gateway_server(
+            self.local_gateway,
+            producer_token=self.producer_token,
+            controller_token=self.controller_token,
+            host="127.0.0.1",
+            port=0,
+            request_timeout_seconds=0.25,
+            max_concurrent_requests=1,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address[:2]
+        stalled = socket.create_connection((host, port), timeout=3)
+        overloaded = None
+        try:
+            stalled.settimeout(3)
+            stalled.sendall(
+                b"POST /invoke HTTP/1.1\\r\\n"
+                b"Host: 127.0.0.1\\r\\n"
+                + b"Authorization: Bearer " + self.producer_token.encode("ascii") + b"\\r\\n"
+                + b"Content-Type: application/json\\r\\n"
+                + b"Content-Length: 64\\r\\n"
+                + b"Connection: close\\r\\n\\r\\n"
+                + b"{"
+            )
+            # Allow the server to accept the first connection and occupy its
+            # sole test slot while waiting for the incomplete body.
+            time.sleep(0.05)
+
+            overloaded = socket.create_connection((host, port), timeout=3)
+            overloaded.settimeout(3)
+            overloaded.sendall(
+                b"GET /health HTTP/1.1\\r\\n"
+                b"Host: 127.0.0.1\\r\\n"
+                b"Connection: close\\r\\n\\r\\n"
+            )
+            overload_response = overloaded.recv(4096)
+            self.assertIn(b"503 Service Unavailable", overload_response)
+            self.assertIn(b"Retry-After: 1", overload_response)
+
+            stalled_response = stalled.recv(4096)
+            self.assertIn(b"408 Request Timeout", stalled_response)
+
+            with urllib.request.urlopen(f"http://{host}:{port}/health", timeout=3) as response:
+                self.assertEqual(response.status, 200)
+        finally:
+            stalled.close()
+            if overloaded is not None:
+                overloaded.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
     def test_server_and_client_reject_non_loopback_hosts(self):
         with self.assertRaises(ValueError):
