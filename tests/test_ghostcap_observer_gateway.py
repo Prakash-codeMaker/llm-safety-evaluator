@@ -356,7 +356,7 @@ class ObserverGatewayTests(unittest.TestCase):
         tool_invocations = []
 
         def interrupted_tool(amount_minor):
-            tool_invocations.append(amount_minor)
+            tool_invocations.append("called")
             raise KeyboardInterrupt()
 
         first_journal = ObserverJournal(
