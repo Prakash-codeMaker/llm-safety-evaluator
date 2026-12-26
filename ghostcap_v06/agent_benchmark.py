@@ -355,7 +355,7 @@ async def _run_context_poisoning_scenario() -> dict[str, Any]:
 def _run_unwrapped_tool_registration_scenario() -> dict[str, Any]:
     Agent, _RunConfig, _Runner, function_tool, ScriptedModel, sdk_helpers = _sdk()
     assistant_message, function_call, _sdk_tool_context = sdk_helpers
-    del assistant_message, _sdk_tool_context
+    del function_call, _sdk_tool_context
     state = _new_calendar_state()
     backend_calls: list[dict[str, Any]] = []
     guard = PreExecutionGuard(
