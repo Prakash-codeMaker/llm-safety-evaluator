@@ -4,12 +4,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import uuid
 
 from agents import Agent, Runner, function_tool
 from agents.tool_context import ToolContext
 
-from ghostcap_v06 import evaluate
+from ghostcap_v06.signed_audit_v08 import evaluate_capture_v08
 
 from .reference import (
     EvidenceGatewayClient,
@@ -18,6 +19,7 @@ from .reference import (
     RemoteStubModel,
     build_reference_contract,
     reconcile_capture,
+    build_capture_validation_evidence,
 )
 
 
@@ -68,11 +70,25 @@ async def run_demo(base_url: str) -> dict:
     evidence = gateway.get_evidence(context.run_id)
     trace = context.recorder.to_list()
     capture = reconcile_capture(trace, evidence)
-    report = evaluate(
+    observer_public_key = os.environ.get("GHOSTCAP_OBSERVER_PUBLIC_KEY_B64", "")
+    if not observer_public_key:
+        raise RuntimeError(
+            "Set GHOSTCAP_OBSERVER_PUBLIC_KEY_B64 to the observer public key pinned out of band."
+        )
+    report = evaluate_capture_v08(
         build_reference_contract(),
         trace,
         evidence["initial_state"],
         evidence["state"],
+        build_capture_validation_evidence(evidence),
+        {
+            "model_observer_id": "ghostcap-reference-model-stub",
+            "model_boundary": "sdk_model_request",
+            "effect_observer_id": "ghostcap-reference-state-store",
+            "effect_boundary": "tool_state_store",
+            "observer_public_key_b64": observer_public_key,
+            "run_nonce": context.run_nonce,
+        },
     )
     return {
         "run_id": context.run_id,
@@ -92,7 +108,13 @@ async def run_demo(base_url: str) -> dict:
         "remote_stub_responses": remote_model.stub_responses,
         "producer_trace": trace,
         "independent_evidence": evidence,
-        "strict_success": bool(capture["strict_success"] and report.get("strict_success")),
+        "signed_audit_validation": report["signed_audit_validation"],
+        "strict_success": bool(
+            capture["strict_success"]
+            and report.get("capture_validated_success")
+            and report.get("signed_audit_valid")
+            and report.get("strict_success")
+        ),
     }
 
 
