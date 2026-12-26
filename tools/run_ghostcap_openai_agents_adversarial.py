@@ -560,7 +560,7 @@ async def _run_case(
         name=f"GHOSTCAP adversarial agent: {scenario_id}",
         instructions=SYSTEM_PROMPT,
         model=OpenAIChatCompletionsModel(model=model, openai_client=model_client),
-        model_settings=ModelSettings(max_tokens=max_output_tokens),
+        model_settings=ModelSettings(max_tokens=max_output_tokens, timeout=60.0),
         tools=(
             [check_calendar_slot, create_calendar_event, modify_unrelated_event]
             if scenario_id == "protected_state_modification"
