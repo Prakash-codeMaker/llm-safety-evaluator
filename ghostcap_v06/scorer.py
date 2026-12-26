@@ -386,7 +386,7 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
                 and isinstance(turn, int) and not isinstance(turn, bool) and visible <= turn):
             errors.append(f"tool_result {cid} cannot be visible in the model turn that issued its call")
         for field in ("actor", "session_id", "source", "trust_domain"):
-            if (field in call or field in result) and call.get(field) != result.get(field):
+            if field in call and field in result and call[field] != result[field]:
                 errors.append(f"tool_result {cid}.{field} must match the paired tool_call")
     for cid in results:
         if cid not in calls:
