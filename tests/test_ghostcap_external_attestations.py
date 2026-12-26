@@ -409,9 +409,7 @@ class ExternalAttestationTests(unittest.TestCase):
                         attestation_id TEXT NOT NULL,
                         source_record_id TEXT NOT NULL,
                         attestation_signature TEXT,
-                        observed_at TEXT NOT NULL,
-                        PRIMARY KEY (issuer_id, attestation_id),
-                        UNIQUE (source_system, source_record_id)
+                        observed_at TEXT NOT NULL
                     )
                     """
                 )
