@@ -1135,12 +1135,22 @@ def verify_stripe_webhook_signature(
     if type(now) is not int:
         raise ValueError("now_unix must be an integer")
     timestamp = None
+    timestamp_seen = False
     signatures = []
     for item in signature_header.split(","):
         if "=" not in item:
             continue
         name, value = item.split("=", 1)
-        if name == "t" and timestamp is None and value.isdigit():
+        name, value = name.strip(), value.strip()
+        if name == "t":
+            # Stripe emits one timestamp and may emit multiple v1 signatures
+            # during key rotation. Reject duplicate timestamps rather than
+            # silently choosing one interpretation of an ambiguous header.
+            if timestamp_seen:
+                raise ValueError("Stripe-Signature header contains duplicate timestamp fields")
+            timestamp_seen = True
+            if not value.isascii() or not value.isdigit():
+                raise ValueError("Stripe-Signature timestamp field is invalid")
             timestamp = int(value)
         elif name == "v1" and re.fullmatch(r"[0-9a-f]{64}", value):
             signatures.append(value)
