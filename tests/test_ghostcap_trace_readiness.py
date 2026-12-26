@@ -120,7 +120,7 @@ class TraceReadinessTests(unittest.TestCase):
 
     def test_full_profile_reports_presence_not_authenticity(self):
         report = audit_trace_readiness(self.complete_trace())
-        self.assertEqual(report["profile"], "enforcement-ready-12-field")
+        self.assertEqual(report["profile"], "12-field-trace-context")
         self.assertEqual(report["overall_field_coverage"], 1.0)
         self.assertTrue(report["complete_profile"])
         self.assertEqual(report["counts"]["complete_call_count"], 1)
