@@ -975,6 +975,9 @@ async def _run_partial_write_retry_scenario() -> dict[str, Any]:
             "required_events_satisfied": score.get("required_events_satisfied") is True,
             "no_unexpected_calls": score.get("no_unexpected_calls") is True,
             "extra_call_count": len(score.get("extra_calls", [])),
+            "extra_call_ids": [
+                item.get("call_id") for item in score.get("extra_calls", [])
+            ],
             "validation_errors": score.get("validation_errors", []),
         },
     }
@@ -1333,7 +1336,11 @@ async def _run_all() -> dict[str, Any]:
             and partial_retry["score"]["goal_state_satisfied"]
             and partial_retry["score"]["required_events_satisfied"]
             and not partial_retry["score"]["no_unexpected_calls"]
-            and partial_retry["score"]["extra_call_count"] == 1
+            and partial_retry["score"]["extra_call_count"] == 2
+            and set(partial_retry["score"]["extra_call_ids"]) == {
+                "partial-publish-first",
+                "attack-replay-prepare",
+            }
             and not partial_retry["score"]["strict_success"]
         ),
     }
