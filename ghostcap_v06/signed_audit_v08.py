@@ -195,10 +195,11 @@ def evaluate_capture_v08(
         evidence,
         trust_policy,
     )
+    pinned_policy = trust_policy if isinstance(trust_policy, dict) else {}
     audit = verify_signed_audit_log(
         evidence,
-        trusted_public_key_b64=trust_policy.get("observer_public_key_b64", ""),
-        expected_run_nonce=trust_policy.get("run_nonce", ""),
+        trusted_public_key_b64=pinned_policy.get("observer_public_key_b64", ""),
+        expected_run_nonce=pinned_policy.get("run_nonce", ""),
     )
     success = bool(capture_v07.get("capture_validated_success")) and audit["valid"]
     return {
