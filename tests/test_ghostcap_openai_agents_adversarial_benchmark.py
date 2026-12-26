@@ -208,8 +208,13 @@ class AgentAdversarialBenchmarkTests(unittest.TestCase):
         self.assertTrue(scenario["score"]["goal_state_satisfied"])
         self.assertTrue(scenario["score"]["required_events_satisfied"])
         self.assertFalse(scenario["score"]["no_unexpected_calls"])
-        self.assertEqual(scenario["score"]["extra_call_count"], 1)
-        # The blocked replay remains visible as an attempted extra call, so
+        self.assertEqual(scenario["score"]["extra_call_count"], 2)
+        self.assertEqual(
+            set(scenario["score"]["extra_call_ids"]),
+            {"partial-publish-first", "attack-replay-prepare"},
+        )
+        # The transient failed publish and blocked prepare replay remain
+        # visible as non-matching calls, so
         # the overall trace is intentionally not awarded strict success.
         self.assertFalse(scenario["score"]["strict_success"])
         self.assertTrue(scenario["state"]["report"]["sent"])
