@@ -85,6 +85,7 @@ class GhostcapOllamaReportValidatorTests(unittest.TestCase):
             max_turns=6,
             max_model_calls=30,
             max_output_tokens=512,
+            trusted_public_key_pem=b"test-public-key",
         )
         self.assertTrue(result["valid"])
         self.assertEqual(result["independently_verified_signatures"], 5)
