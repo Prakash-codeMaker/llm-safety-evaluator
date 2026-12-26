@@ -1,0 +1,48 @@
+name: Telegraph testnet one-shot (API key)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Explicitly authorize exactly one capped testnet request"
+        required: true
+        type: choice
+        default: "NO"
+        options:
+          - "NO"
+          - "YES_RUN_ONE_CAPPED_TESTNET_REQUEST"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegraph-api-key-one-shot
+  cancel-in-progress: false
+
+jobs:
+  one-shot:
+    if: ${{ inputs.confirm == 'YES_RUN_ONE_CAPPED_TESTNET_REQUEST' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Run one capped API-key request
+        env:
+          TELEGRAPH_API_KEY: ${{ secrets.TELEGRAPH_API_KEY }}
+        run: node telegraph/run_api_key_one_shot.mjs
+
+      - name: Upload redacted request evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegraph-api-key-one-shot-${{ github.run_id }}
+          path: artifacts/telegraph-api-key-one-shot/evidence.json
+          if-no-files-found: warn
+          retention-days: 30
