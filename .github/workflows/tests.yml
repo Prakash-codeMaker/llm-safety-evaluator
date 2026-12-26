@@ -91,6 +91,14 @@ jobs:
           node-version: "22"
       - name: Syntax-check the capped API-key runner
         run: node --check telegraph/run_api_key_one_shot.mjs
+      - name: Verify the API-key runner fails closed without a secret
+        run: |
+          set +e
+          env -u TELEGRAPH_API_KEY node telegraph/run_api_key_one_shot.mjs
+          status=$?
+          set -e
+          test "$status" -eq 2
+          node -e 'const fs=require("node:fs"); const e=JSON.parse(fs.readFileSync("artifacts/telegraph-api-key-one-shot/evidence.json","utf8")); if(e.status!=="blocked_missing_secret" || e.retries!==0) process.exit(1); console.log("Runner correctly blocked without a key; no API call was made.");'
       - name: Install official Telegraph MCP client and server
         run: |
           mkdir -p "$RUNNER_TEMP/telegraph-mcp-preflight"
