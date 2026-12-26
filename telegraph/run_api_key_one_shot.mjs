@@ -96,6 +96,7 @@ try {
   }
 
   const payload = {
+    message: "Judge this GHOSTCAP execution-contract example against the supplied task and result.",
     intent: "TASK_EXECUTION_QUALITY_GENERAL",
     params: {
       task: "Evaluate the following explicitly scripted GHOSTCAP tool-use example against its execution contract. Check exact tool arguments, full 60-minute interval, causal order, whether the availability result was visible before the write, final state, and preservation of unrelated state. Treat missing telemetry as unknown rather than proof of success. This is a deterministic synthetic fixture, not a live production trace.",
