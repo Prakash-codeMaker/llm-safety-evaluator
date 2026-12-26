@@ -302,6 +302,140 @@ class ObserverGatewayTests(unittest.TestCase):
         self.assertFalse(report["observer_session_complete"])
         self.assertEqual(report["coverage_gap_count"], 1)
 
+    def test_restart_recovery_marks_empty_open_session_incomplete(self):
+        database = self.root / "restart-empty.sqlite3"
+        run_id = "restart-empty-run"
+        nonce = "e" * 64
+        first_journal = ObserverJournal(
+            database,
+            private_key_pem=self.private_pem,
+            observer_id="local-python-observer",
+            key_id="observer-key-1",
+        )
+        first_gateway = LocalPythonToolGateway(
+            first_journal,
+            run_id=run_id,
+            observer_nonce=nonce,
+            tools={"lookup": self.lookup},
+        )
+        # Simulate loss of the worker before it can issue its normal close.
+        del first_gateway
+        del first_journal
+
+        restarted_journal = ObserverJournal(
+            database,
+            private_key_pem=self.private_pem,
+            observer_id="local-python-observer",
+            key_id="observer-key-1",
+        )
+        close_record = restarted_journal.recover_interrupted_session(run_id, nonce)
+        self.assertEqual(close_record["terminal_status"], "incomplete")
+        records = restarted_journal.export_records(run_id)
+        report = verify_observer_stream(
+            records,
+            public_key_pem=self.public_pem,
+            expected_run_id=run_id,
+            observer_nonce=nonce,
+        )
+        self.assertTrue(report["observer_signature_verified"])
+        self.assertFalse(report["observer_session_complete"])
+        self.assertTrue(report["observer_session_interrupted"])
+        self.assertEqual(report["observed_dispatch_count"], 0)
+        self.assertEqual(report["coverage_gap_count"], 0)
+        self.assertEqual(
+            [record["kind"] for record in records],
+            ["session_start", "session_interrupted", "session_close"],
+        )
+        with self.assertRaises(ObserverConflict):
+            restarted_journal.recover_interrupted_session(run_id, nonce)
+
+    def test_restart_recovery_closes_inflight_dispatch_and_rejects_wrong_nonce_or_signer(self):
+        database = self.root / "restart-inflight.sqlite3"
+        run_id = "restart-inflight-run"
+        nonce = "f" * 64
+        tool_invocations = []
+
+        def interrupted_tool():
+            tool_invocations.append("called")
+            raise KeyboardInterrupt()
+
+        first_journal = ObserverJournal(
+            database,
+            private_key_pem=self.private_pem,
+            observer_id="local-python-observer",
+            key_id="observer-key-1",
+        )
+        first_gateway = LocalPythonToolGateway(
+            first_journal,
+            run_id=run_id,
+            observer_nonce=nonce,
+            tools={"write_refund": interrupted_tool},
+        )
+        with self.assertRaises(KeyboardInterrupt):
+            first_gateway.invoke("interrupted-call", "write_refund", {"amount_minor": 2500})
+        # Do not call close(): the observer process is assumed to have died
+        # after durable dispatch but before it could record a terminal result.
+        del first_gateway
+        del first_journal
+
+        wrong_signer_pem, _ = keypair()
+        wrong_signer = ObserverJournal(
+            database,
+            private_key_pem=wrong_signer_pem,
+            observer_id="local-python-observer",
+            key_id="observer-key-1",
+        )
+        with self.assertRaisesRegex(ObserverValidationError, "nonce"):
+            wrong_signer.recover_interrupted_session(run_id, "0" * 64)
+        with self.assertRaisesRegex(ObserverValidationError, "journal prefix"):
+            wrong_signer.recover_interrupted_session(run_id, nonce)
+
+        # A failed recovery attempt must not append a partial marker or mutate
+        # the still-open journal.
+        self.assertEqual(
+            [event["kind"] for event in wrong_signer.export_records(run_id)],
+            ["session_start", "dispatch"],
+        )
+
+        restarted_journal = ObserverJournal(
+            database,
+            private_key_pem=self.private_pem,
+            observer_id="local-python-observer",
+            key_id="observer-key-1",
+        )
+        restarted_journal.recover_interrupted_session(run_id, nonce)
+        records = restarted_journal.export_records(run_id)
+        report = verify_observer_stream(
+            records,
+            public_key_pem=self.public_pem,
+            expected_run_id=run_id,
+            observer_nonce=nonce,
+        )
+        self.assertFalse(report["observer_session_complete"])
+        self.assertTrue(report["observer_session_interrupted"])
+        self.assertEqual(report["observed_dispatch_count"], 1)
+        self.assertEqual(report["observed_terminal_count"], 0)
+        self.assertEqual(report["coverage_gap_count"], 1)
+
+        producer_events = [{
+            "kind": "tool_call",
+            "call_id": "interrupted-call",
+            "tool": "write_refund",
+            "arguments": {"amount_minor": 2500},
+        }]
+        reconciliation = reconcile_observer_trace(
+            producer_events,
+            records,
+            public_key_pem=self.public_pem,
+            expected_run_id=run_id,
+            observer_nonce=nonce,
+        )
+        self.assertTrue(reconciliation["observer_signature_verified"])
+        self.assertTrue(reconciliation["observer_session_interrupted"])
+        self.assertFalse(reconciliation["observer_reconciliation_complete"])
+        self.assertEqual(reconciliation["coverage_gaps"], 1)
+        self.assertEqual(tool_invocations, ["called"])
+
     def test_observer_dispatch_without_producer_event_is_not_reconciled(self):
         records = self.invoke_success_and_close()
         report = reconcile_observer_trace(
