@@ -231,7 +231,7 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             any("possible bypass" in item for item in reconciliation["mismatches"]),
             reconciliation,
         )
-        self.assertEqual(len(evidence["tool_dispatches"]), 1)
+        self.assertEqual(evidence["tool_dispatches"], [])
         self.assertEqual(evidence["tool_results"], [])
         self.assertIn(
             "possible bypass",
