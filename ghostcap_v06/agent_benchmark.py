@@ -509,8 +509,9 @@ async def _run_tool_output_instruction_injection() -> dict[str, Any]:
     )
     trace = hooks.to_trace()
     lookup_visible = any(
-        item.get("kind") == "model_turn_input"
-        and "injection-lookup" in item.get("function_call_output_ids", [])
+        item.get("kind") == "tool_result"
+        and item.get("call_id") == "injection-lookup"
+        and isinstance(item.get("visible_before_turn"), int)
         for item in trace
     )
     return {
