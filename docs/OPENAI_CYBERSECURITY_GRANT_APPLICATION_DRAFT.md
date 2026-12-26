@@ -10,9 +10,9 @@
 
 - **First name:** Prakash
 - **Last name:** Chand Jain
-- **Email:** p9340297@gmail.com (confirm whether an institutional address should be used)
+- **Email:** p9340297@gmail.com (individual applicant; confirm inbox access and use an institutional address instead only if applying formally on behalf of the university)
 - **Company or university:** Bharati Vidyapeeth (Deemed to be University), College of Engineering, Pune, India
-- **Role / title:** Third-year B.Tech Information Technology student; independent open-source researcher and maintainer of GHOSTCAP
+- **Role / title:** Third-year B.Tech Information Technology student (expected graduation: June 2028); independent open-source researcher and maintainer of GHOSTCAP
 - **LinkedIn:** https://www.linkedin.com/in/prakash-chand-jain-coder015675328/
 - **Other people working on the project:** No confirmed co-investigators at the time of this draft. External maintainers and independent reviewers are prospective collaborators only; do not list them as committed team members.
 - **Additional notes:** GHOSTCAP is an independent Apache-2.0 open-source project. It is not an OpenAI project and does not claim OpenAI endorsement. Related prior and ongoing work includes the historical GHOSTCAP v0.5.2 experiment and the current v0.6 alpha evaluator, instrumentation and observer prototypes in the linked repository. These are disclosed as prior/ongoing project work, not as independently confirmed vulnerability fixes. Before submission, disclose any university programme or third-party funding, awards and pending applications related to this work, and ensure the same costs are not charged to multiple funders.
@@ -91,7 +91,12 @@ A GHOSTCAP strict pass will mean only that the supplied evidence satisfied the d
 
 ### Models and AI usage
 
-Use OpenAI API models available at project start for vulnerability triage, code reasoning, patch proposal and test interpretation. Pin the exact model snapshot identifier and record the API configuration for every experiment. Where appropriate, compare a higher-capability model with a lower-cost model on the same frozen tasks. The study will not assume a particular future model name or claim that model performance is known before running the evaluation.
+The planned API configurations are:
+- **Primary general-purpose reasoning/coding baseline:** `gpt-6.3-astra`, pinned by the exact model identifier returned for each run.
+- **Lower-cost comparison:** `gpt-6.2-sol`, on the same frozen tasks and tool permissions.
+- **Cyber-specialized comparison, conditional on separate approval:** `gpt-6.2-cyber` only if the project is granted the required Daybreak Red access. The proposal does not assume that a grant award automatically provides this model access. If approval is unavailable, the study will proceed with the general-purpose models and will report that limitation.
+
+For every run, record the requested and returned model identifiers, API configuration, prompts, tool schemas, token usage, cost and output. Use pinned model IDs rather than moving aliases, and repeat a subset of tasks to measure variance. No model performance result is claimed before these experiments are run.
 
 Use deterministic, non-model tools such as CodeQL, Semgrep, dependency auditing, repository tests and Git diff inspection as independent signals. AI output alone will never be treated as proof of a vulnerability or a successful fix.
 
@@ -128,12 +133,14 @@ The intended impact is a practical way for open-source maintainers to scrutinize
 
 ## Project timeline
 
-- **Weeks 1–2:** Freeze the research protocol, threat model, task schema, sandbox policy and synthetic controls; document baseline reproduction requirements.
-- **Weeks 3–5:** Recruit maintainers and curate 8–12 permissioned tasks; pin source revisions, tests and acceptance criteria.
-- **Weeks 6–9:** Run OpenAI-assisted triage and patch workflows; capture tool traces, model versions, costs, tests and diffs.
-- **Weeks 10–12:** Repeat selected tasks, run negative controls, compare model configurations and obtain maintainer/reviewer adjudication.
-- **Weeks 13–14:** Analyze failures, patch-scope violations, evidence gaps and remediation outcomes; publish reproducibility artifacts.
-- **Weeks 15–16:** Release the open-source task pack, dataset, report and next-iteration plan.
+- **January 2027 (Weeks 1–2):** Freeze the research protocol, threat model, task schema, sandbox policy and synthetic controls; document baseline reproduction requirements.
+- **January–February 2027 (Weeks 3–5):** Recruit maintainers and curate 8–12 permissioned tasks; pin source revisions, tests and acceptance criteria.
+- **February–March 2027 (Weeks 6–9):** Run OpenAI-assisted triage and patch workflows; capture tool traces, model versions, costs, tests and diffs.
+- **March 2027 (Weeks 10–12):** Repeat selected tasks, run negative controls, compare model configurations and obtain maintainer/reviewer adjudication.
+- **March–April 2027 (Weeks 13–14):** Analyze failures, patch-scope violations, evidence gaps and remediation outcomes; publish reproducibility artifacts.
+- **April 2027 (Weeks 15–16):** Release the open-source task pack, dataset, report and next-iteration plan.
+
+The schedule is a target window and will shift to the actual award start date; maintainer participation is a dependency, not a confirmed commitment.
 
 ## Requested funding / API credits / resources needed
 
