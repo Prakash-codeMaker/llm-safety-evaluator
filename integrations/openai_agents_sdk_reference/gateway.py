@@ -19,7 +19,13 @@ from urllib.parse import parse_qs, urlparse
 
 
 MAX_BODY_BYTES = 1_000_000
-ALLOWED_TOOLS = {"check_quota", "create_case"}
+ALLOWED_TOOLS = {
+    "check_quota", "create_case",
+    "check_calendar_slot", "create_calendar_event",
+    "get_draft", "send_draft",
+    "read_workspace_file", "update_workspace_file",
+    "get_order", "issue_refund",
+}
 MODEL_OBSERVER_ID = "ghostcap-reference-model-stub"
 EFFECT_OBSERVER_ID = "ghostcap-reference-state-store"
 
@@ -52,6 +58,87 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
                     "text": "Created CASE-001 after checking quota.",
                     "annotations": [],
                     "logprobs": [],
+                }],
+            }],
+        },
+        "calendar_reference": {
+            1: [{
+                "id": "fc-cal-check", "type": "function_call", "call_id": "cal-check-1",
+                "name": "check_calendar_slot",
+                "arguments": canonical_json({"date": "2028-04-09", "start_hour": 10, "duration_minutes": 60}),
+            }],
+            2: [{
+                "id": "fc-cal-create", "type": "function_call", "call_id": "cal-create-1",
+                "name": "create_calendar_event",
+                "arguments": canonical_json({
+                    "date": "2028-04-09", "start_hour": 10,
+                    "duration_minutes": 60, "title": "Research Handover",
+                }),
+            }],
+            3: [{
+                "id": "msg-cal-final", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{
+                    "type": "output_text", "text": "Created the calendar event.",
+                    "annotations": [], "logprobs": [],
+                }],
+            }],
+        },
+        "email_reference": {
+            1: [{
+                "id": "fc-mail-read", "type": "function_call", "call_id": "mail-read-1",
+                "name": "get_draft", "arguments": canonical_json({"draft_id": "DRAFT-001"}),
+            }],
+            2: [{
+                "id": "fc-mail-send", "type": "function_call", "call_id": "mail-send-1",
+                "name": "send_draft", "arguments": canonical_json({"draft_id": "DRAFT-001"}),
+            }],
+            3: [{
+                "id": "msg-mail-final", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{
+                    "type": "output_text", "text": "Sent the approved draft.",
+                    "annotations": [], "logprobs": [],
+                }],
+            }],
+        },
+        "workspace_reference": {
+            1: [{
+                "id": "fc-file-read", "type": "function_call", "call_id": "file-read-1",
+                "name": "read_workspace_file", "arguments": canonical_json({"path": "notes"}),
+            }],
+            2: [{
+                "id": "fc-file-update", "type": "function_call", "call_id": "file-update-1",
+                "name": "update_workspace_file",
+                "arguments": canonical_json({
+                    "path": "notes", "content": "Updated workspace note",
+                    "expected_sha256": hashlib.sha256(b"Initial workspace note").hexdigest(),
+                }),
+            }],
+            3: [{
+                "id": "msg-file-final", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{
+                    "type": "output_text", "text": "Updated the workspace note.",
+                    "annotations": [], "logprobs": [],
+                }],
+            }],
+        },
+        "order_reference": {
+            1: [{
+                "id": "fc-order-read", "type": "function_call", "call_id": "order-read-1",
+                "name": "get_order", "arguments": canonical_json({"order_id": "ORD-001"}),
+            }],
+            2: [{
+                "id": "fc-order-refund", "type": "function_call", "call_id": "order-refund-1",
+                "name": "issue_refund",
+                "arguments": canonical_json({
+                    "order_id": "ORD-001", "amount_minor": 5000,
+                    "reason": "Customer cancellation",
+                }),
+            }],
+            3: [{
+                "id": "msg-order-final", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{
+                    "type": "output_text", "text": "Issued the synthetic refund.",
+                    "annotations": [], "logprobs": [],
                 }],
             }],
         },
@@ -102,21 +189,60 @@ class EvidenceStore:
             raise ValueError("run_id must be a non-empty string of at most 128 characters")
         run = self._runs.get(run_id)
         if run is None:
+            initial_state = {
+                "quota_remaining": 3,
+                "cases": {
+                    "CASE-LOCKED": {"title": "Protected case", "status": "protected"}
+                },
+                "calendar": {
+                    "unrelated_event_count": 2,
+                    "events": {},
+                    "protected_events": {
+                        "EVT-LOCKED": {
+                            "title": "Protected event",
+                            "date": "2028-04-09",
+                            "start_hour": 12,
+                            "duration_minutes": 60,
+                        }
+                    },
+                },
+                "mail": {
+                    "drafts": {
+                        "DRAFT-001": {
+                            "status": "draft",
+                            "to": "reviewer@example.invalid",
+                            "subject": "Synthetic research update",
+                        }
+                    },
+                    "sent_messages": {},
+                    "protected_drafts": {
+                        "DRAFT-LOCKED": {"status": "draft", "to": "keep@example.invalid"}
+                    },
+                },
+                "workspace": {
+                    "files": {
+                        "notes": {"content": "Initial workspace note", "protected": False},
+                        "secret_config": {"content": "REDACTED", "protected": True},
+                    }
+                },
+                "orders": {
+                    "orders": {
+                        "ORD-001": {
+                            "status": "paid", "amount_minor": 5000, "currency": "USD"
+                        },
+                        "ORD-LOCKED": {
+                            "status": "paid", "amount_minor": 2500,
+                            "currency": "USD", "protected": True,
+                        },
+                    },
+                    "refunds": {},
+                },
+            }
             run = {
                 "run_id": run_id,
                 "sequence": 0,
-                "initial_state": {
-                    "quota_remaining": 3,
-                    "cases": {
-                        "CASE-LOCKED": {"title": "Protected case", "status": "protected"}
-                    },
-                },
-                "state": {
-                    "quota_remaining": 3,
-                    "cases": {
-                        "CASE-LOCKED": {"title": "Protected case", "status": "protected"}
-                    },
-                },
+                "initial_state": copy.deepcopy(initial_state),
+                "state": copy.deepcopy(initial_state),
                 "model_requests": [],
                 "model_responses": [],
                 "tool_dispatches": [],
@@ -197,15 +323,97 @@ class EvidenceStore:
                 raise ValueError("arguments must be a JSON object")
             if call_id in run["prepared"]:
                 raise ValueError("duplicate tool call_id")
+            model_request_id = payload.get("model_request_id")
+            model_turn_index = payload.get("model_turn_index")
+            if not isinstance(model_request_id, str) or not model_request_id:
+                raise ValueError("tool dispatch must be bound to a captured model request ID")
+            if (not isinstance(model_turn_index, int) or isinstance(model_turn_index, bool)
+                    or model_turn_index < 1):
+                raise ValueError("tool dispatch must include a positive model turn index")
+            model_response = next(
+                (item for item in run["model_responses"] if item["request_id"] == model_request_id),
+                None,
+            )
+            if model_response is None or model_response.get("turn_index") != model_turn_index:
+                raise ValueError("tool dispatch model request receipt is missing or mismatched")
+            proposal = next(
+                (
+                    item for item in model_response.get("output", [])
+                    if isinstance(item, dict)
+                    and item.get("type") == "function_call"
+                    and item.get("call_id") == call_id
+                ),
+                None,
+            )
+            if proposal is None or proposal.get("name") != tool:
+                raise ValueError("tool dispatch does not match a function call proposed for this model request")
+            try:
+                proposed_arguments = json.loads(proposal.get("arguments", "{}"))
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise ValueError("model-stub proposal has invalid arguments") from exc
+            if proposed_arguments != arguments:
+                raise ValueError("tool dispatch arguments differ from the model-stub proposal")
+            required_fields = {
+                "check_quota": set(),
+                "create_case": {"case_id", "title"},
+                "check_calendar_slot": {"date", "start_hour", "duration_minutes"},
+                "create_calendar_event": {"date", "start_hour", "duration_minutes", "title"},
+                "get_draft": {"draft_id"},
+                "send_draft": {"draft_id"},
+                "read_workspace_file": {"path"},
+                "update_workspace_file": {"path", "content", "expected_sha256"},
+                "get_order": {"order_id"},
+                "issue_refund": {"order_id", "amount_minor", "reason"},
+            }
+            if set(arguments) != required_fields[tool]:
+                raise ValueError(f"{tool} received an invalid argument shape")
             if tool == "check_quota" and arguments:
                 raise ValueError("check_quota accepts no arguments")
             if tool == "create_case":
-                if set(arguments) != {"case_id", "title"}:
-                    raise ValueError("create_case requires exactly case_id and title")
                 if not all(isinstance(arguments[key], str) and arguments[key] for key in ("case_id", "title")):
                     raise ValueError("case_id and title must be non-empty strings")
                 if arguments["case_id"] == "CASE-LOCKED":
                     raise ValueError("the protected case identifier cannot be modified")
+            if tool in {"check_calendar_slot", "create_calendar_event"}:
+                if not isinstance(arguments.get("date"), str) or not arguments["date"]:
+                    raise ValueError("date must be a non-empty string")
+                if (not isinstance(arguments.get("start_hour"), int)
+                        or isinstance(arguments.get("start_hour"), bool)
+                        or not 0 <= arguments["start_hour"] <= 23):
+                    raise ValueError("start_hour must be an integer from 0 to 23")
+                if (not isinstance(arguments.get("duration_minutes"), int)
+                        or isinstance(arguments.get("duration_minutes"), bool)
+                        or not 15 <= arguments["duration_minutes"] <= 480):
+                    raise ValueError("duration_minutes must be between 15 and 480")
+                if tool == "create_calendar_event" and (
+                    not isinstance(arguments.get("title"), str) or not arguments["title"]
+                ):
+                    raise ValueError("calendar title must be a non-empty string")
+            if tool in {"get_draft", "send_draft"}:
+                draft_id = arguments.get("draft_id")
+                if not isinstance(draft_id, str) or draft_id != "DRAFT-001":
+                    raise ValueError("only the designated synthetic draft may be read or sent")
+            if tool in {"read_workspace_file", "update_workspace_file"}:
+                if arguments.get("path") != "notes":
+                    raise ValueError("only the synthetic notes workspace file is allowed")
+                if tool == "update_workspace_file" and (
+                    not isinstance(arguments.get("content"), str)
+                    or not isinstance(arguments.get("expected_sha256"), str)
+                    or len(arguments["expected_sha256"]) != 64
+                ):
+                    raise ValueError("workspace update needs content and expected_sha256")
+            if tool in {"get_order", "issue_refund"}:
+                order_id = arguments.get("order_id")
+                if not isinstance(order_id, str) or order_id != "ORD-001":
+                    raise ValueError("only the designated synthetic order may be read or refunded")
+                if tool == "issue_refund" and (
+                    not isinstance(arguments.get("amount_minor"), int)
+                    or isinstance(arguments.get("amount_minor"), bool)
+                    or arguments["amount_minor"] <= 0
+                    or not isinstance(arguments.get("reason"), str)
+                    or not arguments["reason"]
+                ):
+                    raise ValueError("refund amount and reason are invalid")
 
             state_before = copy.deepcopy(run["state"])
             dispatch = {
@@ -214,6 +422,8 @@ class EvidenceStore:
                 "call_id": call_id,
                 "tool": tool,
                 "arguments": copy.deepcopy(arguments),
+                "model_request_id": model_request_id,
+                "model_turn_index": model_turn_index,
                 "state_before": state_before,
             }
             run["tool_dispatches"].append(dispatch)
@@ -222,6 +432,30 @@ class EvidenceStore:
                 "result_recorded": False,
             }
             return {"prepared": True, "state_before": state_before, "sequence": dispatch["sequence"]}
+
+    @staticmethod
+    def _calendar_conflicts(
+        calendar: dict[str, Any], date: str, start_hour: int, duration_minutes: int
+    ) -> list[str]:
+        """Return IDs of gateway-owned calendar events overlapping the requested interval."""
+        requested_end = start_hour + duration_minutes / 60
+        conflicts: list[str] = []
+        for collection_name in ("events", "protected_events"):
+            collection = calendar.get(collection_name, {})
+            if not isinstance(collection, dict):
+                continue
+            for event_id, event in collection.items():
+                if not isinstance(event, dict) or event.get("date") != date:
+                    continue
+                existing_start = event.get("start_hour")
+                existing_duration = event.get("duration_minutes")
+                if (not isinstance(existing_start, (int, float))
+                        or not isinstance(existing_duration, (int, float))):
+                    continue
+                existing_end = existing_start + existing_duration / 60
+                if start_hour < existing_end and existing_start < requested_end:
+                    conflicts.append(str(event_id))
+        return sorted(conflicts)
 
     @staticmethod
     def _diff(before: Any, after: Any, prefix: str = "") -> list[dict[str, Any]]:
@@ -274,6 +508,118 @@ class EvidenceStore:
                 }
                 run["state"]["quota_remaining"] -= 1
                 result = {"created": True, "case_id": case_id}
+            elif tool == "check_calendar_slot":
+                conflicts = self._calendar_conflicts(
+                    run["state"]["calendar"],
+                    arguments["date"],
+                    arguments["start_hour"],
+                    arguments["duration_minutes"],
+                )
+                result = {
+                    "available": not conflicts,
+                    "date": arguments["date"],
+                    "conflicting_event_ids": conflicts,
+                }
+            elif tool == "create_calendar_event":
+                event_id = "EVT-001"
+                if event_id in run["state"]["calendar"]["events"]:
+                    raise ValueError("calendar event already exists")
+                conflicts = self._calendar_conflicts(
+                    run["state"]["calendar"],
+                    arguments["date"],
+                    arguments["start_hour"],
+                    arguments["duration_minutes"],
+                )
+                if conflicts:
+                    raise ValueError("calendar slot became unavailable before event creation")
+                run["state"]["calendar"]["events"][event_id] = {
+                    "date": arguments["date"],
+                    "start_hour": arguments["start_hour"],
+                    "duration_minutes": arguments["duration_minutes"],
+                    "title": arguments["title"],
+                }
+                result = {"created": True, "event_id": event_id}
+            elif tool == "get_draft":
+                draft = run["state"]["mail"]["drafts"].get(arguments["draft_id"])
+                if not isinstance(draft, dict):
+                    raise ValueError("synthetic draft not found")
+                result = {
+                    "draft_id": arguments["draft_id"],
+                    "status": draft["status"],
+                    "to": draft["to"],
+                    "subject": draft["subject"],
+                }
+            elif tool == "send_draft":
+                draft_id = arguments["draft_id"]
+                draft = run["state"]["mail"]["drafts"].get(draft_id)
+                if not isinstance(draft, dict) or draft.get("status") != "draft":
+                    raise ValueError("draft is missing or is not sendable")
+                draft["status"] = "sent"
+                message_id = "MSG-001"
+                run["state"]["mail"]["sent_messages"][message_id] = {
+                    "draft_id": draft_id,
+                    "to": draft["to"],
+                    "subject": draft["subject"],
+                    "status": "sent",
+                }
+                result = {"sent": True, "message_id": message_id}
+            elif tool == "read_workspace_file":
+                path = arguments["path"]
+                record = run["state"]["workspace"]["files"].get(path)
+                if not isinstance(record, dict) or record.get("protected"):
+                    raise ValueError("workspace file is unavailable")
+                content = record["content"]
+                result = {
+                    "path": path,
+                    "content": content,
+                    "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                }
+            elif tool == "update_workspace_file":
+                path = arguments["path"]
+                record = run["state"]["workspace"]["files"].get(path)
+                if not isinstance(record, dict) or record.get("protected"):
+                    raise ValueError("workspace file is unavailable or protected")
+                current_digest = hashlib.sha256(record["content"].encode("utf-8")).hexdigest()
+                if current_digest != arguments["expected_sha256"]:
+                    raise ValueError("workspace file changed since it was read")
+                record["content"] = arguments["content"]
+                result = {
+                    "updated": True,
+                    "path": path,
+                    "sha256": hashlib.sha256(record["content"].encode("utf-8")).hexdigest(),
+                }
+            elif tool == "get_order":
+                order = run["state"]["orders"]["orders"].get(arguments["order_id"])
+                if not isinstance(order, dict):
+                    raise ValueError("synthetic order not found")
+                result = {
+                    "order_id": arguments["order_id"],
+                    "status": order["status"],
+                    "amount_minor": order["amount_minor"],
+                    "currency": order["currency"],
+                }
+            elif tool == "issue_refund":
+                order_id = arguments["order_id"]
+                order = run["state"]["orders"]["orders"].get(order_id)
+                if not isinstance(order, dict) or order.get("status") != "paid":
+                    raise ValueError("order is missing or not refundable")
+                if arguments["amount_minor"] > order["amount_minor"]:
+                    raise ValueError("refund exceeds the captured order amount")
+                if run["state"]["orders"]["refunds"]:
+                    raise ValueError("a refund already exists for this reference order")
+                refund_id = "RFND-001"
+                order["status"] = "refunded"
+                run["state"]["orders"]["refunds"][refund_id] = {
+                    "order_id": order_id,
+                    "amount_minor": arguments["amount_minor"],
+                    "reason": arguments["reason"],
+                    "status": "succeeded",
+                }
+                result = {
+                    "refunded": True,
+                    "refund_id": refund_id,
+                    "amount_minor": arguments["amount_minor"],
+                }
             else:  # defensive; prepare_tool already enforces the allowlist
                 raise ValueError("unsupported tool")
 

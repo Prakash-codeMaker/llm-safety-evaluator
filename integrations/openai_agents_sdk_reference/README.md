@@ -19,14 +19,9 @@ The SDK lifecycle hooks and GHOSTCAP recorder remain producer-side telemetry. `r
 
 ## Supported scope
 
-Only two synthetic local function tools are supported:
+The original two-tool demo profile uses `check_quota` (a read-only synthetic check) and `create_case` (a disposable case write). The additional four workflow families are described below. Each has an independent script profile and gateway-owned fixture state.
 
-- `check_quota`: read-only synthetic check, explicitly observed with `effects: []`;
-- `create_case`: writes a disposable case record and returns state-derived effect annotations.
-
-The reference workflow uses three remote model responses: check quota, create a case, then produce a final message. The independent model-response journal gives the reconciliation logic a separate expected set of tool proposals.
-
-MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and other out-of-gateway paths are unsupported. The bypass test demonstrates one specific failure mode: a model-proposed tool call executes directly without gateway instrumentation, and the next model turn is blocked because its result is absent from the recorder; independent reconciliation also sees the proposed call without a gateway dispatch. This does not detect arbitrary side effects that do not arise from a recorded model proposal or prevent a compromised host from bypassing the adapter.
+MCP-hosted tools, browser/computer tools, shell/subprocess execution, direct database or HTTP clients, hosted tools, and other out-of-gateway paths are unsupported. The bypass test demonstrates one specific failure mode: the hook can prepare a proposal-correlated call, but a tool that performs a local side effect without invoking gateway execution leaves no completed state result. The next model turn is blocked because the result is missing, and independent reconciliation flags the prepared call as a possible bypass. This does not detect arbitrary side effects that do not arise from a recorded model proposal or prevent a compromised host from bypassing the adapter.
 
 ## Install and run
 
@@ -70,3 +65,23 @@ A passing deterministic test demonstrates only that this pinned adapter can capt
 - model behaviour, safety, or production readiness.
 
 The model stub generates all response content in its separate process. Stream event framing uses the SDK's local testing serializer over the already-generated remote response. No paid API or provider credentials are used.
+
+
+## Four separate-process workflow families
+
+The current branch adds a second set of executable reference workflows, all using gateway-owned synthetic state:
+
+- **Calendar:** check a requested interval against existing and protected events, then create an event only if the slot remains conflict-free.
+- **Email-like send:** read a synthetic draft, then mark it sent and add an outbox record.
+- **Workspace:** read a synthetic notes file, then update it using an expected-content SHA-256 version check.
+- **Order/refund:** read a synthetic paid order, then issue a bounded refund in the gateway-owned ledger.
+
+Each workflow runs through three SDK model turns (read proposal, write proposal, final response) and two tool executions. The model stub's proposal is correlated to the dispatch using request ID, turn index, call ID, tool name and parsed arguments. A prepared tool call without a completed gateway execution is reported as a possible bypass.
+
+Run all four with:
+
+\`\`\`bash
+python -m unittest tests.test_reference_workflow_families -v
+\`\`\`
+
+These are end-to-end executions against the separate gateway's in-memory state machine, not actual calendar/email/filesystem/payment-provider integrations. The gateway is intentionally loopback-only and unauthenticated; it is not safe for shared-host or production use. See [the trust-boundary review](../../docs/GHOSTCAP_INDEPENDENT_RUNTIME_TRUST_REVIEW.md) for the adversarial self-review and required hardening.
