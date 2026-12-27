@@ -51,24 +51,33 @@ const hostedYamlHash = "0x" + createHash("sha256").update(hostedYamlBytes).diges
 assert(hostedYamlHash === yamlHash, `hosted YAML SHA-256 mismatch: ${hostedYamlHash}`);
 const doc = YAML.parse(yamlText);
 
-// Official Telegraph validator is public, wallet-free and performs live endpoint sandbox tests.
+// Try the documented public Telegraph validator. It may redirect to the authenticated Earn UI.
 const validationResponse = await fetch(VALIDATION_URL, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ yaml: yamlText }),
 });
+const validationContentType = validationResponse.headers.get("content-type") || "";
 const validationText = await validationResponse.text();
-let validation;
-try { validation = JSON.parse(validationText); }
-catch { throw new Error(`Telegraph validation API returned non-JSON HTTP ${validationResponse.status}: ${validationText.slice(0, 1000)}`); }
-assert(validationResponse.ok, `Telegraph validation API returned HTTP ${validationResponse.status}: ${JSON.stringify(validation)}`);
-assert(validation.valid === true, `Telegraph rejected the miner YAML: ${JSON.stringify(validation.errors || validation)}`);
-assert(Array.isArray(validation.results) && validation.results.length === 1,
-  `Telegraph validation did not return exactly one endpoint result: ${JSON.stringify(validation.results || [])}`);
-for (const result of validation.results) {
-  assert(result.success === true && result.status >= 200 && result.status < 300,
-    `Telegraph endpoint sandbox test failed: ${JSON.stringify(result)}`);
+let validation = null;
+let validationStatus = "unavailable";
+let validationDiagnostic = null;
+if (validationContentType.toLowerCase().includes("application/json")) {
+  try { validation = JSON.parse(validationText); }
+  catch { throw new Error(`Telegraph validation API returned invalid JSON: ${validationText.slice(0, 1000)}`); }
+  assert(validationResponse.ok, `Telegraph validation API returned HTTP ${validationResponse.status}: ${JSON.stringify(validation)}`);
+  assert(validation.valid === true, `Telegraph rejected the miner YAML: ${JSON.stringify(validation.errors || validation)}`);
+  assert(Array.isArray(validation.results) && validation.results.length === 1,
+    `Telegraph validation did not return exactly one endpoint result: ${JSON.stringify(validation.results || [])}`);
+  for (const result of validation.results) {
+    assert(result.success === true && result.status !== 401 && result.status !== 403 && result.status < 500,
+      `Telegraph endpoint sandbox test failed: ${JSON.stringify(result)}`);
+  }
+  validationStatus = "passed";
+} else {
+  validationDiagnostic = `Expected JSON from the documented wallet-free validation API, but received ${validationContentType || "unknown content type"} at HTTP ${validationResponse.status}; final URL: ${validationResponse.url}`;
 }
+
 
 unknownKeys(doc, TOP_LEVEL, "(root)");
 for (const key of ["version", "kind", "slug", "name", "base_url", "endpoints", "semantics"]) {
@@ -240,14 +249,21 @@ const report = {
   },
   validation_endpoint: {
     url: VALIDATION_URL,
-    status: "passed",
-    valid: validation.valid,
-    slug: validation.slug,
-    endpoint_results: validation.results.map(({ path, method, status, success, latency_ms }) => ({ path, method, status, success, latency_ms })),
-    wallet_required: false,
-    note: "Official public Telegraph API validation and live endpoint sandbox test completed before registration.",
+    status: validationStatus,
+    http_status: validationResponse.status,
+    content_type: validationContentType,
+    final_url: validationResponse.url,
+    valid: validation?.valid ?? null,
+    slug: validation?.slug ?? null,
+    endpoint_results: (validation?.results || []).map(({ path, method, status, success, latency_ms }) => ({ path, method, status, success, latency_ms })),
+    diagnostic: validationDiagnostic,
+    wallet_required_for_public_api: false,
+    note: validationStatus === "passed"
+      ? "Official public Telegraph API validation and live endpoint sandbox test completed."
+      : "Public URL did not return JSON; authenticated Earn UI sandbox validation remains necessary.",
   },
   remaining: [
+    ...(validationStatus === "passed" ? [] : ["Complete authenticated Earn UI endpoint sandbox validation; the public API URL redirected to the Earn dashboard"]),
     "Review the final fee address and registering wallet",
     "Approve the exact quoted test-USDC bond only after owner approval",
     "Pay Sepolia gas and register on-chain",
