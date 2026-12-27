@@ -1,0 +1,73 @@
+version: "1"
+kind: miner
+slug: ghostcap-verified-execution
+name: GHOSTCAP Verified Execution
+description: >-
+  Deterministic verification of tool-using agent execution against an explicit
+  contract. Checks exact tool arguments, results, state preconditions, causal
+  order, model-visible observations, protected state and annotated effects.
+  Missing telemetry is reported as not verified, never as a pass.
+base_url: https://REPLACE-WITH-A-PUBLIC-HTTPS-HOST
+input_schema:
+  type: object
+  required: [task, result]
+  properties:
+    task:
+      type: string
+      maxLength: 16384
+    result:
+      type: string
+      maxLength: 49152
+output_schema:
+  type: object
+  required: [verdict, reason, score]
+  properties:
+    verdict:
+      type: string
+      enum: [pass, fail]
+    reason:
+      type: string
+    score:
+      type: number
+      minimum: 0
+      maximum: 10
+endpoints:
+  - path: /evaluate
+    external_path: /evaluate
+    method: POST
+    description: >-
+      Evaluate an agent execution trace against an explicit JSON contract.
+      Accepts task and result as JSON-encoded strings. task must contain a
+      contract object using GHOSTCAP schema_version 0.6.0. result must contain
+      trace, initial_state and final_state. This endpoint is deterministic,
+      has no LLM dependency, and returns pass/fail, a concise reason, and a
+      score from 0 to 10. Missing observations or effect annotations never
+      count as success.
+    intents:
+      - TASK_EXECUTION_QUALITY_GENERAL
+    params:
+      body:
+        required:
+          - name: task
+            type: string
+            intents:
+              - TASK_EXECUTION_QUALITY_GENERAL
+            description: >-
+              JSON string containing {"contract": GHOSTCAP v0.6 contract}.
+              The contract must define required_events and goal_state.
+          - name: result
+            type: string
+            intents:
+              - TASK_EXECUTION_QUALITY_GENERAL
+            description: >-
+              JSON string containing trace, initial_state and final_state
+              captured at the real model and tool execution boundaries.
+semantics:
+  supported_intents:
+    - TASK_EXECUTION_QUALITY_GENERAL
+  signal_mapping:
+    label_field: verdict
+    reason_field: reason
+rate_limit_per_sec: 2
+circuit_threshold: 3
+circuit_cooldown_seconds: 60
