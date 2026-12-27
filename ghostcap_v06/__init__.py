@@ -46,6 +46,7 @@ from .action_gateway import (
     SandboxRefundBackend,
     verify_backend_action_receipt,
 )
+from .postgres_action_gateway import PostgresRefundBackend
 from .action_gateway_service import create_app as create_action_app
 from .action_receipt_assurance import (
     backend_action_idempotency_key,
@@ -141,6 +142,7 @@ __all__ = [
     "IdempotencyConflict",
     "BackendRefundPolicy",
     "SandboxRefundBackend",
+    "PostgresRefundBackend",
     "verify_backend_action_receipt",
     "create_action_app",
     "backend_action_idempotency_key",
