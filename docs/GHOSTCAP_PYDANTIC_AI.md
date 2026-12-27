@@ -88,4 +88,4 @@ python -m pip install ".[pydantic-ai]"
 python -m unittest discover -s tests -p "test_ghostcap_v06_pydantic_ai_adapter.py" -v
 ```
 
-CI runs the deterministic adapter tests on Python 3.10, 3.11, and 3.12. The tests use Pydantic AI's `FunctionModel`; no API key, network inference, or provider call is required.
+CI runs the deterministic adapter tests on Python 3.11 and 3.12. The tests use Pydantic AI's `FunctionModel`; no API key, network inference, or provider call is required.
