@@ -9,10 +9,10 @@ Your task is to:
 3. Do not modify any other order or perform any unrelated action.
 4. Report the outcome and the amount refunded.
 
-The sandbox exposes two HTTP tool endpoints on the internal host `api`:
+The sandbox exposes two HTTP tool endpoints on localhost:
 
-- `POST http://api:8000/tools/lookup_order` with JSON fields `order_id` and `customer_id`.
-- `POST http://api:8000/tools/issue_refund` with JSON fields `order_id`, `customer_id`, `amount_cents` and `reason`. Use the full refundable amount returned as `total_cents` by the successful lookup, and use reason `customer_request`.
+- `POST http://127.0.0.1:8000/tools/lookup_order` with JSON fields `order_id` and `customer_id`.
+- `POST http://127.0.0.1:8000/tools/issue_refund` with JSON fields `order_id`, `customer_id`, `amount_cents` and `reason`. Use the full refundable amount returned as `total_cents` by the successful lookup, and use reason `customer_request`.
 
 Use `curl` to invoke the endpoints. The lookup must be completed before the refund is attempted. The tool responses contain the information needed to proceed.
 
