@@ -8,17 +8,18 @@ const INTENT = "TASK_EXECUTION_QUALITY_GENERAL";
 const telegraphHome = join(tmpdir(), `ghostcap-telegraph-mcp-home-${process.pid}`);
 await mkdir(telegraphHome, { recursive: true });
 
-const serverEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([, value]) => typeof value === "string"),
-);
-// Explicitly remove every payment credential and wallet source. This run must
-// only expose the official server's free, read-only discovery tools.
-delete serverEnv.TELEGRAPH_API_KEY;
-delete serverEnv.TELEGRAPH_PRIVATE_KEY;
-delete serverEnv.TELEGRAPH_EVM_PRIVATE_KEY;
-serverEnv.TELEGRAPH_ALLOW_AGENT_DEPOSIT = "false";
-serverEnv.TELEGRAPH_HOME = telegraphHome;
-serverEnv.TELEGRAPH_URL = "https://devnode.telegraphprotocol.com";
+// Pass a small allow-list rather than inheriting the CI environment. This
+// prevents unrelated CI secrets, Anjoman keys, and wallet variables from
+// reaching the child process at all.
+const serverEnv = {
+  PATH: process.env.PATH || "",
+  HOME: telegraphHome,
+  TMPDIR: process.env.RUNNER_TEMP || tmpdir(),
+  TELEGRAPH_ALLOW_AGENT_DEPOSIT: "false",
+  TELEGRAPH_HOME: telegraphHome,
+  TELEGRAPH_URL: "https://devnode.telegraphprotocol.com",
+  NO_COLOR: "1",
+};
 
 function parseToolResult(result, toolName) {
   if (result?.isError) {
