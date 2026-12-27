@@ -95,7 +95,11 @@ The OSTIF-recommended maintainer funding list currently identifies these as open
 
 The same list marks Clojurists Together and Gem Fellowship as active but ecosystem-specific; do not prioritize unless GHOSTCAP's language/ecosystem fits. It lists GitHub Secure Open Source Fund and Alpha-Omega under security-improvement programmes rather than generic maintenance funding; investigate only against their actual current calls. This curated third-party snapshot is not programme-owner confirmation of eligibility, open capacity, award amount or acceptance.
 
-## 6. Immediate next actions
+## 6. Existing repository controls
+
+The repository already includes a SECURITY.md, Dependabot configuration, and GitHub Actions automation for testing and security checks. These are positive foundations, not a substitute for confirming private-report intake, incident handling, least-privilege permissions, and response ownership. Avoid claiming that private vulnerability reporting is enabled until the repository Security settings have been checked directly.
+
+## 7. Immediate next actions
 
 1. Ensure SECURITY.md reflects a monitored reporting channel and a feasible response policy.
 2. Confirm GitHub private vulnerability reporting and create a non-secret access/handler record.
