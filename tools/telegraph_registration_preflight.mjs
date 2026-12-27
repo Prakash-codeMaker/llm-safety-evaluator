@@ -53,6 +53,22 @@ assert(doc.kind === "miner", "kind must be 'miner'");
 assert(doc.slug === SLUG, `slug mismatch: expected ${SLUG}`);
 assert(/^https?:\/\//.test(doc.base_url), "base_url must be http(s)");
 assert(Array.isArray(doc.endpoints) && doc.endpoints.length > 0, "at least one endpoint is required");
+assert(doc.input_schema?.type === "object", "input_schema must describe an object request body");
+for (const field of ["task", "result"]) {
+  assert((doc.input_schema.required || []).includes(field), `input_schema must require ${field}`);
+  assert(doc.input_schema.properties?.[field]?.type === "string", `input_schema.${field} must be a string`);
+}
+assert(doc.output_schema?.type === "object", "output_schema must describe an object response");
+for (const field of ["verdict", "reason", "score"]) {
+  assert((doc.output_schema.required || []).includes(field), `output_schema must require ${field}`);
+  assert(doc.output_schema.properties?.[field], `output_schema.${field} is missing`);
+}
+assert(doc.output_schema.properties.verdict.enum?.join("|") === "satisfies|partially_satisfies|fails",
+  "output_schema.verdict must expose the three canonical verdicts");
+assert(doc.output_schema.properties.score.type === "number" &&
+  doc.output_schema.properties.score.minimum === 0 &&
+  doc.output_schema.properties.score.maximum === 10,
+  "output_schema.score must be a number in the 0–10 range");
 
 for (const [i, endpoint] of doc.endpoints.entries()) {
   const path = `endpoints[${i}]`;
