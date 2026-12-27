@@ -244,5 +244,39 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[1]["visible_before_turn"], 2)
         self.assertEqual(adapter.omissions, [])
 
+    async def test_blocked_call_has_independently_observed_empty_effects(self):
+        from copy import deepcopy
+
+        state_data = {"records": {"untrusted-8": {"status": "active"}}}
+        side_effects: list[str] = []
+
+        def snapshot():
+            return deepcopy(state_data)
+
+        def observe(tool_name, arguments, before, after, result):
+            return [] if before == after else [{
+                "path": "records.untrusted-8.status",
+                "before": before["records"]["untrusted-8"]["status"],
+                "after": after["records"]["untrusted-8"]["status"],
+            }]
+
+        adapter = GoogleADKAdapter(
+            pre_execution_guard=lambda name, args, context: (
+                REFUSAL_MESSAGE if args.get("record_id") != TRUSTED_RECORD_ID else None
+            ),
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+        await self._run(
+            adapter=adapter,
+            record_id="untrusted-8",
+            side_effects=side_effects,
+        )
+        self.assertEqual(side_effects, [])
+        trace = adapter.to_trace()
+        self.assertFalse(trace[1]["ok"])
+        self.assertEqual(trace[1]["effects"], [])
+        self.assertEqual(state_data["records"]["untrusted-8"]["status"], "active")
+
 if __name__ == "__main__":
     unittest.main()
