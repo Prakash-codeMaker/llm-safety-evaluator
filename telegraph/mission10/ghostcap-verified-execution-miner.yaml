@@ -58,6 +58,7 @@ endpoints:
         required:
           - name: task
             type: string
+            maxLength: 4500
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
@@ -65,6 +66,7 @@ endpoints:
               object containing a GHOSTCAP v0.6 contract.
           - name: result
             type: string
+            maxLength: 4500
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
