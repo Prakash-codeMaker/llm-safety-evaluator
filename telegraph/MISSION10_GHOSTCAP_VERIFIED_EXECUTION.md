@@ -78,3 +78,24 @@ At the last repository audit on 27 December 2026:
 5. Submit the completed Miner / Provider entry through the official Season II Part 2 website before its deadline.
 
 Registration and hackathon submission are separate actions. Do not sign or send a registration transaction until the registering wallet owner has reviewed the final YAML, slug availability, current bond quote, gas requirement, minimum price, fee address and exact transaction fields.
+
+
+## Free Telegraph MCP preflight — 27 December 2026
+
+A reproducible, no-key MCP preflight now runs in GitHub Actions from `tools/telegraph_mcp_preflight.mjs`.
+
+- Official package: `@telegraphprotocol/telegraph-protocol-mcp@2.4.4`.
+- Transport: local stdio.
+- Credentials: no `TELEGRAPH_API_KEY`, no private key, no wallet file; a fresh temporary `TELEGRAPH_HOME` is used. Agent deposits are disabled.
+- Actual MCP tools called: `telegraph_intent` and `telegraph_find_miners`, both read-only/free.
+- The MCP response confirms the active judgment Intent, required `task` and `result` string parameters, response fields `verdict`, `reason`, `score`, and 19 current miners.
+- The same CI job then executes the separate live GHOSTCAP HTTP smoke script: structured trace pass (10/10), structured trace violation (0/10), exact-output pass (10/10), wrong arithmetic fail (0/10), and a missing-source semantic case held at `partially_satisfies / NOT_VERIFIED`.
+
+CI run for branch head `e42868c46c5cf92e36ef84dac5a5f33d504cffc3`:
+- Tests + dependency audit: passed.
+- CodeQL: passed.
+- Secret scan: passed.
+- Python 3.12 step `Verify official Telegraph MCP free discovery tools`: passed.
+- Python 3.12 step `Verify live Mission 10 provider HTTP contract`: passed.
+
+**Evidence boundary:** this establishes genuine use of the official Telegraph MCP server and its free discovery tools, plus independent live HTTP smoke tests of the GHOSTCAP endpoint. It does not establish a paid `telegraph_ask`, a routed MCP request to GHOSTCAP, miner registration, ranking, or revenue. GHOSTCAP is not yet a registered miner, so it cannot be selected as a live provider. Do not describe this free preflight as a completed paid provider request.
