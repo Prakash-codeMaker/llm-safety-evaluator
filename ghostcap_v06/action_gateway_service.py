@@ -15,7 +15,7 @@ import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from .action_gateway import (
     ActionAuthorizationDenied,
@@ -29,6 +29,7 @@ from .capture_service import (
     _reject_nonstandard_json_constant,
     _strict_json_object_pairs,
 )
+from .postgres_action_gateway import PostgresRefundBackend
 
 _ACTION_BODY_FIELDS = {
     "run_id",
@@ -53,6 +54,28 @@ _POLICY_FIELDS = {
     "max_refund_minor",
 }
 _MAX_CONFIG_BYTES = 64 * 1024
+
+
+class RefundActionBackend(Protocol):
+    """Common resource-owning backend surface used by the authenticated HTTP API."""
+
+    policy: BackendRefundPolicy
+
+    def get_resource(self, resource_id: str) -> dict[str, Any] | None: ...
+
+    def execute_refund(
+        self,
+        raw_request: Any,
+        *,
+        authenticated_principal_id: str,
+    ) -> dict[str, Any]: ...
+
+    def get_action_receipt(
+        self,
+        transaction_id: str,
+        *,
+        authenticated_principal_id: str,
+    ) -> dict[str, Any] | None: ...
 
 
 def _validated_principal_tokens(value: Any) -> dict[str, str]:
@@ -102,14 +125,15 @@ def _read_strict_json_file(path: Path, label: str) -> Any:
 
 
 def create_app(
-    backend: SandboxRefundBackend,
+    backend: RefundActionBackend,
     *,
     principal_tokens: Mapping[str, str],
 ):
-    """Create the HTTP action service with server-owned bearer-token mapping.
+    """Create the HTTP action service over a server-owned resource backend.
 
-    Each token maps to a principal configured outside the agent runtime. The
-    service never accepts a principal identity from the action request body.
+    The backend may be the local SQLite reference backend or the optional
+    PostgreSQL backend. Each token maps to a principal configured outside the
+    agent runtime; the service never accepts identity from the model/request body.
     """
     try:
         from fastapi import FastAPI, Header, HTTPException
@@ -119,10 +143,16 @@ def create_app(
             "GHOSTCAP action HTTP service requires the optional 'capture-service' extra"
         ) from exc
 
-    if not isinstance(backend, SandboxRefundBackend):
-        raise ValueError("backend must be a SandboxRefundBackend")
+    if (
+        not isinstance(getattr(backend, "policy", None), BackendRefundPolicy)
+        or any(
+            not callable(getattr(backend, name, None))
+            for name in ("get_resource", "execute_refund", "get_action_receipt")
+        )
+    ):
+        raise ValueError("backend must implement the resource-owning refund backend protocol")
     credentials = _validated_principal_tokens(principal_tokens)
-    app = FastAPI(title="GHOSTCAP sandbox action service", version="0.1.0")
+    app = FastAPI(title="GHOSTCAP resource-owning action service", version="0.1.0")
     app.add_middleware(
         _RequestBodyLimitMiddleware,
         max_body_bytes=64 * 1024,
@@ -245,11 +275,20 @@ def create_app(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run the authenticated GHOSTCAP sandbox action service."
+        description="Run the authenticated GHOSTCAP resource-owning action service."
     )
     parser.add_argument("--database", type=Path, default=Path(os.getenv(
         "GHOSTCAP_ACTION_DATABASE", "var/ghostcap-action.sqlite3"
     )))
+    parser.add_argument(
+        "--postgres-dsn",
+        default=os.getenv("GHOSTCAP_ACTION_POSTGRES_DSN"),
+        help="optional shared PostgreSQL DSN; use the postgres-action-ledger extra",
+    )
+    parser.add_argument(
+        "--postgres-schema",
+        default=os.getenv("GHOSTCAP_ACTION_POSTGRES_SCHEMA", "ghostcap"),
+    )
     parser.add_argument("--policy-file", type=Path, default=os.getenv("GHOSTCAP_ACTION_POLICY_FILE"))
     parser.add_argument(
         "--principal-tokens-file",
@@ -293,13 +332,23 @@ def main(argv: list[str] | None = None) -> int:
         tokens = _validated_principal_tokens(tokens_raw)
 
         private_key = _read_private_file(args.private_key_file, "backend signing key")
-        backend = SandboxRefundBackend(
-            args.database,
-            policy=policy,
-            issuer_id=args.issuer_id,
-            key_id=args.key_id,
-            private_key_pem=private_key,
-        )
+        if args.postgres_dsn:
+            backend = PostgresRefundBackend(
+                args.postgres_dsn,
+                policy=policy,
+                issuer_id=args.issuer_id,
+                key_id=args.key_id,
+                private_key_pem=private_key,
+                schema=args.postgres_schema,
+            )
+        else:
+            backend = SandboxRefundBackend(
+                args.database,
+                policy=policy,
+                issuer_id=args.issuer_id,
+                key_id=args.key_id,
+                private_key_pem=private_key,
+            )
         app = create_app(backend, principal_tokens=tokens)
         from uvicorn import run
     except (ImportError, OSError, ValueError, RuntimeError) as exc:
