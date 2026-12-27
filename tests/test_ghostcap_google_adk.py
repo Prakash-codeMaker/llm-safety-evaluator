@@ -18,7 +18,6 @@ except ImportError:
 from ghostcap_v06.google_adk_adapter import GoogleADKAdapter
 
 
-@unittest.skipUnless(GOOGLE_ADK_AVAILABLE, "Install requirements-google-adk.txt (Python 3.11+)")
 if GOOGLE_ADK_AVAILABLE:
     class ScriptedADKLlm(BaseLlm):
         responses: list[LlmResponse] = Field(default_factory=list)
