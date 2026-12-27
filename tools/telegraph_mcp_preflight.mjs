@@ -54,6 +54,16 @@ const client = new Client(
 try {
   await client.connect(transport);
 
+  const availableTools = await client.listTools();
+  const askTool = (availableTools.tools || []).find(tool => tool.name === "telegraph_ask");
+  if (!askTool) throw new Error("Official Telegraph MCP server did not expose telegraph_ask");
+  const askProperties = askTool.inputSchema?.properties || {};
+  for (const field of ["intent", "params"]) {
+    if (!Object.hasOwn(askProperties, field)) {
+      throw new Error(`telegraph_ask is missing the expected ${field} input for canonical Mission 10 requests`);
+    }
+  }
+
   // Both calls are official, read-only Telegraph MCP tools. No telegraph_ask,
   // telegraph_ask_miner, wallet, API key, deposit, or payment route is invoked.
   const intent = parseToolResult(
@@ -96,6 +106,10 @@ try {
     api_key_configured: false,
     wallet_configured: false,
     paid_tools_called: false,
+    ask_tool_schema: {
+      name: askTool.name,
+      properties: Object.keys(askProperties),
+    },
     calls: [
       {
         tool: "telegraph_intent",
