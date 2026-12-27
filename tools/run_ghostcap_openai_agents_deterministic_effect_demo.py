@@ -487,16 +487,24 @@ def run_matrix(output_dir: Path) -> dict[str, Any]:
             "observed_effect_paths": case["observed_effect_paths"],
             "checks": case["checks"],
         } for case in cases],
-        "framework_comparison_boundary": {
-            "openai_agents": "This matrix uses state_snapshot and effect_observer.",
+        "framework_observer_support": {
+            "openai_agents": (
+                "The six-scenario matrix uses independent before/after SQLite snapshots "
+                "and an effect observer for every tool result."
+            ),
             "pydantic_ai": (
-                "Current adapter captures tool lifecycle and request visibility, "
-                "but does not yet attach independent before/after effect snapshots."
+                "The adapter accepts paired state_snapshot/effect_observer callbacks; "
+                "provider-free regression tests verify observed writes and blocked no-op effects."
             ),
             "google_adk": (
-                "Current adapter captures callback lifecycle and request visibility, "
-                "but does not yet attach independent before/after effect snapshots."
+                "The adapter accepts paired state_snapshot/effect_observer callbacks; "
+                "provider-free regression tests verify observed writes and blocked no-op effects."
             ),
+        },
+        "cross_framework_observer_verification": {
+            "pydantic_ai": "A passing provider-free adapter observer test suite is required by the main evidence workflow.",
+            "google_adk": "A passing provider-free adapter observer test suite is required by the main evidence workflow.",
+            "comparison_scope": "The framework adapters have observer capability tests; the six adversarial scenario matrix itself currently executes through OpenAI Agents SDK only.",
         },
         "limitations": [
             "Predetermined ScriptedModel calls are not live model inference.",
