@@ -13,7 +13,7 @@ const DIAMOND = "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b";
 const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
-const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/3a7f6565ba7118d4ef5a65047613a6fb560e77f7/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
+const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/4634c0fa095675887d8c59859209bb3820d664f8/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
 
 const TOP_LEVEL = new Set([
   "version", "kind", "id", "protocol", "slug", "name", "description", "base_url",
@@ -76,6 +76,14 @@ assert(doc.output_schema.properties.score.type === "number" &&
   doc.output_schema.properties.score.minimum === 0 &&
   doc.output_schema.properties.score.maximum === 10,
   "output_schema.score must be a number in the 0–10 range");
+for (const field of ["task", "result"]) {
+  assert(doc.input_schema.properties[field].maxLength === 4500,
+    `input_schema.${field}.maxLength must respect the Telegraph MCP parameter budget`);
+}
+const quota = (doc.limitations || []).find(x => x.code === "ACCOUNT_QUOTA" && x.property === "rate");
+assert(quota && quota.value_num === 30 && quota.window_seconds === 86400,
+  "ACCOUNT_QUOTA must cap this free-tier provider at 30 requests per UTC day");
+assert(doc.rate_limit_per_sec === 0.1, "rate_limit_per_sec must align with the hosted judge pacing guard");
 
 for (const [i, endpoint] of doc.endpoints.entries()) {
   const path = `endpoints[${i}]`;
@@ -178,6 +186,12 @@ const report = {
     schema_static_checks: "passed against current official field reference",
     endpoint: { path: doc.endpoints[0].path, method: doc.endpoints[0].method, intents: doc.endpoints[0].intents },
     supported_intents: doc.semantics.supported_intents,
+    input_max_length_each: 4500,
+    rate_limit_per_sec: doc.rate_limit_per_sec,
+    daily_account_quota: {
+      value: quota.value_num,
+      window_seconds: quota.window_seconds,
+    },
   },
   live_node: {
     intent: INTENT,
