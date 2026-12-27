@@ -38,6 +38,10 @@ jobs:
         run: python -m json.tool evaluation/sample_cases.json > /dev/null
       - name: Compile project source
         run: python -m compileall -q backend frontend evaluation ghostcap_v06 tests
+      - name: Validate bounded live Agents SDK demo CLI without provider calls
+        run: |
+          python -m py_compile tools/run_ghostcap_openai_agents_live_demo.py
+          python tools/run_ghostcap_openai_agents_live_demo.py --help > /dev/null
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
