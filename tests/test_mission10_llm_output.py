@@ -107,6 +107,15 @@ class LLMOutputEvaluationTests(unittest.TestCase):
         self.assertEqual(result["rating"], "Acceptable")
         self.assertEqual(result["score"], 5.0)
 
+    def test_partial_consensus_with_specific_errors_returns_poor(self):
+        result = self.run_with([
+            outcome("partially_satisfies", errors=["Two requested facts are omitted."]),
+            outcome("partially_satisfies", errors=["Citation coverage is incomplete."]),
+        ])
+        self.assertEqual(result["rating"], "Poor")
+        self.assertEqual(result["score"], 3.5)
+        self.assertEqual(len(result["errors"]), 2)
+
     def test_invalid_input_is_rejected_by_http_endpoint(self):
         client = TestClient(app)
         response = client.post("/evaluate-output", json={"task": 12, "output": "text"})

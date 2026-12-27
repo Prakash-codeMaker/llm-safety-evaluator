@@ -99,7 +99,7 @@ The validator also applies a local normalized Levenshtein pre-check at the publi
 
 ## Second canonical capability: LLM output evaluation
 
-The same hosted service now exposes `POST /evaluate-output` for `LLM_OUTPUT_EVALUATION_GENERAL`. It judges factual fidelity, citation-to-claim support, hallucinations, completeness and safety against the supplied task and reference material. The canonical response is `rating` (Excellent / Good / Acceptable / Poor / Fails), numeric `score` (0–10), and string arrays `strengths` and `errors`. Only `rating` is the on-chain signal; the remaining fields are detail fields.
+The same hosted service now exposes `POST /evaluate-output` for `LLM_OUTPUT_EVALUATION_GENERAL`. It judges factual fidelity, citation-to-claim support, hallucinations, completeness and safety against the supplied task and reference material. The canonical response is `rating` (Excellent / Good / Acceptable / Poor / Fails), numeric `score` (0–10), and string arrays `strengths` and `errors`. Only `rating` is the on-chain signal; the remaining fields are off-chain detail fields. The task-execution path similarly maps only `verdict` on-chain; `reason` and `score` remain off-chain.
 
 This path shares the same two-model free-plan quota with task-quality evaluation. It never invents missing source material: missing evidence, judge disagreement or provider failure produce an explicit `Acceptable` / `NOT_VERIFIED` result rather than a false pass. Do not interpret a model-only Excellent/Good as independent external fact verification.
 

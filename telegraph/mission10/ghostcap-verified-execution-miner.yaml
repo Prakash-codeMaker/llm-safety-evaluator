@@ -117,10 +117,6 @@ intent_mapping:
     output:
       verdict:
         path: verdict
-      reason:
-        path: reason
-      score:
-        path: score
   LLM_OUTPUT_EVALUATION_GENERAL:
     endpoint: /evaluate-output
     input:

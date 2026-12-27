@@ -21,6 +21,7 @@ const INTENTS = {
     endpoint: "/evaluate",
     request: ["task", "result"],
     response: ["verdict", "reason", "score"],
+    mappedResponse: ["verdict"],
   },
   LLM_OUTPUT_EVALUATION_GENERAL: {
     endpoint: "/evaluate-output",
@@ -170,6 +171,15 @@ for (const [intent, definition] of Object.entries(INTENTS)) {
   for (const name of definition.request) assert(mapping.input && mapping.input[name] && mapping.input[name].from === name, intent + ": input mapping is incorrect for " + name);
   for (const name of definition.mappedResponse || definition.response) {
     assert(mapping.output && mapping.output[name] && mapping.output[name].path === name, intent + ": output mapping is incorrect for " + name);
+  }
+  if (intent === "TASK_EXECUTION_QUALITY_GENERAL") {
+    assert(liveFields.get("verdict").type === "enum", "task-quality verdict must be an enum");
+    assert((liveFields.get("verdict").allowed || []).join("|") === "satisfies|partially_satisfies|fails",
+      "task-quality verdict enum does not match the canonical node schema");
+    assert(liveFields.get("reason").type === "string" && liveFields.get("reason").off_chain === true,
+      "task-quality reason must remain off-chain");
+    assert(liveFields.get("score").type === "number" && liveFields.get("score").off_chain === true,
+      "task-quality score must remain off-chain");
   }
   if (intent === "LLM_OUTPUT_EVALUATION_GENERAL") {
     assert(liveFields.get("rating").type === "enum", "LLM output rating must be an enum");

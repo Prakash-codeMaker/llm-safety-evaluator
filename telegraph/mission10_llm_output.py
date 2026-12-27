@@ -64,7 +64,7 @@ def evaluate_llm_output(task: str, output: str) -> dict[str, Any]:
     config = judge._config()
     if config is None:
         return _not_verified(
-            "NOT_VERIFIED: no judge provider is configured; no factual or citation score was issued."
+            "NOT_VERIFIED: no judge provider is configured; 4.0 is an abstention marker, not a factual or citation quality score."
         )
     url, key, primary_model, reviewer_model = config
     if not primary_model or not reviewer_model or primary_model == reviewer_model:
@@ -131,9 +131,16 @@ def evaluate_llm_output(task: str, output: str) -> dict[str, Any]:
             "strengths": strengths,
             "errors": _dedupe(errors + reasons),
         }
+    if errors:
+        return {
+            "rating": "Poor",
+            "score": 3.5,
+            "strengths": strengths,
+            "errors": errors,
+        }
     return {
         "rating": "Acceptable",
         "score": 5.0,
         "strengths": strengths,
-        "errors": errors or reasons,
+        "errors": reasons,
     }
