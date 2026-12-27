@@ -48,6 +48,17 @@ python validation/test_api_contract.py
 
 These exercise the API logic without Docker or external services. They are not a substitute for a Harbor trial; the full Compose lifecycle, sidecar artifact collection and Oracle run still need to be exercised in a Harbor installation.
 
+## Validation record
+
+The task has passed a Harbor Oracle trial in GitHub Actions on 27 December 2026:
+- Run: [#5](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152033239)
+- Task-source commit: `99b1b9e376cc19cbe825525d2d7dc161201e6f9c`
+- Oracle: 1 trial, 0 exceptions, reward 1.0 across all six dimensions.
+- Local contract suite: 7 scenarios passed (one valid path and six negative controls).
+- Archived result bundle: [ghostcap-harbor-oracle-results](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152033239/artifacts/17993057954).
+
+This is one deterministic Oracle reference run, not a multi-model evaluation or an independent validation study.
+
 ## Evidence boundary
 
 This is a Harbor-format compatibility prototype, not a submitted Kaggle benchmark, live model evaluation, or validated measure of general agent reliability. It measures task-level action/state evidence. It does **not** infer model-visible observation from the presence of a tool result. GHOSTCAP's observation-provenance dimension remains unscored until a reviewed Harbor ATIF v2/session-log adapter can establish when a result was actually included in a subsequent model context. Missing visibility evidence must remain unknown.
