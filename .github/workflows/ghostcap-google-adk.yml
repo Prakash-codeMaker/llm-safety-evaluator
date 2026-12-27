@@ -40,4 +40,4 @@ jobs:
       - name: Compile adapter and tests
         run: python -m compileall -q ghostcap_v06/google_adk_adapter.py tests/test_ghostcap_google_adk.py
       - name: Run deterministic Google ADK adapter tests
-        run: python -m unittest tests.test_ghostcap_google_adk -v
+        run: python -m unittest discover -s tests -p "test_ghostcap_google_adk.py" -v
