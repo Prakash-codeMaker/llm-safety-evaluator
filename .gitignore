@@ -9,6 +9,7 @@ __pycache__/
 .mypy_cache/
 
 # Secrets and local configuration
+private-data/
 .env
 .env.*
 !.env.example

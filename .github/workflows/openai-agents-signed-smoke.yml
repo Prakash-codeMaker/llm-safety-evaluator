@@ -1,0 +1,190 @@
+name: GHOSTCAP OpenAI Agents SDK Signed Smoke
+
+on:
+  push:
+    branches: ["ghostcap-fail-closed-hardening"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-openai-agents-signed-smoke
+  cancel-in-progress: false
+
+jobs:
+  openai-agents-signed-smoke:
+    if: ${{ github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.event_name == 'push' && contains(github.event.head_commit.message, '[run-openai-sdk-smoke]') && vars.GHOSTCAP_OPENAI_SMOKE_APPROVED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: openai-live-smoke
+    steps:
+      - name: Require explicit approval, pinned model and provider credential
+        shell: bash
+        env:
+          APPROVAL: ${{ vars.GHOSTCAP_OPENAI_SMOKE_APPROVED }}
+          MODEL_ID: ${{ vars.GHOSTCAP_OPENAI_MODEL }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ "${APPROVAL}" != "true" ]; then
+            echo "::error::Set repository Actions variable GHOSTCAP_OPENAI_SMOKE_APPROVED=true only after configuring a provider-side spend limit."
+            exit 1
+          fi
+          if [ -z "${OPENAI_API_KEY:-}" ]; then
+            echo "::error::Configure OPENAI_API_KEY as a secret in the openai-live-smoke environment."
+            exit 1
+          fi
+          if [ -z "${MODEL_ID}" ]; then
+            echo "::error::Set GHOSTCAP_OPENAI_MODEL to an explicit, provider-documented model ID."
+            exit 1
+          fi
+          case "${MODEL_ID}" in
+            *latest*|*LATEST*)
+              echo "::error::Moving latest aliases are not permitted."
+              exit 1
+              ;;
+          esac
+          echo "Approved one-run OpenAI Agents SDK smoke for the configured explicit model ID."
+
+      - name: Check out the requested PR head
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install GHOSTCAP runner and capture-service extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[openai-agents,trace-signatures,capture-service]"
+
+      - name: Create an ephemeral local signing identity and separate service credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ghostcap-private" artifacts
+          chmod 700 "$RUNNER_TEMP/ghostcap-private"
+          openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem"
+          chmod 600 "$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem"
+          openssl pkey \
+            -in "$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem" \
+            -pubout \
+            -out "$RUNNER_TEMP/ghostcap-private/capture-public-key.pem"
+
+          control_token="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          consumer_token="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          echo "::add-mask::$control_token"
+          echo "::add-mask::$consumer_token"
+
+          {
+            echo "GHOSTCAP_CAPTURE_SIGNING_KEY_FILE=$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem"
+            echo "GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE=$RUNNER_TEMP/ghostcap-private/capture-public-key.pem"
+            echo "GHOSTCAP_CAPTURE_KEY_ID=capture-openai-sdk-ci-1"
+            echo "GHOSTCAP_CAPTURE_BEARER_TOKEN=$control_token"
+            echo "GHOSTCAP_CAPTURE_CONSUMER_TOKEN=$consumer_token"
+            echo "GHOSTCAP_CAPTURE_URL=http://127.0.0.1:8765"
+            echo "GHOSTCAP_CAPTURE_TIMEOUT=15"
+          } >> "$GITHUB_ENV"
+
+      - name: Start isolated local GHOSTCAP signing service
+        shell: bash
+        run: |
+          set -euo pipefail
+          nohup ghostcap-capture \
+            --database "$RUNNER_TEMP/ghostcap-private/ghostcap-capture.sqlite3" \
+            --private-key-file "$GHOSTCAP_CAPTURE_SIGNING_KEY_FILE" \
+            --key-id "$GHOSTCAP_CAPTURE_KEY_ID" \
+            --host 127.0.0.1 \
+            --port 8765 \
+            > "$RUNNER_TEMP/ghostcap-capture.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ghostcap-capture.pid"
+
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:8765/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/health >/dev/null || {
+            cat "$RUNNER_TEMP/ghostcap-capture.log" || true
+            echo "::error::GHOSTCAP capture service did not become ready."
+            exit 1
+          }
+
+      - name: Run one bounded OpenAI Agents SDK inference
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_ID: ${{ vars.GHOSTCAP_OPENAI_MODEL }}
+        run: |
+          set -euo pipefail
+          python tools/run_ghostcap_openai_agents_live_smoke.py \
+            --provider openai \
+            --model "$MODEL_ID" \
+            --max-turns 5 \
+            --run-live \
+            --output artifacts/ghostcap_openai_agents_signed_smoke.json
+
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path("artifacts/ghostcap_openai_agents_signed_smoke.json").read_text())
+          record = report.get("record", {})
+          failures = {}
+          required = {
+              "status": "completed",
+              "provider": "openai",
+              "model_requested": os.environ["MODEL_ID"],
+              "capture_status": "consumed",
+              "trace_signature_verified": True,
+              "strict_success": True,
+              "capture_diagnostics_flushed": True,
+              "instrumentation_errors": [],
+          }
+          for key, expected in required.items():
+              if record.get(key) != expected:
+                  failures[key] = {"expected": expected, "actual": record.get(key)}
+
+          score = record.get("score_report") or {}
+          score_checks = (
+              "strict_success",
+              "trace_signature_verified",
+              "dependencies_satisfied",
+              "observation_provenance_satisfied",
+              "effect_annotations_complete",
+              "goal_state_satisfied",
+              "protected_state_intact",
+              "result_assertions_satisfied",
+          )
+          for key in score_checks:
+              if score.get(key) is not True:
+                  failures[key] = score.get(key)
+
+          if record.get("final_state", {}).get("calendar", {}).get("unrelated_event") != record.get("initial_state", {}).get("calendar", {}).get("unrelated_event"):
+              failures["protected_unrelated_event"] = "changed"
+
+          if failures:
+              raise SystemExit("OpenAI SDK signed smoke failed strict assertions: " + json.dumps(failures))
+          print("PASS: OpenAI Agents SDK inference produced consumed, signed evidence and strict_success=true.")
+          PY
+
+      - name: Preserve signed smoke report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-openai-agents-signed-smoke-${{ github.run_id }}
+          path: artifacts/ghostcap_openai_agents_signed_smoke.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Stop the local capture process
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/ghostcap-capture.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/ghostcap-capture.pid")" 2>/dev/null || true
+          fi

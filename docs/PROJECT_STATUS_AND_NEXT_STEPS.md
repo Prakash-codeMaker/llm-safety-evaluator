@@ -1,27 +1,46 @@
 # Project status and next-step roadmap
 
 **Repository:** [Prakash-codeMaker/llm-safety-evaluator](https://github.com/Prakash-codeMaker/llm-safety-evaluator)  
-**Status checked:** 15 December 2026  
-**Default branch:** `main`
+**Status checked:** 21 December 2026  
+**Default branch:** main
 
 ## GHOSTCAP v0.6 — separate tool-use evaluation track
 
-PR [#35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35) carries a separate alpha scorer and generic runtime recorder. The branch includes a Python package/CLI, DAG-based task contracts, explicit null result-visibility semantics, call-time snapshots, argument bindings, state/effect assertions, a framework-neutral synchronous Python tool executor, a six-scenario scripted end-to-end smoke evaluation, and customer design-partner materials.
+PR [#35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35) is **merged** into main. It added the deterministic alpha scorer, contract schema, thread-safe trace recorder, synchronous and asynchronous generic Python executors, CLI, scripted calendar and order/refund demonstrations, and a dry-run-first live-model harness.
 
-The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identified one confirmed accepted false positive (a one-minute calendar event for a 60-minute task). The archive lacks model-turn visibility, complete call-time snapshots, and full effect annotations, so it cannot honestly be converted into a v0.6 evaluation.
+The historical GHOSTCAP v0.5.2 run remains frozen. Its post-release audit identified a confirmed accepted false positive (a one-minute calendar event for a 60-minute task). The archive lacks model-turn visibility, complete call-time snapshots and full effect annotations, so it cannot honestly be converted into a v0.6 evaluation.
 
-**Not complete for production:** PR #35 is still open. The generic executor currently wraps synchronous Python callables and is not a pre-built adapter for a named framework; asynchronous/streaming frameworks need a dedicated integration. The six-scenario smoke evaluation is scripted, not live model inference. There is no completed fresh v0.6 model batch, independent semantic adjudication of a larger task suite, or managed hosted service. The correct early commercial offer is a bounded design-partner pilot in a customer-controlled sandbox, not a validated benchmark or safety certification.
+### Verified baseline and current blockers
+
+- The latest main-branch test workflow identified in this review completed on 15 December 2026 with 87 tests passing across Python 3.10, 3.11 and 3.12, including package/CLI and deterministic runtime smoke checks.
+- The scheduled full-history Gitleaks scan on 21 December 2026 reported three findings. Their source lines were inspected and confirmed as an explicitly labelled synthetic cloud-key example, a dummy password in a credential-redaction test, and a synthetic management-token canary. Exact rule/commit/path/line allowlists are documented in `.gitleaks.toml` and [the triage register](SECRET_SCAN_TRIAGE.md). The final PR workflow passed the full-history scan across 355 commits and the PR-range scan across 30 commits; no leaks were found.
+- The v0.6 live-model harness is implemented and dry-run tested, but no fresh pinned live-model run is claimed.
+- No independent external review, customer runtime pilot or representative benchmark is claimed.
+- PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38) adds a passive OpenAI Agents SDK RunHooks adapter for local FunctionTool calls. On 21 December, GitHub Actions completed a green run on earlier PR commit `e790ec3f56fbcd818a99ba1d51028ba2a808ad3d`: Python 3.10/3.11/3.12 unit-test jobs passed, the SDK 0.28.0 adapter job passed 25 tests, and dependency audit, CodeQL, SBOM and secret scan passed. The Python 3.12 log records 140 tests passed (2 skipped). That run did not include the dedicated `capture-service` workflow job and predates the later cancellation/concurrency and HTTP request-boundary hardening. The current PR head has no associated Actions run or status checks. The PR remains unmerged; exact-head CI, independent review and live-model/customer-runtime validation remain open.
 
 ### Next gates for GHOSTCAP
 
-1. Run the latest PR-head package install, full Python matrix, dependency audit, CodeQL, and secret scan. Prior green CI on an earlier PR commit does not validate later changes.
-2. Have an independent reviewer audit the scorer, recorder semantics, contract validation and counterexample fixtures.
-3. Integrate recorder callbacks into one real agent runtime; validate that model-turn visibility and effects are captured from the actual context/state boundary.
-4. Author a new task suite independently of the original v0.5.2 project-authored tasks and include adversarial wrong-object, interval, duplicated-write, and unseen-observation cases.
-5. Run a pinned, reproducible v0.6 model batch. Report score vectors and false accept/false reject analysis; do not represent deterministic fixtures as model results.
-6. Only after those gates, consider a stable package release and a paid production deployment.
+1. Gitleaks triage is complete: all three historical findings were verified as synthetic test fixtures, narrowly allowlisted, and the full-history scan passed (more than 400 commits, no leaks).
+2. Obtain an independent review of PR #38 and its fail-closed semantics; rerun the full Python matrix, capture-service and SDK adapter jobs, dependency audit, CodeQL and both secret scans on the exact current PR head. Earlier green runs do not validate later commits.
+3. Run a pinned live-model experiment and validate call/result IDs and model-input visibility in a customer-approved reversible sandbox; the current SDK integration test uses ScriptedModel, not a live model.
+4. Have an independent reviewer examine scorer semantics, contract validation, trace provenance and counterexample fixtures.
+5. Author a new task suite independently of the historic v0.5.2 cases and run a pinned, reproducible live-model batch with explicit spend controls.
+6. Secure one customer-controlled sandbox and technical design partner for a bounded paid evaluation pilot.
 
-See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [runtime integration walkthrough](GHOSTCAP_RUNTIME_INTEGRATION.md), [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md), and [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md).
+The sensible early commercial offer is a scoped action-integrity assessment and integration service, not hosted production write-control, a universal benchmark or safety certification.
+
+See [the GHOSTCAP package guide](../ghostcap_v06/README.md), [OpenAI Agents SDK integration](GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md), [product strategy](GHOSTCAP_PRODUCT_STRATEGY.md), [product roadmap](GHOSTCAP_PRODUCT_ROADMAP.md), [customer pilot brief](GHOSTCAP_CUSTOMER_PILOT_BRIEF.md), and [scorer specification](GHOSTCAP_v0_6_SCORER_SPEC.md).
+
+### Latest PR #38 hardening status — 21 December 2026
+
+Two additional fail-closed edge cases were addressed on the open PR branch:
+
+- Concurrent SDK `on_tool_start` callbacks now reserve their call IDs before asynchronous snapshot/sink work, preventing an interleaving from bypassing the whole-state attribution diagnostic. A deterministic async-sink regression test covers the race.
+- Cancellation during snapshot, result classification, effect observation, capture-event delivery or diagnostic flushing is recorded as an instrumentation failure and propagated. A capture-service regression test simulates a committed tool-result event whose acknowledgement is cancelled; the diagnostic is then forwarded and the ledger refuses to seal the run.
+
+The capture HTTP boundary now validates original JSON request bytes before FastAPI decoding, including requests without `Content-Type`; it rejects duplicate `Content-Type` headers, duplicate object keys at any nesting depth, non-standard JSON constants and excessively nested JSON. Regression coverage exercises duplicate top-level/nested keys, a missing content-type header and conflicting duplicate content-type headers. The integration and operations guides now state that a successful diagnostic flush means the diagnostics were delivered, not that the run was clean. Never seal when `hooks.instrumentation_errors` is non-empty. The preferred `CaptureServiceClient.seal_run_after_hooks()` helper enforces that check after the async flush, refuses failed/unclean runs, and keeps the synchronous HTTP seal call off the event loop; its tests cover clean, dirty, unflushed, late-added and cancelled diagnostics.
+
+**Verification boundary:** these changes are committed on the current PR head, but exact-head CI is still outstanding. The latest recorded green Actions run is on earlier commit `e790ec3f56fbcd818a99ba1d51028ba2a808ad3d`; it passed the main Python matrix, adapter job, dependency audit, CodeQL, SBOM and secret scan, but did not contain the dedicated capture-service job and predates this HTTP boundary work. The current head has no associated Actions run or check-run result. A local checkout/test execution was not possible in this environment, so do not report the new regressions as executed. Keep PR #38 open until the full Python matrix, dedicated capture-service job, SDK adapter tests, dependency audit, CodeQL, SBOM and secret scans pass on the exact latest head.
 
 ## 1. Current position
 

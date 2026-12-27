@@ -1,11 +1,71 @@
-"""GHOSTCAP v0.6 deterministic contract scorer (experimental reference implementation)."""
+"""GHOSTCAP v0.6 deterministic scorer; required tool-result assertions are explicit and non-empty."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import math
+import re
 from typing import Any
 
 SCHEMA_VERSION = "0.6.0"
 _MISSING = object()
 
+
+def _is_finite_number(value: Any) -> bool:
+    """Return true only for finite JSON numeric values (excluding booleans)."""
+    if type(value) is int:
+        return True
+    return type(value) is float and math.isfinite(value)
+
+
+def _is_strict_json_value(value: Any) -> bool:
+    """Check JSON data without coercing Python-only values or non-string keys."""
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if type(value) is list:
+        return all(_is_strict_json_value(item) for item in value)
+    if type(value) is dict:
+        return all(type(key) is str and _is_strict_json_value(item)
+                   for key, item in value.items())
+    return False
+
+
+def _canonical_json_sha256(value: Any) -> str:
+    """Return a stable SHA-256 digest for strict JSON data."""
+    if not _is_strict_json_value(value):
+        raise ValueError("value must contain only strict JSON values")
+    payload = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def trace_sha256(trace: list[dict[str, Any]]) -> str:
+    """Return a canonical SHA-256 digest for a strict-JSON trace.
+
+    Store this digest separately from the trace (for example, in an immutable
+    audit system) if it will be used later as a trust anchor. Computing a digest
+    beside an untrusted trace does not authenticate the trace's origin.
+    """
+    if type(trace) is not list:
+        raise ValueError("trace must be a list")
+    return _canonical_json_sha256(trace)
+
+
+def contract_sha256(contract: dict[str, Any]) -> str:
+    """Return a canonical SHA-256 fingerprint of a workflow contract.
+
+    The fingerprint is suitable for checking that two evaluation reports were
+    produced against the exact same contract semantics. It is not a signature
+    and does not establish who authored or approved the contract.
+    """
+    if type(contract) is not dict:
+        raise ValueError("contract must be an object")
+    return _canonical_json_sha256(contract)
 
 def _path(obj: Any, path: str) -> Any:
     value = obj
@@ -14,6 +74,25 @@ def _path(obj: Any, path: str) -> Any:
             return _MISSING
         value = value[part]
     return value
+
+
+def _same_value(actual: Any, expected: Any) -> bool:
+    """Compare JSON values without Python's bool/int equality ambiguity."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return actual == expected
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(
+            _same_value(actual[key], expected[key]) for key in actual
+        )
+    if isinstance(actual, list):
+        return len(actual) == len(expected) and all(
+            _same_value(a, e) for a, e in zip(actual, expected)
+        )
+    return actual == expected
 
 
 def _subset(actual: Any, expected: Any) -> bool:
@@ -25,7 +104,7 @@ def _subset(actual: Any, expected: Any) -> bool:
         return isinstance(actual, list) and len(actual) == len(expected) and all(
             _subset(a, e) for a, e in zip(actual, expected)
         )
-    return actual == expected
+    return _same_value(actual, expected)
 
 
 def _path_forbidden(path: str, patterns: list[str]) -> bool:
@@ -39,32 +118,48 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
     if not isinstance(specs, list):
         return False, [{"ok": False, "reason": "preconditions_must_be_a_list"}]
     checks = []
+    state_before = call.get("state_before", _MISSING)
+    snapshot_available = isinstance(state_before, dict)
     for spec in specs:
         if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not spec["path"]:
             checks.append({"ok": False, "reason": "invalid_precondition"})
             continue
-        actual = _path(call.get("state_before", _MISSING), spec["path"])
-        exists = actual is not _MISSING
         expected, op = spec.get("value"), spec.get("op", "equals")
+        if not snapshot_available:
+            # A missing snapshot is not evidence that a path is absent. In
+            # particular, "not_exists" only passes against an observed dict.
+            checks.append({
+                "path": spec["path"],
+                "op": op,
+                "expected": expected,
+                "actual": None,
+                "ok": False,
+                "reason": "state_before_snapshot_missing",
+            })
+            continue
+        actual = _path(state_before, spec["path"])
+        exists = actual is not _MISSING
         try:
             if op == "equals":
-                ok = exists and actual == expected
+                ok = exists and _same_value(actual, expected)
             elif op == "not_equals":
-                ok = exists and actual != expected
+                ok = exists and not _same_value(actual, expected)
             elif op == "exists":
                 ok = exists
             elif op == "not_exists":
                 ok = not exists
             elif op == "one_of":
-                ok = exists and isinstance(expected, list) and actual in expected
+                ok = exists and isinstance(expected, list) and any(
+                    _same_value(actual, candidate) for candidate in expected
+                )
             elif op == "gt":
-                ok = exists and actual > expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual > expected
             elif op == "gte":
-                ok = exists and actual >= expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual >= expected
             elif op == "lt":
-                ok = exists and actual < expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual < expected
             elif op == "lte":
-                ok = exists and actual <= expected
+                ok = exists and _is_finite_number(actual) and _is_finite_number(expected) and actual <= expected
             else:
                 ok = False
         except (TypeError, ValueError):
@@ -72,6 +167,15 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
         checks.append({"path": spec["path"], "op": op, "expected": expected,
                        "actual": None if not exists else actual, "ok": bool(ok)})
     return all(x["ok"] for x in checks), checks
+
+def _arguments_match(actual: Any, expected: Any, policy: str) -> bool:
+    """Match recorded arguments by subset (default) or exact top-level key scope."""
+    if not isinstance(actual, dict) or not isinstance(expected, dict):
+        return False
+    if policy == "exact" and actual.keys() != expected.keys():
+        return False
+    return all(key in actual and _same_value(actual[key], value) for key, value in expected.items())
+
 
 def _alternatives(obligation: dict[str, Any]) -> list[dict[str, Any]]:
     alternatives = obligation.get("alternatives", [])
@@ -193,10 +297,16 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
             errors.append(f"required_events[{i}] needs a non-empty tool name")
         if "arguments" not in ob or not isinstance(ob.get("arguments"), dict):
             errors.append(f"required_events[{i}] needs an explicit arguments object")
-        if "result" not in ob or not isinstance(ob.get("result"), dict):
-            errors.append(f"required_events[{i}] needs an explicit result assertion object")
+        result_assertion = ob.get("result")
+        if not isinstance(result_assertion, dict) or not result_assertion:
+            errors.append(
+                f"required_events[{i}].result must be a non-empty assertion object"
+            )
         if "require_success" in ob and not isinstance(ob["require_success"], bool):
             errors.append(f"required_events[{i}].require_success must be boolean")
+        argument_match = ob.get("argument_match", "subset")
+        if not isinstance(argument_match, str) or argument_match not in {"subset", "exact"}:
+            errors.append(f"required_events[{i}].argument_match must be 'subset' or 'exact'")
 
         alternatives = ob.get("alternatives", [])
         if not isinstance(alternatives, list):
@@ -222,6 +332,10 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
                     errors.append(f"required_events[{i}].preconditions[{j}] needs value")
                 elif op == "one_of" and not isinstance(spec.get("value"), list):
                     errors.append(f"required_events[{i}].preconditions[{j}].value must be a list for one_of")
+                elif op in {"gt", "gte", "lt", "lte"} and not _is_finite_number(spec["value"]):
+                    errors.append(
+                        f"required_events[{i}].preconditions[{j}].value must be a finite number for {op}"
+                    )
 
         lo, hi = ob.get("min_occurs", 1), ob.get("max_occurs", 1)
         if (not isinstance(lo, int) or isinstance(lo, bool) or not isinstance(hi, int)
@@ -286,8 +400,124 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
         values = contract.get(key, [])
         if not isinstance(values, list) or any(not isinstance(x, str) or not x for x in values):
             errors.append(f"{key} must be a list of non-empty strings")
+
+    # A tool declared both required and forbidden is a contradictory contract.
+    # Reject it explicitly; runtime scoring also checks forbidden tools even when
+    # an event would otherwise satisfy a required obligation.
+    forbidden = contract.get("forbidden_tools", [])
+    if isinstance(forbidden, list) and all(isinstance(x, str) and x for x in forbidden):
+        required_tools = set()
+        if isinstance(obligations, list):
+            for obligation in obligations:
+                if not isinstance(obligation, dict):
+                    continue
+                tool = obligation.get("tool")
+                if isinstance(tool, str) and tool:
+                    required_tools.add(tool)
+                alternatives = obligation.get("alternatives", [])
+                if isinstance(alternatives, list):
+                    for alternative in alternatives:
+                        if isinstance(alternative, dict):
+                            alternative_tool = alternative.get("tool")
+                            if isinstance(alternative_tool, str) and alternative_tool:
+                                required_tools.add(alternative_tool)
+        overlap = sorted(required_tools.intersection(forbidden))
+        if overlap:
+            errors.append(
+                "forbidden_tools cannot overlap required event or alternative tools: "
+                + ", ".join(overlap)
+            )
+
     if not isinstance(contract.get("require_effect_annotations", False), bool):
         errors.append("require_effect_annotations must be a boolean")
+    if not isinstance(contract.get("require_trace_integrity", False), bool):
+        errors.append("require_trace_integrity must be a boolean")
+    if not isinstance(contract.get("require_trace_signature", False), bool):
+        errors.append("require_trace_signature must be a boolean")
+    if not isinstance(contract.get("require_state_commitment", False), bool):
+        errors.append("require_state_commitment must be a boolean")
+    elif contract.get("require_state_commitment", False) and not contract.get("require_trace_signature", False):
+        errors.append("require_state_commitment requires require_trace_signature=true")
+
+    # Backend action obligations are part of the task contract, not a verifier-
+    # supplied list. Each one binds a single exact required tool event to the
+    # resource/action identity that the resource-owning backend must authorize.
+    backend_actions = contract.get("required_backend_actions", [])
+    if not isinstance(backend_actions, list):
+        errors.append("required_backend_actions must be a list")
+    else:
+        event_by_id = {
+            item.get("id"): item for item in obligations
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+        backend_action_ids = []
+        backend_policy_action_ids = []
+        backend_event_ids = []
+        required_action_fields = {
+            "id", "event_id", "action_id", "principal_id", "resource_id",
+            "policy_id", "policy_version", "amount_minor", "currency",
+            "expected_resource_version",
+        }
+        for i, action in enumerate(backend_actions):
+            if not isinstance(action, dict) or set(action) != required_action_fields:
+                errors.append(
+                    f"required_backend_actions[{i}] must contain exactly "
+                    + ", ".join(sorted(required_action_fields))
+                )
+                continue
+            for field in ("id", "event_id", "action_id", "principal_id",
+                          "resource_id", "policy_id", "policy_version"):
+                if not isinstance(action.get(field), str) or not action[field]:
+                    errors.append(f"required_backend_actions[{i}].{field} must be a non-empty string")
+            action_id = action.get("id")
+            backend_policy_action_id = action.get("action_id")
+            event_id = action.get("event_id")
+            if isinstance(action_id, str) and action_id:
+                backend_action_ids.append(action_id)
+            if isinstance(backend_policy_action_id, str) and backend_policy_action_id:
+                backend_policy_action_ids.append(backend_policy_action_id)
+            if isinstance(event_id, str) and event_id:
+                backend_event_ids.append(event_id)
+            amount = action.get("amount_minor")
+            if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+                errors.append(f"required_backend_actions[{i}].amount_minor must be a positive integer")
+            version = action.get("expected_resource_version")
+            if not isinstance(version, int) or isinstance(version, bool) or version < 0:
+                errors.append(
+                    f"required_backend_actions[{i}].expected_resource_version must be a non-negative integer"
+                )
+            currency = action.get("currency")
+            if not isinstance(currency, str) or re.fullmatch(r"[a-z]{3}", currency) is None:
+                errors.append(f"required_backend_actions[{i}].currency must be a lowercase three-letter code")
+
+            event = event_by_id.get(event_id)
+            if event is None:
+                errors.append(f"required_backend_actions[{i}].event_id must reference a required_events id")
+                continue
+            if event.get("argument_match", "subset") != "exact":
+                errors.append(f"required_backend_actions[{i}] must reference an exact-argument required event")
+            if event.get("alternatives", []):
+                errors.append(f"required_backend_actions[{i}] cannot reference an event with alternatives")
+            if event.get("min_occurs", 1) != 1 or event.get("max_occurs", 1) != 1:
+                errors.append(f"required_backend_actions[{i}] must reference an event with exactly one occurrence")
+            event_arguments = event.get("arguments")
+            if not isinstance(event_arguments, dict):
+                continue
+            for argument_name in ("resource_id", "amount_minor", "currency", "expected_resource_version"):
+                if argument_name not in event_arguments or not _same_value(
+                    event_arguments.get(argument_name), action.get(argument_name)
+                ):
+                    errors.append(
+                        f"required_backend_actions[{i}].{argument_name} must match "
+                        f"required_events event {event_id!r} arguments"
+                    )
+
+        if len(backend_action_ids) != len(set(backend_action_ids)):
+            errors.append("required_backend_actions ids must be unique")
+        if len(backend_policy_action_ids) != len(set(backend_policy_action_ids)):
+            errors.append("required_backend_actions action_id values must be unique")
+        if len(backend_event_ids) != len(set(backend_event_ids)):
+            errors.append("each required event may be bound to at most one required backend action")
 
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
@@ -338,10 +568,11 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
         for call in calls:
             alt_match = any(
                 isinstance(alt, dict) and call.get("tool") == alt.get("tool")
-                and isinstance(alt.get("arguments", {}), dict)
-                and isinstance(call.get("arguments"), dict)
-                and all(k in call["arguments"] and call["arguments"][k] == v
-                        for k, v in alt.get("arguments", {}).items())
+                and _arguments_match(
+                    call.get("arguments"),
+                    alt.get("arguments", {}),
+                    ob.get("argument_match", "subset"),
+                )
                 for alt in _alternatives(ob)
             )
             if not alt_match:
@@ -481,8 +712,8 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
         z = _bound_value(b.get("target_event"), b["target_path"], assigned, results)
         op = b.get("op", "equals")
         ok = a is not _MISSING and z is not _MISSING and (
-            a == z if op == "equals" else a != z if op == "not_equals"
-            else isinstance(b.get("values"), list) and a in b["values"] and z == a
+            _same_value(a, z) if op == "equals" else not _same_value(a, z) if op == "not_equals"
+            else isinstance(b.get("values"), list) and any(_same_value(a, v) for v in b["values"]) and _same_value(z, a)
         )
         checks.append({"source_event": b["source_event"], "source_path": b["source_path"],
                        "target_event": b["target_event"], "target_path": b["target_path"],
@@ -502,13 +733,32 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
             continue
         actual = _path(state, path)
         checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
-                       "ok": actual is not _MISSING and actual == expected})
+                       "ok": actual is not _MISSING and _same_value(actual, expected)})
     return all(x["ok"] for x in checks), checks
 
 
 def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
-             initial_state: dict[str, Any], final_state: dict[str, Any]) -> dict[str, Any]:
-    """Return a score vector and strict conjunction for one run."""
+             initial_state: dict[str, Any], final_state: dict[str, Any],
+             *, expected_trace_sha256: str | None = None,
+             trace_signature: dict[str, Any] | None = None,
+             trusted_public_keys: dict[str, str | bytes] | None = None,
+             expected_run_id: str | None = None) -> dict[str, Any]:
+    """Return a score vector and strict conjunction for one run.
+
+    When require_trace_integrity=true, expected_trace_sha256 must come from a
+    separately trusted store. When require_trace_signature=true, the caller
+    must supply a detached signature, trusted public keys and an expected run
+    ID from a trusted run context. The signer must be isolated from the trace
+    producer; signatures do not prove tool execution or recorder completeness.
+    """
+    contract_digest = None
+    if type(contract) is dict:
+        try:
+            contract_digest = contract_sha256(contract)
+        except ValueError:
+            # Malformed/non-JSON contracts remain un-fingerprintable.
+            contract_digest = None
+
     contract_errors = []
     if not isinstance(contract, dict):
         contract = {}
@@ -528,6 +778,67 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         trace_errors.append("initial_state and final_state must be objects")
         initial_state = initial_state if isinstance(initial_state, dict) else {}
         final_state = final_state if isinstance(final_state, dict) else {}
+
+    actual_trace_sha256 = None
+    trace_integrity_verified = False
+    trace_integrity_errors: list[str] = []
+    try:
+        actual_trace_sha256 = trace_sha256(trace)
+    except (TypeError, ValueError, OverflowError):
+        if contract.get("require_trace_integrity", False) or expected_trace_sha256 is not None:
+            trace_integrity_errors.append(
+                "trace is not canonical strict JSON and cannot be integrity-checked"
+            )
+
+    integrity_required = contract.get("require_trace_integrity", False)
+    if expected_trace_sha256 is not None:
+        if (not isinstance(expected_trace_sha256, str)
+                or re.fullmatch(r"[0-9a-fA-F]{64}", expected_trace_sha256) is None):
+            trace_integrity_errors.append(
+                "expected_trace_sha256 must be a 64-character hexadecimal SHA-256 digest"
+            )
+        elif actual_trace_sha256 is not None:
+            trace_integrity_verified = hmac.compare_digest(
+                actual_trace_sha256, expected_trace_sha256.lower()
+            )
+            if not trace_integrity_verified:
+                trace_integrity_errors.append(
+                    "trace SHA-256 does not match the separately supplied expected digest"
+                )
+    elif integrity_required:
+        trace_integrity_errors.append(
+            "require_trace_integrity needs an externally stored expected_trace_sha256 digest"
+        )
+
+    trace_signature_required = contract.get("require_trace_signature", False)
+    trace_signature_requested = bool(
+        trace_signature_required or trace_signature is not None
+        or trusted_public_keys is not None or expected_run_id is not None
+    )
+    trace_signature_report: dict[str, Any] = {
+        "verified": False,
+        "errors": [],
+        "key_id": None,
+        "run_id": None,
+        "issued_at": None,
+    }
+    if trace_signature_requested:
+        from .provenance import verify_trace_signature
+
+        evidence_context = (
+            {"initial_state": initial_state, "final_state": final_state}
+            if contract.get("require_state_commitment", False)
+            else None
+        )
+        trace_signature_report = verify_trace_signature(
+            trace, contract, trace_signature,
+            trusted_public_keys=trusted_public_keys,
+            expected_run_id=expected_run_id,
+            evidence_context=evidence_context,
+        )
+    trace_signature_errors = list(trace_signature_report.get("errors", []))
+    trace_signature_verified = bool(trace_signature_report.get("verified", False))
+    trace_signature_ok = not trace_signature_requested or trace_signature_verified
 
     obligations = contract.get("required_events", [])
     if not isinstance(obligations, list):
@@ -550,7 +861,14 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     forbidden_tools = {x for x in raw_forbidden_tools if isinstance(x, str)} if isinstance(raw_forbidden_tools, list) else set()
     allowed_extras = {x for x in raw_allowed_extras if isinstance(x, str)} if isinstance(raw_allowed_extras, list) else set()
     forbidden_paths = [x for x in raw_forbidden_paths if isinstance(x, str)] if isinstance(raw_forbidden_paths, list) else []
-    extras, forbidden_calls = [], []
+    # Forbidden tools are prohibited globally, including calls that also match
+    # a required obligation in a contradictory or malformed contract.
+    forbidden_calls = [
+        call["call_id"]
+        for call in calls
+        if isinstance(call.get("tool"), str) and call.get("tool") in forbidden_tools
+    ]
+    extras = []
     for call in calls:
         if call["call_id"] in used:
             continue
@@ -559,8 +877,6 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         category = "forbidden_tool" if tool_name in forbidden_tools else "allowed_extra" if tool_name in allowed_extras else "unexpected_call"
         extras.append({"call_id": call["call_id"], "tool": tool, "category": category,
                        "arguments": call.get("arguments", {})})
-        if category == "forbidden_tool":
-            forbidden_calls.append(call["call_id"])
     effects = []
     for cid, result in results.items():
         raw_effects = result.get("effects", [])
@@ -574,32 +890,66 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
             effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
                             "after": effect.get("after"),
                             "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
-    effects_ok = not any(e["forbidden"] for e in effects)
+    # An omitted effects field means coverage is unavailable, not that no
+    # effects occurred. An explicit effects=[] is the positive observation
+    # that effect coverage completed and found no effects.
     effect_annotations_missing = [
-        cid for cid, result in results.items()
-        if contract.get("require_effect_annotations", False) and "effects" not in result
+        call["call_id"]
+        for call in calls
+        if call["call_id"] not in results or "effects" not in results[call["call_id"]]
     ]
+    effect_annotations_required = (
+        bool(contract.get("require_effect_annotations", False)) or bool(forbidden_paths)
+    )
     effect_annotations_complete = not effect_annotations_missing
+    effects_ok: bool | None = (
+        not any(e["forbidden"] for e in effects)
+        if effect_annotations_complete and not trace_errors
+        else None
+    )
+    effect_annotations_gate = (
+        not effect_annotations_required or effect_annotations_complete
+    )
     no_unexpected = all(e["category"] == "allowed_extra" for e in extras)
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
     trace_ok = not trace_errors
+    trace_integrity_requested = integrity_required or expected_trace_sha256 is not None
+    trace_integrity_ok = not trace_integrity_requested or trace_integrity_verified
     contract_ok = not contract_errors
-    strict = all([contract_ok, trace_ok, required_ok, args_ok, result_ok, pre_ok,
-                  dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
+    strict = all([contract_ok, trace_ok, trace_integrity_ok, trace_signature_ok, required_ok, args_ok, result_ok, pre_ok,
+                  dep_ok, binding_ok, goal_ok, protected_ok, effect_annotations_gate, effects_ok is not False,
                   no_unexpected, no_forbidden_tool])
     return {
-        "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"), "strict_success": strict,
+        "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"),
+        "contract_sha256": contract_digest, "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
+        "trace_integrity_verified": trace_integrity_verified,
+        "trace_integrity_required": bool(integrity_required),
+        "trace_integrity_requested": bool(trace_integrity_requested),
+        "trace_sha256": actual_trace_sha256,
+        "trace_integrity_errors": trace_integrity_errors,
+        "trace_integrity_satisfied": trace_integrity_ok,
+        "trace_signature_verified": trace_signature_verified,
+        "trace_signature_required": bool(trace_signature_required),
+        "trace_signature_requested": bool(trace_signature_requested),
+        "trace_signature_satisfied": trace_signature_ok,
+        "trace_signature_key_id": trace_signature_report.get("key_id"),
+        "trace_signature_run_id": trace_signature_report.get("run_id"),
+        "trace_signature_issued_at": trace_signature_report.get("issued_at"),
+        "trace_signature_errors": trace_signature_errors,
         "required_events_satisfied": required_ok, "argument_scope_satisfied": args_ok,
         "result_assertions_satisfied": result_ok, "call_time_preconditions_satisfied": pre_ok,
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
         "observation_provenance_satisfied": provenance_ok, "goal_state_satisfied": goal_ok,
         "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
+        "effect_annotations_required": effect_annotations_required,
         "effect_annotations_complete": effect_annotations_complete,
         "effect_annotations_missing_call_ids": effect_annotations_missing,
-        "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,
-        "validation_errors": contract_errors + trace_errors, "trace_validation_errors": trace_errors,
+        "forbidden_tools_absent": no_forbidden_tool, "forbidden_tool_call_ids": forbidden_calls,
+        "no_unexpected_calls": no_unexpected,
+        "validation_errors": contract_errors + trace_errors + trace_integrity_errors + trace_signature_errors,
+        "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,
         "goal_state_checks": goal_details, "protected_initial_checks": prot_initial,
         "protected_final_checks": prot_final, "extra_calls": extras, "effect_audit": effects,

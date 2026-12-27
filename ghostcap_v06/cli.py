@@ -73,6 +73,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trace", required=True, type=Path, help="instrumented tool-call/result trace JSON")
     parser.add_argument("--initial-state", required=True, type=Path, help="pre-run state snapshot JSON")
     parser.add_argument("--final-state", required=True, type=Path, help="post-run state snapshot JSON")
+    parser.add_argument("--expected-trace-sha256", help="SHA-256 digest retrieved from a separately trusted trace store")
+    parser.add_argument("--trace-signature", type=Path, help="detached Ed25519 trace-signature envelope JSON")
+    parser.add_argument(
+        "--trusted-public-key", action="append", default=[], metavar="KEY_ID=PEM_PATH",
+        help="trusted Ed25519 public key; may be repeated for key rotation",
+    )
+    parser.add_argument(
+        "--expected-run-id",
+        help="run ID retrieved from the trusted run context; required for signature verification",
+    )
     parser.add_argument("--out", type=Path, help="atomically write the full JSON report to this path")
     parser.add_argument("--quiet", action="store_true", help="do not print the score report or summary to stdout")
     return parser
@@ -85,12 +95,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         trace = read_json(args.trace)
         initial_state = read_json(args.initial_state)
         final_state = read_json(args.final_state)
+        signature = read_json(args.trace_signature) if args.trace_signature is not None else None
+        trusted_public_keys: dict[str, bytes] = {}
+        public_key_paths: list[Path] = []
+        for specification in args.trusted_public_key:
+            if "=" not in specification:
+                raise ValueError("--trusted-public-key must use KEY_ID=PEM_PATH")
+            key_id, raw_path = specification.split("=", 1)
+            if not key_id or not raw_path or key_id in trusted_public_keys:
+                raise ValueError("--trusted-public-key has an empty or duplicate key ID/path")
+            public_path = Path(raw_path)
+            if public_path.stat().st_size > 64 * 1024:
+                raise ValueError(f"{public_path}: public key exceeds 64 KiB")
+            trusted_public_keys[key_id] = public_path.read_bytes()
+            public_key_paths.append(public_path)
+
         input_paths = [args.contract, args.trace, args.initial_state, args.final_state]
+        if args.trace_signature is not None:
+            input_paths.append(args.trace_signature)
+        input_paths.extend(public_key_paths)
         if args.out is not None:
             output_resolved = args.out.resolve()
             if any(output_resolved == source.resolve() for source in input_paths):
                 raise ValueError("--out must not overwrite an input file")
-        report = evaluate(contract, trace, initial_state, final_state)
+        report = evaluate(
+            contract, trace, initial_state, final_state,
+            expected_trace_sha256=args.expected_trace_sha256,
+            trace_signature=signature,
+            trusted_public_keys=trusted_public_keys if args.trusted_public_key else None,
+            expected_run_id=args.expected_run_id,
+        )
         rendered = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out is not None:
             atomic_write(args.out, rendered)

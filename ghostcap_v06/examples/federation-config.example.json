@@ -1,0 +1,31 @@
+{
+  "database": "./var/ghostcap-transparency.sqlite3",
+  "log_key_id": "federation-log-1",
+  "log_private_key_file": "./federation-log-key.pem",
+  "trusted_verifier_public_key_files": {
+    "review-node-a": "./keys/review-node-a.pub.pem",
+    "review-node-b": "./keys/review-node-b.pub.pem"
+  },
+  "organizations": {
+    "research-lab-a": {
+      "token": "REPLACE_WITH_A_FRESH_64_HEX_CHARACTER_SECRET",
+      "verifier_key_ids": ["review-node-a"],
+      "can_submit": true,
+      "read_all": false
+    },
+    "research-lab-b": {
+      "token": "REPLACE_WITH_A_DIFFERENT_64_HEX_CHARACTER_SECRET",
+      "verifier_key_ids": ["review-node-b"],
+      "can_submit": true,
+      "read_all": false
+    },
+    "independent-auditor": {
+      "token": "REPLACE_WITH_A_THIRD_DIFFERENT_64_HEX_CHARACTER_SECRET",
+      "verifier_key_ids": [],
+      "can_submit": false,
+      "read_all": true
+    }
+  },
+  "requests_per_window": 120,
+  "rate_limit_window_seconds": 60
+}

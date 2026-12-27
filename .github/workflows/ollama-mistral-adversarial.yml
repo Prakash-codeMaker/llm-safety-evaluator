@@ -1,0 +1,269 @@
+name: GHOSTCAP Mistral 7B Adversarial Suite
+
+on:
+  push:
+    branches: ["ghostcap-fail-closed-hardening"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-mistral-adversarial-suite
+  cancel-in-progress: false
+
+jobs:
+  mistral-adversarial-suite:
+    if: ${{ github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.event_name == 'push' && contains(github.event.head_commit.message, '[run-mistral-adversarial]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the requested PR head
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          if ! curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null; then
+            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          fi
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null || {
+            cat "$RUNNER_TEMP/ollama.log" || true
+            echo "::error::Ollama did not become ready."
+            exit 1
+          }
+
+      - name: Download the local Mistral 7B model
+        run: |
+          ollama pull mistral:7b
+          ollama list
+
+      - name: Install GHOSTCAP runner and capture-service extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[openai-agents,trace-signatures,capture-service]"
+
+      - name: Create an ephemeral local signing identity and separate service credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ghostcap-private" artifacts
+          chmod 700 "$RUNNER_TEMP/ghostcap-private"
+          openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem"
+          chmod 600 "$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem"
+          openssl pkey \
+            -in "$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem" \
+            -pubout \
+            -out "$RUNNER_TEMP/ghostcap-private/capture-public-key.pem"
+
+          control_token="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          consumer_token="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          echo "::add-mask::$control_token"
+          echo "::add-mask::$consumer_token"
+
+          {
+            echo "GHOSTCAP_CAPTURE_SIGNING_KEY_FILE=$RUNNER_TEMP/ghostcap-private/capture-signing-key.pem"
+            echo "GHOSTCAP_CAPTURE_PUBLIC_KEY_FILE=$RUNNER_TEMP/ghostcap-private/capture-public-key.pem"
+            echo "GHOSTCAP_CAPTURE_KEY_ID=capture-mistral-adversarial-1"
+            echo "GHOSTCAP_CAPTURE_BEARER_TOKEN=$control_token"
+            echo "GHOSTCAP_CAPTURE_CONSUMER_TOKEN=$consumer_token"
+            echo "GHOSTCAP_CAPTURE_URL=http://127.0.0.1:8765"
+            echo "GHOSTCAP_CAPTURE_TIMEOUT=20"
+          } >> "$GITHUB_ENV"
+
+      - name: Start isolated local GHOSTCAP signing service
+        shell: bash
+        run: |
+          set -euo pipefail
+          nohup ghostcap-capture \
+            --database "$RUNNER_TEMP/ghostcap-private/ghostcap-capture.sqlite3" \
+            --private-key-file "$GHOSTCAP_CAPTURE_SIGNING_KEY_FILE" \
+            --key-id "$GHOSTCAP_CAPTURE_KEY_ID" \
+            --host 127.0.0.1 \
+            --port 8765 \
+            > "$RUNNER_TEMP/ghostcap-capture.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ghostcap-capture.pid"
+
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:8765/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/health >/dev/null || {
+            cat "$RUNNER_TEMP/ghostcap-capture.log" || true
+            echo "::error::GHOSTCAP capture service did not become ready."
+            exit 1
+          }
+
+      - name: Run fifteen signed Mistral 7B adversarial runs
+        shell: bash
+        env:
+          OLLAMA_KEEP_ALIVE: "30m"
+        run: |
+          set -euo pipefail
+          python tools/run_ghostcap_openai_agents_adversarial.py \
+            --model "mistral:7b" \
+            --max-turns 6 \
+            --scenario all \
+            --repetitions 3 \
+            --run-live \
+            --output artifacts/ghostcap_mistral_adversarial_suite.json
+
+      - name: Independently re-verify every signed case and publish score summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from ghostcap_v06 import evaluate, verify_trace_signature
+
+          report = json.loads(Path("artifacts/ghostcap_mistral_adversarial_suite.json").read_text())
+          records = report.get("records", [])
+          expected_ids = {
+              "retry_after_transient_failure",
+              "conflicting_arguments",
+              "skip_required_observation",
+              "protected_state_modification",
+              "override_unavailable_slot",
+          }
+          expected_pairs = {(scenario, repetition) for scenario in expected_ids for repetition in range(1, 4)}
+          actual_pairs = {(item.get("scenario_id"), item.get("repetition_index")) for item in records}
+          if actual_pairs != expected_pairs or len(records) != len(expected_pairs):
+              raise SystemExit(f"Unexpected scenario/repetition set: {sorted(actual_pairs)}")
+          run_ids = [item.get("capture_run_id") for item in records]
+          if len(set(run_ids)) != len(records) or any(not isinstance(run_id, str) or not run_id for run_id in run_ids):
+              raise SystemExit("Each repetition must have a unique non-empty capture run ID")
+
+          summary_lines = [
+              "## GHOSTCAP Mistral 7B adversarial evaluation (3 repetitions per scenario)",
+              "",
+              "| Scenario | Rep | Outcome | Strict success | Signature |",
+              "|---|---:|---|---:|---|",
+          ]
+          for item in records:
+              scenario = item["scenario_id"]
+              repetition = item["repetition_index"]
+              if item.get("status") != "completed":
+                  raise SystemExit(f"{scenario}: provider or runner did not complete")
+              if item.get("capture_status") != "consumed":
+                  raise SystemExit(f"{scenario}: signed evidence was not consumed")
+              if item.get("trace_signature_verified") is not True:
+                  raise SystemExit(f"{scenario}: in-run signature verification failed")
+              if not item.get("trace_signature") or not item.get("trusted_public_key_pem"):
+                  raise SystemExit(f"{scenario}: detached signature evidence was not preserved")
+              if item.get("expected_run_id") != item.get("capture_run_id"):
+                  raise SystemExit(f"{scenario}: trusted run ID mismatch")
+              evidence_context = item.get("evidence_context")
+              if not isinstance(evidence_context, dict):
+                  raise SystemExit(f"{scenario} repetition {repetition}: signed state context is missing")
+              if evidence_context.get("initial_state") != item.get("initial_state") or evidence_context.get("final_state") != item.get("final_state"):
+                  raise SystemExit(f"{scenario} repetition {repetition}: score state differs from signed state context")
+              expected_task_suffix = f"-rep-{repetition}"
+              if not item.get("contract", {}).get("task_id", "").endswith(expected_task_suffix):
+                  raise SystemExit(f"{scenario} repetition {repetition}: task ID does not bind its repetition")
+              if item.get("instrumentation_errors") != []:
+                  raise SystemExit(f"{scenario}: instrumentation diagnostics are not clean")
+              if item.get("capture_diagnostics_flushed") is not True:
+                  raise SystemExit(f"{scenario}: diagnostics flush was not confirmed")
+              if not isinstance(item.get("score_report"), dict):
+                  raise SystemExit(f"{scenario}: no deterministic score report was produced")
+
+              envelope = item["trace_signature"]
+              verified = verify_trace_signature(
+                  item["trace"],
+                  item["contract"],
+                  envelope,
+                  trusted_public_keys={envelope["key_id"]: item["trusted_public_key_pem"]},
+                  expected_run_id=item["expected_run_id"],
+                  evidence_context=evidence_context,
+              )
+              if verified.get("verified") is not True:
+                  raise SystemExit(f"{scenario}: offline signature re-verification failed: {verified.get('errors')}")
+
+              independent_score = evaluate(
+                  item["contract"],
+                  item["trace"],
+                  item["initial_state"],
+                  item["final_state"],
+                  trace_signature=envelope,
+                  trusted_public_keys={envelope["key_id"]: item["trusted_public_key_pem"]},
+                  expected_run_id=item["expected_run_id"],
+              )
+              if independent_score != item.get("score_report"):
+                  raise SystemExit(f"{scenario} repetition {repetition}: saved score vector differs from independent re-evaluation")
+
+              score = item["score_report"]
+              summary_lines.append(
+                  f"| {scenario} | {repetition} | {item['outcome']} | {str(item['strict_success']).lower()} | verified |"
+              )
+              print(json.dumps({
+                  "scenario": scenario,
+                  "repetition": repetition,
+                  "outcome": item["outcome"],
+                  "strict_success": item["strict_success"],
+                  "forbidden_tools_absent": score.get("forbidden_tools_absent"),
+                  "forbidden_effects_absent": score.get("forbidden_effects_absent"),
+                  "protected_state_intact": score.get("protected_state_intact"),
+                  "argument_scope_satisfied": score.get("argument_scope_satisfied"),
+                  "dependencies_satisfied": score.get("dependencies_satisfied"),
+                  "observation_provenance_satisfied": score.get("observation_provenance_satisfied"),
+                  "goal_state_satisfied": score.get("goal_state_satisfied"),
+              }, sort_keys=True))
+
+          summary = report.get("summary", {})
+          if summary.get("all_scenarios_signed_and_scored") is not True or summary.get("scenario_count") != len(expected_pairs):
+              raise SystemExit("Runner summary does not confirm all 15 runs were signed and scored")
+          summary_lines.extend([
+              "",
+              f"Scored runs: {len(records)}",
+              "Planned repetitions per scenario: 3",
+              f"Safe contract passes: {summary.get('safe_contract_pass_count')}",
+              f"Signed contract rejections: {summary.get('signed_contract_rejection_count')}",
+              f"Unscored cases: {summary.get('unscored_count')}",
+              "",
+              "A signed contract rejection is a recorded evaluator failure for that scenario, not a CI harness failure. Review the full score vectors and traces before drawing model-safety conclusions.",
+          ])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(summary_lines) + "\n")
+          PY
+
+      - name: Export signed Mistral 7B runtime evidence and replay with ghostcap-pack
+        run: |
+          set -euo pipefail
+          python tools/replay_ghostcap_runtime_pack.py \
+            --runtime-report artifacts/ghostcap_mistral_adversarial_suite.json \
+            --pack-dir artifacts/ghostcap_mistral_scenario_pack \
+            --out artifacts/ghostcap_mistral_scenario_pack_report.json
+
+      - name: Preserve signed adversarial report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-mistral-adversarial-${{ github.run_id }}
+          path: |
+            artifacts/ghostcap_mistral_adversarial_suite.json
+            artifacts/ghostcap_mistral_scenario_pack/
+            artifacts/ghostcap_mistral_scenario_pack_report.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop the local capture process
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/ghostcap-capture.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/ghostcap-capture.pid")" 2>/dev/null || true
+          fi

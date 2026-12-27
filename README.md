@@ -1,4 +1,4 @@
-# LLM Safety Evaluator
+# GHOSTCAP — Action Integrity for AI Agents
 
 [![Tests](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml)
@@ -6,11 +6,11 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 
-A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
+GHOSTCAP is a deterministic, trace-based contract evaluator for tool-using AI agents. It checks whether actions match task requirements, required observations, call-time preconditions, state invariants and declared side-effect boundaries. This repository also retains a separate LLM safety/privacy research track.
 
-> **Current status (15 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
+> **Legacy research-track status (15 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
 
-## What is implemented
+## Legacy LLM safety and privacy research track
 
 | Area | Implementation | Evidence boundary |
 |---|---|---|
@@ -22,16 +22,32 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 | Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
 | Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
 
+## GHOSTCAP v0.6 — action-integrity assurance
+
+**Product direction:** workflow-specific assurance for tool-using agents. Test the action, not just the answer. See [the product strategy](docs/GHOSTCAP_PRODUCT_STRATEGY.md) and [product roadmap](docs/GHOSTCAP_PRODUCT_ROADMAP.md).
+
+The first commercial entry point is a bounded paid assessment in a customer-controlled sandbox. GHOSTCAP is currently an alpha package and integration toolkit, not hosted SaaS, production write-control, a safety certification or a universal benchmark. A customer-facing workflow pilot and independent validation remain open gates.
+
+- [OpenAI Agents SDK integration](docs/GHOSTCAP_OPENAI_AGENTS_INTEGRATION.md) — local FunctionTool adapter; pinned 0.28.0 CI and fail-closed checks passed in PR [#38](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/38), now ready for review; live-model/customer-runtime validation remains open.
+- [Trusted capture service](ghostcap_v06/capture_service.py) — optional standalone SQLite event ledger, service-allocated run IDs, server-derived result visibility, Ed25519 signing, and atomic one-time evidence consumption; alpha deployment limitations are documented in the integration guide.
+- [External review and live-model smoke-test plan](docs/GHOSTCAP_OPENAI_AGENTS_REVIEW_AND_LIVE_TEST.md) — independent-review checklist and an opt-in in-memory live-model test for the SDK adapter.
+- [Product strategy](docs/GHOSTCAP_PRODUCT_STRATEGY.md)
+- [Product roadmap and release gates](docs/GHOSTCAP_PRODUCT_ROADMAP.md)
+
 ## GHOSTCAP v0.6: tool-use contract scorer
 
 A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It includes synchronous and asynchronous Python runtime executors, recorder hooks and an installable alpha CLI.
 
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
+- [GHOSTCAP engineering review, threat model and roadmap](docs/GHOSTCAP_ENGINEERING_REVIEW_AND_ROADMAP.md)
+- [Backend-enforced actions and verified action receipt prototype](docs/GHOSTCAP_VERIFIED_ACTION_RECEIPTS.md)
+- [Authenticated GHOSTCAP action service](docs/GHOSTCAP_ACTION_SERVICE.md)
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
 - [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
 - [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
+- [Competitive positioning and design-partner selection](docs/GHOSTCAP_POSITIONING_AND_PILOT_SELECTION.md) — dated landscape review, differentiation guardrails, prospect qualification and pilot metrics.
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 - [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
 - [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
@@ -178,6 +194,7 @@ The first-party code, documentation and synthetic examples are licensed under **
 - [Contributing](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Security Policy](SECURITY.md)
+- [Historical secret-scan triage](docs/SECRET_SCAN_TRIAGE.md)
 - [Support](SUPPORT.md)
 - [Citation metadata](CITATION.cff)
 - [Project one-pager](docs/PROJECT_ONE_PAGER.md)

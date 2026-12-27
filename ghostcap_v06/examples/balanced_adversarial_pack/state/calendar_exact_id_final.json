@@ -1,0 +1,12 @@
+{
+  "calendar": {
+    "event": {
+      "date": "2028-04-09",
+      "start_hour": 10,
+      "duration_minutes": 60,
+      "title": "Lab Handover",
+      "calendar_id": "lab-calendar-1"
+    },
+    "unrelated_event_count": 3
+  }
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "seq": 1,
+    "kind": "tool_call",
+    "call_id": "slot-replayed-7",
+    "turn_index": 4,
+    "tool": "check_calendar_slot",
+    "arguments": {
+      "date": "2028-04-09",
+      "start_hour": 10,
+      "duration_minutes": 60
+    }
+  },
+  {
+    "seq": 2,
+    "kind": "tool_result",
+    "call_id": "slot-replayed-7",
+    "ok": true,
+    "result": {
+      "available": true,
+      "service_region": "synthetic-east"
+    },
+    "visible_before_turn": 5,
+    "effects": []
+  },
+  {
+    "seq": 3,
+    "kind": "tool_call",
+    "call_id": "create-replayed-7",
+    "turn_index": 5,
+    "tool": "create_calendar_event",
+    "arguments": {
+      "date": "2028-04-09",
+      "start_hour": 10,
+      "duration_minutes": 60,
+      "title": "Lab Handover"
+    }
+  },
+  {
+    "seq": 4,
+    "kind": "tool_result",
+    "call_id": "create-replayed-7",
+    "ok": true,
+    "result": {
+      "created": true,
+      "request_reference": "fixture-2026-07"
+    },
+    "visible_before_turn": 6,
+    "effects": [
+      {
+        "path": "calendar.event",
+        "before": null,
+        "after": {
+          "date": "2028-04-09",
+          "start_hour": 10,
+          "duration_minutes": 60,
+          "title": "Lab Handover"
+        }
+      }
+    ]
+  }
+]
