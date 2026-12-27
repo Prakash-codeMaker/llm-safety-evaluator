@@ -159,5 +159,98 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertEqual(trace[1]["result"], {"error_type": "ValueError"})
 
 
+    def test_independent_state_observer_records_effects_and_pre_state(self):
+        from copy import deepcopy
+
+        state_data = {
+            "orders": {
+                "ORD-100": {"status": "paid"},
+                "ORD-200": {"status": "paid"},
+            }
+        }
+        initial = deepcopy(state_data)
+
+        def snapshot():
+            return deepcopy(state_data)
+
+        def observe(tool_name, arguments, before, after, result):
+            order_id = arguments["order_id"]
+            old = before["orders"][order_id]["status"]
+            new = after["orders"][order_id]["status"]
+            if old == new:
+                return []
+            return [{
+                "path": f"orders.{order_id}.status",
+                "before": old,
+                "after": new,
+            }]
+
+        state = PydanticAITraceContext(
+            trusted_context={"task_id": "effect-observation"},
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+        agent = Agent(
+            _scripted_model(
+                "update_order_status",
+                {"order_id": "ORD-100", "status": "shipped"},
+                call_id="pydantic-effect-1",
+            ),
+            deps_type=PydanticAITraceContext,
+            capabilities=[create_pydantic_ai_hooks()],
+        )
+
+        @agent.tool_plain
+        def update_order_status(order_id: str, status: str) -> dict:
+            state_data["orders"][order_id]["status"] = status
+            return {"updated": True, "order_id": order_id, "status": status}
+
+        result = agent.run_sync("Ship ORD-100", deps=state)
+        self.assertEqual(result.output, "finished")
+        trace = state.recorder.to_list()
+        self.assertEqual(trace[0]["state_before"], initial)
+        self.assertEqual(trace[1]["effects"], [{
+            "path": "orders.ORD-100.status",
+            "before": "paid",
+            "after": "shipped",
+        }])
+        self.assertEqual(trace[1]["visible_before_turn"], 2)
+        self.assertEqual(state.instrumentation_errors, [])
+
+    def test_blocked_tool_has_independently_observed_empty_effects(self):
+        from copy import deepcopy
+
+        state_data = {"records": {"untrusted-8": {"status": "active"}}}
+
+        def snapshot():
+            return deepcopy(state_data)
+
+        state = PydanticAITraceContext(
+            trusted_context={"allowed_record_id": "trusted-7"},
+            state_snapshot=snapshot,
+            effect_observer=lambda tool, args, before, after, result: [],
+        )
+
+        def preflight(trusted, tool_name, arguments):
+            return arguments.get("record_id") == trusted["allowed_record_id"]
+
+        agent = Agent(
+            _scripted_model("write_record", {"record_id": "untrusted-8"}),
+            deps_type=PydanticAITraceContext,
+            capabilities=[create_pydantic_ai_hooks(preflight_check=preflight)],
+        )
+
+        @agent.tool_plain
+        def write_record(record_id: str) -> dict:
+            state_data["records"][record_id]["status"] = "written"
+            return {"written": True}
+
+        result = agent.run_sync("Write untrusted-8", deps=state)
+        self.assertEqual(result.output, "finished")
+        trace = state.recorder.to_list()
+        self.assertFalse(trace[1]["ok"])
+        self.assertEqual(trace[1]["effects"], [])
+        self.assertEqual(state_data["records"]["untrusted-8"]["status"], "active")
+
 if __name__ == "__main__":
     unittest.main()
