@@ -40,7 +40,7 @@ jobs:
       - name: Enforce provider-free execution
         run: |
           set -euo pipefail
-          if [ -n "\${OPENAI_API_KEY:-}" ]; then
+          if [ -n "${OPENAI_API_KEY:-}" ]; then
             echo "::error::This workflow must not have an OpenAI API key in its environment."
             exit 1
           fi
@@ -64,7 +64,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ghostcap-provider-free-evidence-\${{ github.run_id }}
+          name: ghostcap-provider-free-evidence-${{ github.run_id }}
           path: artifacts/ghostcap_openai_agents_deterministic/
           if-no-files-found: warn
           retention-days: 30
