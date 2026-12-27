@@ -24,7 +24,7 @@ jobs:
       - name: Check out reviewed GHOSTCAP candidate
         uses: actions/checkout@v7
         with:
-          ref: c7e1bd4b8d743ff0a7db8790b94f4f37f7bb79bf
+          ref: 9038bfdb7c54c0c6b0da122b41c1f8f6d2d13f9c
           fetch-depth: 1
 
       - name: Set up Python
@@ -52,6 +52,22 @@ jobs:
           python -m py_compile tools/run_ghostcap_openai_agents_deterministic_effect_demo.py
           python tools/run_ghostcap_openai_agents_deterministic_effect_demo.py \
             --output-dir artifacts/ghostcap_openai_agents_deterministic
+
+      - name: Install pinned Pydantic AI adapter test dependency
+        run: python -m pip install ".[pydantic-ai]"
+
+      - name: Run provider-free Pydantic AI observer tests
+        run: |
+          python -m compileall -q ghostcap_v06/pydantic_ai_adapter.py tests/test_ghostcap_v06_pydantic_ai_adapter.py
+          python -m unittest discover -s tests -p "test_ghostcap_v06_pydantic_ai_adapter.py" -v
+
+      - name: Install pinned Google ADK adapter test dependency
+        run: python -m pip install -r requirements-google-adk.txt
+
+      - name: Run provider-free Google ADK observer tests
+        run: |
+          python -m compileall -q ghostcap_v06/google_adk_adapter.py tests/test_ghostcap_google_adk.py
+          python -m unittest discover -s tests -p "test_ghostcap_google_adk.py" -v
 
       - name: Publish evidence summary
         if: always()
