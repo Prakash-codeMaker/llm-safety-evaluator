@@ -40,7 +40,14 @@ python -m pip install ".[pydantic-ai]"
 
 The adapter records validated function-tool calls/results and the `ToolReturnPart` IDs present in the `before_model_request` message list. It also supports an optional application-owned preflight callback that can skip a function tool before the function is entered. Use a fresh `PydanticAITraceContext` per agent run.
 
-See the [Pydantic AI adapter guide](../docs/GHOSTCAP_PYDANTIC_AI.md) for usage, limits, and tests. The adapter does not independently observe external effects; effect annotations remain unknown unless another observer supplies them.
+See the [Pydantic AI adapter guide](../docs/GHOSTCAP_PYDANTIC_AI.md) for usage, limits, and tests.
+
+For OpenAI Agents SDK runs, the optional adapter can also record before/after
+state snapshots from an application-owned observer. See the
+[OpenAI Agents SDK guide](../docs/GHOSTCAP_OPENAI_AGENTS.md) for evidence
+semantics and the bounded live-model demonstration. The demo requires an
+explicit model snapshot and `OPENAI_API_KEY`; it uses a temporary synthetic
+SQLite database and performs no payment or email operations. The adapter does not independently observe external effects; effect annotations remain unknown unless another observer supplies them.
 
 ## Runtime instrumentation
 
