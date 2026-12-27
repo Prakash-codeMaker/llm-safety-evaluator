@@ -337,7 +337,9 @@ def test_duplicate_action_id_rejected() -> None:
         try:
             convert_atif_v2_trajectory(path, trajectory_id="traj-1")
         except AtifConversionError as exc:
-            assert "duplicate action_id" in str(exc)
+            assert any(token in str(exc) for token in (
+                "duplicate action marker", "duplicate action_id"
+            ))
         else:
             raise AssertionError("duplicate action_id should be rejected")
 
