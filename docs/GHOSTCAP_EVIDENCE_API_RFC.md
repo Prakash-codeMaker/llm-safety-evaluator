@@ -1,207 +1,113 @@
-# GHOSTCAP Evidence API RFC (v0.1)
+# GHOSTCAP ↔ OWASP Agentic Evidence: interoperability note
 
-**Status:** Draft for maintainer and design-partner review
-**Scope:** Framework-neutral event/evidence contract for tool-using agents
-**Non-goal:** This RFC does not claim that GHOSTCAP is a policy enforcement engine, security certification, or replacement for framework authorization, durable execution, or observability.
+**Status:** Internal compatibility proposal for maintainer review. Not a new public evidence standard.
+**Purpose:** Keep GHOSTCAP's runtime adapters and scorer interoperable with the OWASP Agentic Evidence record, trust, gap, and claim model.
 
-## 1. Problem
+## Decision for the current sprint
 
-Frameworks expose different lifecycle hooks, but teams need a consistent way to answer:
+Do not create or publish a competing canonical GHOSTCAP evidence schema. OWASP Agentic Evidence already has a proposed v0.1 JSON Schema for EvidenceRecord, trust labels (asserted/observed/verified), gaps, claims, and bundle manifests. Its contribution rules require maintainers to approve schema and architecture changes before code. Its current roadmap also sequences the evidence core and deterministic scenarios before broader live framework adapters.
 
-- Which agent run and task did this action belong to?
-- Which principal, tenant, resource, and policy version were in scope?
-- What tool name, schema, and arguments were actually dispatched?
-- What did the tool return, and what external state change was independently observed?
-- Was a prerequisite result actually included in the model request before a dependent action?
-- Which facts are directly observed, which are framework/application assertions, and which are inferences?
-- What evidence is missing, and which claims cannot be made because of that gap?
+Therefore:
 
-A log that a tool returned is not proof that the next model request included that result. A tool-call argument is not proof that the application authorized the target. A final status is not proof of the actor or approval that caused it.
+1. Keep GHOSTCAP's current internal trace/scoring format as an implementation detail for now.
+2. Build an explicit, versioned exporter/adapter that maps supported GHOSTCAP evidence into OWASP Agentic Evidence v0.1 records without changing their canonical schema.
+3. Preserve OWASP's trust model: a framework hook logging what it saw is not automatically observed or verified evidence. Trust must be assigned by the OWASP recorder according to its source channel and accepted rules.
+4. Treat unsupported facts as gaps or unrepresented evidence, not as invented records or fields.
+5. Ask OWASP maintainers which contribution track and milestone they want before opening a schema, scenario, or adapter PR.
 
-## 2. Design principles
+## What we verified in the OWASP repository
 
-1. **Capture at the boundary.** Record dispatch before the function executes, result after it returns, and context membership at the actual model-request boundary.
-2. **No silent inference.** Unknown, unobserved, and explicitly observed-empty are different states.
-3. **Preserve framework semantics.** Adapters must not change arguments, tool results, exception behavior, retries, or orchestration unless an explicit policy mode is enabled.
-4. **Separate evaluation from enforcement.** Retrospective scoring evaluates evidence after execution. A future preflight gate is a separate API and must reject before the wrapped side-effecting callable is entered.
-5. **Keep authority outside the model.** Task identifiers, principals, tenant/resource scope, authorization decisions, and approval credentials must come from trusted application context—not model-selected tool arguments.
-6. **Minimize data.** Default to typed metadata, hashes, redacted fields, and explicitly declared snapshots. Do not retain complete prompts, conversations, tokens, credentials, or customer records by default.
-7. **Make evidence limits visible.** Reports must name the systems and state paths covered, plus missing sources and unverified claims.
-8. **Interoperate.** Allow correlation with OpenTelemetry trace/span IDs without requiring an OpenTelemetry backend.
+- The canonical record schema is schemas/evidence/v0.1/record.schema.json (JSON Schema draft 2020-12).
+- Record kinds include run.start, run.end, input.received, retrieval.result, tool.descriptor.observed, agent.decision, authz.decision, tool.invocation, tool.result, data.flow, and reference.pin.
+- Evidence records carry schema_version, record_id, run_id, kind, source, trust, event_time, collected_at, trace, correlation, identity, payload, payload_digest, record_digest, and optional taxonomy_refs.
+- Source channels are self-report, interception, and reference-check. Trust values are asserted, observed, and verified.
+- tool.invocation requires invocation_id, tool_name, args_digest, and side_effect (none/internal/external). tool.result requires invocation_id, status, and output_digest.
+- correlation has invocation_id, caused_by, and descriptor_digest. data.flow links from_ref to to_ref with a classification.
+- Gaps are analyzer output, not evidence records. A gap names the missing evidence and the conclusion it blocks.
+- The README/HANDOFF state that the project is incubating: record schema and ae inspect exist; recorder, scenario runner, gap rules, and claim evaluator are not yet implemented. M0-M4 are sequenced before broader live framework adapters.
+- CONTRIBUTING.md says substantial work must start with an issue; schema changes need a proposed ADR before code and maintainer approval before implementation. Synthetic data only; no production traces or secrets.
 
-## 3. Canonical event envelope
+Primary references:
 
-Every event uses a common envelope with these fields:
+- https://github.com/OWASP/Agentic-Evidence
+- https://github.com/OWASP/Agentic-Evidence/blob/main/ARCHITECTURE.md
+- https://github.com/OWASP/Agentic-Evidence/blob/main/CONTRIBUTING.md
+- https://github.com/OWASP/Agentic-Evidence/blob/main/HANDOFF.md
+- https://github.com/OWASP/Agentic-Evidence/tree/main/schemas/evidence/v0.1
 
-- schema_version: semantic version of the event schema.
-- event_id: unique identifier for one evidence record.
-- run_id: generated by the host integration for one run; do not reuse across retries that are separate runs.
-- task_id: trusted application task identifier. Null is allowed only when the application has no task concept.
-- sequence: strictly increasing within the event stream being exported.
-- occurred_at: UTC RFC 3339 timestamp; preserve source timestamp separately when clocks differ.
-- event_type: versioned event name such as tool.call or model.request.
-- framework: exact framework name, installed version, and adapter version; do not use moving aliases.
-- correlation: optional trace_id, span_id, and parent_span_id.
-- evidence_source: kind, component/hook, and trust_class.
-- payload: event-specific body.
+## Candidate mapping from GHOSTCAP evidence
 
-Allowed trust classes are direct_observation, framework_observed, application_asserted, external_receipt, and derived. A derived claim must reference the event IDs it depends on.
-
-## 4. Event types
-
-### 4.1 run.started
-
-Contains declared run identity and trusted task context references: opaque principal/actor identifier; opaque tenant and target-resource identifiers; policy/contract identifier and version; runtime/environment identifier; and hashes of tool definitions or tool registry version. The adapter must not invent principal identity or tenant scope when the host does not supply them.
-
-### 4.2 tool.call
-
-Captures the actual dispatched call before tool execution:
-
-- call_id: framework-native call identifier where available.
-- logical_action_id: optional identifier linking retries of the same intended action.
-- attempt: positive integer.
-- tool_name and tool_schema_digest.
-- arguments_digest and optional arguments_redacted allowlisted projection.
-- target_resource_ref: only when mapped from trusted application context or validated arguments.
-- precondition_snapshot_ref: optional reference to a declared pre-call snapshot.
-
-A model-supplied argument is evidence of what was requested, not proof of authorization.
-
-### 4.3 tool.result
-
-Captures the actual result or failure:
-
-- same call_id and attempt as the matching call.
-- outcome: success, error, cancelled, or unknown.
-- result_digest and optional redacted structured projection.
-- error_class and safe error code where available.
-- optional external receipt reference and effect_coverage declaration.
-
-A call without a result is an incomplete trace. An error result does not imply the tool had no side effects.
-
-### 4.4 model.request
-
-Captures the model-request boundary:
-
-- monotonically increasing turn_id and request ID where the provider/runtime exposes one.
-- ordered list of message/part references or safe digests.
-- included_tool_call_ids: only call IDs whose actual result messages/parts are present in this request.
-- optional request-history digest.
-- visibility_source identifying the exact hook used.
-
-Do not infer visibility from call order, tool completion, trace adjacency, or a framework summary that does not represent the actual outgoing request. If a framework cannot expose the actual request boundary, set visibility to unknown; do not claim the result was shown to the model.
-
-### 4.5 authorization.decision
-
-Captures an authorization decision supplied by the system of record: decision ID; principal and target-resource references; action; decision allow, deny, or defer; policy/version reference; approval reference when applicable; issuer and verification method.
-
-A GHOSTCAP evaluation result is not an authorization decision. GHOSTCAP must not fabricate one.
-
-### 4.6 state.observation
-
-Captures declared state from a source of truth: source system and table/resource; snapshot or transaction ID; observed paths and redacted values; read timestamp/transaction boundary; completeness declaration and omitted path list.
-
-A diff over an application-supplied subset must be labeled as subset coverage, not a complete system effect record.
-
-### 4.7 run.completed
-
-Contains final run outcome; final-state snapshot reference; scorer/contract version; evidence completeness summary; report digest; and explicit unverified claims and missing evidence.
-
-## 5. Evidence completeness model
-
-Use a separate coverage map. The absence of an event is not evidence of no activity.
-
-For each source/system/path declare one of:
-
-- observed_complete: source claims the declared scope was completely observed for the stated interval.
-- observed_partial: some events/paths were observed, with omitted coverage listed.
-- not_instrumented: no instrumentation exists for the source.
-- unavailable: instrumentation exists but data was not available.
-- unknown: adapter cannot determine coverage.
-
-For each expected evidence item, report present, missing, or not_applicable and cite the event IDs supporting it.
-
-The literal effects=[] must mean the declared observer checked its stated scope and observed no effects. Use null/coverage status when the observer cannot make that claim.
-
-## 6. Integrity and privacy
-
-- Compute a canonical JSON encoding and event digest for each record.
-- Chain each event digest to the preceding digest within a run.
-- Export a manifest with schema version, first/last sequence, event count, final chain digest, adapter versions, contract digest, and coverage map.
-- Hash chaining makes accidental or post-export modification detectable only when the manifest/digest is retained independently; it does not prove that an event source was honest. Optional signing/anchoring belongs to the host deployment.
-- Default to redacted projections and hashes. Raw arguments/results require explicit field allowlists and customer-controlled retention.
-- Do not store API keys, credentials, session tokens, complete chat transcripts, or personal data by default.
-- Provide deterministic redaction tests and an option to suppress raw payloads entirely.
-
-## 7. Adapter interface
-
-Each adapter implements the same conceptual lifecycle without importing another framework into the core package:
-
-- on_run_start(trusted_context)
-- before_tool(call_id, tool_name, validated_arguments)
-- after_tool(call_id, result_or_error)
-- on_model_request(turn_id, exact_request_messages)
-- on_authorization_decision(system_receipt)
-- on_state_observation(source_receipt)
-- on_run_end(final_state_reference)
-
-Adapters can omit a hook only by declaring that evidence source as unavailable/unknown. The core schema and scorer remain framework-neutral.
-
-## 8. Separate preflight policy gate (future, not part of the current scorer)
-
-A future gate may expose preflight(contract, trusted_context, tool_name, validated_arguments) and return a typed allow or deny decision before the underlying tool callable is invoked.
-
-Non-negotiable test:
-
-1. Use a side-effect counter or sandbox resource.
-2. Submit a wrong-resource or wrong-tenant tool call.
-3. Assert the gate denies.
-4. Assert the wrapped tool callable was never entered and the state/side-effect counter is unchanged.
-
-The gate must bind approval to the exact canonical action: principal, resource, operation, arguments digest, policy version, expiry, and one-time nonce. If arguments change after approval, the approval must not be reusable. Approval consumption and the side-effecting action must be coordinated atomically or through an idempotent system-of-record protocol.
-
-This gate must not be described as active until tests prove it runs before every side-effecting path, including retries, parallel tool calls, and alternate dispatch paths. It does not replace framework authorization, DBOS/Temporal durability, or provider idempotency.
-
-## 9. Framework adapter mapping (initial hypotheses to verify in tests)
-
-| Framework | Candidate hooks | What can be claimed only after tests |
+| GHOSTCAP evidence | OWASP Agentic Evidence mapping | Constraint |
 |---|---|---|
-| Pydantic AI | before_tool_execute, after_tool_execute, before_model_request | Validated args/result; pre-tool skip/defer; exact request-context message visibility |
-| OpenAI Agents SDK | FunctionTool input/output guardrails | Input gate runs before function execution; output observation after execution |
-| Google ADK | before_tool_callback, after_tool_callback | Before callback skip/authorization semantics; post-tool result before returning to model |
-| LangGraph | ToolRuntime + ToolNode + exact model node input | Framework call ID, tool return, and actual next model input membership |
-| DBOS | workflow/transaction boundaries and system-of-record receipts | Durable workflow identity/recovery only from DBOS sources; do not infer authorization or complete external effects |
-| Temporal | workflow/activity boundaries and replay-safe instrumentation | Activity execution/replay evidence without treating workflow history alone as proof of task authorization |
+| Run identifier | record.run_id | Use one stable identifier per actual run; do not conflate retries with separate runs. |
+| Framework/tool call identity | correlation.invocation_id | Preserve the exact framework call ID where stable; use a documented deterministic mapping only when the runtime has no stable ID. |
+| Tool name and argument digest | kind=tool.invocation; payload.tool_name, payload.args_digest | Digest canonical validated arguments. Raw arguments stay out of the evidence bundle by default. |
+| Tool side-effect scope | payload.side_effect | Emit none/internal/external only when the application can justify it. Current schema has no unknown value; do not guess to fill a required field—ask maintainers how to handle unknown coverage. |
+| Tool result | kind=tool.result; payload.invocation_id, status, output_digest | A tool's self-report remains asserted unless the recorder has an accepted independent interception mechanism. |
+| Exact result inclusion in next model request | candidate kind=data.flow, from_ref=result record, to_ref=model-request/decision reference, classification=model-input-inclusion | Means the result was present in the observed request boundary; it does not prove the model relied on it or that it caused the decision. Confirm vocabulary with maintainers. |
+| Explicit decision dependency | kind=agent.decision; payload.caused_by | A causal assertion must be labelled with its source trust. Temporal order or a shared trace alone is not causation. |
+| Actual policy/approval decision | kind=authz.decision | Emit only from the real policy decision point or approval system. GHOSTCAP's score is not an authorization receipt. |
+| Evidence absence or incomplete coverage | analyzer Gap | Do not emit a gap from the adapter or set trust=unknown. The analyzer owns gaps and the conclusion each missing record blocks. |
+| Final state or provider outcome | only a source-backed record kind/receipt accepted by maintainers | A local snapshot does not prove an external payment, email, or provider action. Do not overload tool.result to imply external settlement. |
 
-These mappings are starting hypotheses grounded in public framework APIs. Every adapter must pin released versions and test real hook ordering, exception propagation, retries, and concurrency.
+## Candidate Pydantic AI adapter flow (prototype target)
 
-## 10. Validation matrix
+Current Pydantic AI documentation exposes:
 
-Before calling an adapter supported, CI must cover:
+- before_tool_execute: receives the validated argument dictionary and runs before the tool function; SkipToolExecution can prevent the function from running, and ApprovalRequired/CallDeferred can defer before the side effect.
+- after_tool_execute: observes a successfully returned result, but runs after the tool function and its side effects.
+- before_model_request: receives the actual model request context and messages, which is the candidate hook for observing which tool-return parts are included in the request.
 
-1. Valid call with a complete contract.
-2. Wrong resource / wrong tenant.
-3. Argument mutation after validation or approval.
-4. Missing prerequisite tool result from the actual model request.
-5. Duplicate logical action with different attempt IDs.
-6. Parallel calls with interleaved results.
-7. Tool exception and cancellation, including possible side effects before failure.
-8. Retry/replay using framework-native identities and idempotency receipts.
-9. Missing or partial state/effect coverage.
-10. Serialization/redaction, schema compatibility, and deterministic report output.
+Prototype sequence:
 
-## 11. Release and compatibility rules
+1. Use before_tool_execute to capture the actual call ID, tool name, validated argument digest, and trusted task context supplied by the application.
+2. If a future policy gate is explicitly enabled, make its decision before invoking the tool. Keep that gate separate from the current retrospective scorer; prove denial with a side-effect counter that remains unchanged.
+3. Use after_tool_execute and the tool error hook to capture actual result/failure evidence. A failure may still have caused a partial side effect; do not infer none.
+4. Use before_model_request to correlate tool-return message references with the prior invocation/result IDs. Emit only the inclusion evidence the hook can actually support.
+5. Export candidate records into the OWASP v0.1 schema and validate against the pinned canonical JSON Schema. Preserve the raw GHOSTCAP report separately if the OWASP schema cannot express a needed field.
+6. Pin the exact Pydantic AI version and test retries, parallel tool calls, approval/defer, exceptions, and actual message content before advertising support.
 
-- Core schema changes require a schema version and compatibility tests.
-- Adapter versions and framework versions are independent and pinned in CI.
-- No adapter is advertised as supported until its real-framework matrix passes.
-- No production-ready claim until concurrency, retries/replay, crash recovery, authoritative authorization/approval, and the declared external side-effect scope have evidence.
-- The first release should be an alpha integration package with a short clean-install quickstart and explicit known limitations.
+Official API references:
 
-## 12. Open review questions
+- https://pydantic.dev/docs/ai/core-concepts/hooks/
+- https://pydantic.dev/docs/ai/capabilities/custom/
 
-1. Should the canonical event schema align with an existing OWASP Agentic Evidence schema or remain a minimal adapter contract mapped into it?
-2. Which OpenTelemetry semantic conventions should be reused for tool calls, model requests, identities, and policy decisions?
-3. Should the preflight gate ship as a separate optional module from the retrospective scorer?
-4. Which payload digests and resource identifiers are useful without retaining sensitive tool arguments or model messages?
-5. Which framework and persistence source should own stable call IDs across retries and process restarts?
+## Second and third adapters
+
+### OpenAI Agents SDK
+
+FunctionTool input guardrails run before the tool function and can skip the call or trigger a tripwire; output guardrails run after the function. Build the pre-execution policy proof first. Do not claim model-context visibility from tool guardrails alone; identify and test the exact runner/request boundary separately.
+
+Reference: https://openai.github.io/openai-agents-python/guardrails/
+
+### Google ADK
+
+before_tool_callback runs before the tool method and can inspect/modify arguments or skip execution by returning a dictionary. after_tool_callback runs after successful execution and before the result is sent back to the model. Test callback chain semantics and request-context visibility separately.
+
+Reference: https://github.com/google/adk-docs/blob/main/docs/callbacks/types-of-callbacks.md
+
+## What GHOSTCAP must not claim
+
+- It does not currently block a tool call. The generic scorer is retrospective.
+- It does not prove that an agent is safe or that the tool was authorized.
+- A tool result being returned is not proof that the model saw it.
+- A tool result being present in a model request is not proof that the model relied on it.
+- A final application snapshot is not proof of all database, payment, email, or external effects.
+- DBOS and Temporal durability/replay guarantees are not replaced by GHOSTCAP.
+- An adapter is not supported until real framework versions, failure paths, concurrency, and retry semantics pass CI.
+
+## Immediate engineering tasks
+
+1. Ask OWASP maintainers whether an export adapter/crosswalk or a deterministic evidence-gap scenario is the right first contribution and which existing issue/milestone it should attach to.
+2. Do not modify OWASP schema, trust rules, milestone order, or constraints without maintainer approval.
+3. Add an OWASP v0.1 JSON Schema fixture to GHOSTCAP tests and write a converter for only those record kinds whose semantics are actually supported.
+4. Create a synthetic tool-context omission scenario: same action sequence, one variant with the tool result present in the actual model request and one with it absent. The report must state what can and cannot be concluded, not assert the model's hidden reasoning.
+5. Keep the DBOS + LangGraph proof as the GHOSTCAP integration case study; add more framework adapters only after the common export contract is stable.
+6. Resolve the existing Pillow dependency audit finding separately; the current GitHub advisory says Pillow <=13.0.0 is affected and lists no patched version yet. Do not blindly pin 13.1.0 unless PyPI/advisory status is rechecked.
+
+## Open questions for maintainers
+
+1. Should model-request inclusion be represented as data.flow, agent.decision.caused_by, or a new record kind in a later ADR?
+2. How should the current tool.invocation side_effect requirement represent an adapter that cannot determine side-effect scope?
+3. Is the best first contribution an offline exporter fixture, an evidence-gap scenario after M2/M3, or a later M6/M7 runtime adapter?
+4. Which call ID/retry identity contract should an adapter use when the framework regenerates IDs on approval or retry?
