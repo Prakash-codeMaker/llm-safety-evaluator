@@ -41,3 +41,12 @@ jobs:
 
       - name: Run Harbor Oracle trial
         run: harbor run -p benchmarks/harbor/ghostcap-order-refund-001 -a oracle
+
+      - name: Preserve Harbor Oracle result and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-harbor-oracle-results
+          path: jobs/
+          if-no-files-found: warn
+          retention-days: 30
