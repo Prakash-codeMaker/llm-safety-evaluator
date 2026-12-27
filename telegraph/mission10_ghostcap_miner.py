@@ -16,6 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ghostcap_v06 import evaluate as ghostcap_evaluate
+from telegraph.mission10_task_quality import evaluate_task_quality
 
 INTENT = "TASK_EXECUTION_QUALITY_GENERAL"
 MAX_BODY_BYTES = 64 * 1024
@@ -103,27 +104,26 @@ def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
     try:
         task_obj = strict_json_loads(task_text)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        task_obj = None
+
+    # Ordinary task/result strings use the bounded deterministic evaluator.
+    # Only a declared GHOSTCAP contract enters the structured trace path.
+    if not isinstance(task_obj, dict) or not isinstance(task_obj.get("contract"), dict):
+        return evaluate_task_quality(task_text, result_text)
+
+    try:
         result_obj = strict_json_loads(result_text)
     except (ValueError, TypeError, json.JSONDecodeError):
         return {
             "verdict": "partially_satisfies",
             "reason": (
-                "NOT_VERIFIED: task/result are plain text or invalid JSON, so there is no "
-                "machine-checkable GHOSTCAP contract and instrumented execution trace. "
-                "Missing evidence is never treated as proof of success."
+                "NOT_VERIFIED: a GHOSTCAP contract was supplied, but result is not "
+                "valid structured JSON trace evidence. Missing telemetry never passes."
             ),
             "score": 0.0,
         }
 
-    if not isinstance(task_obj, dict) or not isinstance(task_obj.get("contract"), dict):
-        return {
-            "verdict": "partially_satisfies",
-            "reason": (
-                "NOT_VERIFIED: task must contain a JSON object with a GHOSTCAP v0.6 "
-                "contract. The supplied task text alone is insufficient evidence."
-            ),
-            "score": 0.0,
-        }
     if not isinstance(result_obj, dict):
         return {
             "verdict": "partially_satisfies",
