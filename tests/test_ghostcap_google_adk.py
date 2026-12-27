@@ -50,7 +50,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
                         parts=[
                             types.Part(
                                 function_call=types.FunctionCall(
-                                    id="adk-call-001",
+                                    id="ghostcap-call-001",
                                     name="write_record",
                                     args={"record_id": record_id},
                                 )
@@ -117,7 +117,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         trace = adapter.to_trace()
         call = next(event for event in trace if event["kind"] == "tool_call")
         tool_result = next(event for event in trace if event["kind"] == "tool_result")
-        self.assertEqual(call["call_id"], "adk-call-001")
+        self.assertEqual(call["call_id"], "ghostcap-call-001")
         self.assertEqual(call["tool"], "write_record")
         self.assertFalse(tool_result["ok"])
         self.assertEqual(
@@ -152,7 +152,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             any(
                 part.function_response is not None
-                and part.function_response.id == "adk-call-001"
+                and part.function_response.id == "ghostcap-call-001"
                 for content in second_request.contents
                 for part in (content.parts or [])
             )
