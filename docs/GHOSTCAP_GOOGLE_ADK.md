@@ -51,6 +51,12 @@ The policy must bind model-supplied arguments to trusted application state, such
 
 Presence in LlmRequest.contents proves inclusion at the ADK request-preparation boundary. It does not prove the exact bytes transmitted by a provider, model attention, reliance, or causal influence.
 
+## Shared cross-framework scenarios
+
+The ADK tests consume the canonical fixture at `tests/fixtures/ghostcap_cross_framework_scenarios.json`, shared with Pydantic AI and OpenAI Agents SDK. All three adapters run the same blocked untrusted-resource, allowed trusted-resource and observation-only cases and assert common side-effect, trace-result and request-visibility expectations.
+
+ADK-specific caveat: framework-generated `adk-`-prefixed function-call IDs are stripped from request copies by default. Those calls are deliberately not marked model-visible unless a matching ID is actually present in `LlmRequest.contents`; the deterministic shared test uses a non-reserved model-supplied ID.
+
 ## Tests
 
 The optional tests use a small deterministic BaseLlm test double and InMemoryRunner; no Gemini credentials, live requests, or paid model calls are used.
