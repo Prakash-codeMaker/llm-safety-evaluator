@@ -18,6 +18,11 @@ from .recorder import TraceRecorder
 PreExecutionGuard = Callable[[str, dict[str, Any], Any], str | None | Awaitable[str | None]]
 ArgumentSanitizer = Callable[[str, dict[str, Any]], dict[str, Any]]
 ResultSanitizer = Callable[[str, Any], Any]
+StateSnapshot = Callable[[], dict[str, Any]]
+EffectObserver = Callable[
+    [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
+    list[dict[str, Any]] | None,
+]
 
 
 def _get_field(value: Any, name: str) -> Any:
@@ -52,6 +57,17 @@ def _result_object(value: Any) -> dict[str, Any]:
     return result
 
 
+def _state_object(value: Any) -> dict[str, Any]:
+    """Validate and detach an application-owned state snapshot."""
+    if not isinstance(value, Mapping):
+        raise TypeError("state_snapshot must return a mapping")
+    state = _json_value(value)
+    if not isinstance(state, dict):
+        raise TypeError("state_snapshot must return an object")
+    json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return state
+
+
 class OpenAIAgentsAdapter:
     '''GHOSTCAP hooks and pre-execution guardrails for local function tools.
 
@@ -64,7 +80,9 @@ class OpenAIAgentsAdapter:
     tool result, allowing it to explain the refusal or choose another action.
 
     TraceRecorder is in-memory. Do not share one adapter across concurrent
-    independent runs.
+    independent runs. Optional state_snapshot/effect_observer callbacks add
+    before/after evidence from an application-owned source of truth. Those
+    callbacks must not infer effects from the tool's self-reported result.
     '''
 
     def __init__(
@@ -74,6 +92,8 @@ class OpenAIAgentsAdapter:
         recorder: TraceRecorder | None = None,
         argument_sanitizer: ArgumentSanitizer | None = None,
         result_sanitizer: ResultSanitizer | None = None,
+        state_snapshot: StateSnapshot | None = None,
+        effect_observer: EffectObserver | None = None,
     ) -> None:
         try:
             from agents import RunHooks, ToolGuardrailFunctionOutput
@@ -88,8 +108,14 @@ class OpenAIAgentsAdapter:
         self.pre_execution_guard = pre_execution_guard
         self.argument_sanitizer = argument_sanitizer
         self.result_sanitizer = result_sanitizer
+        if (state_snapshot is None) != (effect_observer is None):
+            raise ValueError("state_snapshot and effect_observer must be supplied together")
+        self.state_snapshot = state_snapshot
+        self.effect_observer = effect_observer
 
         self._pending_call_ids: set[str] = set()
+        self._finishing_call_ids: set[str] = set()
+        self._call_evidence: dict[str, dict[str, Any]] = {}
         self._known_result_ids: set[str] = set()
         self._visible_result_ids: set[str] = set()
         self._turn_index = 0
@@ -136,6 +162,45 @@ class OpenAIAgentsAdapter:
         with self._state_lock:
             self._diagnostics.append(item)
 
+    def _observed_effects(
+        self,
+        call_id: str,
+        result: dict[str, Any],
+    ) -> list[dict[str, Any]] | None:
+        """Capture effects from a separate application-owned state observer."""
+        if self.state_snapshot is None or self.effect_observer is None:
+            return None
+        with self._state_lock:
+            evidence = self._call_evidence.get(call_id)
+        if evidence is None:
+            self._diagnose("effect_observation_context_missing", call_id, RuntimeError())
+            return None
+        try:
+            state_after = _state_object(self.state_snapshot())
+        except Exception as error:
+            self._diagnose("state_snapshot_after", call_id, error)
+            return None
+        try:
+            effects = self.effect_observer(
+                evidence["tool"],
+                dict(evidence["arguments"]),
+                evidence.get("state_before"),
+                state_after,
+                result,
+            )
+            if effects is None:
+                return None
+            if not isinstance(effects, list):
+                raise TypeError("effect_observer must return a list or None")
+            for item in effects:
+                if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
+                    raise ValueError("each observed effect must contain a non-empty path")
+                json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+            return effects
+        except Exception as error:
+            self._diagnose("effect_observer", call_id, error)
+            return None
+
     def _finish_pending(
         self,
         call_id: str,
@@ -143,19 +208,26 @@ class OpenAIAgentsAdapter:
         ok: bool,
         result: dict[str, Any],
     ) -> bool:
-        """Complete one pending call exactly once; trace failure never rewrites a tool result."""
+        """Complete one pending call exactly once; observer failure leaves effects unknown."""
         with self._state_lock:
-            if call_id not in self._pending_call_ids:
+            if call_id not in self._pending_call_ids or call_id in self._finishing_call_ids:
                 return False
-            try:
-                self.recorder.record_tool_result(call_id, ok=ok, result=result)
-            except Exception as error:
-                self._diagnose("record_tool_result", call_id, error)
-                self._pending_call_ids.discard(call_id)
-                return False
+            self._finishing_call_ids.add(call_id)
+        effects = self._observed_effects(call_id, result)
+        try:
+            self.recorder.record_tool_result(call_id, ok=ok, result=result, effects=effects)
+        except Exception as error:
+            self._diagnose("record_tool_result", call_id, error)
+            recorded = False
+        else:
+            recorded = True
+        with self._state_lock:
             self._pending_call_ids.discard(call_id)
-            self._known_result_ids.add(call_id)
-            return True
+            self._finishing_call_ids.discard(call_id)
+            self._call_evidence.pop(call_id, None)
+            if recorded:
+                self._known_result_ids.add(call_id)
+        return recorded
 
     async def _before_tool_execution(self, data: Any) -> Any:
         context = data.context
@@ -183,11 +255,30 @@ class OpenAIAgentsAdapter:
         if not isinstance(recorded_arguments, dict):
             raise TypeError("argument_sanitizer must return a dictionary")
 
+        state_before = None
+        if self.state_snapshot is not None:
+            try:
+                state_before = _state_object(self.state_snapshot())
+            except Exception as error:
+                # Instrumentation failure must not prevent the business tool from
+                # running; missing state evidence remains missing, never empty.
+                self._diagnose("state_snapshot_before", call_id, error)
+
         # TraceRecorder rejects a repeated call ID. The exception intentionally
         # fails closed before the second function body can execute.
-        self.recorder.record_tool_call(call_id, tool_name, recorded_arguments)
+        self.recorder.record_tool_call(
+            call_id,
+            tool_name,
+            recorded_arguments,
+            state_before=state_before,
+        )
         with self._state_lock:
             self._pending_call_ids.add(call_id)
+            self._call_evidence[call_id] = {
+                "tool": tool_name,
+                "arguments": dict(recorded_arguments),
+                "state_before": state_before,
+            }
 
         if self.pre_execution_guard is None:
             return self._tool_guardrail_output.allow()
