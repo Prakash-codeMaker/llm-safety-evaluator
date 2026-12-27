@@ -233,7 +233,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
             tool_function=write_record,
         )
         self.assertEqual(len(model.requests), 2)
-        self.assertEqual(side_effects, ["trusted-7", "trusted-7"])
+        self.assertEqual(side_effects, ["trusted-7"])
         trace = adapter.to_trace()
         self.assertEqual(trace[0]["state_before"], initial)
         self.assertEqual(trace[1]["effects"], [{
