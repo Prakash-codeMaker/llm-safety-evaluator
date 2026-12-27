@@ -1,0 +1,44 @@
+"""Regression tests for Mission 10 evaluation-pool material."""
+from __future__ import annotations
+
+import copy
+import json
+import unittest
+
+from tools.validate_mission10_evalpool import DEFAULT_DATASET, load_rows, validate_rows
+
+
+class Mission10EvalPoolDatasetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = load_rows(DEFAULT_DATASET)
+
+    def test_dataset_passes_local_quality_gate(self):
+        self.assertEqual(validate_rows(self.rows), [])
+
+    def test_dataset_has_minimum_volume_and_verdict_coverage(self):
+        self.assertGreaterEqual(len(self.rows), 20)
+        verdicts = {json.loads(row["chosen"])["verdict"] for row in self.rows}
+        self.assertEqual(verdicts, {"satisfies", "partially_satisfies", "fails"})
+
+    def test_every_row_is_explicitly_marked_synthetic(self):
+        self.assertTrue(all(row["provenance"]["source_kind"] == "synthetic" for row in self.rows))
+
+    def test_duplicate_prompt_is_rejected(self):
+        rows = copy.deepcopy(self.rows)
+        rows[1]["prompt"] = rows[0]["prompt"]
+        self.assertTrue(any("duplicate normalised prompt" in e for e in validate_rows(rows)))
+
+    def test_wrong_intent_is_rejected(self):
+        rows = copy.deepcopy(self.rows)
+        rows[0]["intent_id"] = "LLM_OUTPUT_EVALUATION_GENERAL"
+        self.assertTrue(any("intent_id" in e for e in validate_rows(rows)))
+
+    def test_invalid_output_schema_is_rejected(self):
+        rows = copy.deepcopy(self.rows)
+        rows[0]["chosen"] = json.dumps({"verdict": "satisfies", "reason": "missing score"})
+        self.assertTrue(any("exactly verdict, reason and score" in e for e in validate_rows(rows)))
+
+
+if __name__ == "__main__":
+    unittest.main()
