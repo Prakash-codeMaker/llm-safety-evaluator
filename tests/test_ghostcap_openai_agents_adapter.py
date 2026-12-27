@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from enum import Enum
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -82,6 +83,92 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
 
         result = hooks.to_trace()[1]
         self.assertIsNone(result["visible_before_turn"])
+
+    async def test_agent_display_name_is_captured_as_descriptive_metadata(self):
+        captured_events = []
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+            capture_event_sink=captured_events.append,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        agent = SimpleNamespace(name="triage-agent")
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, agent, None)
+        await hooks.on_tool_end(context, agent, None, {"status": "ok"})
+
+        trace_call = hooks.to_trace()[0]
+        self.assertEqual(trace_call["agent_display_name"], "triage-agent")
+        self.assertEqual(captured_events[1]["agent_display_name"], "triage-agent")
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_missing_agent_display_name_does_not_block_tool_capture(self):
+        hooks = OpenAIAgentsHooks()
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label-missing",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, None, None)
+
+        self.assertNotIn("agent_display_name", hooks.to_trace()[0])
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_str_enum_agent_display_name_is_normalized_for_capture(self):
+        class AgentName(str, Enum):
+            TRIAGE = "triage-agent"
+
+        captured_events = []
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("status") == "ok",
+            capture_event_sink=captured_events.append,
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-agent-label-enum",
+            tool_name="lookup",
+            tool_arguments='{"id":"A-1"}',
+        )
+        agent = SimpleNamespace(name=AgentName.TRIAGE)
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(context, agent, None)
+        await hooks.on_tool_end(context, agent, None, {"status": "ok"})
+
+        trace_call = hooks.to_trace()[0]
+        self.assertEqual(trace_call["agent_display_name"], "triage-agent")
+        self.assertIs(type(trace_call["agent_display_name"]), str)
+        self.assertEqual(captured_events[1]["agent_display_name"], "triage-agent")
+        self.assertIs(type(captured_events[1]["agent_display_name"]), str)
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+    async def test_agent_display_name_length_limit_is_explicit(self):
+        async def capture_name(name, call_id):
+            captured_events = []
+            hooks = OpenAIAgentsHooks(capture_event_sink=captured_events.append)
+            context = SimpleNamespace(
+                tool_call_id=call_id,
+                tool_name="lookup",
+                tool_arguments="{}",
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            await hooks.on_tool_start(context, SimpleNamespace(name=name), None)
+            return hooks, captured_events
+
+        accepted, accepted_events = await capture_name("x" * 256, "call-agent-name-max")
+        self.assertEqual(accepted.to_trace()[0]["agent_display_name"], "x" * 256)
+        self.assertEqual(accepted_events[1]["agent_display_name"], "x" * 256)
+        self.assertEqual(accepted.instrumentation_errors, [])
+
+        omitted, omitted_events = await capture_name("x" * 257, "call-agent-name-too-long")
+        self.assertNotIn("agent_display_name", omitted.to_trace()[0])
+        self.assertNotIn("agent_display_name", omitted_events[1])
+        self.assertEqual(omitted.instrumentation_errors, [])
 
     async def test_repeated_context_item_does_not_mark_visibility_twice(self):
         hooks = OpenAIAgentsHooks(
@@ -544,6 +631,136 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report["instrumentation_complete"])
         self.assertFalse(report["strict_success"])
 
+    async def test_str_enum_tool_result_mapping_key_is_rejected_without_coercion(self):
+        """A str-backed Enum key must not be silently rewritten by JSON encoding."""
+        class Role(str, Enum):
+            TRIAGE = "triage-agent"
+
+        async def run_case(result, call_id):
+            hooks = OpenAIAgentsHooks(
+                result_success=lambda value: (
+                    isinstance(value, dict) and value.get("success") is True
+                )
+            )
+            context = SimpleNamespace(
+                tool_call_id=call_id,
+                tool_name="lookup",
+                tool_arguments="{}",
+            )
+            await hooks.on_llm_start(None, None, None, [])
+            await hooks.on_tool_start(context, None, None)
+            await hooks.on_tool_end(context, None, None, result)
+            return hooks
+
+        enum_hooks = await run_case(
+            {Role.TRIAGE: "ok", "success": True},
+            "call-enum-result-key",
+        )
+        enum_trace = enum_hooks.to_trace()
+        self.assertEqual(
+            enum_trace[1]["result"],
+            {"_ghostcap_unserializable_type": "dict"},
+        )
+        self.assertEqual(
+            enum_hooks.instrumentation_errors[0]["source"],
+            "result_serializer",
+        )
+
+        # The equivalent exact built-in string key remains valid JSON evidence.
+        plain_hooks = await run_case(
+            {Role.TRIAGE.value: "ok", "success": True},
+            "call-plain-result-key",
+        )
+        plain_trace = plain_hooks.to_trace()
+        self.assertEqual(
+            plain_trace[1]["result"],
+            {"triage-agent": "ok", "success": True},
+        )
+        self.assertEqual(plain_hooks.instrumentation_errors, [])
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "str-enum-result-key-must-fail-closed",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {},
+                "result": {"_ghostcap_unserializable_type": "dict"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = enum_hooks.evaluate(contract, {"done": True}, {"done": True})
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+        self.assertEqual(
+            report["instrumentation_errors"][0]["source"],
+            "result_serializer",
+        )
+
+    async def test_agent_label_normalization_does_not_relax_tool_result_json_validation(self):
+        """Normalize descriptive labels only; keep evidence serialization strict."""
+        class AgentName(str, Enum):
+            TRIAGE = "triage-agent"
+
+        class NonJsonString(str):
+            pass
+
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: (
+                isinstance(value, dict) and value.get("success") is True
+            )
+        )
+        context = SimpleNamespace(
+            tool_call_id="call-strict-json-boundary",
+            tool_name="lookup",
+            tool_arguments="{}",
+        )
+
+        await hooks.on_llm_start(None, None, None, [])
+        await hooks.on_tool_start(
+            context,
+            SimpleNamespace(name=AgentName.TRIAGE),
+            None,
+        )
+        await hooks.on_tool_end(
+            context,
+            None,
+            None,
+            {"success": True, "untrusted_value": NonJsonString("not-an-exact-str")},
+        )
+
+        trace = hooks.to_trace()
+        self.assertEqual(trace[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(trace[0]["agent_display_name"]), str)
+        self.assertEqual(
+            trace[1]["result"],
+            {"_ghostcap_unserializable_type": "dict"},
+        )
+        self.assertEqual(
+            hooks.instrumentation_errors[0]["source"],
+            "result_serializer",
+        )
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "agent-label-does-not-coerce-evidence",
+            "required_events": [{
+                "id": "lookup",
+                "tool": "lookup",
+                "arguments": {},
+                "result": {"_ghostcap_unserializable_type": "dict"},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+        }
+        report = hooks.evaluate(contract, {"done": True}, {"done": True})
+        self.assertTrue(report["result_assertions_satisfied"])
+        self.assertFalse(report["instrumentation_complete"])
+        self.assertFalse(report["strict_success"])
+
     async def test_accepts_real_openai_agents_tool_context(self):
         if ToolContext is None:
             self.skipTest("openai-agents optional dependency is not installed")
@@ -616,6 +833,217 @@ class OpenAIAgentsHooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hooks.instrumentation_errors, [])
 
 
+
+    async def test_real_runner_captures_str_enum_agent_name_through_capture_sink(self):
+        """Exercise the reported Enum regression through the real SDK Runner/tool lifecycle."""
+        try:
+            from agents import Agent, RunConfig, Runner
+            from agents.testing import ScriptedModel, assistant_message, function_call
+            from agents.tool import function_tool
+        except ImportError:
+            self.skipTest("openai-agents optional dependency is not installed")
+
+        class Role(str, Enum):
+            TRIAGE = "triage-agent"
+
+        executed = []
+        captured_events = []
+
+        @function_tool
+        def lookup(record_id: str) -> dict:
+            executed.append(record_id)
+            return {"success": True, "record_id": record_id}
+
+        model = ScriptedModel(
+            steps=[
+                [function_call("lookup", {"record_id": "A-17"}, call_id="enum-runner-call")],
+                [assistant_message("Record A-17 was found.")],
+            ]
+        )
+        hooks = OpenAIAgentsHooks(
+            result_success=lambda value: isinstance(value, dict) and value.get("success") is True,
+            capture_event_sink=captured_events.append,
+        )
+        agent = Agent(
+            name=Role.TRIAGE,
+            instructions="Use the lookup tool once, then report its result.",
+            model=model,
+            tools=[lookup],
+        )
+
+        # Preserve the reproducer's critical input: a str-backed Enum, not .value.
+        self.assertIsInstance(agent.name, Role)
+        result = await Runner.run(
+            agent,
+            input="Look up record A-17.",
+            hooks=hooks,
+            run_config=RunConfig(tracing_disabled=True),
+        )
+        model.assert_complete()
+
+        self.assertEqual(result.final_output, "Record A-17 was found.")
+        self.assertEqual(executed, ["A-17"])
+        self.assertEqual(len(model.calls), 2)
+
+        trace = hooks.to_trace()
+        self.assertEqual(len(trace), 2)
+        self.assertEqual(trace[0]["call_id"], "enum-runner-call")
+        self.assertEqual(trace[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(trace[0]["agent_display_name"]), str)
+        self.assertEqual(trace[1]["call_id"], "enum-runner-call")
+        self.assertEqual(trace[1]["result"]["record_id"], "A-17")
+        self.assertEqual(hooks.instrumentation_errors, [])
+
+        # The capture sink receives the actual Runner lifecycle event after the
+        # model-turn-input event; its payload must already be strict-JSON-safe.
+        tool_call_events = [
+            event for event in captured_events if event.get("kind") == "tool_call"
+        ]
+        self.assertEqual(len(tool_call_events), 1)
+        self.assertEqual(tool_call_events[0]["agent_display_name"], "triage-agent")
+        self.assertIs(type(tool_call_events[0]["agent_display_name"]), str)
+
+    async def test_real_runner_enum_and_plain_string_survive_signed_capture_and_strict_scoring(self):
+        """Compare Enum and plain-string names through the same signed Runner path."""
+        try:
+            from agents import Agent, RunConfig, Runner
+            from agents.testing import ScriptedModel, assistant_message, function_call
+            from agents.tool import function_tool
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        except ImportError:
+            self.skipTest("OpenAI Agents SDK or cryptography is not installed")
+
+        import tempfile
+        from pathlib import Path
+
+        from ghostcap_v06 import evaluate, verify_trace_signature
+        from ghostcap_v06.capture_service import CaptureLedger
+
+        class Role(str, Enum):
+            TRIAGE = "triage-agent"
+
+        async def exercise_case(agent_name, expected_name_type, case_label):
+            executed = []
+            captured_events = []
+            call_id = f"{case_label}-runner-call"
+            contract = {
+                "schema_version": "0.6.0",
+                "task_id": f"runner-agent-label-{case_label}",
+                "required_events": [{
+                    "id": "lookup",
+                    "tool": "lookup",
+                    "arguments": {"record_id": "A-17"},
+                    "result": {"success": True, "record_id": "A-17"},
+                }],
+                "dependencies": [],
+                "goal_state": {"done": True},
+                "protected_state": {},
+                "require_trace_signature": True,
+            }
+
+            @function_tool
+            def lookup(record_id: str) -> dict:
+                executed.append(record_id)
+                return {"success": True, "record_id": record_id}
+
+            model = ScriptedModel(
+                steps=[
+                    [function_call("lookup", {"record_id": "A-17"}, call_id=call_id)],
+                    [assistant_message("Record A-17 was found.")],
+                ]
+            )
+
+            with tempfile.TemporaryDirectory() as temp_dir:
+                private_key = Ed25519PrivateKey.generate()
+                private_pem = private_key.private_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PrivateFormat.PKCS8,
+                    encryption_algorithm=serialization.NoEncryption(),
+                )
+                public_pem = private_key.public_key().public_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                key_id = f"runner-label-{case_label}"
+                ledger = CaptureLedger(
+                    Path(temp_dir) / f"{case_label}-ledger.sqlite3",
+                    private_key_pem=private_pem,
+                    key_id=key_id,
+                )
+                run_id = ledger.create_run(contract)["run_id"]
+
+                async def sink(event):
+                    captured_events.append(deepcopy(event))
+                    ledger.append_event(run_id, event)
+
+                hooks = OpenAIAgentsHooks(
+                    result_success=lambda value: (
+                        isinstance(value, dict) and value.get("success") is True
+                    ),
+                    capture_event_sink=sink,
+                )
+                agent = Agent(
+                    name=agent_name,
+                    instructions="Use the lookup tool once, then report its result.",
+                    model=model,
+                    tools=[lookup],
+                )
+
+                self.assertIs(type(agent.name), expected_name_type)
+                result = await Runner.run(
+                    agent,
+                    input="Look up record A-17.",
+                    hooks=hooks,
+                    run_config=RunConfig(tracing_disabled=True),
+                )
+                model.assert_complete()
+                self.assertEqual(result.final_output, "Record A-17 was found.")
+                self.assertEqual(executed, ["A-17"])
+                self.assertEqual(len(model.calls), 2)
+                self.assertTrue(await hooks.flush_capture_diagnostics())
+                self.assertEqual(hooks.instrumentation_errors, [])
+
+                # The separate ledger must accept, seal and sign actual Runner
+                # events, not merely a locally reconstructed trace.
+                ledger.seal_run(run_id)
+                evidence = ledger.consume_run(run_id)
+                call_event = next(
+                    event for event in evidence["trace"] if event["kind"] == "tool_call"
+                )
+                self.assertEqual(call_event["call_id"], call_id)
+                self.assertEqual(call_event["agent_display_name"], "triage-agent")
+                self.assertIs(type(call_event["agent_display_name"]), str)
+                self.assertTrue(any(
+                    event.get("kind") == "tool_call"
+                    and event.get("agent_display_name") == "triage-agent"
+                    for event in captured_events
+                ))
+
+                signature_report = verify_trace_signature(
+                    evidence["trace"],
+                    evidence["contract"],
+                    evidence["trace_signature"],
+                    trusted_public_keys={key_id: public_pem},
+                    expected_run_id=evidence["expected_run_id"],
+                )
+                self.assertTrue(signature_report["verified"], signature_report)
+
+                score = evaluate(
+                    evidence["contract"],
+                    evidence["trace"],
+                    {},
+                    {"done": True},
+                    trace_signature=evidence["trace_signature"],
+                    trusted_public_keys={key_id: public_pem},
+                    expected_run_id=evidence["expected_run_id"],
+                )
+                self.assertTrue(score["trace_signature_verified"], score)
+                self.assertTrue(score["strict_success"], score)
+
+        # The only variable between cases is Agent.name's Python type.
+        await exercise_case(Role.TRIAGE, Role, "str-enum")
+        await exercise_case("triage-agent", str, "plain-string")
 
     async def test_missing_success_classifier_marks_result_failed(self):
         hooks = OpenAIAgentsHooks()

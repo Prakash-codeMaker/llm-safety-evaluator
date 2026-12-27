@@ -62,8 +62,11 @@ def _validate_json_value(value: Any) -> None:
             raise ValueError("non-finite numbers are not valid JSON evidence")
         return
     if isinstance(value, dict):
-        if any(not isinstance(key, str) for key in value):
-            raise TypeError("JSON object keys must be strings")
+        # JSON object keys must be exact built-in strings. Accepting a str
+        # subclass here lets json.dumps silently coerce values such as
+        # str-backed Enum members into ordinary keys, losing their Python type.
+        if any(type(key) is not str for key in value):
+            raise TypeError("JSON object keys must be exact built-in strings")
         for child in value.values():
             _validate_json_value(child)
         return
@@ -394,7 +397,22 @@ class OpenAIAgentsHooks(_RunHooksBase):
         early reservation, both callbacks can observe an empty pending set and
         miss the concurrency diagnostic.
         """
-        del agent
+        # SDK agent.name is retained only as a descriptive label. It is not
+        # an authenticated identity or principal, and absence does not prevent
+        # ordinary tool-call capture.
+        try:
+            reported_agent_name = _field(agent, "name")
+        except Exception:
+            reported_agent_name = None
+        agent_display_name = None
+        if isinstance(reported_agent_name, str):
+            # Normalize str subclasses (including str-backed Enum members) to
+            # an exact built-in str before the strict JSON capture boundary.
+            # Keep strict JSON validation unchanged for all evidence values.
+            normalized_agent_name = str.__str__(reported_agent_name)
+            if normalized_agent_name and len(normalized_agent_name) <= 256:
+                agent_display_name = normalized_agent_name
+
         call_id = None
         try:
             call_id = _field(context, "tool_call_id")
@@ -457,11 +475,16 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 raise TypeError("tool arguments must decode to an object")
 
             before = await self._snapshot(call_id, "pre_call")
+            record_kwargs: dict[str, Any] = {}
+            if before is not None:
+                record_kwargs["state_before"] = before
+            if agent_display_name is not None:
+                record_kwargs["agent_display_name"] = agent_display_name
             self.recorder.record_tool_call(
                 call_id,
                 tool_name,
                 arguments,
-                **({"state_before": before} if before is not None else {}),
+                **record_kwargs,
             )
             capture_call_event = {
                 "kind": "tool_call",
@@ -472,6 +495,8 @@ class OpenAIAgentsHooks(_RunHooksBase):
             }
             if before is not None:
                 capture_call_event["state_before"] = before
+            if agent_display_name is not None:
+                capture_call_event["agent_display_name"] = agent_display_name
             await self._emit_capture_event(capture_call_event)
             pending_entry.update({
                 "_status": "started",

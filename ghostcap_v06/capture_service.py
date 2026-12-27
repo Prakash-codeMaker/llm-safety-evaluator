@@ -487,7 +487,10 @@ class CaptureLedger:
             if len(ids) != len(set(ids)):
                 raise CaptureValidationError("function_call_output_ids must not contain duplicates")
         elif kind == "tool_call":
-            allowed = {"kind", "call_id", "turn_index", "tool", "arguments", "state_before"}
+            allowed = {
+                "kind", "call_id", "turn_index", "tool", "arguments",
+                "state_before", "agent_display_name",
+            }
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "turn_index", "tool", "arguments"}.issubset(safe):
                 raise CaptureValidationError("tool_call fields are malformed")
             _non_empty_string(safe["call_id"], "call_id", 256)
@@ -497,6 +500,8 @@ class CaptureLedger:
                 raise CaptureValidationError("tool_call.arguments must be an object")
             if "state_before" in safe and type(safe["state_before"]) is not dict:
                 raise CaptureValidationError("tool_call.state_before must be an object")
+            if "agent_display_name" in safe:
+                _non_empty_string(safe["agent_display_name"], "tool_call.agent_display_name", 256)
         elif kind == "run_state_snapshot":
             allowed = {"kind", "role", "state"}
             if set(safe) != allowed:
@@ -984,6 +989,8 @@ class CaptureLedger:
                 }
                 if "state_before" in event:
                     trace_event["state_before"] = event["state_before"]
+                if "agent_display_name" in event:
+                    trace_event["agent_display_name"] = event["agent_display_name"]
                 calls[call_id] = trace_event
                 call_turns[call_id] = event["turn_index"]
                 trace.append(trace_event)

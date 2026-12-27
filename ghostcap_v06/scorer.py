@@ -216,6 +216,14 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
                 errors.append(f"tool_call {cid} needs an arguments object")
             if "state_before" in event and not isinstance(event.get("state_before"), dict):
                 errors.append(f"tool_call {cid}.state_before must be an object when present")
+            if "agent_display_name" in event and (
+                not isinstance(event.get("agent_display_name"), str)
+                or not event.get("agent_display_name")
+                or len(event["agent_display_name"]) > 256
+            ):
+                errors.append(
+                    f"tool_call {cid}.agent_display_name must be a non-empty string of at most 256 characters"
+                )
             calls[cid] = event
         elif kind == "tool_result":
             if cid in results:
