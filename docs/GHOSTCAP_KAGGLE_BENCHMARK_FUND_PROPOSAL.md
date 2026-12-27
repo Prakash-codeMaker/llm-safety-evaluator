@@ -47,10 +47,10 @@ The API and fixture state run in a separate Compose service on an internal netwo
 
 ### Current evidence
 
-- **Harbor execution:** One Oracle trial completed successfully on GitHub Actions run 2 (27 December 2026). The run reported zero exceptions and reward 1.0 across all six verifier dimensions.
-- **Deterministic contract checks:** The initial local suite passed four scenarios, including three negative controls.
-- **Verifier hardening:** The verifier was then tightened to require a positive refundable lookup result, unchanged state during lookup, and exact amount/state/effect evidence.
-- **Expanded negative controls:** Additional local scenarios cover customer mismatch, a non-refundable order, and duplicate refunds. A follow-up Harbor run is being used to validate this stricter revision.
+- **Harbor execution:** The stricter task revision completed successfully on GitHub Actions run [#5](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152033239) on 27 December 2026, using task-source commit `99b1b9e376cc19cbe825525d2d7dc161201e6f9c`. It reported one trial, zero exceptions, and reward 1.0 across all six verifier dimensions.
+- **Deterministic contract checks:** Seven scenarios passed: one valid refund plus six negative controls covering missing lookup, wrong amount, unrelated-order modification, customer mismatch, non-refundable state, and duplicate refund.
+- **Verifier hardening:** The verifier explicitly requires a positive refundable lookup result, unchanged state during lookup, the exact amount returned by lookup, exact state transitions, and declared effects.
+- **Preserved evidence:** GitHub Actions uploaded the Harbor run directory as [artifact #17993057954](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152033239/artifacts/17993057954), including the result file and task logs.
 - **No model-comparison claim:** The Oracle is a reference execution, not a frontier-model evaluation or a measurement of population-level agent reliability.
 - **No independent validation claim:** External task review, model runs, and statistical analysis remain to be completed.
 
