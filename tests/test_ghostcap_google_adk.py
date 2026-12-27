@@ -19,19 +19,23 @@ from ghostcap_v06.google_adk_adapter import GoogleADKAdapter
 
 
 @unittest.skipUnless(GOOGLE_ADK_AVAILABLE, "Install requirements-google-adk.txt (Python 3.11+)")
-class ScriptedADKLlm(BaseLlm):
-    responses: list[LlmResponse] = Field(default_factory=list)
-    requests: list[LlmRequest] = Field(default_factory=list)
+if GOOGLE_ADK_AVAILABLE:
+    class ScriptedADKLlm(BaseLlm):
+        responses: list[LlmResponse] = Field(default_factory=list)
+        requests: list[LlmRequest] = Field(default_factory=list)
 
-    @property
-    def capabilities(self):
-        return LlmCapabilities(output_schema_and_tools=True)
+        @property
+        def capabilities(self):
+            return LlmCapabilities(output_schema_and_tools=True)
 
-    async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
-        self.requests.append(llm_request.model_copy(deep=True))
-        if not self.responses:
-            raise AssertionError("ScriptedADKLlm received an unexpected model request")
-        yield self.responses.pop(0)
+        async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
+            self.requests.append(llm_request.model_copy(deep=True))
+            if not self.responses:
+                raise AssertionError("ScriptedADKLlm received an unexpected model request")
+            yield self.responses.pop(0)
+else:
+    class ScriptedADKLlm:
+        pass
 
 
 @unittest.skipUnless(GOOGLE_ADK_AVAILABLE, "Install requirements-google-adk.txt (Python 3.11+)")
