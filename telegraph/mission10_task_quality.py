@@ -411,9 +411,9 @@ def _transform_constraint(task: str, result: str) -> Constraint | None:
         tail = lowered.split("how many times does", 1)[1]
         after_letter = tail.split("letter", 1)[1].strip().split()
         if after_letter:
-            letter = after_letter[0].strip(" '\\"“”")
+            letter = after_letter[0].strip(" '").strip(chr(34)).strip("“”")
             rest = tail.split(" in ", 1)[1].strip()
-            word = rest.strip(" '\\"“”?!.,;:")
+            word = rest.strip(" '").strip(chr(34)).strip("“”?!.,;:")
             if len(letter) == 1 and word.isalpha() and 2 <= len(word) <= 100:
                 expected = sum(char == letter for char in word)
                 nums = _integer_tokens(result)
