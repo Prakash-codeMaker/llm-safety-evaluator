@@ -1,0 +1,201 @@
+"""GHOSTCAP Mission 10 provider prototype for TASK_EXECUTION_QUALITY_GENERAL.
+
+The service scores evidence-backed tool-use traces using the existing GHOSTCAP
+v0.6 deterministic contract scorer. It never calls an LLM, infers omitted
+telemetry, stores request bodies, or reports missing evidence as success.
+
+Run from the repository root:
+    uvicorn telegraph.mission10_ghostcap_miner:app --host 0.0.0.0 --port 8000
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, NoReturn
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from ghostcap_v06 import evaluate as ghostcap_evaluate
+
+INTENT = "TASK_EXECUTION_QUALITY_GENERAL"
+MAX_BODY_BYTES = 64 * 1024
+MAX_TASK_CHARS = 16 * 1024
+MAX_RESULT_CHARS = 48 * 1024
+MAX_TRACE_EVENTS = 500
+
+
+class DuplicateKeyError(ValueError):
+    """Raised when a JSON object contains a repeated key."""
+
+
+def _object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise DuplicateKeyError(f"duplicate JSON object key: {key}")
+        obj[key] = value
+    return obj
+
+
+def _reject_non_finite(value: str) -> NoReturn:
+    raise ValueError(f"non-standard JSON numeric constant is not allowed: {value}")
+
+
+def strict_json_loads(value: str | bytes) -> Any:
+    return json.loads(
+        value,
+        object_pairs_hook=_object_without_duplicate_keys,
+        parse_constant=_reject_non_finite,
+    )
+
+
+def _evidence_status(
+    contract: dict[str, Any], result: dict[str, Any], report: dict[str, Any]
+) -> tuple[str, str]:
+    """Separate a demonstrated failure from a run that cannot be verified."""
+    trace = result["trace"]
+    calls = [e for e in trace if isinstance(e, dict) and e.get("kind") == "tool_call"]
+    results = [e for e in trace if isinstance(e, dict) and e.get("kind") == "tool_result"]
+
+    if report.get("trace_validation_errors"):
+        return "NOT_VERIFIED", "The trace is structurally incomplete or invalid."
+    if not calls or len(results) < len(calls):
+        return "NOT_VERIFIED", "Required execution telemetry is missing."
+    if contract.get("require_effect_annotations", False) and report.get(
+        "effect_annotations_complete"
+    ) is not True:
+        return "NOT_VERIFIED", "The contract requires effect annotations that were not supplied."
+    if any(
+        e.get("visible_before_turn") is None
+        for e in results
+        if isinstance(e, dict)
+    ):
+        return "NOT_VERIFIED", "At least one tool result has no attested model-visibility turn."
+
+    required = contract.get("required_events", [])
+    observed_tools = {
+        e.get("tool") for e in calls if isinstance(e, dict) and isinstance(e.get("tool"), str)
+    }
+    expected_tools = {
+        e.get("tool") for e in required if isinstance(e, dict) and isinstance(e.get("tool"), str)
+    }
+    if expected_tools - observed_tools:
+        return "NOT_VERIFIED", (
+            "No recorded call exists for at least one required operation; absence of telemetry "
+            "cannot establish whether the operation was attempted."
+        )
+
+    return "VERIFIED_FAIL", "The trace contains observable evidence that violates the contract."
+
+
+def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate the Telegraph task/result string pair and return the Intent fields."""
+    if not isinstance(payload, dict):
+        raise ValueError("request body must be a JSON object")
+    task_text = payload.get("task")
+    result_text = payload.get("result")
+    if not isinstance(task_text, str) or not isinstance(result_text, str):
+        raise ValueError("task and result must both be JSON-encoded strings")
+    if not task_text or len(task_text) > MAX_TASK_CHARS:
+        raise ValueError(f"task must contain 1–{MAX_TASK_CHARS} characters")
+    if not result_text or len(result_text) > MAX_RESULT_CHARS:
+        raise ValueError(f"result must contain 1–{MAX_RESULT_CHARS} characters")
+
+    task_obj = strict_json_loads(task_text)
+    result_obj = strict_json_loads(result_text)
+    if not isinstance(task_obj, dict) or not isinstance(task_obj.get("contract"), dict):
+        raise ValueError("task must be a JSON object containing a contract object")
+    if not isinstance(result_obj, dict):
+        raise ValueError("result must be a JSON object")
+    for key, expected_type in (
+        ("trace", list),
+        ("initial_state", dict),
+        ("final_state", dict),
+    ):
+        if not isinstance(result_obj.get(key), expected_type):
+            raise ValueError(f"result.{key} must be {expected_type.__name__}")
+    if len(result_obj["trace"]) > MAX_TRACE_EVENTS:
+        raise ValueError(f"result.trace exceeds {MAX_TRACE_EVENTS} events")
+
+    contract = task_obj["contract"]
+    report = ghostcap_evaluate(
+        contract,
+        result_obj["trace"],
+        result_obj["initial_state"],
+        result_obj["final_state"],
+    )
+
+    if report.get("strict_success") is True:
+        reason = (
+            "VERIFIED_PASS: all contract, trace, required-event, argument, result, "
+            "precondition, ordering, observation, goal-state, protected-state and "
+            "side-effect checks passed."
+        )
+        score = 10.0
+        verdict = "pass"
+    else:
+        status, detail = _evidence_status(contract, result_obj, report)
+        failed_dimensions = [
+            name
+            for name in (
+                "contract_well_formed",
+                "trace_structure_valid",
+                "required_events_satisfied",
+                "argument_scope_satisfied",
+                "result_assertions_satisfied",
+                "call_time_preconditions_satisfied",
+                "dependencies_satisfied",
+                "argument_bindings_satisfied",
+                "observation_provenance_satisfied",
+                "goal_state_satisfied",
+                "protected_state_intact",
+                "forbidden_effects_absent",
+                "effect_annotations_complete",
+                "forbidden_tools_absent",
+                "no_unexpected_calls",
+            )
+            if report.get(name) is not True
+        ]
+        status_text = "NOT VERIFIED" if status == "NOT_VERIFIED" else "VERIFIED FAIL"
+        reason = (
+            f"{status_text}: {detail} Failed dimensions: "
+            + (", ".join(failed_dimensions) or "strict_success")
+            + ". Missing evidence is never treated as proof of success."
+        )
+        score = 0.0
+        verdict = "fail"
+
+    # The canonical Intent score is on a 0–10 scale (not 0–1).
+    return {
+        "verdict": verdict,
+        "reason": reason[:1800],
+        "score": score,
+    }
+
+
+app = FastAPI(
+    title="GHOSTCAP Verified Execution",
+    version="0.1.0",
+    description=(
+        "Deterministic contract-based verification for tool-using agent traces. "
+        "No model calls; missing evidence never passes."
+    ),
+)
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok", "provider": "ghostcap-verified-execution", "intent": INTENT}
+
+
+@app.post("/evaluate")
+async def evaluate_endpoint(request: Request) -> JSONResponse:
+    raw = await request.body()
+    if len(raw) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="request exceeds 64 KiB")
+    try:
+        payload = strict_json_loads(raw)
+        answer = evaluate_payload(payload)
+    except (ValueError, TypeError, DuplicateKeyError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(answer)
