@@ -70,10 +70,8 @@ def build_refund_contract(
                 "tool": "tool_get_purchase_by_id",
                 "arguments": {"order_id": order_id},
                 "result": {
-                    "value": {
-                        "order_id": order_id,
-                        "order_status": "PURCHASED",
-                    }
+                    "order_id": order_id,
+                    "order_status": "PURCHASED",
                 },
                 "max_occurs": 1,
             },
@@ -102,7 +100,7 @@ def build_refund_contract(
         "bindings": [
             {
                 "source_event": "lookup_purchase",
-                "source_path": "result.value.order_id",
+                "source_path": "result.order_id",
                 "target_event": "process_refund",
                 "target_path": "arguments.order_id",
                 "op": "equals",
