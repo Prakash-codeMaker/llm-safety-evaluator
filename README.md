@@ -216,3 +216,12 @@ For the 13 December 2026 Pune showcase, see:
 - [Asset provenance and licence scope](docs/ASSET_PROVENANCE.md)
 
 The event's official agenda currently lists the date and venue but says detailed session timings are still being finalised. Check the organiser's site on the day; this repository does not claim a speaking slot.
+
+
+## GHOSTCAP Harbor benchmark work
+
+- [Three-task Harbor benchmark suite](benchmarks/harbor/README.md)
+- [Kaggle Benchmark Fund proposal](docs/GHOSTCAP_KAGGLE_BENCHMARK_FUND_PROPOSAL.md)
+- [Independent benchmark review checklist](docs/GHOSTCAP_BENCHMARK_INDEPENDENT_REVIEW_CHECKLIST.md)
+- [ATIF v2 provenance adapter design](docs/GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md)
+- [No-billing local model evaluation procedure](docs/GHOSTCAP_LOCAL_MODEL_EVALUATION.md)
