@@ -8,6 +8,7 @@ The canonical Intent verified through the official Telegraph MCP free preflight 
 
 - Request parameters: task and result (strings).
 - Response fields: verdict, reason, score.
+- verdict is one of `satisfies`, `partially_satisfies`, or `fails`.
 - score is on a 0–10 scale.
 - The live node showed 19 miners in the snapshot recorded by the CI run; five returned results included several weakly aligned entries and low-usage dedicated task-quality providers. This is a dated observation, not a claim about the current ranking.
 
@@ -16,10 +17,11 @@ The canonical Intent verified through the official Telegraph MCP free preflight 
 The request contains:
 - task: a JSON string with an explicit GHOSTCAP v0.6 contract.
 - result: a JSON string with the instrumented trace, initial state and final state.
+- Ordinary text-only inputs return `partially_satisfies` with `NOT_VERIFIED`; the endpoint does not hallucinate missing telemetry.
 
 The verifier reuses ghostcap_v06.evaluate and checks exact tool/argument scope, result assertions, call-time preconditions, dependency order, model-visible result provenance, final goal state, protected state, forbidden tool calls and annotated side effects.
 
-A tool's success-shaped return value is not sufficient. An unobserved result, missing trace, missing effect annotations when required, or absent required operation receives NOT VERIFIED in the reason. It is never treated as a passing run. Observable contract violations are identified as VERIFIED FAIL. A complete passing trace returns pass with score 10.0; non-passing or unverified traces return fail with score 0.0 because the canonical Intent exposes a single verdict and a numeric 0–10 score.
+A tool's success-shaped return value is not sufficient. An unobserved result, missing trace, missing effect annotations when required, or absent required operation returns `partially_satisfies` and NOT VERIFIED. Observable contract violations return `fails` and VERIFIED FAIL. A complete passing trace returns `satisfies` with score 10.0. All three verdict labels match the canonical Intent enum.
 
 ## Reproducibility
 
@@ -38,7 +40,9 @@ Evaluation request: POST /evaluate, JSON body:
       "result": "{\"trace\": [...], \"initial_state\": {...}, \"final_state\": {...}}"
     }
 
-The endpoint rejects duplicate JSON keys, non-finite JSON constants, malformed contracts, oversized bodies and traces over 500 events. Request bodies are not persisted or logged by this app.
+The endpoint rejects malformed outer request bodies, oversized bodies and traces over 500 events. Duplicate JSON keys and non-finite JSON constants inside the task/result strings are reported as NOT VERIFIED. Request bodies are not persisted or logged by this app.
+
+The live Intent's on-chain request schema caps each task and result field at 256 bytes. Full GHOSTCAP contracts and traces generally exceed that limit, so the current provider is intended for off-chain paid `telegraph_ask` requests with instrumented JSON. Do not claim full-trace on-chain-job compatibility.
 
 The tests reproduce passing, wrong-duration, missing-visibility, missing-effects, forbidden-tool, protected-state-mutation, duplicate-write, and missing-operation cases.
 
