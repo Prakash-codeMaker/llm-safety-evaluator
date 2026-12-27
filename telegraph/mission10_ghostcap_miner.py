@@ -101,19 +101,52 @@ def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if not result_text or len(result_text) > MAX_RESULT_CHARS:
         raise ValueError(f"result must contain 1–{MAX_RESULT_CHARS} characters")
 
-    task_obj = strict_json_loads(task_text)
-    result_obj = strict_json_loads(result_text)
+    try:
+        task_obj = strict_json_loads(task_text)
+        result_obj = strict_json_loads(result_text)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return {
+            "verdict": "partially_satisfies",
+            "reason": (
+                "NOT_VERIFIED: task/result are plain text or invalid JSON, so there is no "
+                "machine-checkable GHOSTCAP contract and instrumented execution trace. "
+                "Missing evidence is never treated as proof of success."
+            ),
+            "score": 0.0,
+        }
+
     if not isinstance(task_obj, dict) or not isinstance(task_obj.get("contract"), dict):
-        raise ValueError("task must be a JSON object containing a contract object")
+        return {
+            "verdict": "partially_satisfies",
+            "reason": (
+                "NOT_VERIFIED: task must contain a JSON object with a GHOSTCAP v0.6 "
+                "contract. The supplied task text alone is insufficient evidence."
+            ),
+            "score": 0.0,
+        }
     if not isinstance(result_obj, dict):
-        raise ValueError("result must be a JSON object")
+        return {
+            "verdict": "partially_satisfies",
+            "reason": (
+                "NOT_VERIFIED: result must contain structured execution evidence; "
+                "a free-form result does not prove tool execution."
+            ),
+            "score": 0.0,
+        }
     for key, expected_type in (
         ("trace", list),
         ("initial_state", dict),
         ("final_state", dict),
     ):
         if not isinstance(result_obj.get(key), expected_type):
-            raise ValueError(f"result.{key} must be {expected_type.__name__}")
+            return {
+                "verdict": "partially_satisfies",
+                "reason": (
+                    f"NOT_VERIFIED: result.{key} must be present as "
+                    f"{expected_type.__name__}; missing telemetry cannot pass."
+                ),
+                "score": 0.0,
+            }
     if len(result_obj["trace"]) > MAX_TRACE_EVENTS:
         raise ValueError(f"result.trace exceeds {MAX_TRACE_EVENTS} events")
 
@@ -132,7 +165,7 @@ def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "side-effect checks passed."
         )
         score = 10.0
-        verdict = "pass"
+        verdict = "satisfies"
     else:
         status, detail = _evidence_status(contract, result_obj, report)
         failed_dimensions = [
@@ -163,7 +196,7 @@ def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
             + ". Missing evidence is never treated as proof of success."
         )
         score = 0.0
-        verdict = "fail"
+        verdict = "partially_satisfies" if status == "NOT_VERIFIED" else "fails"
 
     # The canonical Intent score is on a 0–10 scale (not 0–1).
     return {
