@@ -80,3 +80,13 @@ A candidate JSONL set for `TASK_EXECUTION_QUALITY_GENERAL` is in [evalpool/task_
 The node's evaluation judge reads only the first 400 characters of each `prompt` and first 700 characters of each `truth`. Every candidate row is now kept within those windows so the task constraints and execution evidence are not silently truncated. The pool also requires at least three distinct eligible contributors before questions are used; one contributor's upload alone cannot activate ranking. See [the live evaluation-pool status rules](https://anjoman.ai/docs/scoring/contribute-evaluation-data#checking-your-rows).
 
 The CI preflight `tools/telegraph_evalpool_status_preflight.py` performs a read-only GET of the public status endpoint and saves `artifacts/telegraph_evalpool_status.json`. It reports the contributor threshold and active/frozen snapshots; it never uploads or signs anything. Network unavailability is recorded as unavailable rather than treated as a successful status read.
+
+## Prepare an unsigned evaluation-pool signing request
+
+After your own wallet is ready, create the exact request body hash, a fresh nonce and the EIP-191 message to sign with:
+
+```bash
+python tools/prepare_mission10_evalpool_upload.py --submitter 0xYOUR_SEPOLIA_ADDRESS --output artifacts/evalpool-signing-request.json
+```
+
+The script validates the local JSONL, hashes its exact bytes and prints the message for `personal_sign`. It does not read a private key, sign, upload, or expose a signature. Sign only with the wallet whose address you intend to credit; then use the exact same file bytes, nonce, intent and chain ID when uploading. A new nonce and signature are required if the body changes. The 3-contributor activation threshold still applies.
