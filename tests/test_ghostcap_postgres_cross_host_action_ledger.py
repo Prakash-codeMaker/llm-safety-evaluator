@@ -268,6 +268,70 @@ class PostgresCrossWorkerActionLedgerTests(unittest.TestCase):
         self.assertEqual(unchanged["refundable_amount_minor"], 750)
         self.assertEqual(unchanged["version"], 8)
 
+    def test_authenticated_http_action_service_uses_postgres_backend(self):
+        from fastapi.testclient import TestClient
+        from ghostcap_v06.action_gateway_service import create_app
+
+        token = "ghostcap-postgres-http-token-" + ("x" * 32)
+        client = TestClient(
+            create_app(
+                self.backend,
+                principal_tokens={token: "principal-17"},
+            )
+        )
+        headers = {
+            "Authorization": "Bearer " + token,
+            "Idempotency-Key": "ghostcap-postgres-http-000017",
+        }
+
+        resource = client.get(
+            "/v1/resources/resource-17",
+            headers={"Authorization": headers["Authorization"]},
+        )
+        self.assertEqual(resource.status_code, 200, resource.text)
+        self.assertEqual(resource.json()["version"], 7)
+
+        body = {
+            "run_id": self.request["run_id"],
+            "task_id": self.request["task_id"],
+            "action_id": self.request["action_id"],
+            "tool_call_id": self.request["tool_call_id"],
+            "policy_id": self.request["policy_id"],
+            "policy_version": self.request["policy_version"],
+            "contract_sha256": self.request["contract_sha256"],
+            "amount_minor": self.request["amount_minor"],
+            "currency": self.request["currency"],
+            "expected_resource_version": self.request["expected_resource_version"],
+        }
+        created = client.post(
+            "/v1/resources/resource-17/refunds",
+            headers=headers,
+            json=body,
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        receipt = created.json()["receipt"]
+        transaction_id = receipt["evidence"]["transaction_id"]
+
+        replay = client.post(
+            "/v1/resources/resource-17/refunds",
+            headers=headers,
+            json=body,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["idempotent_replay"])
+        self.assertEqual(replay.json()["receipt"], receipt)
+
+        readback = client.get(
+            f"/v1/actions/{transaction_id}/receipt",
+            headers={"Authorization": headers["Authorization"]},
+        )
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertEqual(readback.json(), receipt)
+        self.assertEqual(
+            self.backend.get_resource("resource-17")["refundable_amount_minor"],
+            750,
+        )
+
     def test_competing_distinct_workers_obey_resource_row_version_lock(self):
         first = dict(
             self.request,
