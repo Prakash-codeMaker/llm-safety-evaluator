@@ -139,6 +139,13 @@ class Mission10MinerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["intent"], "TASK_EXECUTION_QUALITY_GENERAL")
 
+    def test_get_evaluate_is_a_reachability_probe_only(self):
+        response = self.client.get("/evaluate")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["verdict"], "partially_satisfies")
+        self.assertIn("PREFLIGHT_ONLY", response.json()["reason"])
+        self.assertEqual(response.json()["score"], 0.0)
+
     def test_fully_observed_correct_run_scores_ten(self):
         answer = evaluate_payload(payload_from(self.contract, self.result))
         self.assertEqual(answer["verdict"], "satisfies")
