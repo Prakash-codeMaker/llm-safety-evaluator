@@ -45,8 +45,9 @@ See the [Pydantic AI adapter guide](../docs/GHOSTCAP_PYDANTIC_AI.md) for usage, 
 For OpenAI Agents SDK runs, the optional adapter can also record before/after
 state snapshots from an application-owned observer. See the
 [OpenAI Agents SDK guide](../docs/GHOSTCAP_OPENAI_AGENTS.md) for evidence
-semantics and the bounded live-model demonstration. The demo requires an
-explicit model snapshot and `OPENAI_API_KEY`; it uses a temporary synthetic
+semantics and the bounded live-model demonstration. The manual workflow
+becomes dispatchable after it reaches the repository's default branch. The demo
+requires an explicit model snapshot and `OPENAI_API_KEY`; it uses a temporary synthetic
 SQLite database and performs no payment or email operations. The adapter does not independently observe external effects; effect annotations remain unknown unless another observer supplies them.
 
 ## Runtime instrumentation
