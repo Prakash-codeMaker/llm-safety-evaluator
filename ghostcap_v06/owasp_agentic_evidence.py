@@ -109,6 +109,7 @@ def _validate_context(context: ExportContext) -> tuple[str, str, str]:
         if (
             not isinstance(tool_name, str)
             or not tool_name
+            or not isinstance(side_effect, str)
             or side_effect not in _ALLOWED_SIDE_EFFECTS
         ):
             raise ValueError(
@@ -116,9 +117,12 @@ def _validate_context(context: ExportContext) -> tuple[str, str, str]:
                 "'none', 'internal', or 'external'"
             )
     started = _utc_timestamp(context.started_at, "started_at")
-    exported = _utc_timestamp(
-        context.exported_at or datetime.now(timezone.utc), "exported_at"
+    export_value = (
+        datetime.now(timezone.utc)
+        if context.exported_at is None
+        else context.exported_at
     )
+    exported = _utc_timestamp(export_value, "exported_at")
     return started, exported, (
         _utc_timestamp(context.completed_at, "completed_at")
         if context.completed_at is not None
@@ -201,6 +205,7 @@ def export_trace(
 
     ordered = list(trace)
     seen_seq: set[int] = set()
+    last_seq = 0
     calls: dict[str, Mapping[str, Any]] = {}
     results: dict[str, Mapping[str, Any]] = {}
 
@@ -213,7 +218,10 @@ def export_trace(
             raise ValueError("every trace event must have a positive integer seq")
         if seq in seen_seq:
             raise ValueError(f"duplicate trace sequence number: {seq}")
+        if seq <= last_seq:
+            raise ValueError("trace events must be supplied in increasing seq order")
         seen_seq.add(seq)
+        last_seq = seq
         if kind not in {"tool_call", "tool_result"}:
             omissions.append({
                 "seq": seq,
