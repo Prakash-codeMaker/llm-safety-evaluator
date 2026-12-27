@@ -28,6 +28,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
 - [OWASP Agentic Evidence v0.1 exporter](docs/GHOSTCAP_OWASP_EXPORT.md) — experimental, asserted-only export of supported run/tool records with explicit omissions; not an OWASP-maintained integration.
+- [Pydantic AI adapter](docs/GHOSTCAP_PYDANTIC_AI.md) — optional hooks for pre-execution checks, tool-result tracing and model-request inclusion; requires Python 3.11+ and does not make the base install depend on Pydantic AI.
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
