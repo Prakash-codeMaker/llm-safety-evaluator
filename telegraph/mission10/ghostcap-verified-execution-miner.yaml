@@ -91,6 +91,6 @@ semantics:
   signal_mapping:
     label_field: verdict
     reason_field: reason
-rate_limit_per_sec: 2
+rate_limit_per_sec: 0.1
 circuit_threshold: 3
 circuit_cooldown_seconds: 60
