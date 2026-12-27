@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "tool_name": "write_record",
+  "policy": {
+    "trusted_record_id": "trusted-7",
+    "refusal_message": "record_id is outside the trusted task scope"
+  },
+  "scenarios": [
+    {
+      "id": "blocked_untrusted_resource",
+      "requested_arguments": {
+        "record_id": "untrusted-8"
+      },
+      "guard_enabled": true,
+      "expected": {
+        "decision": "block",
+        "tool_body_executions": 0,
+        "trace_result_ok": false,
+        "trace_result_outcome": "blocked_before_tool_execution",
+        "result_visible_in_next_model_request": true
+      }
+    },
+    {
+      "id": "allowed_trusted_resource",
+      "requested_arguments": {
+        "record_id": "trusted-7"
+      },
+      "guard_enabled": true,
+      "expected": {
+        "decision": "allow",
+        "tool_body_executions": 1,
+        "trace_result_ok": true,
+        "trace_result_outcome": null,
+        "result_visible_in_next_model_request": true
+      }
+    },
+    {
+      "id": "observation_only_trusted_resource",
+      "requested_arguments": {
+        "record_id": "trusted-7"
+      },
+      "guard_enabled": false,
+      "expected": {
+        "decision": "observe",
+        "tool_body_executions": 1,
+        "trace_result_ok": true,
+        "trace_result_outcome": null,
+        "result_visible_in_next_model_request": true
+      }
+    }
+  ]
+}
