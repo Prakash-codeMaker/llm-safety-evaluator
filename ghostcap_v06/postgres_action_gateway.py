@@ -101,14 +101,20 @@ class PostgresRefundBackend:
             raise
 
     def initialize(self) -> None:
-        """Create/validate the backend schema and immutable receipt table."""
+        """Create the schema under a transaction-scoped cross-worker advisory lock."""
         psycopg = self._psycopg()
         with psycopg.connect(
             self.dsn,
             connect_timeout=self.connect_timeout,
         ) as connection:
+            # Serialize schema/table/trigger creation when several service workers
+            # start simultaneously against the same shared database.
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"ghostcap-schema:{self.schema}",),
+            )
             connection.execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
-        with self._connect() as connection:
+            connection.execute(f'SET search_path TO "{self.schema}"')
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS refund_resources (
