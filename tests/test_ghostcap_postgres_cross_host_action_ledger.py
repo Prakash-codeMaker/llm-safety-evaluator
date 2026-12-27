@@ -5,7 +5,6 @@ import copy
 import importlib.util
 import multiprocessing
 import os
-import tempfile
 import unittest
 import uuid
 from typing import Any
@@ -13,7 +12,6 @@ from typing import Any
 from ghostcap_v06.action_gateway import (
     BackendRefundPolicy,
     IdempotencyConflict,
-    StaleResourceVersion,
     verify_backend_action_receipt,
 )
 from ghostcap_v06.postgres_action_gateway import PostgresRefundBackend
@@ -78,7 +76,7 @@ def _postgres_refund_worker(
     POSTGRES_DSN and PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE,
     "set GHOSTCAP_TEST_POSTGRES_DSN and install the postgres-action-ledger extra",
 )
-class PostgresCrossHostActionLedgerTests(unittest.TestCase):
+class PostgresCrossWorkerActionLedgerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from cryptography.hazmat.primitives import serialization
@@ -116,8 +114,6 @@ class PostgresCrossHostActionLedgerTests(unittest.TestCase):
             max_refund_minor=cls.policy_values["max_refund_minor"],
         )
     def setUp(self):
-        import psycopg
-
         self.schema = "ghostcap_test_" + uuid.uuid4().hex[:16]
         self.backend = PostgresRefundBackend(
             POSTGRES_DSN,
@@ -197,7 +193,7 @@ class PostgresCrossHostActionLedgerTests(unittest.TestCase):
         )
         return results
 
-    def test_two_hosts_workers_share_one_signed_idempotent_commit(self):
+    def test_two_workers_share_one_signed_idempotent_commit(self):
         results = self._run_two_workers([self.request, self.request])
         self.assertTrue(all(item.get("ok") is True for item in results), results)
         self.assertEqual(len({item["pid"] for item in results}), 2)
@@ -272,7 +268,7 @@ class PostgresCrossHostActionLedgerTests(unittest.TestCase):
         self.assertEqual(unchanged["refundable_amount_minor"], 750)
         self.assertEqual(unchanged["version"], 8)
 
-    def test_competing_distinct_requests_obey_resource_row_version_lock(self):
+    def test_competing_distinct_workers_obey_resource_row_version_lock(self):
         first = dict(
             self.request,
             tool_call_id="tool-call-postgres-first",
