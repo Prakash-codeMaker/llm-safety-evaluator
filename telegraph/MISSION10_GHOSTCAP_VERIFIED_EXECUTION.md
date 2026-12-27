@@ -49,7 +49,7 @@ The application has conservative process-local pacing and daily request guards. 
 ## Compatibility and limitations
 
 - `TASK_EXECUTION_QUALITY_GENERAL` is the exact canonical Intent name; do not substitute the family prefix.
-- The current Intent's on-chain request fields are limited to 256 bytes each. Full GHOSTCAP contracts and traces normally exceed that, so do not claim that the full trace path is compatible with on-chain jobs. Full-size inputs must use a supported off-chain request path.
+- The current Intent's on-chain request fields are limited to 256 bytes each, so full GHOSTCAP traces are not suitable for on-chain jobs. The off-chain Telegraph MCP client limits combined parameter JSON to about 20,000 characters. The manifest therefore caps each `task` and `result` at 4,500 characters, with both top-level `input_schema` and request-parameter descriptions aligned. Larger traces must be reduced or tested directly against GHOSTCAP outside the Telegraph request path.
 - A model judge is not a ground-truth oracle. Two-model consensus reduces some single-judge errors but does not prove correctness.
 - The strict trace scorer verifies supplied instrumentation. The host runtime must capture the actual model/tool boundary truthfully; an invented or incomplete trace cannot establish execution.
 - The service is on Render Free. Free-tier availability, cold starts, account quota and third-party model availability can affect latency and uptime.
@@ -131,7 +131,7 @@ The current official protocol documentation (updated 2–8 December 2026) supers
 - The published bond schedule is $1 for the first Intent, $0.10 for each further Intent up to 9, then $0.07 per additional Intent. The authoritative transaction-time amount is `quoteMinerBond(n)` on the current Diamond.
 - Minimum Miner price is 10,000 USDC base units = $0.01 per call.
 - The miner slug lookup is `GET /engine/validator/v1/miners/{slug}`; official YAML docs say `{"error":"miner not found"}` means the slug is free. A free lookup does not reserve it.
-- The official pre-registration validator `POST https://anjoman.ai/dashboard/validate` is documented as returning HTTP 405. The older `integrate.telegraphprotocol.com/api/validate` route redirects to the Earn dashboard. Do not describe either as a successful API validation.
+- The official pre-registration validator `POST https://anjoman.ai/dashboard/validate` is documented as returning HTTP 404. The older `integrate.telegraphprotocol.com/api/validate` route redirects to the Earn dashboard. Do not describe either as a successful API validation.
 
 A new read-only CI script, `tools/telegraph_registration_preflight.mjs`, performs:
 1. Closed-field YAML checks based on the current official V2 YAML reference.
@@ -143,3 +143,22 @@ A new read-only CI script, `tools/telegraph_registration_preflight.mjs`, perform
 The test is designed to send no transaction and requires no account, private key, fee address, USDC balance or gas. Its JSON result is configured as `artifacts/telegraph_registration_preflight.json` in the CI artifact.
 
 **Important boundary:** static schema checks and public chain reads are not a substitute for the authenticated Earn interface's endpoint sandbox test. The Earn UI sandbox tests endpoint reachability; after registration, the main node separately validates answer quality for the Intent. The new-miner validation is enforced and a failed Intent can reject the registration. Do not register until the live endpoint sandbox and the exact wallet/bond/gas values have been reviewed.
+
+
+## Latest registration preflight result — 27 December 2026
+
+The current YAML is pinned to an immutable GitHub raw URL and the CI preflight verified that the downloaded bytes hash exactly matches the local manifest:
+
+- YAML SHA-256: `0x91c1aeabf94f38ec28f26015004ba222408fa8b6cb2a5596c759e12d7aa31d2f`.
+- Immutable URL: `https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/70a1d59a0b353504bab4000d8e9b6d8d95bd159f/telegraph/mission10/ghostcap-verified-execution-miner.yaml`.
+- Hosted/local byte equality: passed.
+- Slug `ghostcap-verified-execution`: free at the time of the check (public slug route returned the documented `{"error":"miner not found"}`).
+- Canonical Intent: active, confirmed on chain, exact task/result inputs and verdict/reason/score outputs.
+- On-chain one-Intent quote: 1,000,000 test USDC base units = 1.00 test USDC. This is the total bond quote for one Intent; the actual amount taken is reduced by any existing bond coverage already held by the registering wallet. We cannot compute that wallet-specific shortfall until its public address is known.
+- Minimum miner floor price configured for the planned registration: 10,000 base units = 0.01 test USDC per call.
+- Current safe service limits: 0.1 upstream requests/second, 30 requests per UTC day, 4,500 characters each for `task` and `result`.
+- No wallet address, fee address, key, balance, signature, approval or transaction was used.
+
+The latest full CI run for branch head `e5be6a81a37af1c5ad8d751e795e16bc19dd0af6` passed Tests on Python 3.10/3.11/3.12, dependency audit, official Telegraph MCP free discovery, the hosted GHOSTCAP HTTP smoke suite, the registration preflight, CodeQL and Secret scan. A JSON proof file was saved in the GitHub Actions artifact `ghostcap-v06-runtime-smoke-79471841cb02a9ae094cc5c36bf17f8348bbdb54` (run 52083534486).
+
+**Remaining mandatory actions:** the authenticated Earn UI endpoint sandbox test, a non-zero fee address, the owner's approval/signature and the quoted test-USDC bond plus Sepolia gas, on-chain registration, post-registration quality validation, a real paid routed MCP request after activation, demo recording and the official hackathon form. A fresh registration can remain pending for 10–15 minutes and then receives up to five judgment cases; on the enforced node, it is rejected if the Intent does not pass. One Intent is declared to keep the validation scope limited. Do not claim activation or earnings before the node reports the registration as active.
