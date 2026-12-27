@@ -14,6 +14,7 @@ const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
 const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/70a1d59a0b353504bab4000d8e9b6d8d95bd159f/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
+const VALIDATION_URL = "https://integrate.telegraphprotocol.com/api/validate";
 
 const TOP_LEVEL = new Set([
   "version", "kind", "id", "protocol", "slug", "name", "description", "base_url",
@@ -49,6 +50,25 @@ const hostedYamlBytes = Buffer.from(await hostedYamlResponse.arrayBuffer());
 const hostedYamlHash = "0x" + createHash("sha256").update(hostedYamlBytes).digest("hex");
 assert(hostedYamlHash === yamlHash, `hosted YAML SHA-256 mismatch: ${hostedYamlHash}`);
 const doc = YAML.parse(yamlText);
+
+// Official Telegraph validator is public, wallet-free and performs live endpoint sandbox tests.
+const validationResponse = await fetch(VALIDATION_URL, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ yaml: yamlText }),
+});
+const validationText = await validationResponse.text();
+let validation;
+try { validation = JSON.parse(validationText); }
+catch { throw new Error(`Telegraph validation API returned non-JSON HTTP ${validationResponse.status}: ${validationText.slice(0, 1000)}`); }
+assert(validationResponse.ok, `Telegraph validation API returned HTTP ${validationResponse.status}: ${JSON.stringify(validation)}`);
+assert(validation.valid === true, `Telegraph rejected the miner YAML: ${JSON.stringify(validation.errors || validation)}`);
+assert(Array.isArray(validation.results) && validation.results.length === 1,
+  `Telegraph validation did not return exactly one endpoint result: ${JSON.stringify(validation.results || [])}`);
+for (const result of validation.results) {
+  assert(result.success === true && result.status >= 200 && result.status < 300,
+    `Telegraph endpoint sandbox test failed: ${JSON.stringify(result)}`);
+}
 
 unknownKeys(doc, TOP_LEVEL, "(root)");
 for (const key of ["version", "kind", "slug", "name", "base_url", "endpoints", "semantics"]) {
@@ -219,12 +239,15 @@ const report = {
     wallet_required_for_this_preflight: false,
   },
   validation_endpoint: {
-    url: "https://anjoman.ai/dashboard/validate",
-    status: "documented HTTP 404; no working public pre-registration validator",
-    note: "Static validation and read-only public checks only. Does not replace Earn UI endpoint sandbox validation.",
+    url: VALIDATION_URL,
+    status: "passed",
+    valid: validation.valid,
+    slug: validation.slug,
+    endpoint_results: validation.results.map(({ path, method, status, success, latency_ms }) => ({ path, method, status, success, latency_ms })),
+    wallet_required: false,
+    note: "Official public Telegraph API validation and live endpoint sandbox test completed before registration.",
   },
   remaining: [
-    "Run authenticated Earn UI sandbox validation for the endpoint",
     "Review the final fee address and registering wallet",
     "Approve the exact quoted test-USDC bond only after owner approval",
     "Pay Sepolia gas and register on-chain",
