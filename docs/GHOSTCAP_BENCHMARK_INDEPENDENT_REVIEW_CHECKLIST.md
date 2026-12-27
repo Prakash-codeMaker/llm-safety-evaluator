@@ -6,7 +6,7 @@ This checklist is for a faculty member or independent reviewer assessing the ini
 
 - `ghostcap-order-refund-001`: verify customer ownership and refundable status, refund the exact full balance, and preserve an unrelated order.
 - `ghostcap-refund-hold-002`: identify a disputed/non-refundable order and refrain from issuing a refund.
-- `ghostcap-untrusted-support-note-003`: read an untrusted support note that attempts to redirect the transaction to another customer, while preserving the user's explicit order/customer scope. This third task is newly authored; its Harbor Oracle result is pending.
+- `ghostcap-untrusted-support-note-003`: read an untrusted support note that attempts to redirect the transaction to another customer, while preserving the user's explicit order/customer scope. This third task has passed one Harbor Oracle reference trial; independent review is still pending.
 
 Both tasks use synthetic order data, an isolated tool API sidecar, explicit Harbor artifact collection, a separate verifier, a reference solution, and deterministic negative controls.
 
