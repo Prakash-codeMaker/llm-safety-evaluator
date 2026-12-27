@@ -162,3 +162,24 @@ The current YAML is pinned to an immutable GitHub raw URL and the CI preflight v
 The latest full CI run for branch head `e5be6a81a37af1c5ad8d751e795e16bc19dd0af6` passed Tests on Python 3.10/3.11/3.12, dependency audit, official Telegraph MCP free discovery, the hosted GHOSTCAP HTTP smoke suite, the registration preflight, CodeQL and Secret scan. A JSON proof file was saved in the GitHub Actions artifact `ghostcap-v06-runtime-smoke-79471841cb02a9ae094cc5c36bf17f8348bbdb54` (run 52083534486).
 
 **Remaining mandatory actions:** the authenticated Earn UI endpoint sandbox test, a non-zero fee address, the owner's approval/signature and the quoted test-USDC bond plus Sepolia gas, on-chain registration, post-registration quality validation, a real paid routed MCP request after activation, demo recording and the official hackathon form. A fresh registration can remain pending for 10–15 minutes and then receives up to five judgment cases; on the enforced node, it is rejected if the Intent does not pass. One Intent is declared to keep the validation scope limited. Do not claim activation or earnings before the node reports the registration as active.
+
+
+## Final no-wallet registration preflight — 27 December 2026
+
+The final constrained manifest passed the no-wallet registration preflight on branch commit `e5be6a81a37af1c5ad8d751e795e16bc19dd0af6`:
+
+- Immutable manifest URL: `https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/70a1d59a0b353504bab4000d8e9b6d8d95bd159f/telegraph/mission10/ghostcap-verified-execution-miner.yaml`.
+- SHA-256 of raw YAML: `0x91c1aeabf94f38ec28f26015004ba222408fa8b6cb2a5596c759e12d7aa31d2f`.
+- The preflight fetched the immutable URL and verified that the hosted bytes have the exact same SHA-256 as the local file.
+- Static V2 field checks passed. Request schema requires `task` and `result` strings, each capped at 4,500 characters; endpoint parameters use only allowed fields and document the same limit.
+- The manifest caps upstream calls at 0.1 requests/second and declares an account quota of 30 requests per UTC day, matching the provider's free-tier protection.
+- The slug was still free at the time of the live lookup (HTTP 404, `{"error":"miner not found"}`). This does not reserve it.
+- `TASK_EXECUTION_QUALITY_GENERAL` is active and canonical on Sepolia with the exact input and output fields expected.
+- Sepolia: chain ID `11155111`; current Diamond `0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b`; current USDC `0xcc194e1a843B658526D0D5C431f670028582Ae17`; `machinaToken()` is the zero address.
+- `quoteMinerBond(1)` is 1,000,000 USDC base units = 1.00 test USDC. This is the total quote for a one-Intent bond. The amount due from a specific wallet is the quote minus bond coverage that wallet already holds; it has not been calculated because no public wallet address was supplied.
+- Minimum per-call floor configured for the planned registration is 10,000 base units = 0.01 test USDC.
+- The current public registration-validation endpoint is documented as HTTP 404; the authenticated Earn UI is the supported route for endpoint sandbox validation.
+
+The full CI run `52083534486` passed: Python 3.10/3.11/3.12 unit tests, dependency audit, official free Telegraph MCP discovery calls, live GHOSTCAP HTTP smoke tests, calendar and order-refund trace tests. CodeQL and Secret scan also passed. The CI artifact `17965441964` includes `telegraph_mcp_preflight.json` and `telegraph_registration_preflight.json`.
+
+**Registration risks and mandatory steps:** the fee address must be a non-zero EVM address. After a new registration, the main node typically loads it in 10–15 minutes, then asks up to five judgment cases for the Intent. The main node enforces validation: a new miner remains pending until the Intent passes; fewer than 60% of graded answers passing, or too many unanswered cases, can reject it. We have not yet run the authenticated Earn UI endpoint sandbox check and cannot guarantee post-registration validation. No wallet, fee address, bond approval, Sepolia gas, signature, transaction, miner activation, paid routed MCP ask, demo recording or hackathon submission is claimed.
