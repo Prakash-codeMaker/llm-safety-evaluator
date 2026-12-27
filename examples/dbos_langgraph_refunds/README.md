@@ -35,7 +35,7 @@ From the GHOSTCAP repository root:
 
 The demo writes per-scenario JSON reports and summary.json. Run its tests with:
 
-    python -m unittest tests.test_ghostcap_dbos_langgraph_integration -v
+    python -m unittest discover -s tests -p test_ghostcap_dbos_langgraph_integration.py -v
 
 This harness uses synthetic purchase records and deterministic Python functions.
 It does not invoke DBOS, LangGraph, PostgreSQL, SendGrid, external APIs or a
@@ -68,7 +68,7 @@ the model node.
 
 In reliable_refunds/main.py, add:
 
-    from langgraph.prebuilt import ToolRuntime
+    from langgraph.prebuilt.tool_node import ToolRuntime
     from langgraph.runtime import Runtime
 
     from examples.dbos_langgraph_refunds.bridge import DBOSLangGraphBridge
