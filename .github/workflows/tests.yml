@@ -37,6 +37,9 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Run Mission 10 GHOSTCAP provider tests
         run: python -m unittest discover -s tests -p 'test_mission10_ghostcap_miner.py' -v
+      - name: Syntax-check wallet-free Anjoman MCP evidence runner
+        if: matrix.python-version == '3.12'
+        run: node --check tools/telegraph_account_mcp_evidence.mjs
       - name: Verify official Telegraph MCP free discovery tools
         if: matrix.python-version == '3.12'
         run: |
