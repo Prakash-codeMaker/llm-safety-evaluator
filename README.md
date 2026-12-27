@@ -35,6 +35,22 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 - [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
 - [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
+- [Execution-provenance ablation study](docs/GHOSTCAP_PROVENANCE_ABLATION.md)
+- [Synthetic ablation runner](tools/run_ghostcap_v06_provenance_ablation.py)
+- [Expanded multi-family provenance ablation](docs/GHOSTCAP_MULTIFAMILY_PROVENANCE.md)
+- [Multi-family synthetic runner](tools/run_ghostcap_v06_multifamily_ablation.py)
+- [Multi-family expected decision matrix](docs/GHOSTCAP_MULTIFAMILY_SCENARIO_MATRIX.csv)
+- [Multi-family instrumented runtime demo](tools/run_ghostcap_v06_multifamily_runtime_demo.py)
+- [Multi-family runtime trace tests](tests/test_ghostcap_v06_multifamily_runtime_demo.py)
+- [LangGraph integration runner](tools/run_ghostcap_v06_langgraph_demo.py)
+- [LangGraph integration scope and visibility hook](docs/GHOSTCAP_LANGGRAPH_INTEGRATION.md)
+- [LangGraph integration tests](tests/test_ghostcap_v06_langgraph_integration.py)
+- [Multi-family real-model agent study runner](tools/run_ghostcap_v06_real_agent_study.py)
+- [Real-agent empirical pilot methodology](docs/GHOSTCAP_REAL_AGENT_STUDY.md)
+- [Real-agent study harness tests](tests/test_ghostcap_v06_real_agent_study.py)
+- [Annotation agreement calculator](tools/analyze_ghostcap_blind_annotations.py)
+- [Annotation agreement tests](tests/test_ghostcap_annotation_agreement.py)
+- [Blind annotation protocol](docs/GHOSTCAP_ANNOTATION_PROTOCOL.md)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
 
