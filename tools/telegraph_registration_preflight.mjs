@@ -13,7 +13,7 @@ const DIAMOND = "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b";
 const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
-const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/3c3bd1c523fd522342aab70ec9fdd4b5f8ba3dbe/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
+const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/70a1d59a0b353504bab4000d8e9b6d8d95bd159f/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
 
 const TOP_LEVEL = new Set([
   "version", "kind", "id", "protocol", "slug", "name", "description", "base_url",
@@ -26,8 +26,7 @@ const ENDPOINT_FIELDS = new Set([
   "endpoint_base_url", "content_type", "multipart_fields", "param_map",
 ]);
 const PARAM_FIELDS = new Set([
-  "name", "type", "intents", "description", "accepted_fields", "enum", "pattern",
-  "minimum", "maximum", "minLength", "maxLength", "how",
+  "name", "type", "intents", "description", "accepted_fields",
 ]);
 const MAPPING_SIGNAL_FIELDS = new Set(["confidence_field", "label_field", "reason_field"]);
 
@@ -126,7 +125,8 @@ for (const name of ["verdict", "reason", "score"]) assert(answerFields.has(name)
 for (const name of ["task", "result"]) {
   const item = doc.endpoints[0].params?.body?.required?.find(p => p.name === name);
   assert(item && item.intents.includes(INTENT), `YAML does not require/map ${name} for ${INTENT}`);
-  assert(item.maxLength === 4500, `endpoint param ${name} must match the advertised 4,500-character cap`);
+  assert(typeof item.description === "string" && item.description.includes("4,500 characters"),
+    `endpoint param ${name} must document the 4,500-character cap`);
 }
 const map = doc.intent_mapping?.[INTENT];
 assert(map?.endpoint === doc.endpoints[0].path, "intent_mapping endpoint does not match declared endpoint");
@@ -220,7 +220,7 @@ const report = {
   },
   validation_endpoint: {
     url: "https://anjoman.ai/dashboard/validate",
-    status: "documented HTTP 405; no working public pre-registration validator",
+    status: "documented HTTP 404; no working public pre-registration validator",
     note: "Static validation and read-only public checks only. Does not replace Earn UI endpoint sandbox validation.",
   },
   remaining: [
