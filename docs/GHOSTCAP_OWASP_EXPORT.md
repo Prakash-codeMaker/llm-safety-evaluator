@@ -29,7 +29,7 @@ The fixture is pinned so tests do not silently follow future upstream schema cha
 | GHOSTCAP trace source | `source` / `trust` | Always `agent-runtime` / `self-report` / `asserted`. The adapter never allows a caller to claim higher trust. |
 | GHOSTCAP sequence | `record_id` / `trace.span_id` | Stable within the supplied run; `correlation.invocation_id` preserves the exact framework call ID. |
 
-The exporter requires an explicit `side_effects` mapping for every tool name. Values must be `none`, `internal`, or `external`. This is a declaration supplied by the integrating application; the exporter does not infer it from tool names or return values. Missing classification fails export rather than choosing a default.
+The exporter requires an explicit `side_effects` mapping for every exact framework call ID. Values must be `none`, `internal`, or `external`. This is a declaration supplied by the integrating application for that invocation; the exporter does not infer it from tool names or return values. Call-ID mapping matters because one tool may take different side-effect paths. Missing classification fails export rather than choosing a default.
 
 The recorder now stamps tool-call and tool-result events at its local hook. Because the current recorder is in-process, `event_time` and `collected_at` use the same timestamp. This does not represent two independent clocks or an independent evidence collector.
 
@@ -61,8 +61,8 @@ exported = export_trace(
         started_at="2026-12-27T09:59:59Z",
         completed_at="2026-12-27T10:00:01Z",
         side_effects={
-            "tool_get_purchase_by_id": "none",
-            "process_refund": "internal",
+            "call-lookup-1": "none",
+            "call-refund-1": "internal",
         },
     ),
 )
