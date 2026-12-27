@@ -19,10 +19,10 @@ input_schema:
   properties:
     task:
       type: string
-      maxLength: 16384
+      maxLength: 4500
     result:
       type: string
-      maxLength: 49152
+      maxLength: 4500
 output_schema:
   type: object
   required: [verdict, reason, score]
@@ -92,5 +92,13 @@ semantics:
     label_field: verdict
     reason_field: reason
 rate_limit_per_sec: 0.1
+limitations:
+  - code: ACCOUNT_QUOTA
+    message: >-
+      The hosted free-tier judge supports at most 30 incoming evaluations
+      per UTC day. Additional requests may be throttled or returned unverified.
+    property: rate
+    value_num: 30
+    window_seconds: 86400
 circuit_threshold: 3
 circuit_cooldown_seconds: 60
