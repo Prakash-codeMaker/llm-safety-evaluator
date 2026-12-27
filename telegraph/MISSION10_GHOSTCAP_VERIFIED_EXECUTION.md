@@ -1,70 +1,80 @@
-# Mission 10 — GHOSTCAP Verified Execution
+# Mission 10 — GHOSTCAP General Task & Verified Execution
 
-## Mission fit
+## Mission and canonical Intent
 
-Mission 10 (Model Economy) identifies a gap between model price and cost per correct, demonstrably completed outcome. One stated route is procurement/routing based on TASK_EXECUTION_QUALITY. This project targets that route: it produces a deterministic, inspectable execution verdict from instrumented traces rather than judging a success-shaped final message.
+This contribution targets Telegraph's existing `TASK_EXECUTION_QUALITY_GENERAL` Intent in the **Miners / Providers** track. The endpoint accepts a task and candidate result, then returns the canonical response fields `verdict`, `reason`, and `score` (0–10).
 
-The canonical Intent verified through the official Telegraph MCP free preflight is TASK_EXECUTION_QUALITY_GENERAL:
+The goal is to distinguish a correct-looking answer from a task result that is actually supported by evidence. GHOSTCAP is a provider capability; it is not a complete Model Economy leaderboard, a new canonical Intent, or an Evaluator Adapter.
 
-- Request parameters: task and result (strings).
-- Response fields: verdict, reason, score.
-- verdict is one of `satisfies`, `partially_satisfies`, or `fails`.
-- score is on a 0–10 scale.
-- The live node showed 19 miners in the snapshot recorded by the CI run; five returned results included several weakly aligned entries and low-usage dedicated task-quality providers. This is a dated observation, not a claim about the current ranking.
+## Evaluation path
 
-## What this provider verifies
+The provider uses three layers:
 
-The request contains:
-- task: a JSON string with an explicit GHOSTCAP v0.6 contract.
-- result: a JSON string with the instrumented trace, initial state and final state.
-- Ordinary text-only inputs return `partially_satisfies` with `NOT_VERIFIED`; the endpoint does not hallucinate missing telemetry.
+1. **Deterministic task-quality checks** for explicit, machine-testable requirements such as exact output, arithmetic, JSON structure, counts, ordering and simple transforms.
+2. **Two-model semantic judging** for open-ended task/result pairs that remain unresolved by deterministic checks. The primary and reviewer models are distinct, independently prompted, and must agree with confidence of at least 0.80. A model-only result is capped at 8.5/10 and is labelled as a judgment, not instrumental verification.
+3. **GHOSTCAP v0.6 trace verification** for structured tool-use workflows. It checks declared tool and argument scope, tool results, call-time preconditions, dependency order, model-visible observations, goal state, protected state, forbidden calls and annotated side effects. A complete strict pass can score 10/10.
 
-The verifier reuses ghostcap_v06.evaluate and checks exact tool/argument scope, result assertions, call-time preconditions, dependency order, model-visible result provenance, final goal state, protected state, forbidden tool calls and annotated side effects.
+Disagreement, low confidence, provider errors, malformed evidence, or missing telemetry produce `partially_satisfies` rather than a fabricated pass. Observable contract violations produce `fails`. Claims about current external facts or real-world actions remain unverified without independent evidence.
 
-A tool's success-shaped return value is not sufficient. An unobserved result, missing trace, missing effect annotations when required, or absent required operation returns `partially_satisfies` and NOT VERIFIED. Observable contract violations return `fails` and VERIFIED FAIL. A complete passing trace returns `satisfies` with score 10.0. All three verdict labels match the canonical Intent enum.
+## API contract
 
-## Reproducibility
+- Base URL: `https://ghostcap-verified-execution.onrender.com`
+- Health: `GET /health`
+- Evaluation: `POST /evaluate`
+- Required JSON body fields: `task` and `result`, both strings.
+- Response: `verdict` (`satisfies`, `partially_satisfies`, or `fails`), `reason`, and `score`.
 
-Run from the repository root:
+For a strict GHOSTCAP trace evaluation, `task` contains a JSON-encoded object with a `contract`; `result` contains JSON-encoded `trace`, `initial_state`, and `final_state`. Ordinary open-ended tasks can use the semantic judge when deterministic checks cannot resolve them.
+
+Reproduce the tests from the repository root:
 
     python -m pip install -r requirements-test.txt
-    python -m unittest tests.test_mission10_ghostcap_miner -v
-    uvicorn telegraph.mission10_ghostcap_miner:app --host 127.0.0.1 --port 8000
+    python -m unittest discover -s tests -p 'test_mission10_general_judge.py' -v
+    python -m unittest discover -s tests -p 'test_mission10_task_quality.py' -v
+    python -m unittest discover -s tests -p 'test_mission10_ghostcap_miner.py' -v
 
-Health check: GET /health.
+## Deployment and credential handling
 
-Evaluation request: POST /evaluate, JSON body:
+The current Render service is `ghostcap-verified-execution` in Singapore on the Free plan, with one instance:
 
-    {
-      "task": "{\"contract\": { ... GHOSTCAP v0.6 contract ... }}",
-      "result": "{\"trace\": [...], \"initial_state\": {...}, \"final_state\": {...}}"
-    }
+- Service: `https://ghostcap-verified-execution.onrender.com`
+- Deployed branch: `telegraph-m10-ghostcap-verifier-20261227`
+- Deployed commit at the last audit: `890cb55ece5bfb874c0d248c322407f52547369b`
+- Health route: `/health`
 
-The endpoint rejects malformed outer request bodies, oversized bodies and traces over 500 events. Duplicate JSON keys and non-finite JSON constants inside the task/result strings are reported as NOT VERIFIED. Request bodies are not persisted or logged by this app.
+The Render environment audit confirmed that the variable name `GROQ_API_KEY` is configured. Its value is private and is intentionally not copied into GitHub, the YAML, logs, this document, or chat. The judge models default to `openai/gpt-oss-120b` and `qwen/qwen3.8-27b`; optional model overrides are environment variables. The Groq service receives task/result text for semantic judging, so do not submit secrets, personal data, or confidential customer content.
 
-The live Intent's on-chain request schema caps each task and result field at 256 bytes. Full GHOSTCAP contracts and traces generally exceed that limit, so the current provider is intended for off-chain paid `telegraph_ask` requests with instrumented JSON. Do not claim full-trace on-chain-job compatibility.
+The application has conservative process-local pacing and daily request guards. They are not a distributed quota and can reset when the process restarts; keep the provider account's own usage limits in force. Provider failures return an unverified partial result rather than silently switching to paid models.
 
-The tests reproduce passing, wrong-duration, missing-visibility, missing-effects, forbidden-tool, protected-state-mutation, duplicate-write, and missing-operation cases.
+## Compatibility and limitations
 
-## Miner declaration
+- `TASK_EXECUTION_QUALITY_GENERAL` is the exact canonical Intent name; do not substitute the family prefix.
+- The current Intent's on-chain request fields are limited to 256 bytes each. Full GHOSTCAP contracts and traces normally exceed that, so do not claim that the full trace path is compatible with on-chain jobs. Full-size inputs must use a supported off-chain request path.
+- A model judge is not a ground-truth oracle. Two-model consensus reduces some single-judge errors but does not prove correctness.
+- The strict trace scorer verifies supplied instrumentation. The host runtime must capture the actual model/tool boundary truthfully; an invented or incomplete trace cannot establish execution.
+- The service is on Render Free. Free-tier availability, cold starts, account quota and third-party model availability can affect latency and uptime.
+- The benchmark fixtures are synthetic and authored. They are reproducible tests, not an independent human-labelled benchmark or evidence of production demand.
 
-mission10/ghostcap-verified-execution-miner.yaml is a protocol-shaped configuration template using the exact Intent and parameter names discovered from the live node. Its base URL is the live free-tier Singapore service `https://ghostcap-verified-execution.onrender.com`. The `/health` endpoint was fetched successfully on 2026-12-27 and returned the expected provider and intent. The slug lookup returned 404 (not found) at the node on 2026-12-27; this is a point-in-time availability check, not a reservation. Do not register this YAML until:
-1. the provider is deployed on a public HTTPS host;
-2. its health and evaluate endpoints pass Telegraph validation;
-3. the slug is confirmed unused;
-4. the registering wallet owner has reviewed the exact YAML, bond and gas requirements.
+## Current verification and submission status
 
-The current docs state that registration is an on-chain action and a wallet is needed; validation should precede registration because a bad YAML or non-responsive endpoint can cause a paid registration transaction to fail. The published validation route currently documents a 405 limitation, so use the official earn interface or current supported free checks.
+At the last repository audit on 27 December 2026:
 
-## Evidence boundaries
+- GitHub Actions **Tests**, **CodeQL**, and **Secret scan** completed successfully for commit `890cb55ece5bfb874c0d248c322407f52547369b`.
+- The Render deployment for that commit was `live`.
+- The Render service's environment variable list included `GROQ_API_KEY`; the secret value was not read.
+- Synthetic live smoke tests covered deterministic success, open-ended semantic examples, a clear false answer, prompt-injection resistance, and abstention when current facts or execution evidence were absent.
+- The PR is open and not merged.
+- No Miner registration, wallet signature, test-USDC bond, Sepolia gas transaction, paid Telegraph request, or production earnings are claimed.
+- A real mission-related request through **Telegraph MCP**, using a supported client/network/payment mode and a clear spending limit, is still required for the hackathon evidence. A direct HTTP call to this service is not a substitute for that MCP requirement.
+- The miner YAML still needs to pass the official Earn dashboard's live sandbox validation before any registration.
+- A 2–5 minute demonstration and the official web submission remain outstanding.
 
-- The GHOSTCAP core scorer and runtime instrumentation are existing alpha work; this contribution adds a Mission 10 provider adapter, schema, failure semantics and reproducible cases.
-- The test cases are authored synthetic fixtures. They do not prove model performance, independent human annotation, production customer demand, production miner operation or production adoption.
-- No miner is registered, a public free-tier endpoint is deployed, no paid Telegraph ask is made by these tests, and no production earnings are claimed.
-- The verdict is a deterministic contract-check outcome, not a general guarantee of AI safety, factual correctness, or the truthfulness of trace instrumentation. The host runtime must capture the actual model/tool boundary correctly.
+## Safe completion order
 
-## Competitive edge and next validation
+1. Recheck the live health and `POST /evaluate` contract with synthetic inputs.
+2. Validate the exact YAML and endpoint in the official Earn interface. Review all validation output before signing anything.
+3. Record one genuine, mission-related Telegraph MCP request and result, including client/version, network, delivery path and spend/accounting evidence.
+4. Prepare a 2–5 minute demo showing representative pass, fail and abstention cases, with costs and limitations.
+5. Submit the completed Miner / Provider entry through the official Season II Part 2 website before its deadline.
 
-The free MCP preflight observed 19 miners for this Intent. It surfaced a market-quality opportunity: a ranked result can be weakly aligned to the requested task, while dedicated task-execution entries had little usage in that snapshot. GHOSTCAP's differentiator is explicit, deterministic evidence requirements and a clear distinction between unverified execution and observed contract failure.
-
-Before claiming the cost-per-verified-correct-answer route, collect a fixed, held-out set, run multiple providers on identical tasks, verify outputs independently using this scorer where the task is a tool workflow, and report cost per verified pass, first-pass success, p50/p95 latency, calibration and failure types. Keep provider quality results separate from this deterministic test suite.
+Registration and hackathon submission are separate actions. Do not sign or send a registration transaction until the registering wallet owner has reviewed the final YAML, slug availability, current bond quote, gas requirement, minimum price, fee address and exact transaction fields.
