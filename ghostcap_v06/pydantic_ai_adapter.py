@@ -84,6 +84,7 @@ class PydanticAIAdapter:
         self._known_result_ids: set[str] = set()
         self._visible_result_ids: set[str] = set()
         self._turn_index = 0
+        self._blocked_reasons: dict[str, str] = {}
 
         hooks = Hooks()
 
@@ -128,6 +129,9 @@ class PydanticAIAdapter:
                 raise TypeError(
                     "pre_execution_guard must return None or a non-empty refusal string"
                 )
+            call_id = getattr(call, "tool_call_id", None)
+            if isinstance(call_id, str) and call_id:
+                self._blocked_reasons[call_id] = decision
             raise self._skip_tool_execution({"blocked": True, "reason": decision})
 
         @hooks.on.tool_execute
@@ -148,10 +152,14 @@ class PydanticAIAdapter:
             try:
                 result = await handler(args)
             except self._skip_tool_execution:
+                blocked_result = {"outcome": "blocked_before_tool_execution"}
+                refusal = self._blocked_reasons.pop(call_id, None)
+                if refusal is not None:
+                    blocked_result["reason"] = refusal
                 self.recorder.record_tool_result(
                     call_id,
                     ok=False,
-                    result={"outcome": "skipped_before_tool_execution"},
+                    result=blocked_result,
                 )
                 self._known_result_ids.add(call_id)
                 raise
