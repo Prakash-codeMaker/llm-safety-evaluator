@@ -131,12 +131,6 @@ intent_mapping:
     output:
       rating:
         path: rating
-      score:
-        path: score
-      strengths:
-        path: strengths
-      errors:
-        path: errors
 semantics:
   supported_intents:
     - TASK_EXECUTION_QUALITY_GENERAL

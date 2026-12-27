@@ -26,6 +26,7 @@ const INTENTS = {
     endpoint: "/evaluate-output",
     request: ["task", "output"],
     response: ["rating", "score", "strengths", "errors"],
+    mappedResponse: ["rating"],
   },
 };
 
@@ -167,7 +168,20 @@ for (const [intent, definition] of Object.entries(INTENTS)) {
   const mapping = doc.intent_mapping && doc.intent_mapping[intent];
   assert(mapping && mapping.endpoint === endpoint.path, intent + ": intent_mapping endpoint does not match");
   for (const name of definition.request) assert(mapping.input && mapping.input[name] && mapping.input[name].from === name, intent + ": input mapping is incorrect for " + name);
-  for (const name of definition.response) assert(mapping.output && mapping.output[name] && mapping.output[name].path === name, intent + ": output mapping is incorrect for " + name);
+  for (const name of definition.mappedResponse || definition.response) {
+    assert(mapping.output && mapping.output[name] && mapping.output[name].path === name, intent + ": output mapping is incorrect for " + name);
+  }
+  if (intent === "LLM_OUTPUT_EVALUATION_GENERAL") {
+    assert(liveFields.get("rating").type === "enum", "LLM output rating must be an enum");
+    assert((liveFields.get("rating").allowed || []).join("|") === "Excellent|Good|Acceptable|Poor|Fails",
+      "LLM output rating enum does not match the canonical node schema");
+    assert(liveFields.get("score").type === "number", "LLM output score must be numeric");
+    assert(liveFields.get("score").off_chain === true, "LLM output score must remain off-chain");
+    assert(liveFields.get("strengths").type === "list" && liveFields.get("strengths").off_chain === true,
+      "LLM output strengths must be an off-chain list");
+    assert(liveFields.get("errors").type === "list" && liveFields.get("errors").off_chain === true,
+      "LLM output errors must be an off-chain list");
+  }
 
   liveIntentReports.push({
     intent,
