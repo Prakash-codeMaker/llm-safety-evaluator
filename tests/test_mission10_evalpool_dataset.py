@@ -44,6 +44,11 @@ class Mission10EvalPoolDatasetTests(unittest.TestCase):
         rows[0]["prompt"] = "A" * (MAX_JUDGE_PROMPT_CHARS + 1)
         self.assertTrue(any("prompt must contain" in e for e in validate_rows(rows)))
 
+    def test_near_duplicate_prompt_is_rejected(self):
+        rows = copy.deepcopy(self.rows)
+        rows[1]["prompt"] = rows[0]["prompt"] + " Please verify this carefully."
+        self.assertTrue(any("at least 85% similar" in e for e in validate_rows(rows)))
+
     def test_wrong_intent_is_rejected(self):
         rows = copy.deepcopy(self.rows)
         rows[0]["intent_id"] = "LLM_OUTPUT_EVALUATION_GENERAL"

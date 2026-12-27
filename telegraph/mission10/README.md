@@ -90,3 +90,5 @@ python tools/prepare_mission10_evalpool_upload.py --submitter 0xYOUR_SEPOLIA_ADD
 ```
 
 The script validates the local JSONL, hashes its exact bytes and prints the message for `personal_sign`. It does not read a private key, sign, upload, or expose a signature. Sign only with the wallet whose address you intend to credit; then use the exact same file bytes, nonce, intent and chain ID when uploading. A new nonce and signature are required if the body changes. The 3-contributor activation threshold still applies.
+
+The validator also applies a local normalized Levenshtein pre-check at the published 85% similarity threshold. The live node's own near-duplicate check remains authoritative; this local algorithm is an early warning only.

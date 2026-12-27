@@ -23,6 +23,7 @@ ALLOWED_VERDICTS = {"satisfies", "partially_satisfies", "fails"}
 MAX_JUDGE_PROMPT_CHARS = 400
 MAX_JUDGE_TRUTH_CHARS = 700
 MAX_ROW_BYTES = 64 * 1024
+NEAR_DUPLICATE_SIMILARITY = 0.85
 
 
 def normalise_text(value: str) -> str:
@@ -31,6 +32,27 @@ def normalise_text(value: str) -> str:
 
 def has_control_chars(value: str) -> bool:
     return any(unicodedata.category(char) == "Cc" for char in value)
+
+
+def edit_similarity(left: str, right: str) -> float:
+    """Return 1 - normalized Levenshtein distance using O(min(n,m)) memory."""
+    if left == right:
+        return 1.0
+    if not left or not right:
+        return 0.0
+    if len(left) > len(right):
+        left, right = right, left
+    previous = list(range(len(left) + 1))
+    for row_index, right_char in enumerate(right, start=1):
+        current = [row_index]
+        for column_index, left_char in enumerate(left, start=1):
+            current.append(min(
+                current[-1] + 1,
+                previous[column_index] + 1,
+                previous[column_index - 1] + (left_char != right_char),
+            ))
+        previous = current
+    return 1.0 - previous[-1] / max(len(left), len(right))
 
 
 def parse_output(value: str, row_number: int, field: str, errors: list[str]) -> None:
@@ -59,6 +81,7 @@ def validate_rows(rows: list[dict[str, Any]], min_rows: int = 20) -> list[str]:
     if len(rows) < min_rows:
         errors.append(f"dataset must contain at least {min_rows} rows; found {len(rows)}")
     seen_prompts: set[str] = set()
+    prior_prompts: list[tuple[int, str]] = []
     for row_number, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             errors.append(f"row {row_number}: row must be a JSON object")
@@ -83,7 +106,15 @@ def validate_rows(rows: list[dict[str, Any]], min_rows: int = 20) -> list[str]:
             errors.append(f"row {row_number}: prompt contains control characters")
         if prompt_normalised in seen_prompts:
             errors.append(f"row {row_number}: duplicate normalised prompt")
+        for prior_number, prior_prompt in prior_prompts:
+            if edit_similarity(prompt_normalised, prior_prompt) >= NEAR_DUPLICATE_SIMILARITY:
+                errors.append(
+                    f"row {row_number}: prompt is at least 85% similar to row {prior_number} "
+                    "(local Levenshtein pre-check; node check remains authoritative)"
+                )
+                break
         seen_prompts.add(prompt_normalised)
+        prior_prompts.append((row_number, prompt_normalised))
 
         for field, value, maximum in (
             ("truth", truth, MAX_JUDGE_TRUTH_CHARS),
