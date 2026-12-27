@@ -65,7 +65,7 @@ At the last repository audit on 27 December 2026:
 - Synthetic live smoke tests covered deterministic success, open-ended semantic examples, a clear false answer, prompt-injection resistance, and abstention when current facts or execution evidence were absent.
 - The PR is open and not merged.
 - No Miner registration, wallet signature, test-USDC bond, Sepolia gas transaction, paid Telegraph request, or production earnings are claimed.
-- A real mission-related request through **Telegraph MCP**, using a supported client/network/payment mode and a clear spending limit, is still required for the hackathon evidence. A direct HTTP call to this service is not a substitute for that MCP requirement.
+- A genuine, free **Telegraph MCP client/server interaction** is now captured by CI: `telegraph_intent` and `telegraph_find_miners` were called over stdio with no key or wallet. A paid `telegraph_ask` that actually routes a task/result to a live miner remains outstanding; no account key or funded wallet is available in this environment.
 - The miner YAML still needs to pass the official Earn dashboard's live sandbox validation before any registration.
 - A 2–5 minute demonstration and the official web submission remain outstanding.
 
@@ -91,7 +91,7 @@ A reproducible, no-key MCP preflight now runs in GitHub Actions from `tools/tele
 - The MCP response confirms the active judgment Intent, required `task` and `result` string parameters, response fields `verdict`, `reason`, `score`, and 19 current miners.
 - The same CI job then executes the separate live GHOSTCAP HTTP smoke script: structured trace pass (10/10), structured trace violation (0/10), exact-output pass (10/10), wrong arithmetic fail (0/10), and a missing-source semantic case held at `partially_satisfies / NOT_VERIFIED`.
 
-CI run for branch head `e42868c46c5cf92e36ef84dac5a5f33d504cffc3`:
+CI run for implementation head `e42868c46c5cf92e36ef84dac5a5f33d504cffc3` (the later documentation-only commit was queued separately):
 - Tests + dependency audit: passed.
 - CodeQL: passed.
 - Secret scan: passed.
@@ -99,3 +99,22 @@ CI run for branch head `e42868c46c5cf92e36ef84dac5a5f33d504cffc3`:
 - Python 3.12 step `Verify live Mission 10 provider HTTP contract`: passed.
 
 **Evidence boundary:** this establishes genuine use of the official Telegraph MCP server and its free discovery tools, plus independent live HTTP smoke tests of the GHOSTCAP endpoint. It does not establish a paid `telegraph_ask`, a routed MCP request to GHOSTCAP, miner registration, ranking, or revenue. GHOSTCAP is not yet a registered miner, so it cannot be selected as a live provider. Do not describe this free preflight as a completed paid provider request.
+
+
+## Live competitor snapshot from the official MCP result
+
+The free `telegraph_find_miners` call returned 19 catalogue entries for `TASK_EXECUTION_QUALITY_GENERAL`. Among the directly relevant active entries visible in that result were:
+
+| Rank | Provider | Listed price |
+|---:|---|---:|
+| 2 | SpendGuard Task Judge | $0.01 |
+| 3 | StackOverflow Accepted Search | $0.01 |
+| 4 | Cognivern Task Execution Quality | $0.01 |
+| 11 | Task Quality Field Preservation | $0.01 |
+| 12 | Assistwire Task Result Quality Check | $0.01 |
+| 13 | AsuraProof Strict Constraint Task Quality Judge | $0.01 |
+| 16 | Timidan rubric/schema checker | $0.01 |
+
+This is a point-in-time directory/ranking snapshot returned by MCP, not an independent benchmark. Some other entries were generic research/catalogue endpoints or had request-field mismatches, so the raw count of 19 should not be presented as 19 equally relevant competing judges.
+
+**Positioning implication:** deterministic constraints, exact arithmetic/output checks and supplied-rubric checking already exist among competitors. GHOSTCAP's differentiator must therefore be shown through instrumented trace evidence (tool call/result provenance, call-time state, causal order, visible observations, protected state and annotated effects), plus the semantic judge's explicit evidence-abstention policy. Do not claim it is better than competitors without a matched held-out benchmark and independent scoring.
