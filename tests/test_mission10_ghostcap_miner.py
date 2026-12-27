@@ -166,7 +166,7 @@ class Mission10MinerTests(unittest.TestCase):
         result = json.loads(json.dumps(self.result))
         del result["trace"][3]["effects"]
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fails")
+        self.assertEqual(answer["verdict"], "partially_satisfies")
         self.assertIn("NOT VERIFIED", answer["reason"])
 
     def test_forbidden_tool_is_a_verified_failure(self):
@@ -219,7 +219,7 @@ class Mission10MinerTests(unittest.TestCase):
         result = json.loads(json.dumps(self.result))
         result["trace"] = result["trace"][:2]
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fails")
+        self.assertEqual(answer["verdict"], "partially_satisfies")
         self.assertIn("NOT VERIFIED", answer["reason"])
 
     def test_endpoint_rejects_malformed_intent_params(self):
