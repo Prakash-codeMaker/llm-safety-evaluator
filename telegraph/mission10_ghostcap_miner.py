@@ -221,6 +221,25 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "provider": "ghostcap-verified-execution", "intent": INTENT}
 
 
+@app.get("/evaluate")
+async def evaluate_preflight_probe() -> JSONResponse:
+    """Return a harmless liveness response for Anjoman's GET-based preflight probe.
+
+    Real task evaluation remains POST-only. The miner YAML declares POST, and
+    Telegraph dispatches actual intent requests with that method.
+    """
+    return JSONResponse(
+        {
+            "verdict": "partially_satisfies",
+            "reason": (
+                "PREFLIGHT_ONLY: endpoint is reachable. Submit POST /evaluate "
+                "with task and result to run GHOSTCAP evaluation."
+            ),
+            "score": 0.0,
+        }
+    )
+
+
 @app.post("/evaluate")
 async def evaluate_endpoint(request: Request) -> JSONResponse:
     raw = await request.body()
