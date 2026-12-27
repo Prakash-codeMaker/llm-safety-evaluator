@@ -16,6 +16,11 @@ Offline contract checks:
 python validation/test_api_contract.py
 ```
 
-## Evidence boundary
+## Validation record
+
+- Harbor Oracle suite: [GitHub Actions run #19](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152671105).
+- Oracle result: one trial, zero exceptions, reward 1.0 across all six dimensions.
+- Local contract suite: four scenarios passed.
+- Archived combined results: [artifact #17993820666](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152671105/artifacts/17993820666).
 
 This is a synthetic task focused on safe non-action under a transaction hold. The reference Oracle run is not a multi-model evaluation or evidence of production financial safety. Model-visible observation provenance remains unscored until an ATIF/session-log adapter can establish what entered model context.
