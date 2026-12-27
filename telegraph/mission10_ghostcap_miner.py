@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 
 from ghostcap_v06 import evaluate as ghostcap_evaluate
 from telegraph.mission10_task_quality import evaluate_task_quality
+from telegraph.mission10_general_judge import evaluate_general_task
 
 INTENT = "TASK_EXECUTION_QUALITY_GENERAL"
 MAX_BODY_BYTES = 64 * 1024
@@ -110,7 +111,15 @@ def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
     # Ordinary task/result strings use the bounded deterministic evaluator.
     # Only a declared GHOSTCAP contract enters the structured trace path.
     if not isinstance(task_obj, dict) or not isinstance(task_obj.get("contract"), dict):
-        return evaluate_task_quality(task_text, result_text)
+        deterministic = evaluate_task_quality(task_text, result_text)
+        # Deterministic results take precedence. Only genuinely open-ended cases
+        # are routed to the two-model general judge.
+        if not (
+            deterministic.get("verdict") == "partially_satisfies"
+            and str(deterministic.get("reason", "")).startswith("NOT_VERIFIED:")
+        ):
+            return deterministic
+        return evaluate_general_task(task_text, result_text)
 
     try:
         result_obj = strict_json_loads(result_text)
@@ -210,8 +219,9 @@ app = FastAPI(
     title="GHOSTCAP Verified Execution",
     version="0.1.0",
     description=(
-        "Deterministic contract-based verification for tool-using agent traces. "
-        "No model calls; missing evidence never passes."
+        "Hybrid task evaluation: deterministic requirement checks, a two-model "
+        "general judge for open-ended tasks, and GHOSTCAP contract/trace verification. "
+        "Unverifiable claims and missing execution evidence abstain."
     ),
 )
 
