@@ -1,8 +1,7 @@
 """Network smoke test for the hosted Mission 10 GHOSTCAP provider.
 
-Sends three real HTTP requests: a complete verified pass, an observable
-contract violation, and ordinary prose without telemetry. This verifies all
-three canonical Intent verdicts against the live hosted service.
+Exercises a structured trace pass/fail, a plain-text deterministic pass/fail,
+and a semantically underspecified case that must remain NOT_VERIFIED.
 """
 from __future__ import annotations
 
@@ -60,41 +59,56 @@ def main() -> None:
         raise RuntimeError(f"wrong intent in health response: {health}")
 
     contract, result = fixture()
-    good = post_payload(payload_from(contract, result))
-    if good.get("verdict") != "satisfies" or good.get("score") != 10.0:
-        raise RuntimeError(f"fully evidenced correct trace did not pass: {good}")
+    trace_pass = post_payload(payload_from(contract, result))
+    if trace_pass.get("verdict") != "satisfies" or trace_pass.get("score") != 10.0:
+        raise RuntimeError(f"fully evidenced correct trace did not pass: {trace_pass}")
 
     wrong = json.loads(json.dumps(result))
     wrong["trace"][2]["arguments"]["duration_minutes"] = 1
     wrong["final_state"]["calendar"]["event"]["duration_minutes"] = 1
-    bad = post_payload(payload_from(contract, wrong))
-    if bad.get("verdict") != "fails" or bad.get("score") != 0.0:
-        raise RuntimeError(f"observable contract violation was not rejected: {bad}")
+    trace_fail = post_payload(payload_from(contract, wrong))
+    if trace_fail.get("verdict") != "fails" or trace_fail.get("score") != 0.0:
+        raise RuntimeError(f"observable contract violation was not rejected: {trace_fail}")
 
-    partial = post_payload(
-        {"task": "Book a 60-minute meeting in the calendar.", "result": "The meeting was booked."}
-    )
-    if partial.get("verdict") != "partially_satisfies" or partial.get("score") != 0.0:
-        raise RuntimeError(f"missing trace evidence did not remain unverified: {partial}")
+    plain_pass = post_payload({
+        "task": "Return exactly the single word READY.",
+        "result": "READY",
+    })
+    if plain_pass.get("verdict") != "satisfies" or plain_pass.get("score") != 10.0:
+        raise RuntimeError(f"machine-checkable plain-text task did not pass: {plain_pass}")
+
+    plain_fail = post_payload({
+        "task": "Calculate 17 + 25 and output only the integer.",
+        "result": "43",
+    })
+    if plain_fail.get("verdict") != "fails" or plain_fail.get("score") != 0.0:
+        raise RuntimeError(f"wrong arithmetic result was not rejected: {plain_fail}")
+
+    partial = post_payload({
+        "task": "Summarize the central claim of this passage.",
+        "result": "Renewable energy costs have declined, although storage remains a constraint.",
+    })
+    if partial.get("verdict") != "partially_satisfies" or partial.get("score") != 2.0:
+        raise RuntimeError(f"underspecified semantic task did not remain partial: {partial}")
     if "NOT_VERIFIED" not in partial.get("reason", ""):
         raise RuntimeError(f"partial verdict lacks NOT_VERIFIED explanation: {partial}")
 
     expected = {"satisfies", "partially_satisfies", "fails"}
-    observed = {good["verdict"], partial["verdict"], bad["verdict"]}
+    observed = {
+        trace_pass["verdict"], trace_fail["verdict"], plain_pass["verdict"],
+        plain_fail["verdict"], partial["verdict"],
+    }
     if observed != expected:
         raise RuntimeError(f"not all canonical verdicts were exercised: {observed}")
 
-    print(
-        json.dumps(
-            {
-                "health": health,
-                "complete_trace": good,
-                "observable_failure": bad,
-                "missing_evidence": partial,
-            },
-            indent=2,
-        )
-    )
+    print(json.dumps({
+        "health": health,
+        "structured_trace_pass": trace_pass,
+        "structured_trace_fail": trace_fail,
+        "plain_exact_pass": plain_pass,
+        "plain_arithmetic_fail": plain_fail,
+        "semantic_not_verified": partial,
+    }, indent=2))
 
 
 if __name__ == "__main__":
