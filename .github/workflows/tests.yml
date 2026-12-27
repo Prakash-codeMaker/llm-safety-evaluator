@@ -168,9 +168,11 @@ jobs:
       - name: Install PostgreSQL action-ledger dependencies
         run: python -m pip install -r requirements-test.txt ".[postgres-action-ledger]"
       - name: Compile PostgreSQL action-ledger adapter and tests
-        run: python -m compileall -q ghostcap_v06/postgres_action_gateway.py tests/test_ghostcap_postgres_cross_host_action_ledger.py
+        run: python -m compileall -q ghostcap_v06/postgres_action_gateway.py ghostcap_v06/action_gateway_service.py tests/test_ghostcap_postgres_cross_host_action_ledger.py
       - name: Test multi-process shared PostgreSQL idempotency and signed receipts
         run: python -m unittest discover -s tests -p "test_ghostcap_postgres_cross_host_action_ledger.py" -v
+      - name: Smoke-test authenticated action service CLI
+        run: ghostcap-action-service --help > /dev/null
 
   # Keep 0.28.0 as the reproducible default while checking the newest SDK
   # release for lifecycle-hook compatibility before changing that pin.
