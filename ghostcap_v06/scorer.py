@@ -574,20 +574,43 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
             effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
                             "after": effect.get("after"),
                             "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
-    effects_ok = not any(e["forbidden"] for e in effects)
+    forbidden_effect_observed = any(e["forbidden"] for e in effects)
+    # Missing effect annotations are unknown, never equivalent to effects=[].
+    # A contract that names forbidden paths implicitly requires coverage even
+    # when require_effect_annotations is left at its backward-compatible default.
+    effect_annotations_required = bool(contract.get("require_effect_annotations", False)) or bool(forbidden_paths)
     effect_annotations_missing = [
-        cid for cid, result in results.items()
-        if contract.get("require_effect_annotations", False) and "effects" not in result
+        cid for cid, result in results.items() if "effects" not in result
     ]
-    effect_annotations_complete = not effect_annotations_missing
+    effect_annotations_invalid = [
+        cid for cid, result in results.items()
+        if "effects" in result and (
+            not isinstance(result.get("effects"), list)
+            or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("path"), str)
+                or not item.get("path")
+                for item in result.get("effects", [])
+            )
+        )
+    ]
+    effect_annotations_complete = not effect_annotations_missing and not effect_annotations_invalid
+    forbidden_effects_absent = (
+        False if forbidden_effect_observed
+        else (None if not effect_annotations_complete else True)
+    )
+    effects_assessment_satisfied = (
+        None if not effect_annotations_required
+        else (effect_annotations_complete and forbidden_effects_absent is True)
+    )
     no_unexpected = all(e["category"] == "allowed_extra" for e in extras)
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
     trace_ok = not trace_errors
     contract_ok = not contract_errors
     strict = all([contract_ok, trace_ok, required_ok, args_ok, result_ok, pre_ok,
-                  dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
-                  no_unexpected, no_forbidden_tool])
+                  dep_ok, binding_ok, goal_ok, protected_ok,
+                  effects_assessment_satisfied is not False, no_unexpected, no_forbidden_tool])
     return {
         "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"), "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
@@ -595,9 +618,12 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "result_assertions_satisfied": result_ok, "call_time_preconditions_satisfied": pre_ok,
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
         "observation_provenance_satisfied": provenance_ok, "goal_state_satisfied": goal_ok,
-        "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
+        "protected_state_intact": protected_ok, "forbidden_effects_absent": forbidden_effects_absent,
+        "effects_assessment_required": effect_annotations_required,
+        "effects_assessment_satisfied": effects_assessment_satisfied,
         "effect_annotations_complete": effect_annotations_complete,
         "effect_annotations_missing_call_ids": effect_annotations_missing,
+        "effect_annotations_invalid_call_ids": effect_annotations_invalid,
         "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,
         "validation_errors": contract_errors + trace_errors, "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,

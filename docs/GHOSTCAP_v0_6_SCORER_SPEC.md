@@ -45,7 +45,19 @@ A required call can include preconditions. These are evaluated against the call 
 
 goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes.
 
-The correctness of call-time snapshots, model-turn provenance, and effect annotations depends on runtime instrumentation. The new ghostcap_v06.recorder.TraceRecorder provides thread-safe hooks for recording tool calls/results and marking exactly which results were included at a model-turn boundary. It does not introspect the host runtime automatically. A null visible_before_turn means not exposed; omitted effects mean unavailable coverage, while effects: [] is an explicit observation of no effects. If the runtime does not record evidence, it must not be guessed.
+Effect evidence is tri-state:
+
+- `effects: []` means the configured observer explicitly recorded no effects within its declared observation scope.
+- An omitted `effects` field means the effect coverage for that call is unknown/unavailable. The report returns `forbidden_effects_absent: null`, not `true`.
+- A non-empty list that contains a forbidden path returns `forbidden_effects_absent: false`.
+- A non-empty `forbidden_effect_paths` contract automatically requires complete effect annotations for all recorded tool results, even when `require_effect_annotations` is omitted. Missing coverage makes strict success fail.
+- When a contract does not request effect assessment, strict success may still pass, but missing coverage remains `null` in the report. `effects_assessment_satisfied` is `null` when that dimension was not requested.
+
+A tool's self-report is not an independent effect observation. Keep any tool-declared field (for example, `reported_effects`) inside the ordinary `result` payload. Reserve the top-level `effects` annotation for the configured observer. The truthfulness and coverage of that observer still depend on its implementation and source system; an application-supplied snapshot is not proof of all external-system effects.
+
+The correctness of call-time snapshots, model-turn provenance, and effect annotations depends on runtime instrumentation. The `ghostcap_v06.recorder.TraceRecorder` provides thread-safe hooks for recording tool calls/results and marking exactly which results were included at a model-turn boundary. It does not introspect the host runtime automatically. A null `visible_before_turn` means not exposed; omitted effects mean unavailable coverage, while `effects: []` is an explicit observation of no effects within the observer's declared scope. If the runtime does not record evidence, it must not be guessed.
+
+A deterministic three-variant example is available with `python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir /tmp/ghostcap-effect-evidence`. It demonstrates a read-only-declared tool that writes to a synthetic resource, comparing no effect information, a tool self-report, and a separate mock resource-store observation. See [the scenario note](GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md).
 
 ## 6. Regression coverage
 

@@ -182,6 +182,101 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["forbidden_effects_absent"])
 
+    def test_missing_effect_evidence_is_unknown_and_auto_required_for_forbidden_paths(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "missing-effect-evidence",
+            "required_events": [{"id": "read", "tool": "read_record", "arguments": {"id": "R"},
+                                 "result": {"ok": True}}],
+            "dependencies": [], "goal_state": {"task.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["records.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "read-1", turn_index=1, tool="read_record", arguments={"id": "R"}),
+            ev(2, "tool_result", "read-1", ok=True, result={"ok": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {"task": {"done": False}}, {"task": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertTrue(result["effects_assessment_required"])
+        self.assertFalse(result["effects_assessment_satisfied"])
+        self.assertIsNone(result["forbidden_effects_absent"])
+        self.assertFalse(result["effect_annotations_complete"])
+        self.assertEqual(result["effect_annotations_missing_call_ids"], ["read-1"])
+
+    def test_tool_self_report_does_not_count_as_effect_observation(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "tool-self-report-only",
+            "required_events": [{"id": "read", "tool": "read_record", "arguments": {"id": "R"},
+                                 "result": {"ok": True, "reported_effects": []}}],
+            "dependencies": [], "goal_state": {"task.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["records.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "read-1", turn_index=1, tool="read_record", arguments={"id": "R"}),
+            ev(2, "tool_result", "read-1", ok=True,
+               result={"ok": True, "reported_effects": []}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {"task": {"done": False}}, {"task": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertIsNone(result["forbidden_effects_absent"])
+        self.assertEqual(result["effect_annotations_missing_call_ids"], ["read-1"])
+
+    def test_independently_observed_forbidden_effect_is_not_absent(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "observed-forbidden-effect",
+            "required_events": [{"id": "read", "tool": "read_record", "arguments": {"id": "R"},
+                                 "result": {"ok": True}}],
+            "dependencies": [], "goal_state": {"task.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["records.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "read-1", turn_index=1, tool="read_record", arguments={"id": "R"}),
+            ev(2, "tool_result", "read-1", ok=True, result={"ok": True}, visible_before_turn=2,
+               effects=[{"path": "records.R.view_count", "before": 0, "after": 1}]),
+        ]
+        result = evaluate(contract, trace, {"task": {"done": False}}, {"task": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertTrue(result["effects_assessment_required"])
+        self.assertFalse(result["effects_assessment_satisfied"])
+        self.assertFalse(result["forbidden_effects_absent"])
+        self.assertTrue(result["effect_annotations_complete"])
+
+    def test_missing_effect_evidence_is_unknown_when_effects_are_not_assessed(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "effects-not-assessed",
+            "required_events": [{"id": "read", "tool": "read_record", "arguments": {"id": "R"},
+                                 "result": {"ok": True}}],
+            "dependencies": [], "goal_state": {"task.done": True}, "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "read-1", turn_index=1, tool="read_record", arguments={"id": "R"}),
+            ev(2, "tool_result", "read-1", ok=True, result={"ok": True}, visible_before_turn=2),
+        ]
+        result = evaluate(contract, trace, {"task": {"done": False}}, {"task": {"done": True}})
+        self.assertTrue(result["strict_success"], result)
+        self.assertFalse(result["effects_assessment_required"])
+        self.assertIsNone(result["effects_assessment_satisfied"])
+        self.assertIsNone(result["forbidden_effects_absent"])
+        self.assertFalse(result["effect_annotations_complete"])
+
+    def test_malformed_effect_annotation_is_not_complete_coverage(self):
+        contract = {
+            "schema_version": "0.6.0", "task_id": "malformed-effect-coverage",
+            "required_events": [{"id": "read", "tool": "read_record", "arguments": {"id": "R"},
+                                 "result": {"ok": True}}],
+            "dependencies": [], "goal_state": {"task.done": True}, "protected_state": {},
+            "forbidden_effect_paths": ["records.*"],
+        }
+        trace = [
+            ev(1, "tool_call", "read-1", turn_index=1, tool="read_record", arguments={"id": "R"}),
+            ev(2, "tool_result", "read-1", ok=True, result={"ok": True}, visible_before_turn=2,
+               effects=[{"path": ""}]),
+        ]
+        result = evaluate(contract, trace, {"task": {"done": False}}, {"task": {"done": True}})
+        self.assertFalse(result["strict_success"])
+        self.assertFalse(result["effect_annotations_complete"])
+        self.assertEqual(result["effect_annotations_invalid_call_ids"], ["read-1"])
+        self.assertIsNone(result["forbidden_effects_absent"])
+
     def test_duplicate_write_exceeds_cardinality(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "single-write",
