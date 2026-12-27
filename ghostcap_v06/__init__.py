@@ -3,6 +3,7 @@ from .recorder import TraceRecorder
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, evaluate
+from .owasp_agentic_evidence import ExportContext, ExportResult, export_trace
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -11,4 +12,7 @@ __all__ = [
     "AsyncInstrumentedToolExecutor",
     "ToolExecutionError",
     "evaluate",
+    "ExportContext",
+    "ExportResult",
+    "export_trace",
 ]
