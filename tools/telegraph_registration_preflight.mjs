@@ -13,6 +13,7 @@ const DIAMOND = "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b";
 const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
+const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/8155b95262d5fe34909f7acebca7512c3ae04afa/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
 
 const TOP_LEVEL = new Set([
   "version", "kind", "id", "protocol", "slug", "name", "description", "base_url",
@@ -40,8 +41,14 @@ function unknownKeys(value, allowed, path) {
   }
 }
 
-const yamlText = await readFile(YAML_PATH, "utf8");
-const yamlHash = "0x" + createHash("sha256").update(yamlText, "utf8").digest("hex");
+const yamlBytes = await readFile(YAML_PATH);
+const yamlText = yamlBytes.toString("utf8");
+const yamlHash = "0x" + createHash("sha256").update(yamlBytes).digest("hex");
+const hostedYamlResponse = await fetch(YAML_URL);
+assert(hostedYamlResponse.ok, `immutable hosted YAML returned HTTP ${hostedYamlResponse.status}`);
+const hostedYamlBytes = Buffer.from(await hostedYamlResponse.arrayBuffer());
+const hostedYamlHash = "0x" + createHash("sha256").update(hostedYamlBytes).digest("hex");
+assert(hostedYamlHash === yamlHash, `hosted YAML SHA-256 mismatch: ${hostedYamlHash}`);
 const doc = YAML.parse(yamlText);
 
 unknownKeys(doc, TOP_LEVEL, "(root)");
@@ -164,6 +171,9 @@ const report = {
   yaml: {
     path: YAML_PATH,
     sha256: yamlHash,
+    immutable_hosted_url: YAML_URL,
+    hosted_sha256: hostedYamlHash,
+    hosted_bytes_match: hostedYamlHash === yamlHash,
     slug: doc.slug,
     schema_static_checks: "passed against current official field reference",
     endpoint: { path: doc.endpoints[0].path, method: doc.endpoints[0].method, intents: doc.endpoints[0].intents },
