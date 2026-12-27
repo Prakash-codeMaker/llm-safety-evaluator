@@ -32,7 +32,7 @@ The repository-local compatibility command remains available at `tools/run_ghost
 
 ## Optional Pydantic AI integration
 
-An optional adapter is available for the pinned `pydantic-ai==2.84.0` release:
+An optional adapter is available on Python 3.11+ for the pinned `pydantic-ai==2.84.0` release:
 
 ```bash
 python -m pip install ".[pydantic-ai]"
