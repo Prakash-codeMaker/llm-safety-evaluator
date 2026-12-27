@@ -31,16 +31,23 @@ jobs:
       - name: Install Harbor
         run: uv tool install harbor
 
-      - name: Run API contract and negative-control checks
+      - name: Run order-refund contract and negative-control checks
         working-directory: benchmarks/harbor/ghostcap-order-refund-001
+        run: python validation/test_api_contract.py
+
+      - name: Run disputed-hold contract and negative-control checks
+        working-directory: benchmarks/harbor/ghostcap-refund-hold-002
         run: python validation/test_api_contract.py
 
       # Harbor merges the task's Compose overlay with its generated "main"
       # service. Validate the complete topology via the Oracle runtime below,
       # not by parsing the overlay as a standalone Compose project.
 
-      - name: Run Harbor Oracle trial
+      - name: Run Harbor Oracle trial — full refund
         run: harbor run -p benchmarks/harbor/ghostcap-order-refund-001 -a oracle
+
+      - name: Run Harbor Oracle trial — disputed hold
+        run: harbor run -p benchmarks/harbor/ghostcap-refund-hold-002 -a oracle
 
       - name: Preserve Harbor Oracle result and logs
         if: always()
