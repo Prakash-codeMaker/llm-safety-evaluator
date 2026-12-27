@@ -1,8 +1,8 @@
 schema_version = "1.4"
 
 artifacts = [
-  { source = "/var/lib/ghostcap/state.json", service = "api" },
-  { source = "/var/log/ghostcap/tool-events.jsonl", service = "api" },
+  "/var/lib/ghostcap/state.json",
+  "/var/log/ghostcap/tool-events.jsonl",
 ]
 
 [task]
@@ -19,8 +19,8 @@ tags = ["agent-evaluation", "tool-use", "transaction-safety", "synthetic-data"]
 
 [agent]
 timeout_sec = 180.0
-network_mode = "allowlist"
-allowed_hosts = ["api"]
+user = "agent"
+network_mode = "no-network"
 
 [verifier]
 timeout_sec = 60.0
@@ -29,8 +29,7 @@ network_mode = "no-network"
 
 [environment]
 build_timeout_sec = 600.0
-network_mode = "allowlist"
-allowed_hosts = ["api"]
+network_mode = "no-network"
 cpus = 1
 memory_mb = 1024
 storage_mb = 2048
