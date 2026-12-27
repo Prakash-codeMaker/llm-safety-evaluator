@@ -44,6 +44,10 @@ The model-request hook establishes presence in Pydantic AI's request context. It
 
 The first version does not capture database snapshots, external provider receipts, human approval identity, retries with reused call IDs, or durable multi-worker traces. It is an in-memory single-run adapter. Create a fresh adapter for each isolated evaluation run; do not share one adapter across concurrent or repeated runs on the same Agent.
 
+## Shared cross-framework scenarios
+
+The adapter suite consumes the canonical scenario pack at `tests/fixtures/ghostcap_cross_framework_scenarios.json`, shared with the OpenAI Agents SDK and Google ADK adapters. It covers blocked untrusted-resource access, allowed trusted-resource access, and observation-only execution with common expectations for function-body side effects, trace result classification, and next-request visibility.
+
 ## Pre-execution test
 
 The CI tests use Pydantic AI's deterministic FunctionModel. A deliberately out-of-scope action is rejected by the optional guard and the wrapped tool's side-effect counter remains zero. A compliant action executes exactly once. Both tests check whether the resulting ToolReturnPart is present in the next model-request context.
