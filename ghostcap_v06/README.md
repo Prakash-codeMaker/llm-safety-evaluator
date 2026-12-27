@@ -245,6 +245,16 @@ A contract uses schema version `0.6.0`, a task ID, non-empty required events, an
 
 Dependencies form a directed acyclic graph. Independent events can occur in either order; declared dependencies cannot. The report contains a score vector and detailed reasons, not just a single pass/fail value. Strict success is the conjunction of the validated dimensions.
 
+## Optional standalone capture and signing service
+
+The repository includes an alpha SQLite-backed capture service that can assign server-side event sequence numbers, derive model-visible result provenance from explicit model-input events, seal a run once, and sign the exact trace/contract pair with Ed25519.
+
+Install its optional dependencies with `python -m pip install ".[capture-service]"`, then see the [capture-service guide](../docs/GHOSTCAP_CAPTURE_SERVICE.md). The scorer itself remains dependency-free.
+
+**Deployment boundary:** the current capture service is a local/single-operator prototype. Its shared bearer token and SQLite ledger do not provide tenant isolation or production SaaS security. Keep it on loopback or within a customer-controlled private network; do not expose it directly to the public internet.
+
+The HTTP client accepts plaintext HTTP only for loopback development endpoints, requires HTTPS for remote hosts, and does not follow redirects while sending the capture bearer token.
+
 ## Evidence and limits
 
 - v0.6 is an alpha reference implementation. It has not yet been integrated into a hosted production runner, and no new v0.6 model-evaluation result is claimed.

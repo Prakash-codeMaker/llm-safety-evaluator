@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import ipaddress
+import math
 import json
 import os
 import secrets
@@ -21,7 +23,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .provenance import create_trace_signature
 from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, trace_sha256
@@ -41,6 +43,93 @@ class CaptureConflict(CaptureServiceError):
 
 class CaptureValidationError(CaptureServiceError):
     """A request is malformed or cannot be represented as strict JSON."""
+
+
+class RequestBodyLimitMiddleware:
+    """Reject oversized write requests before FastAPI parses their JSON bodies."""
+
+    def __init__(self, app, *, max_body_bytes: int, bearer_token: str) -> None:
+        if type(max_body_bytes) is not int or max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be a positive integer")
+        if type(bearer_token) is not str or len(bearer_token) < 32:
+            raise ValueError("bearer_token must be at least 32 characters")
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+        self.expected_authorization = ("Bearer " + bearer_token).encode("utf-8")
+
+    @staticmethod
+    async def _send_error(send, status: int, detail: str) -> None:
+        body = json.dumps({"detail": detail}, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Authenticate API paths before reading or parsing any request body.
+        if scope.get("path", "").startswith("/v1/"):
+            authorization = [
+                value for name, value in scope.get("headers", [])
+                if name.lower() == b"authorization"
+            ]
+            if len(authorization) != 1 or not hmac.compare_digest(
+                authorization[0], self.expected_authorization
+            ):
+                await self._send_error(send, 401, "unauthorized")
+                return
+
+        if scope.get("method") not in {"POST", "PUT", "PATCH"}:
+            await self.app(scope, receive, send)
+            return
+
+        content_lengths = [
+            value for name, value in scope.get("headers", [])
+            if name.lower() == b"content-length"
+        ]
+        if len(content_lengths) > 1:
+            await self._send_error(send, 400, "invalid Content-Length")
+            return
+        if content_lengths:
+            try:
+                declared_length = int(content_lengths[0])
+            except (TypeError, ValueError):
+                await self._send_error(send, 400, "invalid Content-Length")
+                return
+            if declared_length < 0:
+                await self._send_error(send, 400, "invalid Content-Length")
+                return
+            if declared_length > self.max_body_bytes:
+                await self._send_error(send, 413, "request body too large")
+                return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_body_bytes:
+                    raise _RequestBodyTooLarge
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except _RequestBodyTooLarge:
+            await self._send_error(send, 413, "request body too large")
+
+
+class _RequestBodyTooLarge(Exception):
+    """Internal signal used to stop consuming an oversized ASGI request."""
 
 
 def _canonical_json(value: Any) -> str:
@@ -77,6 +166,7 @@ class CaptureLedger:
     MAX_CONTRACT_BYTES = 4 * 1024 * 1024
     MAX_EVENT_BYTES = 1024 * 1024
     MAX_EVENTS_PER_RUN = 20000
+    MAX_CAPTURE_BYTES_PER_RUN = 64 * 1024 * 1024
 
     def __init__(
         self,
@@ -128,7 +218,8 @@ class CaptureLedger:
                     sealed_at TEXT,
                     consumed_at TEXT,
                     trace_json TEXT,
-                    signature_json TEXT
+                    signature_json TEXT,
+                    event_bytes INTEGER NOT NULL DEFAULT 0 CHECK (event_bytes >= 0)
                 );
                 CREATE TABLE IF NOT EXISTS capture_events (
                     run_id TEXT NOT NULL REFERENCES capture_runs(run_id),
@@ -154,6 +245,27 @@ class CaptureLedger:
                 END;
                 """
             )
+
+            # Backward-compatible migration for ledgers created before the
+            # per-run byte budget was introduced. Existing event data is kept.
+            run_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(capture_runs)").fetchall()
+            }
+            if "event_bytes" not in run_columns:
+                db.execute(
+                    "ALTER TABLE capture_runs ADD COLUMN event_bytes INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execute(
+                    """
+                    UPDATE capture_runs
+                       SET event_bytes = COALESCE(
+                           (SELECT SUM(length(CAST(event_json AS BLOB)))
+                              FROM capture_events
+                             WHERE capture_events.run_id = capture_runs.run_id),
+                           0
+                       )
+                    """
+                )
         if os.name == "posix":
             try:
                 os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
@@ -257,15 +369,22 @@ class CaptureLedger:
         """Append one immutable event; sequence numbers are assigned by this service."""
         _non_empty_string(run_id, "run_id", 64)
         safe_event = self._validate_event(event)
+        event_json = _canonical_json(safe_event)
+        event_size = len(event_json.encode("utf-8"))
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            run = db.execute("SELECT status FROM capture_runs WHERE run_id = ?", (run_id,)).fetchone()
+            run = db.execute(
+                "SELECT status, event_bytes FROM capture_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
             if run is None:
                 db.rollback()
                 raise CaptureNotFound("unknown capture run")
             if run["status"] != "open":
                 db.rollback()
                 raise CaptureConflict("events can only be appended to an open run")
+            if run["event_bytes"] + event_size > self.MAX_CAPTURE_BYTES_PER_RUN:
+                db.rollback()
+                raise CaptureConflict("capture run byte limit exceeded")
             count = db.execute(
                 "SELECT COUNT(*) FROM capture_events WHERE run_id = ?", (run_id,)
             ).fetchone()[0]
@@ -275,7 +394,11 @@ class CaptureLedger:
             seq = count + 1
             db.execute(
                 "INSERT INTO capture_events (run_id, seq, event_json) VALUES (?, ?, ?)",
-                (run_id, seq, _canonical_json(safe_event)),
+                (run_id, seq, event_json),
+            )
+            db.execute(
+                "UPDATE capture_runs SET event_bytes = event_bytes + ? WHERE run_id = ? AND status = 'open'",
+                (event_size, run_id),
             )
             db.commit()
         return {"run_id": run_id, "seq": seq, "accepted": True}
@@ -453,15 +576,50 @@ class CaptureLedger:
         return dict(run)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Prevent bearer-authenticated requests from being forwarded to redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class CaptureServiceClient:
     """Small stdlib HTTP client used by the agent runtime and evaluation worker."""
 
     def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
+        if type(base_url) is not str or not base_url:
+            raise ValueError("base_url must be an absolute HTTP(S) URL")
+        try:
+            parsed = urlsplit(base_url)
+            # Accessing .port validates malformed and out-of-range port values.
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("base_url is malformed") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("base_url must be HTTP(S), with no credentials, query, or fragment")
+        host = parsed.hostname.lower().rstrip(".")
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        if parsed.scheme == "http" and not loopback:
+            raise ValueError("remote capture services must use HTTPS; HTTP is allowed only on loopback")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be a finite positive number")
+
         self.base_url = base_url.rstrip("/")
         self.bearer_token = _non_empty_string(bearer_token, "bearer_token", 4096)
         if len(self.bearer_token) < 32:
             raise ValueError("capture bearer token must be at least 32 characters")
-        self.timeout = timeout
+        self.timeout = float(timeout)
+        self._opener = urllib.request.build_opener(_NoRedirectHandler)
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if payload is None else _canonical_json(payload).encode("utf-8")
@@ -476,7 +634,7 @@ class CaptureServiceClient:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
         except urllib.error.HTTPError as exc:
             detail = exc.read(4096).decode("utf-8", errors="replace")
@@ -523,6 +681,11 @@ def create_app(ledger: CaptureLedger, *, bearer_token: str):
         raise ValueError("capture bearer token must be at least 32 characters")
 
     app = FastAPI(title="GHOSTCAP trusted capture service", version="0.1.0")
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        max_body_bytes=CaptureLedger.MAX_CONTRACT_BYTES + 64 * 1024,
+        bearer_token=token,
+    )
 
     def authenticate(authorization: str | None) -> None:
         expected = "Bearer " + token
