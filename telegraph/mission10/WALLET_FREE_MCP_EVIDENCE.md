@@ -1,23 +1,30 @@
 # GHOSTCAP — wallet-free Telegraph MCP evidence route
 
-This route is separate from miner registration. It allows a signed-in Anjoman email/Google account to make a genuine, paid Telegraph MCP request using an API key, without creating or managing a blockchain wallet in the local environment.
+This route is separate from miner registration. It lets a signed-in Anjoman email/Google account make one paid Telegraph MCP request using an API key, without creating or managing a blockchain wallet or private key locally.
 
-## Why this path works
+## How this works
 
-- Anjoman API-key mode supports email, Google or wallet accounts. The Anjoman account pays for calls; the agent does not hold a wallet private key.
-- Email/Google accounts have an Anjoman Solana address. In key mode, `TELEGRAPH_KEY_PAYMENT=solana` lets the account pay with USDC on Solana Devnet.
-- Circle's faucet can send test USDC on Solana Devnet to that account-generated address; no SOL is needed for the faucet transfer.
-- The official Telegraph MCP server supports API-key mode. This workflow uses version 2.4.4 and one mission-related `telegraph_ask`, capped at $0.01.
+- Sign in to Anjoman with email or Google.
+- Claim Telegraph test USDC from Anjoman's own faucet and deposit it into the account from the website.
+- Create an Anjoman API key. Its key mode pays from the account's escrow balance by default.
+- The official Telegraph MCP server accepts `TELEGRAPH_API_KEY`; it does not need a wallet, gas or local signing.
+- This workflow fixes payment to `escrow`, caps each ask at $0.01 and caps the MCP server's daily local allowance at $0.01. Before asking, it makes a free `telegraph_account` call and verifies that spendable balance and daily allowance can cover the one ask.
+
+Official guides:
+- API key setup: https://anjoman.ai/docs/using/api-keys
+- MCP setup: https://anjoman.ai/docs/using/mcp-server
+- Faucet: https://anjoman.ai/dashboard/faucet
+- API keys: https://anjoman.ai/dashboard/api-keys
 
 ## One-time account setup
 
 1. Sign in to Anjoman with email or Google: https://anjoman.ai/
-2. In the wallet menu, copy the account's Solana address (this is part of the Anjoman account; it is not a personal wallet setup).
-3. Open https://faucet.circle.com/, choose Solana Devnet, and request a small amount of test USDC for that address. Circle's faucet may apply its own eligibility/rate limits.
-4. Open https://anjoman.ai/dashboard/api-keys and create an API key. Copy it immediately; it is shown only once.
-5. In the GitHub repository, add an Actions secret named `TELEGRAPH_API_KEY` with that key. Do not put the key in source files, issues, logs or chat.
+2. Open the wallet menu and choose **Deposit**. On testnet, use the faucet at https://anjoman.ai/dashboard/faucet, then deposit the test USDC through the website. This is not real money.
+3. Check that the account's **Available** balance is at least $0.01.
+4. Open https://anjoman.ai/dashboard/api-keys and create a key. Name it `GHOSTCAP Mission 10 CI`. You can set an expiry if desired. Copy the key immediately; it is shown once and starts with `anjoman_` (legacy `tgk_` keys also work).
+5. In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**. Create `TELEGRAPH_API_KEY` and paste the key there. Never place the key in source files, issues, logs, artifacts or this chat. Do not paste it into a GitHub Actions log.
 
-Alternatively, an Anjoman account may pay from its Sepolia escrow balance. In that case, choose `escrow` when dispatching the workflow and ensure the Anjoman account's escrow balance is funded.
+The API key cannot deposit, withdraw or create other keys; those actions must be done while signed in on the Anjoman website.
 
 ## Run the evidence workflow
 
@@ -25,21 +32,21 @@ After this workflow is merged to the default branch and the secret is installed:
 
 1. Open GitHub Actions → **Telegraph account-backed MCP evidence**.
 2. Select **Run workflow**.
-3. Choose `solana` for email/Google account-funded Solana Devnet payment, or `escrow` for a funded Sepolia escrow.
-4. The job calls `telegraph_account` (read-only) and then makes exactly one `telegraph_ask` for `TASK_EXECUTION_QUALITY_GENERAL`. The max request budget and daily local cap are both $0.01.
-5. Download the artifact `ghostcap-telegraph-account-mcp-evidence` and add the result/receipt to the hackathon evidence pack.
+3. The job calls `telegraph_account` for a read-only balance/limit check. If the spendable balance is below $0.01, or the daily cap has no room, the workflow stops before making a paid ask.
+4. If the preflight is green, the job makes exactly one `telegraph_ask` for the canonical `TASK_EXECUTION_QUALITY_GENERAL` Intent with task/result parameters and a $0.01 max budget.
+5. Download the artifact `ghostcap-telegraph-account-mcp-evidence` and add the result and receipt to the hackathon evidence pack.
 
-The workflow is manual, not part of routine CI. It will not run a paid request on every commit.
+The workflow is manual, not part of routine CI. It does not run paid requests on commits. Each manual run is independently capped at $0.01; do not dispatch it repeatedly.
 
 ## What this proves — and what it does not
 
-It proves a genuine, account-backed MCP request to Telegraph for a Mission 10 task/result. It does not prove that GHOSTCAP itself received the request: that requires GHOSTCAP to be registered and eligible for routing. It also does not prove miner registration, activation, earnings, independent consuming groups or a ranking change.
+It proves a genuine, account-backed MCP request to Telegraph for a Mission 10 task/result, including the returned response and payment accounting. It does not prove GHOSTCAP itself received the request: the network may route the request to a different provider. A GHOSTCAP-specific routed ask requires GHOSTCAP to be registered, independently validated and eligible for routing. It also does not prove miner activation, earnings, independent consuming groups or a ranking change.
 
 ## Still required for the Miner / Provider entry
 
-- The GHOSTCAP miner-owner must sign the on-chain registration, or a relayer must submit the miner-owner's EIP-712 signature. The bond is paid by the owner wallet. A relayer cannot replace that signature.
-- The official Earn UI endpoint sandbox test remains outstanding. The public validation route is currently documented as unavailable (HTTP 405).
-- Once the miner is live and validated, make at least one genuine routed request to GHOSTCAP itself and capture its receipt/delivery metadata.
+- The GHOSTCAP miner-owner must sign the on-chain registration, or a relayer must submit the owner's EIP-712 signature. The bond is paid by the owner wallet. A relayer cannot replace that signature.
+- The official Earn UI endpoint sandbox test remains outstanding. The documented validation endpoint currently responds HTTP 405; no sandbox pass is claimed.
+- Once the miner is live and validated, make a genuine routed request to GHOSTCAP itself and capture its receipt/delivery metadata.
 - Complete the 2–5 minute demo and official submission.
 
-No wallet is created by this workflow; no private key is requested or stored.
+No wallet is created by this workflow, and no private key is requested or stored.
