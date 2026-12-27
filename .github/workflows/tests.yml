@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard"]
+    branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard", "ghostcap/scorer-strict-json-inputs-v2"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}

@@ -326,8 +326,17 @@ def verify_verification_receipt(
         errors.append("verification receipt is for a different evidence bundle")
 
     file_digests = receipt.get("evidence_file_sha256")
-    if type(file_digests) is not dict or set(file_digests) != set(BUNDLE_FILES.values()):
-        errors.append("evidence_file_sha256 must contain the five required bundle file digests")
+    required_file_digests = set(BUNDLE_FILES.values())
+    supported_file_digests = required_file_digests | set(BUNDLE_OPTIONAL_FILES.values())
+    if (
+        type(file_digests) is not dict
+        or not required_file_digests.issubset(set(file_digests))
+        or not set(file_digests).issubset(supported_file_digests)
+    ):
+        errors.append(
+            "evidence_file_sha256 must contain the five required bundle file digests "
+            "and only supported optional members"
+        )
     elif any(type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in file_digests.values()):
         errors.append("evidence file digests must be lowercase 64-character SHA-256 values")
 

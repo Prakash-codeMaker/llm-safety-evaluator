@@ -261,6 +261,36 @@ class OfflineEvidenceBundleTests(unittest.TestCase):
             self.make_receipt(report)
 
 
+    def test_signed_receipt_round_trips_with_optional_action_receipts_member(self):
+        self.write_bundle(action_receipts=[])
+        report = self.verify()
+        receipt = self.make_receipt(report)
+
+        self.assertIn("action_receipts.json", receipt["evidence_file_sha256"])
+        verified = self.verify_receipt(
+            receipt,
+            expected_bundle_manifest_sha256=report["offline_bundle"]["manifest_file_sha256"],
+        )
+        self.assertTrue(verified["verified"], verified)
+        self.assertTrue(verified["strict_success"])
+
+    def test_receipt_creation_detects_optional_action_receipt_mutation(self):
+        self.write_bundle(action_receipts=[])
+        report = self.verify()
+        (self.root / "action_receipts.json").write_text("[{}]", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "changed after verification"):
+            self.make_receipt(report)
+
+    def test_receipt_rejects_unsupported_evidence_digest_member(self):
+        receipt = self.make_receipt()
+        receipt["evidence_file_sha256"]["unlisted.json"] = "0" * 64
+
+        verified = self.verify_receipt(receipt)
+
+        self.assertFalse(verified["verified"])
+        self.assertTrue(any("only supported optional members" in error for error in verified["errors"]))
+
     def test_bundle_cli_fails_closed_when_required_backend_receipt_is_missing(self):
         action_key = Ed25519PrivateKey.generate()
         action_public_pem = action_key.public_key().public_bytes(
