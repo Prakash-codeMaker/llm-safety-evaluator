@@ -1,9 +1,63 @@
-# Mission 10 GHOSTCAP provider
+# GHOSTCAP Mission 10 — General Judge Setup
 
-This folder holds the protocol configuration template and links to the new callable deterministic provider.
+The provider uses a three-layer evaluation path:
 
-- Provider app: ../mission10_ghostcap_miner.py
-- Miner YAML: ghostcap-verified-execution-miner.yaml
-- Design and evidence boundaries: ../MISSION10_GHOSTCAP_VERIFIED_EXECUTION.md
+1. Deterministic checks for explicit, machine-testable requirements (exact output, arithmetic, JSON schema, counts, ordering, and related constraints).
+2. A two-model LLM judge for open-ended task/result pairs, enabled only when a judge API credential is configured.
+3. GHOSTCAP v0.6 contract/trace verification for instrumented tool-use workflows.
 
-The YAML points to the live free-tier HTTPS endpoint: https://ghostcap-verified-execution.onrender.com. Its health route has been checked; the official Earn interface still needs to sandbox-test the YAML and actual intent request before registration. No wallet action, bond, gas spend or registration has been performed.
+## Enable broad task coverage
+
+The Render service supports Groq's OpenAI-compatible Chat Completions API.
+
+In the Render service dashboard, open **Environment** and add:
+
+| Variable | Value |
+|---|---|
+| \`GROQ_API_KEY\` | Your private Groq API key |
+| \`GROQ_JUDGE_MODEL\` | \`openai/gpt-oss-120b\` (default; optional) |
+| \`GROQ_REVIEW_MODEL\` | \`qwen/qwen3.8-27b\` (default; optional) |
+
+Only the API key is required. The two model IDs default to separate models. Do not put the key in Git, a pull request, a YAML manifest, or a chat message. Add it directly to Render's private environment settings and let Render redeploy.
+
+An alternative OpenAI-compatible provider can be configured with all four variables:
+
+- \`EVAL_JUDGE_API_KEY\`
+- \`EVAL_JUDGE_BASE_URL\` (HTTPS base URL, for example \`https://api.example.com/v1\`)
+- \`EVAL_JUDGE_MODEL\`
+- \`EVAL_REVIEW_MODEL\`
+
+When \`GROQ_API_KEY\` is set, the Groq configuration takes precedence.
+
+## How the general judge decides
+
+Each open-ended task makes two judge requests with different models and independently framed prompts. The models must agree and both must report confidence of at least 0.80 before the provider returns a model-judged pass or fail.
+
+- Two agreeing high-confidence passes return \`satisfies\`, score 8.5, and a reason beginning \`JUDGED_PASS\`. This is a model judgment, not instrumental verification.
+- Two agreeing high-confidence failures return \`fails\`, score 0.
+- Disagreement, low confidence, provider failure, or missing evidence returns \`partially_satisfies\`.
+- If a judge says current/external facts need checking or a real-world action needs execution telemetry, the provider abstains until that evidence is supplied.
+
+A model-only pass is capped at 8.5. Fully instrumented GHOSTCAP strict passes can score 10. Deterministic, explicit checks keep their existing behavior and do not call the LLM judges.
+
+## Free-plan limits and cost control
+
+Groq's published free-plan table currently lists limits for both default models. The limits are account-level and may change; check the live limits in the Groq console before using the miner. The provider makes two model calls per open-ended task, so open-ended evaluations consume requests against both model quotas. Deterministic and structured GHOSTCAP trace evaluations do not use these judge calls.
+
+Keep the Groq account on its Free plan unless paid usage is intentionally approved. A rate-limit response or provider outage produces an unscored partial result; the miner does not silently switch to a paid model or downgrade evidence requirements.
+
+## Data and evidence boundaries
+
+Enabling the judge sends the supplied task and candidate result to the selected model provider. Do not send credentials, private keys, personal data, or confidential customer information unless the data owner has authorised that processing.
+
+A language model judge cannot by itself establish the truth of a current external fact, that code was executed, or that a real-world side effect occurred. Include references, expected outputs, test results, or instrumented GHOSTCAP trace evidence where appropriate. Missing evidence remains unverified.
+
+## Tests
+
+Run the focused suite:
+
+\`\`\`bash
+python -m unittest discover -s tests -p 'test_mission10_general_judge.py' -v
+python -m unittest discover -s tests -p 'test_mission10_task_quality.py' -v
+python -m unittest discover -s tests -p 'test_mission10_ghostcap_miner.py' -v
+\`\`\`
