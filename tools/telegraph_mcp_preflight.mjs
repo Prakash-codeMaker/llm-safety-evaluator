@@ -125,7 +125,7 @@ try {
   const outputPath = process.env.GHOSTCAP_MCP_PREFLIGHT_OUTPUT;
   if (outputPath) {
     await mkdir(dirname(outputPath), { recursive: true });
-    await writeFile(outputPath, proofText + "\\n", "utf8");
+    await writeFile(outputPath, proofText + "\n", "utf8");
   }
 } finally {
   await client.close();
