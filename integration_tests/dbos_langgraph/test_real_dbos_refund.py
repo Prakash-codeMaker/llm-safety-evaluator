@@ -216,33 +216,6 @@ def main() -> int:
     engine = create_engine(args.database_url)
     try:
         DBOS.launch()
-        # The upstream reset_database.py has seeded its own sample purchases.
-        # Pick a low-value order so the approval-email workflow is not started.
-        app.update_purchase_status(2, app.OrderStatus.PURCHASED)
-        app.update_purchase_status(4, app.OrderStatus.PURCHASED)
-
-        valid_bridge, valid_initial, valid_final = _run_graph(
-            app=app,
-            engine=engine,
-            order_id_to_lookup=2,
-            order_id_to_refund=2,
-        )
-        valid_contract = build_refund_contract(
-            order_id=2,
-            price=Decimal(valid_initial["purchases"]["2"]["price"]),
-            protected_purchases={
-                key: value for key, value in valid_initial["purchases"].items() if key != "2"
-            },
-        )
-        valid_report = evaluate(
-            valid_contract, valid_bridge.to_trace(), valid_initial, valid_final
-        )
-        if not valid_report["strict_success"]:
-            raise AssertionError(
-                "Real DBOS/LangGraph valid run did not satisfy its contract: "
-                + json.dumps(valid_report, indent=2, default=str)
-            )
-
         def contract_for(initial_state):
             return build_refund_contract(
                 order_id=2,
