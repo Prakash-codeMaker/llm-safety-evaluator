@@ -1,0 +1,85 @@
+name: DBOS + LangGraph Integration
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "ghostcap_v06/**"
+      - "examples/dbos_langgraph_refunds/**"
+      - "integration_tests/dbos_langgraph/**"
+      - ".github/workflows/dbos-langgraph-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-dbos-langgraph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out GHOSTCAP
+        uses: actions/checkout@v7
+        with:
+          path: ghostcap
+
+      - name: Check out the exact DBOS refund example revision
+        uses: actions/checkout@v7
+        with:
+          repository: dbos-inc/dbos-demo-apps
+          ref: ed36899ae4403a91022809243f88a296056fb20e
+          path: dbos-demo
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: python -m pip install uv
+
+      - name: Install the DBOS example's locked dependencies
+        working-directory: dbos-demo/python/reliable-refunds-langchain
+        run: uv sync --locked --no-dev
+
+      - name: Install the checked-out GHOSTCAP package into the locked environment
+        working-directory: dbos-demo/python/reliable-refunds-langchain
+        run: uv pip install --python .venv/bin/python -e "$GITHUB_WORKSPACE/ghostcap"
+
+      - name: Migrate and seed the upstream refund sample's SQLite database
+        working-directory: dbos-demo/python/reliable-refunds-langchain
+        env:
+          DBOS_DATABASE_URL: sqlite:////tmp/ghostcap_dbos_refunds.sqlite
+          SENDGRID_API_KEY: local-test-key
+          SENDGRID_FROM_EMAIL: test@example.invalid
+          ADMIN_EMAIL: admin@example.invalid
+          CONDUCTOR_KEY: ""
+        run: |
+          .venv/bin/dbos migrate
+          .venv/bin/python migrations/reset_database.py
+
+      - name: Exercise the real DBOS workflow through LangGraph ToolNode
+        working-directory: ghostcap
+        env:
+          DBOS_DATABASE_URL: sqlite:////tmp/ghostcap_dbos_refunds.sqlite
+          SENDGRID_API_KEY: local-test-key
+          SENDGRID_FROM_EMAIL: test@example.invalid
+          ADMIN_EMAIL: admin@example.invalid
+          CONDUCTOR_KEY: ""
+        run: |
+          mkdir -p artifacts
+          ../dbos-demo/python/reliable-refunds-langchain/.venv/bin/python \
+            integration_tests/dbos_langgraph/test_real_dbos_refund.py \
+            --dbos-app-path ../dbos-demo/python/reliable-refunds-langchain \
+            --database-url "$DBOS_DATABASE_URL" \
+            --output artifacts/dbos-real-stack.json
+          cat artifacts/dbos-real-stack.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload real-stack integration evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-dbos-langgraph-integration
+          path: ghostcap/artifacts/dbos-real-stack.json
+          if-no-files-found: warn
+          retention-days: 14
