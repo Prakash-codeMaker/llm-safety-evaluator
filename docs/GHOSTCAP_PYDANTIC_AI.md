@@ -1,6 +1,6 @@
 # GHOSTCAP Pydantic AI adapter
 
-**Compatibility target:** Python 3.11+ with `pydantic-ai==2.84.0` only. GHOSTCAP core still supports Python 3.10+; this optional adapter follows Pydantic AI's Python 3.11+ requirement. This is an alpha adapter; do not assume compatibility with other versions.
+**Compatibility target:** Python 3.11+ with `pydantic-ai-slim==2.84.0` only. GHOSTCAP core still supports Python 3.10+; this optional adapter follows Pydantic AI's Python 3.11+ requirement. This is an alpha adapter; do not assume compatibility with other versions.
 
 ## Install
 
