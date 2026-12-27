@@ -25,6 +25,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from sqlalchemy import create_engine, select
+from langgraph.prebuilt.tool_node import ToolRuntime
+from langgraph.runtime import Runtime
 
 from ghostcap_v06 import evaluate
 from examples.dbos_langgraph_refunds.bridge import DBOSLangGraphBridge
@@ -63,8 +65,6 @@ def _run_graph(
     from langgraph.graph import START, StateGraph
     from langgraph.graph.message import add_messages
     from langgraph.prebuilt import ToolNode, tools_condition
-    from langgraph.prebuilt.tool_node import ToolRuntime
-    from langgraph.runtime import Runtime
 
     initial_state = _snapshot(engine, app.purchases)
     if str(order_id_to_lookup) not in initial_state["purchases"]:
