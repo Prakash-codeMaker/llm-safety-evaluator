@@ -3,10 +3,13 @@ kind: miner
 slug: ghostcap-verified-execution
 name: GHOSTCAP Verified Execution
 description: >-
-  Deterministic verification of tool-using agent execution against an explicit
-  contract. Checks exact tool arguments, results, state preconditions, causal
-  order, model-visible observations, protected state and annotated effects.
-  Missing telemetry is reported as not verified, never as a pass.
+  Deterministic agent task and tool-execution verification. Checks explicit
+  machine-testable task requirements such as output formats, counts, JSON
+  structure and types, exact terms, arithmetic and ordering. When instrumented
+  GHOSTCAP v0.6 traces are supplied, also verifies exact tool arguments,
+  results, preconditions, causal order, model-visible observations, protected
+  state and annotated side effects. Semantic or external factual claims without
+  verifiable evidence remain NOT_VERIFIED rather than receiving a false pass.
 base_url: https://ghostcap-verified-execution.onrender.com
 input_schema:
   type: object
@@ -36,13 +39,12 @@ endpoints:
     external_path: /evaluate
     method: POST
     description: >-
-      Evaluate an agent execution trace against an explicit JSON contract.
-      Accepts task and result as JSON-encoded strings. task must contain a
-      contract object using GHOSTCAP schema_version 0.6.0. result must contain
-      trace, initial_state and final_state. This endpoint is deterministic,
-      has no LLM dependency, and returns satisfies/partially_satisfies/fails, a concise reason, and a
-      score from 0 to 10. Missing observations or effect annotations never
-      count as success.
+      Evaluate the supplied task and result. Plain task/result strings are
+      checked against explicit machine-testable requirements. For stronger
+      execution proof, task may be a JSON string containing a GHOSTCAP v0.6
+      contract and result a JSON string containing trace, initial_state and
+      final_state. Missing observations and unverifiable semantic or factual
+      claims never count as a successful execution.
     intents:
       - TASK_EXECUTION_QUALITY_GENERAL
     params:
@@ -53,19 +55,17 @@ endpoints:
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
-              JSON string containing {"contract": GHOSTCAP v0.6 contract}.
-              The contract must define required_events and goal_state. Plain task
-              text is accepted but can only receive partially_satisfies unless
-              instrumented contract evidence is supplied.
+              The original task or instruction. May be ordinary text containing
+              explicit checkable requirements, or JSON with a GHOSTCAP v0.6
+              contract for instrumented trace verification.
           - name: result
             type: string
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
-              JSON string containing trace, initial_state and final_state
-              captured at the real model and tool execution boundaries. Plain
-              result text without trace evidence can only receive
-              partially_satisfies.
+              The candidate result. For GHOSTCAP trace verification, use JSON
+              containing trace, initial_state and final_state captured at the
+              real model and tool execution boundaries.
 intent_mapping:
   TASK_EXECUTION_QUALITY_GENERAL:
     endpoint: /evaluate
