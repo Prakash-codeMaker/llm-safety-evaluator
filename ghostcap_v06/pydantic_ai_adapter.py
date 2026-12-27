@@ -94,7 +94,7 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
     SkipToolExecution and the wrapped function is not entered. If omitted,
     this adapter is observational only and does not block tools.
 
-    The adapter supports ordinary function tools with object/dict arguments.
+    The adapter uses Pydantic AI's complete wrap_tool_execute lifecycle for ordinary function tools with object/dict arguments.
     JSON-compatible tool results (including arrays, scalars, dataclasses, Enum,
     Decimal and Pydantic models) are normalized without stringification. A
     non-JSON result is represented by a safe type marker and noted in
