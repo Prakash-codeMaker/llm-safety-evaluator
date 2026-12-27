@@ -70,8 +70,43 @@ The retrospective GHOSTCAP scorer and this optional preflight callback are separ
 - Object/dict result or a safe result-type marker.
 - The final tool outcome after the wrapped Pydantic AI lifecycle, including recovered errors, skips and propagated exceptions; exception classes only are retained.
 - Tool result IDs that appear in the `ModelRequest` message list supplied to Pydantic AI's `before_model_request` hook.
+- Optional before-state snapshots and per-call effect annotations from an independent application-owned observer.
 
-The adapter does **not** retain full prompts, credentials, error messages, or raw model transcripts. It does not emit top-level effect annotations: absent observer evidence remains unknown. A contract requiring `forbidden_effect_paths` therefore cannot pass its effect-coverage check solely from this adapter.
+The adapter does **not** retain full prompts, credentials, error messages, or raw model transcripts.
+
+### Independent state/effect observation
+
+Provide both callbacks on the per-run context when you want effect evidence:
+
+```python
+from copy import deepcopy
+from ghostcap_v06.pydantic_ai_adapter import PydanticAITraceContext
+
+state = {"orders": {"ORD-100": {"status": "paid"}}}
+
+def snapshot():
+    # Read authoritative application state; return a JSON-compatible object.
+    return deepcopy(state)
+
+def observe(tool, arguments, before, after, result):
+    order_id = arguments["order_id"]
+    old = before["orders"][order_id]["status"]
+    new = after["orders"][order_id]["status"]
+    if old == new:
+        return []
+    return [{"path": f"orders.{order_id}.status", "before": old, "after": new}]
+
+run_context = PydanticAITraceContext(
+    state_snapshot=snapshot,
+    effect_observer=observe,
+)
+```
+
+Both callbacks must be supplied together. The snapshot is captured before tool execution and again when the tool result is finalized, including a preflight refusal or a tool exception that may have partially committed. The observer receives the tool name, recorded arguments, before/after snapshots and sanitized result. It must derive effects from the independent state source—not from the tool's self-reported output.
+
+An explicit `effects: []` means no changes were observed within the observer's declared scope. Missing snapshots, `None` results, or observer errors leave the annotation unknown; they are not converted into an empty list. Instrumentation diagnostics are stored in `instrumentation_errors` and do not replace a completed business result.
+
+A contract requiring `forbidden_effect_paths` can pass its effect-coverage check only when every tool result has valid observer annotations and no forbidden path was observed. The conclusion is limited to the resources and observation window covered by your snapshot/observer; it does not prove that email, payment, queues, webhooks, or other systems were unchanged.
 
 ## Coverage limits
 
