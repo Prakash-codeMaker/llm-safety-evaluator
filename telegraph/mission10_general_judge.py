@@ -135,13 +135,21 @@ def _call(url: str, key: str, model: str, prompt: str, task: str, result: str) -
         except OSError:
             pass
         try:
-            error_obj = json.loads(body).get("error", {})
-            if not isinstance(error_obj, dict):
-                error_obj = {}
-            code = str(error_obj.get("code", error_obj.get("type", "unknown")))[:80]
-            message = str(error_obj.get("message", "provider rejected request"))
+            error_payload = json.loads(body)
+            if isinstance(error_payload, dict):
+                error_obj = error_payload.get("error")
+                if isinstance(error_obj, dict):
+                    code = str(error_obj.get("code", error_obj.get("type", "unknown")))[:80]
+                    message = str(error_obj.get("message", error_payload.get("message", "provider rejected request")))
+                elif isinstance(error_obj, str):
+                    code, message = "unknown", error_obj
+                else:
+                    code = str(error_payload.get("code", error_payload.get("type", "unknown")))[:80]
+                    message = str(error_payload.get("message", json.dumps(error_payload, ensure_ascii=False)))
+            else:
+                code, message = "unknown", str(error_payload)
         except (ValueError, TypeError, AttributeError):
-            code, message = "unknown", "provider rejected request"
+            code, message = "unknown", body or "provider rejected request"
         message = " ".join(message.split())[:240]
         message = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", message)
         if key:
