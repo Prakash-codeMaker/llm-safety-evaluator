@@ -58,20 +58,21 @@ endpoints:
         required:
           - name: task
             type: string
-            maxLength: 4500
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
               The original task or instruction, in natural language or a JSON
-              object containing a GHOSTCAP v0.6 contract.
+              object containing a GHOSTCAP v0.6 contract. Maximum 4,500 characters
+              to keep the combined off-chain request within the supported budget.
           - name: result
             type: string
-            maxLength: 4500
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
               The candidate result, optionally including structured evidence
-              or a GHOSTCAP trace with initial_state and final_state.
+              or a GHOSTCAP trace with initial_state and final_state. Maximum
+              4,500 characters to keep the combined off-chain request within
+              the supported budget.
 intent_mapping:
   TASK_EXECUTION_QUALITY_GENERAL:
     endpoint: /evaluate
