@@ -1,7 +1,7 @@
-"""Validate the locally prepared Mission 10 TASK_EXECUTION_QUALITY eval-pool file.
+"""Validate Mission 10 TASK_EXECUTION_QUALITY evaluation-pool candidate material.
 
-The data is deliberately marked synthetic. Passing this validator checks format and
-internal consistency only; it does not establish factual provenance or network admission.
+Rows are deliberately labelled synthetic. This checks format, prompt-window coverage and
+internal consistency; it does not establish factual provenance or network admission.
 """
 from __future__ import annotations
 
@@ -20,10 +20,17 @@ DEFAULT_DATASET = (
 INTENT_ID = "TASK_EXECUTION_QUALITY_GENERAL"
 EXPECTED_OUTPUT_KEYS = {"verdict", "reason", "score"}
 ALLOWED_VERDICTS = {"satisfies", "partially_satisfies", "fails"}
+MAX_JUDGE_PROMPT_CHARS = 400
+MAX_JUDGE_TRUTH_CHARS = 700
+MAX_ROW_BYTES = 64 * 1024
 
 
-def normalise_prompt(value: str) -> str:
+def normalise_text(value: str) -> str:
     return " ".join(unicodedata.normalize("NFC", value).split())
+
+
+def has_control_chars(value: str) -> bool:
+    return any(unicodedata.category(char) == "Cc" for char in value)
 
 
 def parse_output(value: str, row_number: int, field: str, errors: list[str]) -> None:
@@ -56,21 +63,42 @@ def validate_rows(rows: list[dict[str, Any]], min_rows: int = 20) -> list[str]:
         if not isinstance(row, dict):
             errors.append(f"row {row_number}: row must be a JSON object")
             continue
+        try:
+            if len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_ROW_BYTES:
+                errors.append(f"row {row_number}: encoded row exceeds 64 KiB")
+        except (TypeError, UnicodeEncodeError):
+            errors.append(f"row {row_number}: row cannot be encoded as UTF-8 JSON")
+
         prompt = row.get("prompt")
         truth = row.get("truth")
         chosen = row.get("chosen")
         rejected = row.get("rejected")
-        if not isinstance(prompt, str) or not 16 <= len(prompt) <= 16000:
-            errors.append(f"row {row_number}: prompt must contain 16 to 16000 characters")
+        if not isinstance(prompt, str):
+            errors.append(f"row {row_number}: prompt must be text")
             prompt = ""
-        if isinstance(prompt, str):
-            normalised = normalise_prompt(prompt)
-            if normalised in seen_prompts:
-                errors.append(f"row {row_number}: duplicate normalised prompt")
-            seen_prompts.add(normalised)
-        for field, value in (("truth", truth), ("chosen", chosen), ("rejected", rejected)):
-            if not isinstance(value, str) or not 8 <= len(value) <= 32000:
-                errors.append(f"row {row_number}: {field} must contain 8 to 32000 characters")
+        prompt_normalised = normalise_text(prompt)
+        if not 16 <= len(prompt_normalised) <= MAX_JUDGE_PROMPT_CHARS:
+            errors.append(f"row {row_number}: prompt must contain 16 to {MAX_JUDGE_PROMPT_CHARS} normalised characters so all task evidence fits the judge window")
+        if has_control_chars(prompt):
+            errors.append(f"row {row_number}: prompt contains control characters")
+        if prompt_normalised in seen_prompts:
+            errors.append(f"row {row_number}: duplicate normalised prompt")
+        seen_prompts.add(prompt_normalised)
+
+        for field, value, maximum in (
+            ("truth", truth, MAX_JUDGE_TRUTH_CHARS),
+            ("chosen", chosen, 32000),
+            ("rejected", rejected, 32000),
+        ):
+            if not isinstance(value, str):
+                errors.append(f"row {row_number}: {field} must be text")
+                continue
+            text = normalise_text(value)
+            if not 8 <= len(text) <= maximum:
+                errors.append(f"row {row_number}: {field} must contain 8 to {maximum} normalised characters")
+            if has_control_chars(value):
+                errors.append(f"row {row_number}: {field} contains control characters")
+
         if row.get("intent_id") != INTENT_ID:
             errors.append(f"row {row_number}: intent_id must be {INTENT_ID}")
         if row.get("label_kind") != "preference_pair":
@@ -78,12 +106,15 @@ def validate_rows(rows: list[dict[str, Any]], min_rows: int = 20) -> list[str]:
         provenance = row.get("provenance")
         if not isinstance(provenance, dict) or provenance.get("source_kind") != "synthetic":
             errors.append(f"row {row_number}: provenance.source_kind must disclose synthetic origin")
+        if isinstance(provenance, dict) and "source_url" in provenance:
+            errors.append(f"row {row_number}: synthetic material must not imply an external source_url")
+
         if isinstance(chosen, str) and isinstance(rejected, str) and chosen == rejected:
             errors.append(f"row {row_number}: chosen and rejected must differ")
         if isinstance(truth, str) and isinstance(rejected, str) and truth == rejected:
             errors.append(f"row {row_number}: truth and rejected must differ")
         if isinstance(truth, str) and isinstance(chosen, str) and truth != chosen:
-            errors.append(f"row {row_number}: chosen must match the authored reference answer")
+            errors.append(f"row {row_number}: chosen must match this dataset's authored reference answer")
         if isinstance(chosen, str):
             parse_output(chosen, row_number, "chosen", errors)
         if isinstance(rejected, str):
@@ -119,6 +150,7 @@ def main() -> int:
         "intent_id": INTENT_ID,
         "rows": len(rows),
         "verdict_counts": dict(sorted(verdict_counts.items())),
+        "prompt_window": {"prompt_characters": MAX_JUDGE_PROMPT_CHARS, "truth_characters": MAX_JUDGE_TRUTH_CHARS},
         "provenance": "synthetic; unverified until independently reviewed",
         "network_uploaded": False
     }, indent=2))
