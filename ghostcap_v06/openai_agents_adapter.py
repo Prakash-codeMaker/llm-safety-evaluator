@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import threading
 from collections.abc import Callable, Mapping
 from typing import Any, Awaitable
 
@@ -93,6 +94,8 @@ class OpenAIAgentsAdapter:
         self._visible_result_ids: set[str] = set()
         self._turn_index = 0
         self._tool_guardrail_output = ToolGuardrailFunctionOutput
+        self._state_lock = threading.RLock()
+        self._diagnostics: list[dict[str, str]] = []
 
         @tool_input_guardrail(name="ghostcap_pre_execution")
         async def ghostcap_pre_execution(data: Any) -> Any:
@@ -125,6 +128,35 @@ class OpenAIAgentsAdapter:
 
         return GHOSTCAPRunHooks()
 
+    def _diagnose(self, stage: str, call_id: str | None, error: BaseException) -> None:
+        """Retain non-sensitive instrumentation diagnostics without leaking payloads."""
+        item = {"stage": stage, "error_type": type(error).__name__}
+        if call_id:
+            item["call_id"] = call_id
+        with self._state_lock:
+            self._diagnostics.append(item)
+
+    def _finish_pending(
+        self,
+        call_id: str,
+        *,
+        ok: bool,
+        result: dict[str, Any],
+    ) -> bool:
+        """Complete one pending call exactly once; trace failure never rewrites a tool result."""
+        with self._state_lock:
+            if call_id not in self._pending_call_ids:
+                return False
+            try:
+                self.recorder.record_tool_result(call_id, ok=ok, result=result)
+            except Exception as error:
+                self._diagnose("record_tool_result", call_id, error)
+                self._pending_call_ids.discard(call_id)
+                return False
+            self._pending_call_ids.discard(call_id)
+            self._known_result_ids.add(call_id)
+            return True
+
     async def _before_tool_execution(self, data: Any) -> Any:
         context = data.context
         call_id = getattr(context, "tool_call_id", None)
@@ -151,69 +183,88 @@ class OpenAIAgentsAdapter:
         if not isinstance(recorded_arguments, dict):
             raise TypeError("argument_sanitizer must return a dictionary")
 
+        # TraceRecorder rejects a repeated call ID. The exception intentionally
+        # fails closed before the second function body can execute.
         self.recorder.record_tool_call(call_id, tool_name, recorded_arguments)
-        self._pending_call_ids.add(call_id)
+        with self._state_lock:
+            self._pending_call_ids.add(call_id)
 
         if self.pre_execution_guard is None:
             return self._tool_guardrail_output.allow()
 
-        decision = self.pre_execution_guard(tool_name, dict(parsed_arguments), context)
-        if inspect.isawaitable(decision):
-            decision = await decision
-
-        if decision is None:
-            return self._tool_guardrail_output.allow()
-        if not isinstance(decision, str) or not decision.strip():
-            raise TypeError(
-                "pre_execution_guard must return None or a non-empty refusal string"
+        try:
+            decision = self.pre_execution_guard(tool_name, dict(parsed_arguments), context)
+            if inspect.isawaitable(decision):
+                decision = await decision
+            if decision is None:
+                return self._tool_guardrail_output.allow()
+            if not isinstance(decision, str) or not decision.strip():
+                raise TypeError(
+                    "pre_execution_guard must return None or a non-empty refusal string"
+                )
+        except Exception as error:
+            self._finish_pending(
+                call_id,
+                ok=False,
+                result={
+                    "outcome": "pre_execution_guard_failed",
+                    "error_type": type(error).__name__,
+                },
             )
+            raise
 
         refusal: Any = {
             "outcome": "blocked_before_tool_execution",
             "reason": decision,
         }
-        if self.result_sanitizer is not None:
-            refusal = self.result_sanitizer(tool_name, refusal)
-        self.recorder.record_tool_result(
-            call_id,
-            ok=False,
-            result=_result_object(refusal),
-        )
-        self._pending_call_ids.discard(call_id)
-        self._known_result_ids.add(call_id)
+        try:
+            if self.result_sanitizer is not None:
+                refusal = self.result_sanitizer(tool_name, refusal)
+            refusal_object = _result_object(refusal)
+        except Exception as error:
+            # The action is still blocked. A broken audit sanitizer must not
+            # turn a refusal into an execution or leak the unsanitized reason.
+            self._diagnose("refusal_result_sanitizer", call_id, error)
+            refusal_object = {
+                "outcome": "blocked_before_tool_execution",
+                "reason": "redacted",
+            }
+
+        self._finish_pending(call_id, ok=False, result=refusal_object)
         return self._tool_guardrail_output.reject_content(decision)
 
     def _on_tool_end(self, context: Any, result: Any) -> None:
         call_id = getattr(context, "tool_call_id", None)
         tool_name = getattr(context, "tool_name", None)
-        if not isinstance(call_id, str) or call_id not in self._pending_call_ids:
+        if not isinstance(call_id, str):
             return
+        with self._state_lock:
+            if call_id not in self._pending_call_ids:
+                return
         if not isinstance(tool_name, str) or not tool_name:
             tool_name = "unknown-tool"
 
-        sanitized_result = (
-            result
-            if self.result_sanitizer is None
-            else self.result_sanitizer(tool_name, result)
-        )
         try:
+            sanitized_result = (
+                result
+                if self.result_sanitizer is None
+                else self.result_sanitizer(tool_name, result)
+            )
             result_object = _result_object(sanitized_result)
-        except (TypeError, ValueError):
+        except Exception as error:
+            # This hook runs after the tool has returned. Tracing must not
+            # replace a completed business result with a logging exception.
+            self._diagnose("tool_result_sanitizer", call_id, error)
             result_object = {
                 "outcome": "result_not_serialized",
                 "result_type": type(result).__name__,
             }
 
-        self.recorder.record_tool_result(
-            call_id,
-            ok=True,
-            result=result_object,
-        )
-        self._pending_call_ids.discard(call_id)
-        self._known_result_ids.add(call_id)
+        self._finish_pending(call_id, ok=True, result=result_object)
 
     async def _on_llm_start(self, input_items: list[Any]) -> None:
         visible_call_ids: list[str] = []
+        visible_seen: set[str] = set()
         for item in input_items:
             if _get_field(item, "type") != "function_call_output":
                 continue
@@ -221,32 +272,73 @@ class OpenAIAgentsAdapter:
             if not isinstance(call_id, str) or not call_id:
                 continue
 
-            if call_id in self._pending_call_ids and call_id not in self._known_result_ids:
+            with self._state_lock:
+                is_pending = call_id in self._pending_call_ids
+                is_known = call_id in self._known_result_ids
+            if is_pending and not is_known:
                 tool_output = _get_field(item, "output")
                 unknown_result: Any = {
                     "outcome": "result_returned_without_tool_end_observation",
                     "execution_status": "unknown",
                     "value": tool_output,
                 }
-                if self.result_sanitizer is not None:
-                    unknown_result = self.result_sanitizer("unknown-tool", unknown_result)
-                self.recorder.record_tool_result(
+                try:
+                    if self.result_sanitizer is not None:
+                        unknown_result = self.result_sanitizer("unknown-tool", unknown_result)
+                    unknown_result_object = _result_object(unknown_result)
+                except Exception as error:
+                    self._diagnose("unobserved_tool_result_sanitizer", call_id, error)
+                    unknown_result_object = {
+                        "outcome": "result_returned_without_tool_end_observation",
+                        "execution_status": "unknown",
+                        "value": "redacted",
+                    }
+                self._finish_pending(
                     call_id,
                     ok=False,
-                    result=_result_object(unknown_result),
+                    result=unknown_result_object,
                 )
-                self._pending_call_ids.discard(call_id)
-                self._known_result_ids.add(call_id)
 
-            if call_id in self._known_result_ids and call_id not in self._visible_result_ids:
+            with self._state_lock:
+                is_known = call_id in self._known_result_ids
+                is_visible = call_id in self._visible_result_ids
+            if is_known and not is_visible and call_id not in visible_seen:
+                visible_seen.add(call_id)
                 visible_call_ids.append(call_id)
 
-        self._turn_index += 1
+        with self._state_lock:
+            self._turn_index += 1
+            next_turn = self._turn_index
         self.recorder.begin_turn(
-            self._turn_index,
+            next_turn,
             visible_call_ids=visible_call_ids,
         )
-        self._visible_result_ids.update(visible_call_ids)
+        with self._state_lock:
+            self._visible_result_ids.update(visible_call_ids)
+
+    def finalize(self) -> None:
+        """Close unfinished calls as unknown after a run ends or raises.
+
+        This never asserts that a partially executed tool had no side effects.
+        Call from a finally block around Runner.run / Runner.run_sync.
+        """
+        with self._state_lock:
+            pending = list(self._pending_call_ids)
+        for call_id in pending:
+            self._finish_pending(
+                call_id,
+                ok=False,
+                result={
+                    "outcome": "run_ended_without_observed_tool_result",
+                    "execution_status": "unknown",
+                },
+            )
+
+    @property
+    def diagnostics(self) -> list[dict[str, str]]:
+        """Return a detached copy of non-sensitive instrumentation diagnostics."""
+        with self._state_lock:
+            return [dict(item) for item in self._diagnostics]
 
     def tool(self, func: Callable[..., Any] | None = None, **tool_options: Any) -> Any:
         '''Create a local FunctionTool with GHOSTCAP input evidence.
