@@ -1,15 +1,17 @@
 version: "1"
 kind: miner
 slug: ghostcap-verified-execution
-name: GHOSTCAP Verified Execution
+name: GHOSTCAP General Task & Verified Execution
 description: >-
-  Deterministic agent task and tool-execution verification. Checks explicit
-  machine-testable task requirements such as output formats, counts, JSON
-  structure and types, exact terms, arithmetic and ordering. When instrumented
-  GHOSTCAP v0.6 traces are supplied, also verifies exact tool arguments,
-  results, preconditions, causal order, model-visible observations, protected
-  state and annotated side effects. Semantic or external factual claims without
-  verifiable evidence remain NOT_VERIFIED rather than receiving a false pass.
+  Hybrid task-completion evaluator for coding, research, writing, translation,
+  reasoning, structured outputs and tool-using workflows. Deterministic checks
+  verify explicit requirements; two distinct LLM judges assess open-ended
+  results when GROQ_API_KEY is configured. The judges must agree at confidence
+  >= 0.80; model-only passes are labelled JUDGED_PASS and capped below a
+  fully instrumentally verified result. Missing factual evidence or execution
+  telemetry causes abstention. GHOSTCAP v0.6 trace verification checks tool
+  arguments, results, preconditions, causal order, model-visible observations,
+  protected state and annotated side effects.
 base_url: https://ghostcap-verified-execution.onrender.com
 input_schema:
   type: object
@@ -39,12 +41,16 @@ endpoints:
     external_path: /evaluate
     method: POST
     description: >-
-      Evaluate the supplied task and result. Plain task/result strings are
-      checked against explicit machine-testable requirements. For stronger
-      execution proof, task may be a JSON string containing a GHOSTCAP v0.6
-      contract and result a JSON string containing trace, initial_state and
-      final_state. Missing observations and unverifiable semantic or factual
-      claims never count as a successful execution.
+      Evaluate arbitrary task/result pairs through a hierarchy. Explicit
+      machine-checkable requirements use deterministic checks. Open-ended
+      tasks use two distinct general LLM judges if GROQ_API_KEY is configured;
+      both must agree at confidence >= 0.80 to issue a JUDGED_PASS or JUDGED_FAIL.
+      Without a judge key, or when the models disagree, semantic tasks return
+      partially_satisfies. For strongest proof, task may be a JSON string
+      containing a GHOSTCAP v0.6 contract and result a JSON string containing
+      trace, initial_state and final_state. External facts and real-world
+      side effects require supporting evidence; text claims alone do not prove
+      execution.
     intents:
       - TASK_EXECUTION_QUALITY_GENERAL
     params:
@@ -55,17 +61,15 @@ endpoints:
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
-              The original task or instruction. May be ordinary text containing
-              explicit checkable requirements, or JSON with a GHOSTCAP v0.6
-              contract for instrumented trace verification.
+              The original task or instruction, in natural language or a JSON
+              object containing a GHOSTCAP v0.6 contract.
           - name: result
             type: string
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
-              The candidate result. For GHOSTCAP trace verification, use JSON
-              containing trace, initial_state and final_state captured at the
-              real model and tool execution boundaries.
+              The candidate result, optionally including structured evidence
+              or a GHOSTCAP trace with initial_state and final_state.
 intent_mapping:
   TASK_EXECUTION_QUALITY_GENERAL:
     endpoint: /evaluate
