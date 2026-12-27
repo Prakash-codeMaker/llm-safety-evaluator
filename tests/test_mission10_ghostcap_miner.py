@@ -254,8 +254,23 @@ class Mission10MinerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         answer = response.json()
         self.assertEqual(answer["verdict"], "partially_satisfies")
-        self.assertEqual(answer["score"], 0.0)
+        self.assertEqual(answer["score"], 2.0)
         self.assertIn("NOT_VERIFIED", answer["reason"])
+
+    def test_plain_exact_task_result_is_judged_deterministically(self):
+        answer = evaluate_payload({"task": "Return exactly the single word READY.", "result": "READY"})
+        self.assertEqual(answer["verdict"], "satisfies")
+        self.assertEqual(answer["score"], 10.0)
+        self.assertIn("VERIFIED_PASS", answer["reason"])
+
+    def test_plain_wrong_arithmetic_is_rejected(self):
+        answer = evaluate_payload({
+            "task": "Calculate 17 + 25 and output only the integer.",
+            "result": "43",
+        })
+        self.assertEqual(answer["verdict"], "fails")
+        self.assertEqual(answer["score"], 0.0)
+        self.assertIn("VERIFIED_FAIL", answer["reason"])
 
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaises(ValueError):
