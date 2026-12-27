@@ -344,6 +344,47 @@ def test_duplicate_action_id_rejected() -> None:
             raise AssertionError("duplicate action_id should be rejected")
 
 
+
+def test_duplicate_json_keys_and_nonstandard_constants_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        path = root / "duplicate.jsonl"
+        path.write_text(
+            '{"type":"meta","type":"meta","meta":{"schema_version":"ATIF-v2.0","document_type":"trajectories"}}\\n',
+            encoding="utf-8",
+        )
+        try:
+            convert_atif_v2_trajectory(path, trajectory_id="traj-1")
+        except AtifConversionError as exc:
+            assert "duplicate JSON key" in str(exc)
+        else:
+            raise AssertionError("duplicate JSON keys should be rejected")
+        path.write_text(
+            '{"type":"meta","meta":{"schema_version":"ATIF-v2.0","document_type":"trajectories","value":NaN}}\\n',
+            encoding="utf-8",
+        )
+        try:
+            convert_atif_v2_trajectory(path, trajectory_id="traj-1")
+        except AtifConversionError as exc:
+            assert "non-standard JSON constant" in str(exc)
+        else:
+            raise AssertionError("non-standard JSON constants should be rejected")
+
+
+def test_non_string_action_markers_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        path = root / "bad-marker.atif.jsonl"
+        rows, _ = fixture_rows()
+        rows[-2]["step"]["content"].append({"type": "action", "action_id": {"bad": "id"}})
+        dump_jsonl(path, rows)
+        try:
+            convert_atif_v2_trajectory(path, trajectory_id="traj-1")
+        except AtifConversionError as exc:
+            assert "action markers must contain non-empty string IDs" in str(exc)
+        else:
+            raise AssertionError("malformed action markers should be rejected")
+
 def run() -> None:
     tests = [
         test_exact_output_visible_at_later_turn,
@@ -359,6 +400,8 @@ def run() -> None:
         test_events_stream_is_not_misread_as_trajectories,
         test_multiple_actions_follow_content_marker_order,
         test_duplicate_action_id_rejected,
+        test_duplicate_json_keys_and_nonstandard_constants_rejected,
+        test_non_string_action_markers_rejected,
     ]
     for test in tests:
         test()
