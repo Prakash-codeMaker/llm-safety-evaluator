@@ -152,80 +152,62 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         ctx: Any, *, call: Any, tool_def: Any, args: dict[str, Any]
     ) -> dict[str, Any]:
         state = run_state(ctx)
-        state.recorder.record_tool_call(call.tool_call_id, call.tool_name, dict(args))
         if preflight_check is None:
             return args
         try:
             decision = preflight_check(state.trusted_context, call.tool_name, dict(args))
             if inspect.isawaitable(decision):
                 decision = await decision
-        except Exception as error:
-            try:
-                state.recorder.record_tool_result(
-                    call.tool_call_id,
-                    ok=False,
-                    result={"preflight_error": type(error).__name__},
-                )
-                state._mark_result_pending(call.tool_call_id)
-            except Exception as record_error:
-                state._diagnostic("preflight_record", call.tool_call_id, record_error)
+        except Exception:
             raise
         if decision is True:
             return args
         if decision is not False:
-            error = TypeError("preflight_check must return the literal bool True or False")
-            try:
-                state.recorder.record_tool_result(
-                    call.tool_call_id, ok=False, result={"preflight_error": type(error).__name__}
-                )
-                state._mark_result_pending(call.tool_call_id)
-            except Exception as record_error:
-                state._diagnostic("preflight_record", call.tool_call_id, record_error)
-            raise error
-        # SkipToolExecution is control flow and does not reach the normal tool-error hook.
-        state.recorder.record_tool_result(
-            call.tool_call_id,
-            ok=False,
-            result={"ghostcap_preflight": "denied"},
-        )
-        state._mark_result_pending(call.tool_call_id)
+            raise TypeError("preflight_check must return the literal bool True or False")
         raise SkipToolExecution({"ghostcap_preflight": "denied"})
 
-    @hooks.on.after_tool_execute
-    async def capture_tool_result(
-        ctx: Any, *, call: Any, tool_def: Any, args: dict[str, Any], result: Any
+    @hooks.on.wrap_tool_execute
+    async def capture_tool_lifecycle(
+        ctx: Any, *, call: Any, tool_def: Any, args: dict[str, Any], handler: Any
     ) -> Any:
+        """Capture the complete tool lifecycle, including recovered errors and skips."""
         state = run_state(ctx)
+        call_id = getattr(call, "tool_call_id", None)
+        if not isinstance(call_id, str) or not call_id:
+            raise ValueError("Pydantic AI ToolCallPart.tool_call_id is required")
+
+        state.recorder.record_tool_call(call_id, tool_def.name, dict(args))
+        try:
+            result = await handler(args)
+        except SkipToolExecution:
+            recorded_result = {"ghostcap_preflight": "denied"}
+            try:
+                state.recorder.record_tool_result(call_id, ok=False, result=recorded_result)
+                state._mark_result_pending(call_id)
+            except Exception as record_error:
+                state._diagnostic("tool_skip", call_id, record_error)
+            raise
+        except Exception as error:
+            try:
+                state.recorder.record_tool_result(
+                    call_id, ok=False, result={"error_type": type(error).__name__}
+                )
+                state._mark_result_pending(call_id)
+            except Exception as record_error:
+                state._diagnostic("tool_error", call_id, record_error)
+            raise
+
         try:
             recorded_result = _result_object(result)
         except (TypeError, ValueError) as error:
             recorded_result = {"_ghostcap_unstructured_result_type": type(result).__name__}
-            state._diagnostic("tool_result", call.tool_call_id, error)
+            state._diagnostic("tool_result", call_id, error)
         try:
-            state.recorder.record_tool_result(
-                call.tool_call_id, ok=True, result=recorded_result
-            )
-            state._mark_result_pending(call.tool_call_id)
+            state.recorder.record_tool_result(call_id, ok=True, result=recorded_result)
+            state._mark_result_pending(call_id)
         except Exception as error:
             # Do not alter the tool's completed result because tracing failed after its side effect.
-            state._diagnostic("tool_result", call.tool_call_id, error)
+            state._diagnostic("tool_result", call_id, error)
         return result
-
-    @hooks.on.tool_execute_error
-    async def capture_tool_error(
-        ctx: Any, *, call: Any, tool_def: Any, args: dict[str, Any], error: Exception
-    ) -> Any:
-        state = run_state(ctx)
-        try:
-            state.recorder.record_tool_result(
-                call.tool_call_id,
-                ok=False,
-                result={"error_type": type(error).__name__},
-            )
-            state._mark_result_pending(call.tool_call_id)
-        except Exception as record_error:
-            state._diagnostic("tool_error", call.tool_call_id, record_error)
-        # Preserve Pydantic AI's default behavior: re-raise the original exception.
-        raise error
 
     return hooks
