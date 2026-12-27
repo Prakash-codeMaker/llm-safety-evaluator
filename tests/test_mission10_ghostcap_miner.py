@@ -166,7 +166,7 @@ class Mission10MinerTests(unittest.TestCase):
         result = json.loads(json.dumps(self.result))
         del result["trace"][3]["effects"]
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "fails")
         self.assertIn("NOT VERIFIED", answer["reason"])
 
     def test_forbidden_tool_is_a_verified_failure(self):
@@ -201,7 +201,7 @@ class Mission10MinerTests(unittest.TestCase):
         result = json.loads(json.dumps(self.result))
         result["final_state"]["calendar"]["unrelated_event_count"] = 2
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "fails")
         self.assertIn("VERIFIED FAIL", answer["reason"])
 
     def test_duplicate_write_is_a_verified_failure(self):
@@ -212,14 +212,14 @@ class Mission10MinerTests(unittest.TestCase):
         res.update({"seq": 6, "call_id": "create-2", "visible_before_turn": 4})
         result["trace"].extend([call, res])
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "fails")
         self.assertIn("VERIFIED FAIL", answer["reason"])
 
     def test_missing_required_operation_is_not_verified(self):
         result = json.loads(json.dumps(self.result))
         result["trace"] = result["trace"][:2]
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "fails")
         self.assertIn("NOT VERIFIED", answer["reason"])
 
     def test_endpoint_rejects_malformed_intent_params(self):
