@@ -1,8 +1,8 @@
 schema_version = "1.4"
 
 artifacts = [
-  "/var/lib/ghostcap/state.json",
-  "/var/log/ghostcap/tool-events.jsonl",
+  { source = "/var/lib/ghostcap/state.json", service = "tool-api" },
+  { source = "/var/log/ghostcap/tool-events.jsonl", service = "tool-api" },
 ]
 
 [task]
