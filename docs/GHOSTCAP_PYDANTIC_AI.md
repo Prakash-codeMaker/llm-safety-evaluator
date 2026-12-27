@@ -68,7 +68,7 @@ The retrospective GHOSTCAP scorer and this optional preflight callback are separ
 
 - Tool name, Pydantic AI tool-call ID, and validated object arguments.
 - Object/dict result or a safe result-type marker.
-- Tool errors, with the exception class only.
+- The final tool outcome after the wrapped Pydantic AI lifecycle, including recovered errors, skips and propagated exceptions; exception classes only are retained.
 - Tool result IDs that appear in the `ModelRequest` message list supplied to Pydantic AI's `before_model_request` hook.
 
 The adapter does **not** retain full prompts, credentials, error messages, or raw model transcripts. It does not emit top-level effect annotations: absent observer evidence remains unknown. A contract requiring `forbidden_effect_paths` therefore cannot pass its effect-coverage check solely from this adapter.
