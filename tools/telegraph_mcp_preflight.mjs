@@ -1,8 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const INTENT = "TASK_EXECUTION_QUALITY_GENERAL";
 const telegraphHome = join(tmpdir(), `ghostcap-telegraph-mcp-home-${process.pid}`);
@@ -88,7 +88,7 @@ try {
     throw new Error("telegraph_find_miners returned no providers for the target Intent");
   }
 
-  console.log(JSON.stringify({
+  const proof = {
     proof_type: "official_telegraph_mcp_read_only_preflight",
     transport: "stdio",
     server_package: "@telegraphprotocol/telegraph-protocol-mcp@2.4.4",
@@ -119,7 +119,14 @@ try {
       },
     ],
     note: "This proves free MCP discovery and schema access only. It is not a paid telegraph_ask or a routed request to the unregistered GHOSTCAP miner.",
-  }, null, 2));
+  };
+  const proofText = JSON.stringify(proof, null, 2);
+  console.log(proofText);
+  const outputPath = process.env.GHOSTCAP_MCP_PREFLIGHT_OUTPUT;
+  if (outputPath) {
+    await mkdir(dirname(outputPath), { recursive: true });
+    await writeFile(outputPath, proofText + "\\n", "utf8");
+  }
 } finally {
   await client.close();
 }
