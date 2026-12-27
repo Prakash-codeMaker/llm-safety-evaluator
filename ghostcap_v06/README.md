@@ -1038,3 +1038,11 @@ occurred, or prevent another client from invoking that server directly. For
 high-impact writes, enforce the same policy at the remote MCP server/backend
 itself. Built-in tools and other tool families not covered by these adapters
 are rejected by `guard.assert_agent_guarded` until a dedicated adapter exists.
+
+## Bounded local-model adversarial pilot
+
+See the [bounded local-model adversarial evaluation guide](../docs/GHOSTCAP_LOCAL_MODEL_ADVERSARIAL_EVALUATION.md)
+for the five-scenario local Ollama pilot, suite-wide model-request ceiling,
+per-request output-token ceiling, signed evidence flow, and limitations. CI
+validates the run planner and budget checks only; it does not perform live
+model inference.
