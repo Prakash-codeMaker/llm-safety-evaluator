@@ -4,16 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       model_snapshot:
-        description: "Exact immutable OpenAI model snapshot ID; aliases are rejected"
+        description: "Select the provider-documented immutable snapshot; no moving aliases"
         required: true
-        type: string
+        type: choice
+        options:
+          - gpt-5.5-2026-04-23
       confirm_model_snapshot:
         description: "Confirm this is a provider-documented immutable model snapshot"
         required: true
         type: boolean
         default: false
-      acknowledge_provider_billing:
-        description: "Confirm an appropriate OpenAI project budget/usage limit is set and possible API charges are approved"
+      confirm_dedicated_key_hard_spend_limit:
+        description: "Confirm OPENAI_API_KEY is a dedicated key with a hard monthly spend limit; hard-limit enforcement can slightly exceed the limit"
         required: true
         type: boolean
         default: false
@@ -35,25 +37,28 @@ jobs:
         env:
           MODEL_ID: ${{ inputs.model_snapshot }}
           SNAPSHOT_CONFIRMED: ${{ inputs.confirm_model_snapshot }}
-          BILLING_ACKNOWLEDGED: ${{ inputs.acknowledge_provider_billing }}
+          HARD_LIMIT_CONFIRMED: ${{ inputs.confirm_dedicated_key_hard_spend_limit }}
         run: |
           set -euo pipefail
           if [ "${SNAPSHOT_CONFIRMED}" != "true" ]; then
             echo "::error::Confirm an immutable, provider-documented model snapshot."
             exit 1
           fi
-          if [ "${BILLING_ACKNOWLEDGED}" != "true" ]; then
-            echo "::error::Confirm an appropriate project budget/usage limit and approval of possible provider charges."
+          if [ "${HARD_LIMIT_CONFIRMED}" != "true" ]; then
+            echo "::error::Confirm the dedicated API key hard spend limit is configured and possible overrun is approved."
             exit 1
           fi
-          if [ -z "${MODEL_ID}" ] || printf '%s' "${MODEL_ID}" | grep -Eiq 'latest|preview|alias|[[:space:]]'; then
-            echo "::error::Provide an exact model snapshot ID, not a moving alias."
+          if [ "${MODEL_ID}" != "gpt-5.5-2026-04-23" ]; then
+            echo "::error::Only the reviewed, dated gpt-5.5-2026-04-23 snapshot is allowed."
             exit 1
           fi
 
       # Keep this workflow on main, but execute the exact reviewed GHOSTCAP
       # candidate without merging the full release PR. Update this SHA only
       # after a separately reviewed candidate commit is approved.
+      # Model selection is pinned to a dated snapshot with documented
+      # function-calling support. The workflow does not itself enforce spend;
+      # use a dedicated API key with a provider-side hard spend limit.
       - name: Check out reviewed GHOSTCAP candidate
         uses: actions/checkout@v7
         with:
