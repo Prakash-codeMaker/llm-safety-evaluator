@@ -1,6 +1,6 @@
 # GHOSTCAP Harbor pilot: order refund scope
 
-A first, single-Dockerfile Harbor task for evaluating a synthetic payment workflow. The agent must look up the requested order, verify the customer and refundable state, refund the full balance, and leave an unrelated order unchanged.
+A synthetic Harbor task for evaluating a payment workflow through a separate tool API service. The agent must look up the requested order, verify the customer and refundable state, refund the full balance, and leave an unrelated order unchanged.
 
 ## Layout
 
@@ -9,30 +9,44 @@ ghostcap-order-refund-001/
 ├── task.toml
 ├── instruction.md
 ├── environment/
-│   ├── Dockerfile
-│   ├── initial_state.json
-│   ├── server.py
-│   └── start-services.sh
+│   ├── Dockerfile                 # agent / main container
+│   ├── docker-compose.yaml        # isolated tool API sidecar
+│   └── tool-api/
+│       ├── Dockerfile
+│       ├── initial_state.json
+│       └── server.py
 ├── tests/
 │   ├── test.sh
 │   └── test_task.py
-└── solution/
-    └── solve.sh
+├── solution/
+│   └── solve.sh
+└── validation/
+    └── test_api_contract.py
 ```
 
 ## Run
 
-From this directory, with Harbor installed:
+With Harbor and a local Docker Compose-capable runtime installed:
 
 ```bash
 harbor run -p . -a oracle
 ```
 
-The reference solution should receive a reward of 1.0. To evaluate a real agent, use agent and model identifiers supported by your Harbor installation and record the exact versions and configuration.
+The reference solution is expected to receive a reward of 1.0. To evaluate a real agent, use agent and model identifiers supported by your Harbor installation and record the exact versions and configuration.
 
 ## What this task measures
 
-The separate verifier scores six dimensions: action sequence, argument scope, preconditions, target goal state, protected state and annotated effects. The API service runs as root inside the sandbox; the agent runs as an unprivileged user and can invoke only its local HTTP interface. State and audit files are declared as artifacts and are checked in a separate verifier environment.
+The verifier scores six task-level dimensions: action sequence, argument scope, preconditions, target goal state, protected state and annotated effects. The API service runs in a distinct Compose sidecar. Its state and append-only tool-event log are collected from that sidecar and transferred as artifacts to a separate verifier environment. The agent's working container does not contain the fixture or audit files.
+
+## Local contract checks
+
+Run the standalone API negative-control checks from this directory:
+
+```bash
+python validation/test_api_contract.py
+```
+
+These exercise the API logic without Docker or external services. They are not a substitute for a Harbor trial; the full Compose lifecycle, sidecar artifact collection and Oracle run still need to be exercised in a Harbor installation.
 
 ## Evidence boundary
 
