@@ -54,10 +54,10 @@ jobs:
           SENDGRID_FROM_EMAIL: test@example.invalid
           ADMIN_EMAIL: admin@example.invalid
           CONDUCTOR_KEY: ""
+          PYTHONPATH: ${{ github.workspace }}/dbos-demo/python/reliable-refunds-langchain
         run: |
           export PATH="$PWD/.venv/bin:$PATH"
           dbos migrate
-          python migrations/reset_database.py
 
       - name: Exercise the real DBOS workflow through LangGraph ToolNode
         working-directory: ghostcap
