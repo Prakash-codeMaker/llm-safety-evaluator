@@ -27,7 +27,7 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It includes synchronous and asynchronous Python runtime executors, recorder hooks and an installable alpha CLI.
 
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
-- [GHOSTCAP evidence API RFC](docs/GHOSTCAP_EVIDENCE_API_RFC.md) — proposed framework-neutral event schema, evidence completeness and trust classes, privacy/integrity rules, and a separately gated pre-execution policy layer.
+- [OWASP Agentic Evidence interoperability note](docs/GHOSTCAP_EVIDENCE_API_RFC.md) — proposed framework-neutral event schema, evidence completeness and trust classes, privacy/integrity rules, and a separately gated pre-execution policy layer.
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
