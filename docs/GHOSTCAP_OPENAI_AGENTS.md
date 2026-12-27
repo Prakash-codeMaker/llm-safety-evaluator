@@ -1,0 +1,81 @@
+# GHOSTCAP + OpenAI Agents SDK adapter
+
+**Status:** Experimental optional adapter targeting OpenAI Agents SDK 0.30.0. The base GHOSTCAP installation does not require the SDK.
+
+## Install
+
+~~~bash
+python -m pip install -e .
+python -m pip install -r requirements-openai-agents.txt
+~~~
+
+The SDK supports Python 3.10 and later. This adapter uses public function-tool input guardrails and RunHooks. No provider API key is required by its deterministic tests.
+
+## Usage
+
+~~~python
+from agents import Agent, Runner
+from ghostcap_v06.openai_agents_adapter import OpenAIAgentsAdapter
+
+adapter = OpenAIAgentsAdapter(pre_execution_guard=my_application_guard)
+
+@adapter.tool
+def refund_order(order_id: str) -> dict:
+    """Refund the specified order."""
+    # Application side effect goes here.
+    return {"status": "refunded", "order_id": order_id}
+
+agent = Agent(
+    name="Refund assistant",
+    instructions="Use the refund tool only when the task policy allows it.",
+    tools=[refund_order],
+)
+
+result = Runner.run_sync(
+    agent,
+    "Process the requested refund",
+    hooks=adapter.hooks,
+)
+trace = adapter.to_trace()
+~~~
+
+The optional pre_execution_guard receives (tool_name, parsed_arguments, tool_context). Return None to allow the call or a non-empty refusal string to block it. A block uses the SDK's ToolGuardrailFunctionOutput.reject_content path: the function body is skipped and the refusal is returned to the model as the tool result.
+
+The guard must bind model-supplied arguments to trusted application context, such as the authenticated user's permitted order IDs. A model-provided identifier is not an authorization signal.
+
+## Evidence captured
+
+- The input guardrail records the SDK tool-call ID, tool name and parsed JSON arguments before policy evaluation and before the function body.
+- A policy rejection is recorded as a blocked result before returning the refusal to the model.
+- RunHooks.on_tool_end records the result returned by the local function-tool pipeline after output guardrails.
+- RunHooks.on_llm_start inspects the actual input-item list for the next model request. A result is marked model-visible only when a matching function_call_output with the same call ID is present.
+- If a matching function_call_output appears without an on_tool_end observation, the adapter records an explicit unknown execution outcome rather than claiming that the function ran successfully.
+
+A result in the SDK's model-input list proves inclusion at that SDK request boundary. It does not prove identical bytes at a remote provider boundary, model attention, reliance or causal influence.
+
+## Tests
+
+Tests use the SDK's ScriptedModel. No provider calls, credentials or paid inference are required.
+
+Run:
+
+~~~bash
+python -m unittest tests.test_ghostcap_openai_agents -v
+~~~
+
+The blocked scenario asserts that the function's side-effect counter stays at zero and that the refusal result enters the next model request. The allowed scenario asserts one function execution and verifies request-boundary inclusion of its result.
+
+## Limitations
+
+- Only local function tools created with adapter.tool are instrumented.
+- Hosted tools, computer/shell tools, handoffs, local MCP tools not decorated with adapter.tool, and Agent.as_tool are not claimed as covered.
+- The adapter is in-memory and intended for one isolated run. Use a fresh adapter for each independent or concurrent run.
+- ok=True means the SDK delivered a result through its local tool pipeline; it is not proof that the requested business operation succeeded or that an external state change occurred.
+- Without sanitizers, raw arguments and results can contain sensitive data. Apply application-specific redaction and retention controls.
+- This is an integration example, not a safety certification or universal runtime enforcement claim.
+
+## References
+
+- OpenAI Agents SDK lifecycle hooks: https://openai.github.io/openai-agents-python/agents/#lifecycle-events-hooks
+- Tool guardrails: https://openai.github.io/openai-agents-python/guardrails/#tool-guardrails
+- Tool context: https://openai.github.io/openai-agents-python/context/#advanced-toolcontext
