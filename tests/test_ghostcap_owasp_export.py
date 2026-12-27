@@ -31,8 +31,8 @@ def make_context(**overrides):
         "completed_at": "2026-12-27T10:00:01Z",
         "exported_at": "2026-12-27T10:00:02Z",
         "side_effects": {
-            "lookup_purchase": "none",
-            "process_refund": "internal",
+            "call-lookup-1": "none",
+            "call-refund-1": "internal",
         },
     }
     values.update(overrides)
@@ -102,12 +102,12 @@ class OWASPAgenticEvidenceExportTests(unittest.TestCase):
         )
 
     def test_explicit_side_effect_metadata_is_mandatory(self):
-        context = make_context(side_effects={"lookup_purchase": "none"})
+        context = make_context(side_effects={"call-lookup-1": "none"})
         with self.assertRaisesRegex(ValueError, "missing explicit side_effect"):
             export_trace(self.make_trace(), context)
 
     def test_invalid_side_effect_classification_is_rejected(self):
-        context = make_context(side_effects={"lookup_purchase": "none", "process_refund": "unknown"})
+        context = make_context(side_effects={"call-lookup-1": "none", "call-refund-1": "unknown"})
         with self.assertRaisesRegex(ValueError, "side_effects entry"):
             export_trace(self.make_trace(), context)
 
