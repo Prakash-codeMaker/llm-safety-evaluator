@@ -269,3 +269,70 @@ record. This example does not yet provide that persisted approval evidence.
   https://docs.langchain.com/oss/python/langchain/messages
 - GHOSTCAP v0.6:
   https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/main/ghostcap_v06
+
+
+## Real DBOS + LangGraph integration test
+
+The PR adds a separate CI job that checks out the upstream DBOS refund application
+at the pinned commit
+\`ed36899ae4403a91022809243f88a296056fb20e\` and installs that application's
+\`uv.lock\` with \`uv sync --locked\`. The tested versions are:
+
+- DBOS 3.9.0
+- LangGraph 1.2.20
+- langgraph-prebuilt 1.1.0
+- langchain-core 1.5.3
+
+The test imports the actual upstream \`reliable_refunds.main\` module and uses
+the \`func\` callables behind its existing LangChain tools. In particular,
+\`process_refund.func\` retains the DBOS \`@workflow\` decoration. It routes
+those actual callables through GHOSTCAP wrappers, then invokes them from a
+real LangGraph \`StateGraph\` and \`ToolNode\`. The injected
+\`ToolRuntime.tool_call_id\` is captured by GHOSTCAP, and the graph node passes
+the actual model-input message list into \`begin_model_turn\`.
+
+The scripted test model makes no provider request. The upstream low-value
+refund workflow and its SQLite purchase-state update do execute for real.
+The test checks four outcomes:
+
+1. A valid low-value refund is accepted.
+2. Looking up one order and invoking the refund workflow for another order is rejected.
+3. A refund action made when the lookup result is omitted from the model input is rejected.
+4. A second refund tool action in the same task is rejected by the one-action contract.
+
+The test uses the upstream sample's \`dbos migrate\` command and seed script,
+with a local SQLite file and dummy SendGrid environment values. Because the
+sample's refund scenario is low value, no approval email is sent. The test does
+not invoke the high-value approval workflow, OpenAI, SendGrid, a real payment
+processor or PostgreSQL.
+
+Run the same check locally from a GHOSTCAP checkout after preparing the pinned
+DBOS example environment:
+
+    uv sync --locked --no-dev
+    uv pip install --python .venv/bin/python -e /path/to/llm-safety-evaluator
+
+Then, from the DBOS example directory, set a temporary SQLite database and run
+its own migrations/seeding:
+
+    export DBOS_DATABASE_URL="sqlite:////tmp/ghostcap_dbos_refunds.sqlite"
+    export SENDGRID_API_KEY="local-test-key"
+    export SENDGRID_FROM_EMAIL="test@example.invalid"
+    export ADMIN_EMAIL="admin@example.invalid"
+    export PATH="$PWD/.venv/bin:$PATH"
+    export PYTHONPATH="$PWD"
+    dbos migrate
+
+Finally, from the GHOSTCAP repository root:
+
+    ../dbos-demo/python/reliable-refunds-langchain/.venv/bin/python \
+      integration_tests/dbos_langgraph/test_real_dbos_refund.py \
+      --dbos-app-path ../dbos-demo/python/reliable-refunds-langchain \
+      --database-url "sqlite:////tmp/ghostcap_dbos_refunds.sqlite" \
+      --output artifacts/dbos-real-stack.json
+
+The workflow publishes the machine-readable trace/report bundle as a CI
+artifact. A successful run proves this specific DBOS/LangGraph integration
+path on the pinned SQLite test stack; it does not establish production
+PostgreSQL compatibility, multi-worker trace persistence, high-value approval
+identity or complete external side-effect coverage.
