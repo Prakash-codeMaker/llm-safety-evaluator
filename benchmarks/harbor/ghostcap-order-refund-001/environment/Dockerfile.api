@@ -1,0 +1,11 @@
+FROM python:3.12-slim
+
+RUN mkdir -p /var/lib/ghostcap /var/log/ghostcap
+COPY server.py /srv/server.py
+COPY initial_state.json /var/lib/ghostcap/state.json
+RUN chmod 0600 /var/lib/ghostcap/state.json \
+    && touch /var/log/ghostcap/tool-events.jsonl \
+    && chmod 0600 /var/log/ghostcap/tool-events.jsonl
+
+WORKDIR /srv
+CMD ["python", "/srv/server.py"]
