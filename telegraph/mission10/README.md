@@ -92,3 +92,7 @@ python tools/prepare_mission10_evalpool_upload.py --submitter 0xYOUR_SEPOLIA_ADD
 The script validates the local JSONL, hashes its exact bytes and prints the message for `personal_sign`. It does not read a private key, sign, upload, or expose a signature. Sign only with the wallet whose address you intend to credit; then use the exact same file bytes, nonce, intent and chain ID when uploading. A new nonce and signature are required if the body changes. The 3-contributor activation threshold still applies.
 
 The validator also applies a local normalized Levenshtein pre-check at the published 85% similarity threshold. The live node's own near-duplicate check remains authoritative; this local algorithm is an early warning only.
+
+## Choosing the next pool by live competition density
+
+`tools/telegraph_competition_inventory.py` reads the live canonical intent catalogue and, for existing candidate intents, the public miner counts and per-intent EVAL-pool status. It sorts candidates by live miner count and eligible pool size to highlight potentially underserved intent areas. This is a read-only snapshot, not a prediction of prize odds: quality, evidence, scope fit and a real signed contribution still determine eligibility.

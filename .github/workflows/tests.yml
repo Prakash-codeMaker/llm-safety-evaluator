@@ -61,6 +61,9 @@ jobs:
       - name: Read live Mission 10 evaluation-pool readiness (GET only)
         if: matrix.python-version == '3.12'
         run: python tools/telegraph_evalpool_status_preflight.py --output artifacts/telegraph_evalpool_status.json
+      - name: Inventory live Mission 10 candidate intents and pools (GET only)
+        if: matrix.python-version == '3.12'
+        run: python tools/telegraph_competition_inventory.py --output artifacts/telegraph_competition_inventory.json
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
         run: ghostcap --contract ghostcap_v06/examples/calendar_60m_contract.json --trace ghostcap_v06/examples/calendar_60m_trace_pass.json --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json --final-state ghostcap_v06/examples/calendar_60m_final_state.json > /dev/null
       - name: Smoke-test GHOSTCAP v0.6 order refund contract
@@ -92,6 +95,7 @@ jobs:
             artifacts/telegraph_registration_preflight.json
             artifacts/telegraph_provider_http_smoke.json
             artifacts/telegraph_evalpool_status.json
+            artifacts/telegraph_competition_inventory.json
           if-no-files-found: warn
           retention-days: 30
 
