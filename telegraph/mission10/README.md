@@ -61,3 +61,10 @@ python -m unittest discover -s tests -p 'test_mission10_general_judge.py' -v
 python -m unittest discover -s tests -p 'test_mission10_task_quality.py' -v
 python -m unittest discover -s tests -p 'test_mission10_ghostcap_miner.py' -v
 \`\`\`
+
+
+## Wallet-free Telegraph network-usage proof
+
+A no-local-wallet account-backed route is documented in [WALLET_FREE_MCP_EVIDENCE.md](WALLET_FREE_MCP_EVIDENCE.md). It uses an Anjoman email/Google account API key with the official Telegraph MCP server, and an explicitly manual workflow capped at one $0.01 ask. Do not place `TELEGRAPH_API_KEY` in Git; store it as a GitHub Actions secret named `TELEGRAPH_API_KEY` only after creating the account key. The workflow file is `.github/workflows/telegraph-account-mcp-evidence.yml` and becomes dispatchable after merge to the default branch.
+
+A time-coded recording plan is in [DEMO_SCRIPT.md](DEMO_SCRIPT.md). It deliberately distinguishes free MCP discovery, account-backed paid MCP consumption, and a paid request actually routed to the GHOSTCAP miner; these are separate proof levels.
