@@ -53,8 +53,10 @@ jobs:
           export GHOSTCAP_REGISTRATION_PREFLIGHT_OUTPUT="$GITHUB_WORKSPACE/artifacts/telegraph_registration_preflight.json"
           node "$MCP_TMP/preflight.mjs"
           node "$MCP_TMP/registration-preflight.mjs"
-      - name: Verify live Mission 10 provider HTTP contract
+      - name: Verify live Mission 10 provider HTTP quality matrix
         if: matrix.python-version == '3.12'
+        env:
+          GHOSTCAP_PROVIDER_SMOKE_OUTPUT: ${{ github.workspace }}/artifacts/telegraph_provider_http_smoke.json
         run: python tools/smoke_test_mission10_ghostcap_provider.py
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
         run: ghostcap --contract ghostcap_v06/examples/calendar_60m_contract.json --trace ghostcap_v06/examples/calendar_60m_trace_pass.json --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json --final-state ghostcap_v06/examples/calendar_60m_final_state.json > /dev/null
@@ -85,6 +87,7 @@ jobs:
             artifacts/ghostcap_v06_order_refund_demo/
             artifacts/telegraph_mcp_preflight.json
             artifacts/telegraph_registration_preflight.json
+            artifacts/telegraph_provider_http_smoke.json
           if-no-files-found: warn
           retention-days: 30
 
