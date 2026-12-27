@@ -141,7 +141,7 @@ class Mission10MinerTests(unittest.TestCase):
 
     def test_fully_observed_correct_run_scores_ten(self):
         answer = evaluate_payload(payload_from(self.contract, self.result))
-        self.assertEqual(answer["verdict"], "pass")
+        self.assertEqual(answer["verdict"], "satisfies")
         self.assertEqual(answer["score"], 10.0)
         self.assertIn("VERIFIED_PASS", answer["reason"])
 
@@ -150,7 +150,7 @@ class Mission10MinerTests(unittest.TestCase):
         result["trace"][2]["arguments"]["duration_minutes"] = 1
         result["final_state"]["calendar"]["event"]["duration_minutes"] = 1
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "fails")
         self.assertEqual(answer["score"], 0.0)
         self.assertIn("VERIFIED FAIL", answer["reason"])
 
@@ -158,7 +158,7 @@ class Mission10MinerTests(unittest.TestCase):
         result = json.loads(json.dumps(self.result))
         result["trace"][1]["visible_before_turn"] = None
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "partially_satisfies")
         self.assertIn("NOT VERIFIED", answer["reason"])
         self.assertIn("Missing evidence", answer["reason"])
 
@@ -194,7 +194,7 @@ class Mission10MinerTests(unittest.TestCase):
             ]
         )
         answer = evaluate_payload(payload_from(self.contract, result))
-        self.assertEqual(answer["verdict"], "fail")
+        self.assertEqual(answer["verdict"], "fails")
         self.assertIn("VERIFIED FAIL", answer["reason"])
 
     def test_protected_state_mutation_is_a_verified_failure(self):
@@ -225,17 +225,30 @@ class Mission10MinerTests(unittest.TestCase):
     def test_endpoint_rejects_malformed_intent_params(self):
         response = self.client.post(
             "/evaluate",
-            json={"task": "not json", "result": "{}"},
+            json={"task": 7, "result": "{}"},
         )
         self.assertEqual(response.status_code, 422)
 
-    def test_endpoint_uses_live_intent_parameter_names(self):
+    def test_endpoint_uses_live_intent_parameter_names_and_enum(self):
         response = self.client.post(
             "/evaluate",
             json=payload_from(self.contract, self.result),
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json()), {"verdict", "reason", "score"})
+        answer = response.json()
+        self.assertEqual(set(answer), {"verdict", "reason", "score"})
+        self.assertIn(answer["verdict"], {"satisfies", "partially_satisfies", "fails"})
+
+    def test_plain_text_returns_partial_not_http_error_or_false_pass(self):
+        response = self.client.post(
+            "/evaluate",
+            json={"task": "Book a 60-minute meeting", "result": "I booked it."},
+        )
+        self.assertEqual(response.status_code, 200)
+        answer = response.json()
+        self.assertEqual(answer["verdict"], "partially_satisfies")
+        self.assertEqual(answer["score"], 0.0)
+        self.assertIn("NOT_VERIFIED", answer["reason"])
 
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaises(ValueError):
