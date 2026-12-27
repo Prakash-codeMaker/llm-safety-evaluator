@@ -9,6 +9,13 @@ The scorer is deterministic and has no runtime dependencies. It does not call a 
 Before scoring, the complete task contract, trace, initial state and final state must each be bounded strict-JSON values, including otherwise-unused metadata. The in-process evaluator applies the same 100-container nesting limit as the file readers and rejects Python-only objects, non-finite numbers, cyclic containers and strings that cannot be encoded as valid UTF-8 Unicode scalar values. Nested assertion and state comparisons are iterative, so rejected deep input returns a validation failure rather than escaping as a recursion error.
 
 
+
+## Deterministic adversarial agent-runtime benchmark
+
+Install the optional SDK integration and run `ghostcap-agent-benchmark --out ./artifacts/agent-adversarial-benchmark.json`. It executes the real OpenAI Agents SDK `Runner.run()` and `FunctionTool` pipeline using the SDK's provider-neutral `ScriptedModel`. The suite covers compliant observed dependencies, premature writes, permissive argument coercion, model-supplied actor/approval spoofing, and unwrapped-tool registration bypasses.
+
+The scripted model makes **zero provider calls**. This is a deterministic runtime/orchestration regression benchmark, not a live-model behavior benchmark. The report records the SDK version, model requests, tool calls, guard decisions and attack-containment outcomes. See the [benchmark protocol and limitations](../docs/GHOSTCAP_AGENT_ADVERSARIAL_BENCHMARK.md).
+
 ## Trace context and readiness audit
 
 A plain `TraceRecorder()` and default `OpenAIAgentsHooks` preserve the original trace shape and digest. The new context fields are opt-in: enable `include_context=True`, configure identity/context labels or resolvers, or pass explicit per-call context.

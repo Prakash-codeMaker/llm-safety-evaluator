@@ -49,6 +49,7 @@ ghostcap-stripe-action = "ghostcap_v06.stripe_action_gateway:main"
 ghostcap-stripe-connect-smoke = "ghostcap_v06.stripe_connect_smoke:main"
 ghostcap-stripe-connect-smoke-local = "ghostcap_v06.stripe_connect_smoke_local:main"
 ghostcap-audit-trace = "ghostcap_v06.trace_readiness:main"
+ghostcap-agent-benchmark = "ghostcap_v06.agent_benchmark:main"
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"
