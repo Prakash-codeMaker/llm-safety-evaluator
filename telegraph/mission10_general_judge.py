@@ -143,7 +143,7 @@ def _call(url: str, key: str, model: str, prompt: str, task: str, result: str) -
         except (ValueError, TypeError, AttributeError):
             code, message = "unknown", "provider rejected request"
         message = " ".join(message.split())[:240]
-        message = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", message)
+        message = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", message)
         if key:
             message = message.replace(key, "[redacted]")
         logger.warning(
