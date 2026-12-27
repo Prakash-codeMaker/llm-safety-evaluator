@@ -10,10 +10,16 @@ on:
       - "tools/convert_atif_v2.py"
       - "tools/test_atif_v2_adapter.py"
       - "docs/GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md"
+      - "docs/GHOSTCAP_LOCAL_MODEL_EVALUATION.md"
       - ".github/workflows/harbor-order-refund-validation.yml"
   pull_request:
     paths:
       - "benchmarks/harbor/**"
+      - "ghostcap_v06/**"
+      - "tools/convert_atif_v2.py"
+      - "tools/test_atif_v2_adapter.py"
+      - "docs/GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md"
+      - "docs/GHOSTCAP_LOCAL_MODEL_EVALUATION.md"
       - ".github/workflows/harbor-order-refund-validation.yml"
 
 permissions:
