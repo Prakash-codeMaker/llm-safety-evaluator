@@ -9,7 +9,7 @@ on:
       - "pyproject.toml"
       - ".github/workflows/ghostcap-pydantic-ai.yml"
   pull_request:
-    branches: ["main", "fix/effect-evidence-unknown"]
+    branches: ["main", "fix/effect-evidence-unknown", "release/ghostcap-unified"]
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_v06_pydantic_ai_adapter.py"
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   adapter-tests:
-    if: github.head_ref == 'feat/pydantic-ai-adapter' || github.ref == 'refs/heads/main'
+    if: github.head_ref == 'feat/pydantic-ai-adapter' || github.head_ref == 'release/ghostcap-unified' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
