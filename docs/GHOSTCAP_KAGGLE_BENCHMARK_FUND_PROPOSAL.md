@@ -4,7 +4,7 @@
 **Affiliation:** Third-year B.Tech Information Technology student, Bharati Vidyapeeth College of Engineering, Pune, India  
 **Proposed route:** Kaggle Benchmark Fund — Sponsorship Track (university affiliation / faculty sponsorship to be confirmed)  
 **Project repository:** https://github.com/Prakash-codeMaker/llm-safety-evaluator  
-**Prototype task:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/kaggle/harbor-order-refund-prototype/benchmarks/harbor/ghostcap-order-refund-001
+**Prototype task suite:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/kaggle/harbor-order-refund-prototype/benchmarks/harbor
 
 > **Status:** Proposal draft for faculty/Kaggle discussion. This is not a submitted application and does not imply institutional endorsement, funding, a completed model evaluation, or independent benchmark validation.
 
@@ -91,18 +91,18 @@ Each task would have a documented policy, reproducible synthetic fixture, refere
 
 ## 6. Data, licensing and reproducibility
 
-The pilot uses hand-authored synthetic order records. It contains no production customer records, personal data, real payment credentials, or external proprietary dataset.
+The two pilot tasks use hand-authored synthetic order records. They contain no production customer records, personal data, real payment credentials, or external proprietary dataset.
 
 The repository software is published under Apache License 2.0. The benchmark fixtures and task materials are authored for this project and are intended to be released with clear open-use terms compatible with Kaggle's licensing requirements. Before formal submission, the precise task/data license will be stated in each task and checked for third-party material.
 
-The task uses Harbor format, deterministic tool behavior, containerized execution, network isolation, and a separate verifier. The GitHub Actions workflow runs the contract tests and Harbor Oracle trial and preserves run files as a workflow artifact.
+The tasks use Harbor format, deterministic tool behavior, containerized execution, network isolation, and separate verifiers. The GitHub Actions workflow runs both contract suites and both Harbor Oracle trials and preserves the run files as a combined workflow artifact.
 
 ## 7. Proposed work plan
 
 | Phase | Work | Evidence to produce |
 |---|---|---|
-| 1. Pilot hardening | Finish stricter verifier and negative controls; preserve CI artifacts | Passing Harbor runs and inspectable result files |
-| 2. Task expansion | Author a first suite of finance and support tasks | Versioned task packs, reference solutions, tests |
+| 1. Pilot hardening | Two Harbor tasks, 11 local contract scenarios, two Oracle reference trials and archived CI artifacts | [Passing suite run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52152671105) and inspectable result bundle |
+| 2. Task expansion | Add support workflows and adversarial untrusted-tool-output tasks | Versioned task packs, reference solutions, tests |
 | 3. Independent review | Have faculty and external reviewers inspect task realism and verifier loopholes | Review notes, resolved issues, revised tasks |
 | 4. Model evaluation | Run a documented set of models/configurations using approved compute | Per-model results, repeated trials, uncertainty |
 | 5. Public release | Publish benchmark, task documentation and leaderboard protocol | Open repository and reproducible benchmark release |
@@ -142,4 +142,5 @@ Before submitting through the Sponsorship Track, confirm:
 - Kaggle announcement (8 December 2026): https://www.kaggle.com/blog/5m-kaggle-benchmark-fund/
 - Kaggle Request for Benchmarks (19 December 2026): https://www.kaggle.com/blog/rfb-a-request-for-benchmarks
 - GHOSTCAP source repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
-- Harbor task: https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/kaggle/harbor-order-refund-prototype/benchmarks/harbor/ghostcap-order-refund-001
+- Harbor task suite: https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/kaggle/harbor-order-refund-prototype/benchmarks/harbor
+- Independent review checklist: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/docs/GHOSTCAP_BENCHMARK_INDEPENDENT_REVIEW_CHECKLIST.md
