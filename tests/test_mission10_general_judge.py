@@ -39,6 +39,11 @@ class GeneralJudgeTests(unittest.TestCase):
         os.environ["GROQ_API_KEY"] = "unit-test-placeholder"
         os.environ["GROQ_JUDGE_MODEL"] = "openai/gpt-oss-120b"
         os.environ["GROQ_REVIEW_MODEL"] = "qwen/qwen3.8-27b"
+        # Unit tests stub provider calls and should not be coupled to the
+        # process-local production pacing window.
+        patcher = patch.object(judge, "_reserve_judge_capacity", return_value=(True, ""))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_no_key_abstains_instead_of_inventing_semantic_score(self):
         answer = judge.evaluate_general_task("Summarize this passage.", "A plausible summary.")
