@@ -43,6 +43,8 @@ jobs:
           MCP_TMP="$(mktemp -d)"
           npm install --prefix "$MCP_TMP" @modelcontextprotocol/sdk@1.29.0
           cp tools/telegraph_mcp_preflight.mjs "$MCP_TMP/preflight.mjs"
+          mkdir -p artifacts
+          export GHOSTCAP_MCP_PREFLIGHT_OUTPUT="$GITHUB_WORKSPACE/artifacts/telegraph_mcp_preflight.json"
           node "$MCP_TMP/preflight.mjs"
       - name: Verify live Mission 10 provider HTTP contract
         if: matrix.python-version == '3.12'
@@ -74,6 +76,7 @@ jobs:
           path: |
             artifacts/ghostcap_v06_runtime_demo/
             artifacts/ghostcap_v06_order_refund_demo/
+            artifacts/telegraph_mcp_preflight.json
           if-no-files-found: warn
           retention-days: 30
 
