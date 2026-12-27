@@ -27,6 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from sqlalchemy import create_engine, select
 from langgraph.prebuilt.tool_node import ToolRuntime
 from langgraph.runtime import Runtime
+from langgraph.graph.message import add_messages
 
 from ghostcap_v06 import evaluate
 from examples.dbos_langgraph_refunds.bridge import DBOSLangGraphBridge
@@ -35,6 +36,10 @@ from examples.dbos_langgraph_refunds.contracts import build_refund_contract
 
 class GraphContext(TypedDict):
     ghostcap_bridge: DBOSLangGraphBridge
+
+
+class GraphState(TypedDict):
+    messages: Annotated[list[Any], add_messages]
 
 
 def _snapshot(engine, purchases) -> dict[str, Any]:
@@ -63,7 +68,6 @@ def _run_graph(
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from langchain_core.tools import tool
     from langgraph.graph import START, StateGraph
-    from langgraph.graph.message import add_messages
     from langgraph.prebuilt import ToolNode, tools_condition
 
     initial_state = _snapshot(engine, app.purchases)
@@ -106,9 +110,6 @@ def _run_graph(
         )
 
     tools = [tool_get_purchase_by_id, process_refund]
-
-    class GraphState(TypedDict):
-        messages: Annotated[list[Any], add_messages]
 
     class ScriptedModel:
         """Deterministic model substitute; no provider call or API key is used."""
