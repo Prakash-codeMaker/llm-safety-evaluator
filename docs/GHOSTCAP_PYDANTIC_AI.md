@@ -75,7 +75,7 @@ The adapter does **not** retain full prompts, credentials, error messages, or ra
 
 ## Coverage limits
 
-- The adapter targets Pydantic AI function tools that pass through these hooks. Hosted/native tools and tools executed outside this Pydantic AI lifecycle are not covered.
+- The adapter wraps Pydantic AI's complete function-tool execution lifecycle with `wrap_tool_execute`, including the framework's before/after hooks and error-recovery path. Hosted/native tools and tools executed outside this Pydantic AI lifecycle are not covered.
 - Visibility means a `ToolReturnPart` was present in the message list at the `before_model_request` hook. It does not prove the model relied on it, and later hooks or provider serialization could still transform the request.
 - JSON-compatible results are preserved; non-object values are wrapped under `value`. Non-JSON result types receive a type marker and a diagnostic; exact result assertions are unavailable.
 - Effects and external provider state are not independently observed by this adapter.
