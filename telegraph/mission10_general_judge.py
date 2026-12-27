@@ -110,7 +110,7 @@ def _call(url: str, key: str, model: str, prompt: str, task: str, result: str) -
     }
     request = Request(
         url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"},
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "GHOSTCAP-Verified-Execution/0.1"},
         method="POST",
     )
     try:
