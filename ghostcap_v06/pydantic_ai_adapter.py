@@ -56,6 +56,11 @@ from typing import Any
 from .recorder import TraceRecorder
 
 PreflightCheck = Callable[[Any, str, Mapping[str, Any]], bool | Any]
+StateSnapshot = Callable[[], Mapping[str, Any]]
+EffectObserver = Callable[
+    [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
+    list[dict[str, Any]] | None,
+]
 
 
 @dataclass
@@ -70,8 +75,15 @@ class PydanticAITraceContext:
     recorder: TraceRecorder = field(default_factory=TraceRecorder)
     turn_index: int = 0
     instrumentation_errors: list[dict[str, str]] = field(default_factory=list)
+    state_snapshot: StateSnapshot | None = field(default=None, repr=False)
+    effect_observer: EffectObserver | None = field(default=None, repr=False)
     _pending_result_ids: set[str] = field(default_factory=set, repr=False)
+    _state_before: dict[str, dict[str, Any] | None] = field(default_factory=dict, repr=False)
     _lock: RLock = field(default_factory=RLock, repr=False)
+
+    def __post_init__(self) -> None:
+        if (self.state_snapshot is None) != (self.effect_observer is None):
+            raise ValueError("state_snapshot and effect_observer must be supplied together")
 
     def _diagnostic(self, stage: str, call_id: str | None, error: BaseException) -> None:
         with self._lock:
@@ -83,6 +95,63 @@ class PydanticAITraceContext:
     def _mark_result_pending(self, call_id: str) -> None:
         with self._lock:
             self._pending_result_ids.add(call_id)
+
+    def _snapshot_before(self, call_id: str) -> dict[str, Any] | None:
+        if self.state_snapshot is None:
+            return None
+        try:
+            snapshot = _json_value(self.state_snapshot())
+            if not isinstance(snapshot, dict):
+                raise TypeError("state_snapshot must return a mapping/object")
+            json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except Exception as error:
+            self._diagnostic("state_snapshot_before", call_id, error)
+            snapshot = None
+        with self._lock:
+            self._state_before[call_id] = snapshot
+        return snapshot
+
+    def _record_tool_result(
+        self,
+        call_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        ok: bool,
+        result: dict[str, Any],
+    ) -> None:
+        effects = None
+        if self.state_snapshot is not None and self.effect_observer is not None:
+            with self._lock:
+                before = self._state_before.pop(call_id, None)
+            if before is not None:
+                try:
+                    after_value = _json_value(self.state_snapshot())
+                    if not isinstance(after_value, dict):
+                        raise TypeError("state_snapshot must return a mapping/object")
+                    json.dumps(after_value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                    observed = self.effect_observer(
+                        tool_name, dict(arguments), before, after_value, result
+                    )
+                    if observed is not None:
+                        if not isinstance(observed, list):
+                            raise TypeError("effect_observer must return a list or None")
+                        for item in observed:
+                            if (not isinstance(item, dict)
+                                    or not isinstance(item.get("path"), str)
+                                    or not item["path"]):
+                                raise ValueError("each effect must contain a non-empty path")
+                            json.dumps(item, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                        effects = observed
+                except Exception as error:
+                    self._diagnostic("effect_observer", call_id, error)
+            else:
+                self._diagnostic("effect_observer_missing_before_snapshot", call_id, RuntimeError())
+        try:
+            self.recorder.record_tool_result(call_id, ok=ok, result=result, effects=effects)
+            self._mark_result_pending(call_id)
+        except Exception as error:
+            self._diagnostic("tool_result", call_id, error)
 
 
 def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
@@ -176,25 +245,30 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         if not isinstance(call_id, str) or not call_id:
             raise ValueError("Pydantic AI ToolCallPart.tool_call_id is required")
 
-        state.recorder.record_tool_call(call_id, tool_def.name, dict(args))
+        state_before = state._snapshot_before(call_id)
+        try:
+            state.recorder.record_tool_call(
+                call_id, tool_def.name, dict(args), state_before=state_before
+            )
+        except Exception:
+            with state._lock:
+                state._state_before.pop(call_id, None)
+            raise
         try:
             result = await handler(args)
         except SkipToolExecution:
-            recorded_result = {"ghostcap_preflight": "denied"}
-            try:
-                state.recorder.record_tool_result(call_id, ok=False, result=recorded_result)
-                state._mark_result_pending(call_id)
-            except Exception as record_error:
-                state._diagnostic("tool_skip", call_id, record_error)
+            state._record_tool_result(
+                call_id, tool_def.name, dict(args), ok=False,
+                result={"ghostcap_preflight": "denied"},
+            )
             raise
         except Exception as error:
-            try:
-                state.recorder.record_tool_result(
-                    call_id, ok=False, result={"error_type": type(error).__name__}
-                )
-                state._mark_result_pending(call_id)
-            except Exception as record_error:
-                state._diagnostic("tool_error", call_id, record_error)
+            # An exception may occur after a partial write; observe state before
+            # recording the outcome, but never claim no effect without an observer.
+            state._record_tool_result(
+                call_id, tool_def.name, dict(args), ok=False,
+                result={"error_type": type(error).__name__},
+            )
             raise
 
         try:
@@ -202,12 +276,9 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         except (TypeError, ValueError) as error:
             recorded_result = {"_ghostcap_unstructured_result_type": type(result).__name__}
             state._diagnostic("tool_result", call_id, error)
-        try:
-            state.recorder.record_tool_result(call_id, ok=True, result=recorded_result)
-            state._mark_result_pending(call_id)
-        except Exception as error:
-            # Do not alter the tool's completed result because tracing failed after its side effect.
-            state._diagnostic("tool_result", call_id, error)
+        state._record_tool_result(
+            call_id, tool_def.name, dict(args), ok=True, result=recorded_result
+        )
         return result
 
     return hooks
