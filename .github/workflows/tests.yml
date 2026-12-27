@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    branches: ["main", "fix/effect-evidence-unknown"]
+    branches: ["main", "fix/effect-evidence-unknown", "release/ghostcap-unified"]
 
 permissions:
   contents: read
@@ -25,6 +25,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
         run: python -m pip install -r requirements-test.txt
+      - name: Install optional OpenAI Agents SDK adapter dependency
+        run: python -m pip install -r requirements-openai-agents.txt
       - name: Install GHOSTCAP package
         run: python -m pip install .
       - name: Smoke-test installed GHOSTCAP command

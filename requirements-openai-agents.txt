@@ -1,0 +1,3 @@
+# Optional OpenAI Agents SDK adapter test dependency.
+# Public RunHooks and FunctionTool input-guardrail APIs targeted by this adapter.
+openai-agents==0.30.0
