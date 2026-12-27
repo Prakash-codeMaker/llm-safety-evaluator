@@ -142,8 +142,13 @@ SDK trace, request-boundary visibility, state snapshots, observed effects and
 the GHOSTCAP score for each case.
 
 The GitHub Actions workflow
-`.github/workflows/ghostcap-live-agents-effects.yml` is manual-only. It
-requires explicit confirmation of an immutable model snapshot, a configured
+`.github/workflows/ghostcap-live-agents-effects.yml` is manual-only. GitHub
+makes `workflow_dispatch` runnable only after the workflow file exists on the
+repository's default branch. Because this change is proposed against
+`release/ghostcap-unified`, the workflow becomes dispatchable after the release
+integration reaches `main`; at that point, choose the reviewed validation
+branch in the Actions branch selector to run its code. It requires explicit
+confirmation of an immutable model snapshot, a configured
 `OPENAI_API_KEY` repository secret, and a maximum of three turns per scenario.
 With two scenarios, the configured logical-turn bound is at most six. Provider
 billing can apply. The workflow uses synthetic local data and makes no payment
