@@ -14,7 +14,9 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 BASE_URL = "https://ghostcap-verified-execution.onrender.com"
-TESTS_DIR = Path(__file__).resolve().parents[1] / "tests"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TESTS_DIR = REPO_ROOT / "tests"
+sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(TESTS_DIR))
 from test_mission10_ghostcap_miner import fixture, payload_from  # noqa: E402
 
