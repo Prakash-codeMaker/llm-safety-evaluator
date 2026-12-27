@@ -25,13 +25,13 @@ function parseToolResult(result, toolName) {
     const message = (result.content || [])
       .filter((part) => part.type === "text")
       .map((part) => part.text)
-      .join("\\n");
+      .join("\n");
     throw new Error(`${toolName} failed: ${message || "unknown MCP error"}`);
   }
   const content = (result?.content || [])
     .filter((part) => part.type === "text")
     .map((part) => part.text)
-    .join("\\n");
+    .join("\n");
   if (!content) throw new Error(`${toolName} returned no text content`);
   try {
     return JSON.parse(content);
