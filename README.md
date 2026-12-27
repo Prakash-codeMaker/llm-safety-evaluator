@@ -30,6 +30,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Pydantic AI adapter guide](docs/GHOSTCAP_PYDANTIC_AI.md) — optional adapter pinned to Pydantic AI slim 2.84.0, with request-context visibility and a pre-execution callback.
 - [OpenAI Agents SDK adapter](docs/GHOSTCAP_OPENAI_AGENTS.md) — optional function-tool guardrails and model-request evidence using the public Agents SDK hooks.
 - [Google ADK adapter](docs/GHOSTCAP_GOOGLE_ADK.md) — optional LlmAgent callbacks for function-tool evidence and result visibility.
+- [OWASP Agentic Evidence v0.1 exporter](docs/GHOSTCAP_OWASP_EXPORT.md) — experimental, asserted-only export of supported run/tool records with explicit omissions; not an OWASP-maintained integration.
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)

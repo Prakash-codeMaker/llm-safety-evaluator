@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Runtime-side trace recording hooks for GHOSTCAP v0.6.
 
 The host agent runtime must call these methods at the real tool-call, tool-result,
@@ -8,8 +9,9 @@ remains omitted.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from threading import RLock
-from typing import Any
+from typing import Any, Callable
 
 
 class TraceRecorder:
@@ -19,15 +21,28 @@ class TraceRecorder:
     before tool execution, record_tool_result after execution, and pass the
     result's call ID to the next begin_turn only when that result is actually
     included in the model-visible context.
+
+    Timestamps are captured at the local recorder hook. Since this recorder
+    does not use an independent collection service, event_time and collected_at
+    intentionally carry the same timestamp and do not imply independent clocks.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Callable[[], datetime] | None = None) -> None:
         self._events: list[dict[str, Any]] = []
         self._calls: dict[str, dict[str, Any]] = {}
         self._results: dict[str, dict[str, Any]] = {}
         self._seq = 0
         self._turn_index: int | None = None
         self._lock = RLock()
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def _timestamp(self) -> str:
+        value = self._clock()
+        if not isinstance(value, datetime):
+            raise TypeError("clock must return datetime values")
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("clock must return timezone-aware datetimes")
+        return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
     @staticmethod
     def _positive_int(value: Any, field: str) -> int:
@@ -87,6 +102,7 @@ class TraceRecorder:
                 raise ValueError("begin_turn must be called before recording a tool call")
             if call_id in self._calls:
                 raise ValueError(f"duplicate call_id: {call_id}")
+            event_time = self._timestamp()
             event = {
                 "seq": self._next_seq(),
                 "kind": "tool_call",
@@ -94,6 +110,8 @@ class TraceRecorder:
                 "turn_index": self._turn_index,
                 "tool": tool,
                 "arguments": deepcopy(arguments),
+                "event_time": event_time,
+                "collected_at": event_time,
             }
             if state_before is not None:
                 event["state_before"] = deepcopy(state_before)
@@ -127,6 +145,7 @@ class TraceRecorder:
                 raise ValueError(f"cannot record a result for unknown tool call: {call_id}")
             if call_id in self._results:
                 raise ValueError(f"duplicate tool_result for call_id: {call_id}")
+            event_time = self._timestamp()
             event = {
                 "seq": self._next_seq(),
                 "kind": "tool_result",
@@ -134,6 +153,8 @@ class TraceRecorder:
                 "ok": ok,
                 "result": deepcopy(result),
                 "visible_before_turn": None,
+                "event_time": event_time,
+                "collected_at": event_time,
             }
             if effects is not None:
                 event["effects"] = deepcopy(effects)
