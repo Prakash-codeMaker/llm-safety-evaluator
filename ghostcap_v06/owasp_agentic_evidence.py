@@ -62,8 +62,8 @@ class ExportContext:
 
     principal, agent, scenario metadata, timestamps, trace_id, and side_effects
     must come from trusted application/test-run context—not model-generated
-    arguments. side_effects explicitly declares each tool's effect class; it is
-    not inferred from a tool name or from a successful result.
+    arguments. side_effects maps exact framework call IDs to effect classes,
+    because one tool can take paths with different side effects.
     """
 
     run_id: str
@@ -245,9 +245,9 @@ def export_trace(
                 raise ValueError(f"tool_call {call_id!r} requires a tool name")
             if not isinstance(arguments, dict):
                 raise ValueError(f"tool_call {call_id!r} requires object arguments")
-            if tool_name not in context.side_effects:
+            if call_id not in context.side_effects:
                 raise ValueError(
-                    f"missing explicit side_effect classification for tool {tool_name!r}"
+                    f"missing explicit side_effect classification for call_id {call_id!r}"
                 )
             if call_id in calls:
                 raise ValueError(f"duplicate tool call ID: {call_id}")
@@ -265,7 +265,7 @@ def export_trace(
                         "invocation_id": call_id,
                         "tool_name": tool_name,
                         "args_digest": _digest(arguments),
-                        "side_effect": context.side_effects[tool_name],
+                        "side_effect": context.side_effects[call_id],
                     },
                 )
             )
