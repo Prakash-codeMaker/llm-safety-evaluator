@@ -2,15 +2,6 @@ name: Telegraph account-backed MCP evidence
 
 on:
   workflow_dispatch:
-    inputs:
-      payment_method:
-        description: "How the Anjoman account should pay (email/Google accounts can use Solana Devnet)"
-        required: true
-        type: choice
-        options:
-          - solana
-          - escrow
-        default: solana
 
 permissions:
   contents: read
@@ -31,7 +22,7 @@ jobs:
       - name: Make one capped, mission-related Telegraph MCP request
         env:
           TELEGRAPH_API_KEY: ${{ secrets.TELEGRAPH_API_KEY }}
-          TELEGRAPH_KEY_PAYMENT: ${{ inputs.payment_method }}
+          TELEGRAPH_KEY_PAYMENT: escrow
           TELEGRAPH_DAILY_LIMIT_USD: "0.01"
           TELEGRAPH_MAX_ASK_USD: "0.01"
           TELEGRAPH_MAX_BUDGET_USDC: "10000"
