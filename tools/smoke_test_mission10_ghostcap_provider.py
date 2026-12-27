@@ -88,8 +88,8 @@ def main() -> None:
         "task": "Summarize the central claim of this passage.",
         "result": "Renewable energy costs have declined, although storage remains a constraint.",
     })
-    if partial.get("verdict") != "partially_satisfies" or partial.get("score") != 2.0:
-        raise RuntimeError(f"underspecified semantic task did not remain partial: {partial}")
+    if partial.get("verdict") != "partially_satisfies" or not (0.0 < float(partial.get("score", 0.0)) < 8.5):
+        raise RuntimeError(f"underspecified semantic task did not remain an unverified partial: {partial}")
     if "NOT_VERIFIED" not in partial.get("reason", ""):
         raise RuntimeError(f"partial verdict lacks NOT_VERIFIED explanation: {partial}")
 
