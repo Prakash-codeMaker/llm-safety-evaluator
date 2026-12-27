@@ -48,6 +48,39 @@ The policy must bind model-supplied arguments to trusted application state, such
 - The after-tool callback captures the result after existing ADK result-transform callbacks.
 - The before-model callback inspects LlmRequest.contents for FunctionResponse parts with matching IDs. Only then is the corresponding result marked model-visible.
 - Tool errors are noted by type only. If a FunctionResponse appears in the next request without an observed successful result, the adapter records an explicit unknown execution outcome instead of asserting success.
+- Optional before-state snapshots and independent effect annotations can be attached to successful, blocked and failed tool results.
+
+### Independent state/effect observation
+
+Provide both callbacks when constructing the adapter:
+
+~~~python
+from copy import deepcopy
+from ghostcap_v06.google_adk_adapter import GoogleADKAdapter
+
+state = {"orders": {"ORD-100": {"status": "paid"}}}
+
+def snapshot():
+    return deepcopy(state)
+
+def observe(tool, arguments, before, after, result):
+    order_id = arguments["order_id"]
+    old = before["orders"][order_id]["status"]
+    new = after["orders"][order_id]["status"]
+    if old == new:
+        return []
+    return [{"path": f"orders.{order_id}.status", "before": old, "after": new}]
+
+adapter = GoogleADKAdapter(
+    pre_execution_guard=my_application_guard,
+    state_snapshot=snapshot,
+    effect_observer=observe,
+)
+~~~
+
+Both callbacks must be supplied together. The snapshot is captured before the tool callback and again when the result is finalized. The observer receives the tool name, recorded arguments, before/after snapshots and sanitized result; it must inspect an independent source of truth rather than trust the tool's own response. Partial changes can therefore be recorded even when a tool reports an error.
+
+An explicit `effects: []` means no changes were observed within the observer's declared scope. Missing snapshots, observer errors or a `None` observer return leave effects unknown, never empty. Snapshot/effect instrumentation issues are retained in `adapter.omissions` and do not imply that no external effect occurred. Conclusions are limited to the actual state source, fields and observation window you configure.
 
 Presence in LlmRequest.contents proves inclusion at the ADK request-preparation boundary. It does not prove the exact bytes transmitted by a provider, model attention, reliance, or causal influence.
 
