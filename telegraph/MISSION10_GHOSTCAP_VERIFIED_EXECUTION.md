@@ -118,3 +118,28 @@ The free `telegraph_find_miners` call returned 19 catalogue entries for `TASK_EX
 This is a point-in-time directory/ranking snapshot returned by MCP, not an independent benchmark. Some other entries were generic research/catalogue endpoints or had request-field mismatches, so the raw count of 19 should not be presented as 19 equally relevant competing judges.
 
 **Positioning implication:** deterministic constraints, exact arithmetic/output checks and supplied-rubric checking already exist among competitors. GHOSTCAP's differentiator must therefore be shown through instrumented trace evidence (tool call/result provenance, call-time state, causal order, visible observations, protected state and annotated effects), plus the semantic judge's explicit evidence-abstention policy. Do not claim it is better than competitors without a matched held-out benchmark and independent scoring.
+
+
+## Current Miner registration facts and no-wallet preflight — 27 December 2026
+
+The current official protocol documentation (updated 2–8 December 2026) supersedes older registration notes:
+
+- Testnet: Ethereum Sepolia, chain ID `11155111`.
+- Current Diamond: `0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b`.
+- Current test USDC: `0xcc194e1a843B658526D0D5C431f670028582Ae17` (6 decimals).
+- The current Diamond has no MACHINA token configured; Miner bonds are paid in test USDC at face value.
+- The published bond schedule is $1 for the first Intent, $0.10 for each further Intent up to 9, then $0.07 per additional Intent. The authoritative transaction-time amount is `quoteMinerBond(n)` on the current Diamond.
+- Minimum Miner price is 10,000 USDC base units = $0.01 per call.
+- The miner slug lookup is `GET /engine/validator/v1/miners/{slug}`; official YAML docs say `{"error":"miner not found"}` means the slug is free. A free lookup does not reserve it.
+- The official pre-registration validator `POST https://anjoman.ai/dashboard/validate` is documented as returning HTTP 405. The older `integrate.telegraphprotocol.com/api/validate` route redirects to the Earn dashboard. Do not describe either as a successful API validation.
+
+A new read-only CI script, `tools/telegraph_registration_preflight.mjs`, performs:
+1. Closed-field YAML checks based on the current official V2 YAML reference.
+2. Cross-check of input/output JSON schemas, endpoint request parameters, `intent_mapping`, and `semantics.signal_mapping`.
+3. Public canonical Intent schema and slug availability checks.
+4. Public Sepolia reads for chain ID, Diamond USDC/MACHINA configuration, `minerBondParams`, `quoteMinerBond(1)`, and `isCanonicalIntent`.
+5. SHA-256 calculation of the exact raw YAML file.
+
+The test is designed to send no transaction and requires no account, private key, fee address, USDC balance or gas. Its JSON result is configured as `artifacts/telegraph_registration_preflight.json` in the CI artifact.
+
+**Important boundary:** static schema checks and public chain reads are not a substitute for the authenticated Earn interface's endpoint sandbox test. The Earn UI sandbox tests endpoint reachability; after registration, the main node separately validates answer quality for the Intent. The new-miner validation is enforced and a failed Intent can reject the registration. Do not register until the live endpoint sandbox and the exact wallet/bond/gas values have been reviewed.
