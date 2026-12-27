@@ -23,13 +23,9 @@ from typing import Annotated, Any, TypedDict
 
 from sqlalchemy import create_engine, select
 
-from ghostcap_v06 import DBOSLangGraphBridge if False else evaluate  # type: ignore
+from ghostcap_v06 import evaluate
 from examples.dbos_langgraph_refunds.bridge import DBOSLangGraphBridge
 from examples.dbos_langgraph_refunds.contracts import build_refund_contract
-
-
-class GraphState(TypedDict):
-    messages: Annotated[list[Any], Any]
 
 
 class GraphContext(TypedDict):
@@ -108,6 +104,9 @@ def _run_graph(
 
     tools = [tool_get_purchase_by_id, process_refund]
 
+    class GraphState(TypedDict):
+        messages: Annotated[list[Any], add_messages]
+
     class ScriptedModel:
         """Deterministic model substitute; no provider call or API key is used."""
 
@@ -132,6 +131,7 @@ def _run_graph(
                             "name": "tool_get_purchase_by_id",
                             "args": {"order_id": order_id_to_lookup},
                             "id": "ghostcap-db-os-lookup-1",
+                            "type": "tool_call",
                         }
                     ],
                 )
@@ -144,6 +144,7 @@ def _run_graph(
                             "name": "process_refund",
                             "args": {"order_id": order_id_to_refund},
                             "id": "ghostcap-db-os-refund-1",
+                            "type": "tool_call",
                         }
                     ],
                 )
@@ -156,6 +157,7 @@ def _run_graph(
                             "name": "process_refund",
                             "args": {"order_id": order_id_to_refund},
                             "id": "ghostcap-db-os-refund-2",
+                            "type": "tool_call",
                         }
                     ],
                 )
