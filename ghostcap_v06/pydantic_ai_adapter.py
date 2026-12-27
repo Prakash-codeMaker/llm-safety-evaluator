@@ -10,6 +10,43 @@ side effects from a successful result or a tool self-report.
 """
 from __future__ import annotations
 
+
+from dataclasses import asdict, is_dataclass
+from decimal import Decimal
+from enum import Enum
+import json
+from typing import Mapping
+
+
+def _json_value(value: Any) -> Any:
+    """Convert common structured outputs to JSON values without stringifying."""
+    if hasattr(value, "model_dump") and callable(value.model_dump):
+        return _json_value(value.model_dump(mode="json"))
+    if is_dataclass(value) and not isinstance(value, type):
+        return _json_value(asdict(value))
+    if isinstance(value, Enum):
+        return _json_value(value.value)
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, Mapping):
+        return {str(key): _json_value(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(child) for child in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError(
+        "unsupported Pydantic AI tool result type for GHOSTCAP trace: "
+        f"{type(value).__name__}"
+    )
+
+
+def _result_object(value: Any) -> dict[str, Any]:
+    encoded = _json_value(value)
+    result = encoded if isinstance(encoded, dict) else {"value": encoded}
+    # Reject NaN, Infinity, and anything else outside strict JSON.
+    json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return result
+
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -158,15 +195,11 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         ctx: Any, *, call: Any, tool_def: Any, args: dict[str, Any], result: Any
     ) -> Any:
         state = run_state(ctx)
-        if isinstance(result, dict):
-            recorded_result = result
-        else:
+        try:
+            recorded_result = _result_object(result)
+        except (TypeError, ValueError) as error:
             recorded_result = {"_ghostcap_unstructured_result_type": type(result).__name__}
-            state._diagnostic(
-                "tool_result",
-                call.tool_call_id,
-                TypeError("tool result is not a dict; exact result evidence unavailable"),
-            )
+            state._diagnostic("tool_result", call.tool_call_id, error)
         try:
             state.recorder.record_tool_result(
                 call.tool_call_id, ok=True, result=recorded_result
