@@ -6,6 +6,10 @@ on:
       - "kaggle/harbor-order-refund-prototype"
     paths:
       - "benchmarks/harbor/**"
+      - "ghostcap_v06/**"
+      - "tools/convert_atif_v2.py"
+      - "tools/test_atif_v2_adapter.py"
+      - "docs/GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md"
       - ".github/workflows/harbor-order-refund-validation.yml"
   pull_request:
     paths:
@@ -30,6 +34,12 @@ jobs:
 
       - name: Install Harbor
         run: uv tool install harbor
+
+      - name: Run ATIF v2 adapter provenance tests
+        run: python tools/test_atif_v2_adapter.py
+
+      - name: Check ATIF v2 converter CLI
+        run: python tools/convert_atif_v2.py --help
 
       - name: Run order-refund contract and negative-control checks
         working-directory: benchmarks/harbor/ghostcap-order-refund-001
