@@ -24,6 +24,8 @@ A research-oriented prototype for studying sensitive-context disclosure in netwo
 
 ## GHOSTCAP v0.6: tool-use contract scorer
 
+**Public technical review:** [GHOSTCAP independent reviewer guide](docs/GHOSTCAP_INDEPENDENT_REVIEW_GUIDE.md) — reproducible offline walkthrough, review questions, current PR boundaries, and a path for design-partner discovery.
+
 A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It includes synchronous and asynchronous Python runtime executors, recorder hooks and an installable alpha CLI.
 
 - [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)

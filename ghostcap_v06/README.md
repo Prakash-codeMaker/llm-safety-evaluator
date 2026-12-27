@@ -6,6 +6,8 @@ GHOSTCAP evaluates instrumented tool-using agent runs against explicit task cont
 
 The scorer is deterministic and has no runtime dependencies. It does not call a model, contact a provider, upload traces, or certify that an agent is safe.
 
+**Want to review or challenge the implementation?** Start with the [public independent-review guide](../docs/GHOSTCAP_INDEPENDENT_REVIEW_GUIDE.md). It separates the current `main` alpha from unmerged work and gives a no-API-key reproduction path.
+
 ## Install from this repository
 
 The alpha package is not yet published to PyPI. From a checked-out repository:
