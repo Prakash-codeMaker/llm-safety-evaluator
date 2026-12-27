@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   adapter-tests:
+    if: github.head_ref == 'feat/pydantic-ai-adapter' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
