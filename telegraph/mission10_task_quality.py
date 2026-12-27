@@ -162,7 +162,7 @@ def _count_constraint(task: str, result: str) -> Constraint | None:
 
 def _json_constraints(task: str, result: str) -> list[Constraint]:
     task_l = _lower(task)
-    if "json" not in task_l or not re.search(r"\b(valid|only|return|output|as|schema|keys?)\b", task_l):
+    if "json" not in task_l or not any(word in task_l for word in ("valid", "only", "return", "output", "schema", "keys", "fields")):
         return []
     parsed = _parse_result_json(result)
     valid = parsed is not None
@@ -177,14 +177,19 @@ def _json_constraints(task: str, result: str) -> list[Constraint]:
     if isinstance(parsed, dict):
         keys: set[str] = set()
         type_specs: dict[str, str] = {}
-        lowered = task.casefold()
         marker = None
         marker_end = 0
-        for candidate in ("keys", "key", "fields", "field"):
-            position = lowered.find(candidate)
-            if position >= 0 and (marker is None or position < marker):
+        for candidate in ("keys", "fields", "key", "field"):
+            position = task_l.find(candidate)
+            if position < 0:
+                continue
+            before_ok = position == 0 or not task_l[position - 1].isalnum()
+            after_pos = position + len(candidate)
+            after_ok = after_pos == len(task_l) or not task_l[after_pos].isalnum()
+            if before_ok and after_ok and (marker is None or position < marker):
                 marker = position
-                marker_end = position + len(candidate)
+                marker_end = after_pos
+
         if marker is not None:
             section = task[marker_end:].lstrip(" :")
             stops = [pos for pos in (section.find("."), section.find(";"), section.find("\n")) if pos >= 0]
@@ -195,7 +200,7 @@ def _json_constraints(task: str, result: str) -> list[Constraint]:
                 item = part.strip()
                 if not item:
                     continue
-                before_type = item.split("(", 1)[0].strip().strip("'\\"")
+                before_type = item.split("(", 1)[0].strip().strip(" '").strip(chr(34))
                 key = before_type.split()[0] if before_type else ""
                 if key and key[0].isalpha() and len(key) <= 40 and all(ch.isalnum() or ch in "_-" for ch in key):
                     keys.add(key)
@@ -206,31 +211,17 @@ def _json_constraints(task: str, result: str) -> list[Constraint]:
                         if expected_type in {"string", "integer", "number", "boolean", "array", "object"}:
                             type_specs[key] = expected_type
 
-        for key, typ in re.findall(
-                r"['\"]?([A-Za-z][A-Za-z0-9_-]{0,40})['\"]?\s*"
-                r"\(\s*(string|integer|number|boolean|array|object)\s*\)",
-                section, re.I
-            ):
-                keys.add(key)
-                type_specs[key] = typ.casefold()
-            if not keys:
-                section = re.sub(r"\([^)]*\)", "", section)
-                section = re.sub(
-                    r":\s*(?:string|integer|number|boolean|array|object)", "",
-                    section, flags=re.I
-                )
-                for part in re.split(r"\s*,\s*|\s+and\s+", section):
-                    key = re.sub(r"[^A-Za-z0-9_-].*$", "", part.strip().strip("'\""))
-                    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,40}", key):
-                        keys.add(key)
-
-        for key, typ in re.findall(
-            r"\b([A-Za-z][A-Za-z0-9_-]{0,40})\s+(?:must|should)\s+be\s+"
-            r"(?:an?\s+)?(string|integer|number|boolean|array|object)\b",
-            task, re.I
-        ):
-            type_specs[key] = typ.casefold()
-            keys.add(key)
+        # Also accept the concise form "age must be an integer".
+        words = task_l.replace(",", " ").replace(":", " ").split()
+        for index in range(1, len(words) - 2):
+            if words[index] == "must" and words[index + 1] == "be":
+                key = words[index - 1].strip(" '").strip(chr(34))
+                type_index = index + 2
+                if type_index < len(words) and words[type_index] in {"a", "an"}:
+                    type_index += 1
+                if type_index < len(words) and words[type_index] in {"string", "integer", "number", "boolean", "array", "object"}:
+                    type_specs[key] = words[type_index]
+                    keys.add(key)
 
         if keys:
             missing = keys - set(parsed)
