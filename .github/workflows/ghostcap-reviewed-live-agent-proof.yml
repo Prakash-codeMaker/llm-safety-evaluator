@@ -24,7 +24,7 @@ jobs:
       - name: Check out reviewed GHOSTCAP candidate
         uses: actions/checkout@v7
         with:
-          ref: 04db751c840399bfc2ab5078dc7e0f85cd5af45b
+          ref: c7e1bd4b8d743ff0a7db8790b94f4f37f7bb79bf
           fetch-depth: 1
 
       - name: Set up Python
@@ -40,13 +40,13 @@ jobs:
       - name: Enforce provider-free execution
         run: |
           set -euo pipefail
-          if [ -n "${OPENAI_API_KEY:-}" ]; then
+          if [ -n "\${OPENAI_API_KEY:-}" ]; then
             echo "::error::This workflow must not have an OpenAI API key in its environment."
             exit 1
           fi
           echo "No provider API key is configured or used by this job."
 
-      - name: Run deterministic independent-effect scenarios
+      - name: Run deterministic adversarial effect matrix
         run: |
           set -euo pipefail
           python -m py_compile tools/run_ghostcap_openai_agents_deterministic_effect_demo.py
@@ -64,7 +64,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ghostcap-provider-free-evidence-${{ github.run_id }}
+          name: ghostcap-provider-free-evidence-\${{ github.run_id }}
           path: artifacts/ghostcap_openai_agents_deterministic/
           if-no-files-found: warn
           retention-days: 30
