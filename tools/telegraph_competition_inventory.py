@@ -10,7 +10,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 NODE = "https://devnode.telegraphprotocol.com"
@@ -70,6 +70,25 @@ def inventory() -> dict:
         if not row["canonical"]:
             results.append(row)
             continue
+        try:
+            detail = get_json(f"{NODE}/engine/v1/intents/{quote(name, safe='')}")
+            if isinstance(detail, dict) and detail.get("intent_name") == name:
+                request = detail.get("request") if isinstance(detail.get("request"), dict) else {}
+                response = detail.get("response") if isinstance(detail.get("response"), dict) else {}
+                row["detail_available"] = True
+                row["request_params"] = request.get("params", [])
+                row["response_fields"] = response.get("fields", [])
+                row["response_format_available"] = bool(response.get("fields"))
+                row["lifecycle"] = detail.get("lifecycle")
+                onchain = detail.get("onchain") if isinstance(detail.get("onchain"), dict) else {}
+                row["onchain_ready"] = onchain.get("ready")
+            else:
+                row["detail_available"] = False
+                row["detail_error"] = "intent detail response did not match the requested canonical name"
+        except (HTTPError, URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+            row["detail_available"] = False
+            row["detail_error"] = f"{type(exc).__name__}: {exc}"
+
         query = urlencode({"intent_id": name})
         try:
             status = get_json(f"{NODE}/api/evalpool/status?{query}")
