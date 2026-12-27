@@ -17,6 +17,11 @@ from .recorder import TraceRecorder
 PreExecutionGuard = Callable[[str, dict[str, Any], Any], str | dict[str, Any] | None | Awaitable[str | dict[str, Any] | None]]
 ArgumentSanitizer = Callable[[str, dict[str, Any]], dict[str, Any]]
 ResultSanitizer = Callable[[str, Any], Any]
+StateSnapshot = Callable[[], Mapping[str, Any]]
+EffectObserver = Callable[
+    [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
+    list[dict[str, Any]] | None,
+]
 Callback = Callable[..., Any]
 
 
@@ -83,17 +88,107 @@ class GoogleADKAdapter:
         recorder: TraceRecorder | None = None,
         argument_sanitizer: ArgumentSanitizer | None = None,
         result_sanitizer: ResultSanitizer | None = None,
+        state_snapshot: StateSnapshot | None = None,
+        effect_observer: EffectObserver | None = None,
     ) -> None:
+        if (state_snapshot is None) != (effect_observer is None):
+            raise ValueError("state_snapshot and effect_observer must be supplied together")
         self.recorder = recorder or TraceRecorder()
         self.pre_execution_guard = pre_execution_guard
         self.argument_sanitizer = argument_sanitizer
         self.result_sanitizer = result_sanitizer
+        self.state_snapshot = state_snapshot
+        self.effect_observer = effect_observer
+        self._call_evidence: dict[str, dict[str, Any]] = {}
         self._pending_call_ids: set[str] = set()
         self._known_result_ids: set[str] = set()
         self._visible_result_ids: set[str] = set()
         self._bound_agent_ids: set[int] = set()
         self._turn_index = 0
         self.omissions: list[dict[str, Any]] = []
+
+    def _snapshot(self, call_id: str, stage: str) -> dict[str, Any] | None:
+        if self.state_snapshot is None:
+            return None
+        try:
+            value = _json_value(self.state_snapshot())
+            if not isinstance(value, dict):
+                raise TypeError("state_snapshot must return a mapping/object")
+            json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+            return value
+        except Exception as error:
+            self.omissions.append({
+                "call_id": call_id,
+                "field": "effect_observation",
+                "stage": stage,
+                "error_type": type(error).__name__,
+            })
+            return None
+
+    def _effects(
+        self,
+        call_id: str,
+        evidence: dict[str, Any],
+        result: dict[str, Any],
+    ) -> list[dict[str, Any]] | None:
+        if self.state_snapshot is None or self.effect_observer is None:
+            return None
+        before = evidence.get("state_before")
+        if before is None:
+            self.omissions.append({
+                "call_id": call_id,
+                "field": "effects",
+                "reason": "independent before-state snapshot unavailable",
+            })
+            return None
+        after = self._snapshot(call_id, "after")
+        if after is None:
+            return None
+        try:
+            effects = self.effect_observer(
+                evidence["tool"], dict(evidence["arguments"]), before, after, result
+            )
+            if effects is None:
+                return None
+            if not isinstance(effects, list):
+                raise TypeError("effect_observer must return a list or None")
+            for item in effects:
+                if (not isinstance(item, dict)
+                        or not isinstance(item.get("path"), str)
+                        or not item["path"]):
+                    raise ValueError("each effect must contain a non-empty path")
+                json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+            return effects
+        except Exception as error:
+            self.omissions.append({
+                "call_id": call_id,
+                "field": "effects",
+                "error_type": type(error).__name__,
+            })
+            return None
+
+    def _finish_result(
+        self,
+        call_id: str,
+        *,
+        ok: bool,
+        result: dict[str, Any],
+    ) -> None:
+        evidence = self._call_evidence.get(call_id)
+        effects = None if evidence is None else self._effects(call_id, evidence, result)
+        try:
+            self.recorder.record_tool_result(
+                call_id, ok=ok, result=result, effects=effects
+            )
+        except Exception as error:
+            self.omissions.append({
+                "call_id": call_id,
+                "field": "tool.result",
+                "error_type": type(error).__name__,
+            })
+        self._call_evidence.pop(call_id, None)
+        self._pending_call_ids.discard(call_id)
+        self._known_result_ids.add(call_id)
 
     @staticmethod
     def _callbacks(existing: Any) -> list[Callback]:
@@ -129,7 +224,15 @@ class GoogleADKAdapter:
         if not isinstance(safe_args, dict):
             raise TypeError("argument_sanitizer must return a dictionary")
 
-        self.recorder.record_tool_call(call_id, tool_name, safe_args)
+        state_before = self._snapshot(call_id, "before")
+        self.recorder.record_tool_call(
+            call_id, tool_name, safe_args, state_before=state_before
+        )
+        self._call_evidence[call_id] = {
+            "tool": tool_name,
+            "arguments": dict(safe_args),
+            "state_before": state_before,
+        }
         self._pending_call_ids.add(call_id)
 
         if self.pre_execution_guard is None:
@@ -169,13 +272,9 @@ class GoogleADKAdapter:
             if self.result_sanitizer is None
             else self.result_sanitizer(tool_name, trace_refusal)
         )
-        self.recorder.record_tool_result(
-            call_id,
-            ok=False,
-            result=_object_value(sanitized_refusal),
+        self._finish_result(
+            call_id, ok=False, result=_object_value(sanitized_refusal)
         )
-        self._pending_call_ids.discard(call_id)
-        self._known_result_ids.add(call_id)
         return refusal
 
     async def after_tool_callback(
@@ -210,13 +309,7 @@ class GoogleADKAdapter:
                 "reason": "Tool result was not serializable; only its type was retained",
             })
 
-        self.recorder.record_tool_result(
-            call_id,
-            ok=True,
-            result=result_object,
-        )
-        self._pending_call_ids.discard(call_id)
-        self._known_result_ids.add(call_id)
+        self._finish_result(call_id, ok=True, result=result_object)
 
     async def on_tool_error_callback(
         self,
@@ -234,13 +327,23 @@ class GoogleADKAdapter:
             })
             return None
 
-        # Do not persist exception messages: they may contain user or secret data.
+        # A tool may partially commit before raising. Record an unknown business
+        # outcome while independently observing any state delta in the configured scope.
         self.omissions.append({
             "call_id": call_id,
             "field": "tool.error",
             "error_type": type(error).__name__,
-            "reason": "Tool errored; no successful result was observed",
+            "reason": "Tool errored; business outcome is unknown",
         })
+        self._finish_result(
+            call_id,
+            ok=False,
+            result={
+                "outcome": "tool_execution_error",
+                "execution_status": "unknown",
+                "error_type": type(error).__name__,
+            },
+        )
         return None
 
     async def before_model_callback(
