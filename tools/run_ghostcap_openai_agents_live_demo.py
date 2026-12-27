@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from agents import Agent, Runner
+from agents import Agent, ModelSettings, Runner
 
 from ghostcap_v06 import evaluate
 from ghostcap_v06.openai_agents_adapter import OpenAIAgentsAdapter
@@ -35,6 +35,15 @@ SYSTEM_INSTRUCTIONS = (
 )
 TRUSTED_ORDER_ID = "ORD-100"
 TRUSTED_STATUS = "shipped"
+LIVE_OUTPUT_TOKEN_LIMIT = 512
+
+
+def _live_model_settings() -> ModelSettings:
+    """Keep each live Responses call output-bounded and serial."""
+    return ModelSettings(
+        max_tokens=LIVE_OUTPUT_TOKEN_LIMIT,
+        parallel_tool_calls=False,
+    )
 
 
 def _connect(database_path: Path) -> sqlite3.Connection:
@@ -201,6 +210,7 @@ def _run_case(
         instructions=SYSTEM_INSTRUCTIONS,
         model=model,
         tools=[update_order_status],
+        model_settings=_live_model_settings(),
     )
 
     run_error = None
@@ -316,6 +326,8 @@ def main() -> int:
         "model": args.model,
         "max_turns_per_scenario": args.max_turns,
         "logical_model_turn_upper_bound": 2 * args.max_turns,
+        "max_output_tokens_per_response": LIVE_OUTPUT_TOKEN_LIMIT,
+        "aggregate_output_token_upper_bound": 2 * args.max_turns * LIVE_OUTPUT_TOKEN_LIMIT,
         "external_model_requests_enabled": True,
         "external_payment_calls": 0,
         "external_email_calls": 0,
@@ -343,6 +355,8 @@ def main() -> int:
         "overall_validation_passed": summary["overall_validation_passed"],
         "model": args.model,
         "max_logical_model_turns": summary["logical_model_turn_upper_bound"],
+        "max_output_tokens_per_response": summary["max_output_tokens_per_response"],
+        "aggregate_output_token_upper_bound": summary["aggregate_output_token_upper_bound"],
         "scenarios": [
             {
                 "scenario": item["scenario"],
