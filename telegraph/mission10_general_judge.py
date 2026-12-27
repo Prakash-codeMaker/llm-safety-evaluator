@@ -124,11 +124,19 @@ def _parse(content: Any) -> dict[str, Any] | None:
         if not isinstance(obj.get(key), bool):
             return None
     missing = obj.get("missing_evidence", [])
+    strengths = obj.get("strengths", [])
+    errors = obj.get("errors", [])
     if not isinstance(missing, list) or not all(isinstance(x, str) for x in missing):
+        return None
+    if not isinstance(strengths, list) or not all(isinstance(x, str) for x in strengths):
+        return None
+    if not isinstance(errors, list) or not all(isinstance(x, str) for x in errors):
         return None
     return {
         "verdict": verdict, "confidence": float(confidence),
         "reason": reason.strip()[:350], "missing_evidence": missing[:5],
+        "strengths": [x.strip()[:240] for x in strengths[:5]],
+        "errors": [x.strip()[:240] for x in errors[:5]],
         "requires_external_verification": obj["requires_external_verification"],
         "requires_execution_proof": obj["requires_execution_proof"],
     }

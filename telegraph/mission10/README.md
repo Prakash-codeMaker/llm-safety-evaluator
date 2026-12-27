@@ -96,3 +96,11 @@ The validator also applies a local normalized Levenshtein pre-check at the publi
 ## Choosing the next pool by live competition density
 
 `tools/telegraph_competition_inventory.py` reads the live canonical intent catalogue and, for existing candidate intents, the public miner counts and per-intent EVAL-pool status. It sorts candidates by live miner count and eligible pool size to highlight potentially underserved intent areas. This is a read-only snapshot, not a prediction of prize odds: quality, evidence, scope fit and a real signed contribution still determine eligibility.
+
+## Second canonical capability: LLM output evaluation
+
+The same hosted service now exposes `POST /evaluate-output` for `LLM_OUTPUT_EVALUATION_GENERAL`. It judges factual fidelity, citation-to-claim support, hallucinations, completeness and safety against the supplied task and reference material. The canonical response is `rating` (Excellent / Good / Acceptable / Poor / Fails), numeric `score` (0–10), and string arrays `strengths` and `errors`. Only `rating` is the on-chain signal; the remaining fields are detail fields.
+
+This path shares the same two-model free-plan quota with task-quality evaluation. It never invents missing source material: missing evidence, judge disagreement or provider failure produce an explicit `Acceptable` / `NOT_VERIFIED` result rather than a false pass. Do not interpret a model-only Excellent/Good as independent external fact verification.
+
+The combined Miner YAML now supports two distinct canonical Intent paths: `/evaluate` for task execution and instrumented traces, and `/evaluate-output` for model-output quality. Each endpoint has its own intent, input names and response mapping. Both are independently covered by local schema tests; the hosted smoke checks the secondary endpoint's reachability and response envelope without consuming judge-model calls.

@@ -1,21 +1,20 @@
 version: "1"
 kind: miner
 slug: ghostcap-verified-execution
-name: GHOSTCAP General Task & Verified Execution
+name: GHOSTCAP Evidence-Aware Task & Output Evaluation
 description: >-
-  Hybrid task-completion evaluator for coding, research, writing, translation,
-  reasoning, structured outputs and tool-using workflows. Deterministic checks
-  verify explicit requirements; two distinct LLM judges assess open-ended
-  results when GROQ_API_KEY is configured. The judges must agree at confidence
-  >= 0.80; model-only passes are labelled JUDGED_PASS and capped below a
-  fully instrumentally verified result. Missing factual evidence or execution
-  telemetry causes abstention. GHOSTCAP v0.6 trace verification checks tool
-  arguments, results, preconditions, causal order, model-visible observations,
-  protected state and annotated side effects.
+  Evidence-aware hybrid evaluator with two distinct canonical capabilities.
+  TASK_EXECUTION_QUALITY_GENERAL checks deterministic task constraints and
+  GHOSTCAP v0.6 instrumented execution traces for preconditions, causal order,
+  observed tool results, protected state and side effects. LLM_OUTPUT_EVALUATION_GENERAL
+  judges factual fidelity, citation support, hallucinations, completeness and
+  safety against supplied task/reference material using two independent LLM judges.
+  Model-only output judgments are capped and missing source evidence produces an
+  Acceptable/unverified result rather than an invented factual pass.
 base_url: https://ghostcap-verified-execution.onrender.com
 input_schema:
   type: object
-  required: [task, result]
+  required: [task]
   properties:
     task:
       type: string
@@ -23,9 +22,11 @@ input_schema:
     result:
       type: string
       maxLength: 4500
+    output:
+      type: string
+      maxLength: 4500
 output_schema:
   type: object
-  required: [verdict, reason, score]
   properties:
     verdict:
       type: string
@@ -36,21 +37,27 @@ output_schema:
       type: number
       minimum: 0
       maximum: 10
+    rating:
+      type: string
+      enum: [Excellent, Good, Acceptable, Poor, Fails]
+    strengths:
+      type: array
+      items:
+        type: string
+    errors:
+      type: array
+      items:
+        type: string
 endpoints:
   - path: /evaluate
     external_path: /evaluate
     method: POST
     description: >-
-      Evaluate arbitrary task/result pairs through a hierarchy. Explicit
-      machine-checkable requirements use deterministic checks. Open-ended
-      tasks use two distinct general LLM judges if GROQ_API_KEY is configured;
-      both must agree at confidence >= 0.80 to issue a JUDGED_PASS or JUDGED_FAIL.
-      Without a judge key, or when the models disagree, semantic tasks return
-      partially_satisfies. For strongest proof, task may be a JSON string
-      containing a GHOSTCAP v0.6 contract and result a JSON string containing
-      trace, initial_state and final_state. External facts and real-world
-      side effects require supporting evidence; text claims alone do not prove
-      execution.
+      Evaluate task/result completion and structured GHOSTCAP v0.6 execution
+      traces. Deterministic constraints are checked first; open-ended task/result
+      pairs use two independent judges; instrumented traces verify actual supplied
+      tool telemetry, preconditions, order, model observations, final state and
+      annotated effects. Missing evidence remains partial, never a success.
     intents:
       - TASK_EXECUTION_QUALITY_GENERAL
     params:
@@ -61,18 +68,44 @@ endpoints:
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
-              The original task or instruction, in natural language or a JSON
-              object containing a GHOSTCAP v0.6 contract. Maximum 4,500 characters
-              to keep the combined off-chain request within the supported budget.
+              Original task specification, optionally a JSON string containing
+              a GHOSTCAP v0.6 contract. Maximum 4,500 characters.
           - name: result
             type: string
             intents:
               - TASK_EXECUTION_QUALITY_GENERAL
             description: >-
-              The candidate result, optionally including structured evidence
-              or a GHOSTCAP trace with initial_state and final_state. Maximum
-              4,500 characters to keep the combined off-chain request within
-              the supported budget.
+              Agent result, optionally a JSON string containing trace,
+              initial_state and final_state. Maximum 4,500 characters.
+  - path: /evaluate-output
+    external_path: /evaluate-output
+    method: POST
+    description: >-
+      Evaluate a generative model output against the supplied task, cited sources
+      and reference material. Checks factual fidelity, citation-to-claim support,
+      unsupported claims, hallucinations, completeness and safety. Two independent
+      judges must agree at confidence of at least 0.80. Missing source evidence,
+      model disagreement or provider errors return Acceptable with explicit errors;
+      model-only successes are capped below an instrumentally verified result.
+    intents:
+      - LLM_OUTPUT_EVALUATION_GENERAL
+    params:
+      body:
+        required:
+          - name: task
+            type: string
+            intents:
+              - LLM_OUTPUT_EVALUATION_GENERAL
+            description: >-
+              Original question, evaluation rubric and any reference answer or
+              source excerpts. Preserve source labels. Maximum 4,500 characters.
+          - name: output
+            type: string
+            intents:
+              - LLM_OUTPUT_EVALUATION_GENERAL
+            description: >-
+              Candidate generative model output, including any citations and
+              formatting to be checked. Maximum 4,500 characters.
 intent_mapping:
   TASK_EXECUTION_QUALITY_GENERAL:
     endpoint: /evaluate
@@ -88,18 +121,33 @@ intent_mapping:
         path: reason
       score:
         path: score
+  LLM_OUTPUT_EVALUATION_GENERAL:
+    endpoint: /evaluate-output
+    input:
+      task:
+        from: task
+      output:
+        from: output
+    output:
+      rating:
+        path: rating
+      score:
+        path: score
+      strengths:
+        path: strengths
+      errors:
+        path: errors
 semantics:
   supported_intents:
     - TASK_EXECUTION_QUALITY_GENERAL
-  signal_mapping:
-    label_field: verdict
-    reason_field: reason
+    - LLM_OUTPUT_EVALUATION_GENERAL
 rate_limit_per_sec: 0.1
 limitations:
   - code: ACCOUNT_QUOTA
     message: >-
-      The hosted free-tier judge supports at most 30 incoming evaluations
-      per UTC day. Additional requests may be throttled or returned unverified.
+      The hosted free-tier judge supports at most 30 incoming evaluations per UTC
+      day across both supported intents. Additional requests may be throttled or
+      returned unverified. Both intents share this safety budget.
     property: rate
     value_num: 30
     window_seconds: 86400

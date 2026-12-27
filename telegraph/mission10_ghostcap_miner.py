@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from ghostcap_v06 import evaluate as ghostcap_evaluate
 from telegraph.mission10_task_quality import evaluate_task_quality
 from telegraph.mission10_general_judge import evaluate_general_task
+from telegraph.mission10_llm_output import evaluate_llm_output, RATINGS, MAX_LLM_TASK_CHARS, MAX_LLM_OUTPUT_CHARS
 
 INTENT = "TASK_EXECUTION_QUALITY_GENERAL"
 MAX_BODY_BYTES = 64 * 1024
@@ -228,8 +229,51 @@ app = FastAPI(
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "provider": "ghostcap-verified-execution", "intent": INTENT}
+async def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "provider": "ghostcap-verified-execution",
+        "intent": INTENT,
+        "supported_intents": [INTENT, "LLM_OUTPUT_EVALUATION_GENERAL"],
+    }
+
+
+@app.get("/evaluate-output")
+async def evaluate_output_preflight_probe() -> JSONResponse:
+    """Harmless reachability probe; real output evaluation is POST-only."""
+    return JSONResponse({
+        "rating": "Acceptable",
+        "score": 0.0,
+        "strengths": [],
+        "errors": ["PREFLIGHT_ONLY: endpoint is reachable; POST task and output to evaluate."],
+    })
+
+
+@app.post("/evaluate-output")
+async def evaluate_output_endpoint(request: Request) -> JSONResponse:
+    raw = await request.body()
+    if len(raw) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="request exceeds 64 KiB")
+    try:
+        payload = strict_json_loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("request body must be a JSON object")
+        task = payload.get("task")
+        output = payload.get("output")
+        answer = evaluate_llm_output(task, output)
+        if set(answer) != {"rating", "score", "strengths", "errors"}:
+            raise ValueError("LLM output judge returned an invalid response envelope")
+        if answer["rating"] not in RATINGS:
+            raise ValueError("LLM output judge returned an invalid rating")
+        if isinstance(answer["score"], bool) or not isinstance(answer["score"], (int, float)) or not 0 <= answer["score"] <= 10:
+            raise ValueError("LLM output judge returned an invalid score")
+        if not isinstance(answer["strengths"], list) or not all(isinstance(x, str) for x in answer["strengths"]):
+            raise ValueError("LLM output judge returned invalid strengths")
+        if not isinstance(answer["errors"], list) or not all(isinstance(x, str) for x in answer["errors"]):
+            raise ValueError("LLM output judge returned invalid errors")
+    except (ValueError, TypeError, DuplicateKeyError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(answer)
 
 
 @app.get("/evaluate")

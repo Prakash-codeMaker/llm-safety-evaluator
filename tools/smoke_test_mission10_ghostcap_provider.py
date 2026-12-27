@@ -227,7 +227,14 @@ def main() -> None:
     if health.get("provider") != "ghostcap-verified-execution":
         raise RuntimeError(f"unexpected health response: {health}")
     if health.get("intent") != "TASK_EXECUTION_QUALITY_GENERAL":
-        raise RuntimeError(f"wrong intent in health response: {health}")
+        raise RuntimeError(f"wrong primary intent in health response: {health}")
+    if not {"TASK_EXECUTION_QUALITY_GENERAL", "LLM_OUTPUT_EVALUATION_GENERAL"} <= set(health.get("supported_intents", [])):
+        raise RuntimeError(f"health response does not advertise both supported intents: {health}")
+    output_probe, output_probe_ms = request_json(f"{BASE_URL}/evaluate-output", timeout=20)
+    if set(output_probe) != {"rating", "score", "strengths", "errors"}:
+        raise RuntimeError(f"LLM output endpoint preflight response has wrong fields: {output_probe}")
+    if output_probe.get("rating") not in {"Excellent", "Good", "Acceptable", "Poor", "Fails"}:
+        raise RuntimeError(f"LLM output endpoint preflight rating is invalid: {output_probe}")
 
     results = []
     for case in make_cases():
@@ -272,6 +279,14 @@ def main() -> None:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "provider_base_url": BASE_URL,
         "intent": "TASK_EXECUTION_QUALITY_GENERAL",
+        "supported_intents": ["TASK_EXECUTION_QUALITY_GENERAL", "LLM_OUTPUT_EVALUATION_GENERAL"],
+        "secondary_endpoint_preflight": {
+            "path": "/evaluate-output",
+            "duration_ms": output_probe_ms,
+            "rating": output_probe["rating"],
+            "score": output_probe["score"],
+            "preflight_only": True,
+        },
         "input_provenance": "synthetic_authored_fixtures",
         "paid_telegraph_requests": 0,
         "health": health,
