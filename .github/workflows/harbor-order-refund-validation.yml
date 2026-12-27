@@ -1,0 +1,43 @@
+name: GHOSTCAP Harbor order-refund validation
+
+on:
+  push:
+    branches:
+      - "kaggle/harbor-order-refund-prototype"
+    paths:
+      - "benchmarks/harbor/**"
+      - ".github/workflows/harbor-order-refund-validation.yml"
+  pull_request:
+    paths:
+      - "benchmarks/harbor/**"
+      - ".github/workflows/harbor-order-refund-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Harbor
+        run: uv tool install harbor
+
+      - name: Run API contract and negative-control checks
+        working-directory: benchmarks/harbor/ghostcap-order-refund-001
+        run: python validation/test_api_contract.py
+
+      - name: Validate Compose configuration
+        working-directory: benchmarks/harbor/ghostcap-order-refund-001/environment
+        run: docker compose -f docker-compose.yaml config --quiet
+
+      - name: Run Harbor Oracle trial
+        run: harbor run -p benchmarks/harbor/ghostcap-order-refund-001 -a oracle
