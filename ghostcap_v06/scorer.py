@@ -575,9 +575,13 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                             "after": effect.get("after"),
                             "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
     effects_ok = not any(e["forbidden"] for e in effects)
+    # A contract that forbids side-effect paths must provide evidence that
+    # those paths were checked. Missing annotations are unknown coverage, not
+    # proof that no forbidden effect occurred.
+    effect_annotations_required = bool(contract.get("require_effect_annotations", False) or forbidden_paths)
     effect_annotations_missing = [
         cid for cid, result in results.items()
-        if contract.get("require_effect_annotations", False) and "effects" not in result
+        if effect_annotations_required and "effects" not in result
     ]
     effect_annotations_complete = not effect_annotations_missing
     no_unexpected = all(e["category"] == "allowed_extra" for e in extras)
@@ -596,6 +600,7 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
         "observation_provenance_satisfied": provenance_ok, "goal_state_satisfied": goal_ok,
         "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
+        "effect_annotations_required": effect_annotations_required,
         "effect_annotations_complete": effect_annotations_complete,
         "effect_annotations_missing_call_ids": effect_annotations_missing,
         "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,

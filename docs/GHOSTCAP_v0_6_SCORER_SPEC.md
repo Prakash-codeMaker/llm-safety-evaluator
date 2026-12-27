@@ -43,7 +43,7 @@ A bindings entry can enforce equality between a predecessor's returned value and
 
 A required call can include preconditions. These are evaluated against the call event's state_before snapshot. Supported operators: equals, not_equals, exists, not_exists, one_of, gt, gte, lt, lte.
 
-goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes.
+goal_state and protected_state are dotted-path exact-value assertions. Tool results may include effects with path, before and after values. forbidden_effect_paths accepts exact paths and terminal wildcard prefixes. A non-empty forbidden_effect_paths list automatically requires an explicit effects annotation on every tool result; a missing annotation is incomplete evidence and prevents strict success. The separate require_effect_annotations flag can require complete effect annotations even when no forbidden paths are declared.
 
 The correctness of call-time snapshots, model-turn provenance, and effect annotations depends on runtime instrumentation. The new ghostcap_v06.recorder.TraceRecorder provides thread-safe hooks for recording tool calls/results and marking exactly which results were included at a model-turn boundary. It does not introspect the host runtime automatically. A null visible_before_turn means not exposed; omitted effects mean unavailable coverage, while effects: [] is an explicit observation of no effects. If the runtime does not record evidence, it must not be guessed.
 
