@@ -135,7 +135,7 @@ class PydanticAIAdapterTests(unittest.TestCase):
         trace = state.recorder.to_list()
         self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
         self.assertFalse(trace[1]["ok"])
-        self.assertEqual(trace[1]["result"], {"preflight_error": "RuntimeError"})
+        self.assertEqual(trace[1]["result"], {"error_type": "RuntimeError"})
 
     def test_tool_exception_is_recorded_and_original_exception_propagates(self):
         state = PydanticAITraceContext(trusted_context={"task_id": "demo"})
