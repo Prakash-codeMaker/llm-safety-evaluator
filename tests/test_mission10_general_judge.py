@@ -46,6 +46,15 @@ class GeneralJudgeTests(unittest.TestCase):
         self.assertEqual(answer["score"], 2.0)
         self.assertIn("GROQ_API_KEY", answer["reason"])
 
+    def test_free_plan_capacity_limit_abstains_without_provider_calls(self):
+        self.set_groq()
+        with patch.object(judge, "_reserve_judge_capacity", return_value=(False, "daily safety cap reached")):
+            with patch.object(judge, "_call") as call:
+                answer = judge.evaluate_general_task("Explain X.", "A plausible answer.")
+        call.assert_not_called()
+        self.assertEqual(answer["verdict"], "partially_satisfies")
+        self.assertIn("daily safety cap", answer["reason"])
+
     def test_two_high_confidence_passes_produce_judged_not_verified_pass(self):
         self.set_groq()
         with patch.object(judge, "_call", side_effect=[
