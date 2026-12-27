@@ -7,7 +7,7 @@ description: >-
   contract. Checks exact tool arguments, results, state preconditions, causal
   order, model-visible observations, protected state and annotated effects.
   Missing telemetry is reported as not verified, never as a pass.
-base_url: https://REPLACE-WITH-A-PUBLIC-HTTPS-HOST
+base_url: https://ghostcap-verified-execution.onrender.com
 input_schema:
   type: object
   required: [task, result]
