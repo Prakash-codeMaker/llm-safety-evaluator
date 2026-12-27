@@ -80,7 +80,7 @@ The two tasks use six deterministic dimensions with task-specific expected behav
 
 The dimensions are evidence-based. The verifier reads tool-call records and state snapshots from the isolated service. It does not infer success from the agent's final natural-language statement.
 
-**Important boundary:** Model-visible observation provenance is not scored by this Harbor task yet. A tool result appearing in a service log does not prove it was included in a later model context. GHOSTCAP will leave this dimension unknown until a reviewed Harbor ATIF/session-log adapter can support that claim.
+**Important boundary:** Model-visible observation provenance is not scored by these Harbor tasks yet. A tool result appearing in a service log or ATIF action output does not prove it was included in a later model request. GHOSTCAP leaves this dimension unknown until a reviewed Harbor ATIF/session-log adapter can validate exact inclusion at the final request boundary. The adapter design and fail-closed evidence rules are documented [here](GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md).
 
 ## 5. Proposed benchmark expansion
 
@@ -107,9 +107,9 @@ The tasks use Harbor format, deterministic tool behavior, containerized executio
 |---|---|---|
 | 1. Pilot hardening | Three Harbor tasks, 15 local contract scenarios, three Oracle reference trials and archived CI artifacts | [Passing three-task suite run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52153366024) |
 | 2. Task expansion | Add broader support workflows, permission changes, and adversarial task variants after review | Versioned task packs, reference solutions and tests |
-| 3. Independent review | Have faculty and external reviewers inspect task realism and verifier loopholes | Review notes, resolved issues, revised tasks |
-| 4. Model evaluation | Run a documented set of models/configurations using approved compute | Per-model results, repeated trials, uncertainty |
-| 5. Public release | Publish benchmark, task documentation and leaderboard protocol | Open repository and reproducible benchmark release |
+| 3. Provenance adapter | Build a Harbor ATIF v2 reader and final-request context-evidence hook; keep visibility unknown without direct inclusion proof | Deterministic ATIF conversion fixtures, context-capture evidence, coverage report |
+| 4. Independent review | Have faculty and external reviewers inspect task realism, verifier loopholes, and provenance instrumentation | Review notes, resolved issues, revised tasks and adapter |
+| 5. Model evaluation and release | Run documented models/configurations using approved compute; publish tasks and leaderboard protocol | Per-model results, repeated trials, uncertainty, reproducible release |
 
 ## 8. Requested support
 
@@ -148,3 +148,4 @@ Before submitting through the Sponsorship Track, confirm:
 - GHOSTCAP source repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
 - Harbor task suite: https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/kaggle/harbor-order-refund-prototype/benchmarks/harbor
 - Independent review checklist: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/docs/GHOSTCAP_BENCHMARK_INDEPENDENT_REVIEW_CHECKLIST.md
+- ATIF v2 provenance adapter plan: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/docs/GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md
