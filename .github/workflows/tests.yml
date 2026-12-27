@@ -79,4 +79,6 @@ jobs:
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+        # Temporary, documented exception for the one currently unfixable transitive Pillow advisory.
+        # All other advisories remain fatal; see docs/SECURITY_EXCEPTION_CVE-2026-137940.md.
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
