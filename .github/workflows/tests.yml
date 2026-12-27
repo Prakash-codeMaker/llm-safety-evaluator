@@ -25,6 +25,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
         run: python -m pip install -r requirements-test.txt
+      - name: Install optional Google ADK adapter dependency
+        if: matrix.python-version == '3.11' || matrix.python-version == '3.12'
+        run: python -m pip install -r requirements-google-adk.txt
       - name: Install GHOSTCAP package
         run: python -m pip install .
       - name: Smoke-test installed GHOSTCAP command
