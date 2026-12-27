@@ -44,7 +44,7 @@ The tests reproduce passing, wrong-duration, missing-visibility, missing-effects
 
 ## Miner declaration
 
-mission10/ghostcap-verified-execution-miner.yaml is a protocol-shaped configuration template using the exact Intent and parameter names discovered from the live node. Its base URL is deliberately a placeholder. The slug has not been checked for prior reservation. Do not register this YAML until:
+mission10/ghostcap-verified-execution-miner.yaml is a protocol-shaped configuration template using the exact Intent and parameter names discovered from the live node. Its base URL is the live free-tier Singapore service `https://ghostcap-verified-execution.onrender.com`. The `/health` endpoint was fetched successfully on 2026-12-27 and returned the expected provider and intent. The slug lookup returned 404 (not found) at the node on 2026-12-27; this is a point-in-time availability check, not a reservation. Do not register this YAML until:
 1. the provider is deployed on a public HTTPS host;
 2. its health and evaluate endpoints pass Telegraph validation;
 3. the slug is confirmed unused;
@@ -56,7 +56,7 @@ The current docs state that registration is an on-chain action and a wallet is n
 
 - The GHOSTCAP core scorer and runtime instrumentation are existing alpha work; this contribution adds a Mission 10 provider adapter, schema, failure semantics and reproducible cases.
 - The test cases are authored synthetic fixtures. They do not prove model performance, independent human annotation, production customer demand, production miner operation or production adoption.
-- No miner is registered, no public endpoint is deployed, no paid Telegraph ask is made by these tests, and no production earnings are claimed.
+- No miner is registered, a public free-tier endpoint is deployed, no paid Telegraph ask is made by these tests, and no production earnings are claimed.
 - The verdict is a deterministic contract-check outcome, not a general guarantee of AI safety, factual correctness, or the truthfulness of trace instrumentation. The host runtime must capture the actual model/tool boundary correctly.
 
 ## Competitive edge and next validation
