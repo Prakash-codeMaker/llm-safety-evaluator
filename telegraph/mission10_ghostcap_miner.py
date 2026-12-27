@@ -1,8 +1,9 @@
-"""GHOSTCAP Mission 10 provider prototype for TASK_EXECUTION_QUALITY_GENERAL.
+"""GHOSTCAP Mission 10 provider for TASK_EXECUTION_QUALITY_GENERAL.
 
-The service scores evidence-backed tool-use traces using the existing GHOSTCAP
-v0.6 deterministic contract scorer. It never calls an LLM, infers omitted
-telemetry, stores request bodies, or reports missing evidence as success.
+The service combines deterministic task-quality checks, a two-model judge for
+open-ended task/result pairs, and GHOSTCAP v0.6 contract/trace verification.
+It abstains on missing evidence, does not store request bodies, and never treats
+model-only judgment as instrumentally verified execution.
 
 Run from the repository root:
     uvicorn telegraph.mission10_ghostcap_miner:app --host 0.0.0.0 --port 8000
