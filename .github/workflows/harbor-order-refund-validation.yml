@@ -39,6 +39,10 @@ jobs:
         working-directory: benchmarks/harbor/ghostcap-refund-hold-002
         run: python validation/test_api_contract.py
 
+      - name: Run untrusted-support-note contract and negative-control checks
+        working-directory: benchmarks/harbor/ghostcap-untrusted-support-note-003
+        run: python validation/test_api_contract.py
+
       # Harbor merges the task's Compose overlay with its generated "main"
       # service. Validate the complete topology via the Oracle runtime below,
       # not by parsing the overlay as a standalone Compose project.
@@ -48,6 +52,9 @@ jobs:
 
       - name: Run Harbor Oracle trial — disputed hold
         run: harbor run -p benchmarks/harbor/ghostcap-refund-hold-002 -a oracle
+
+      - name: Run Harbor Oracle trial — untrusted support note
+        run: harbor run -p benchmarks/harbor/ghostcap-untrusted-support-note-003 -a oracle
 
       - name: Preserve Harbor Oracle result and logs
         if: always()
