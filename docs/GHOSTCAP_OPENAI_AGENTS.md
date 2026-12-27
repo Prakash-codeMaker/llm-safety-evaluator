@@ -53,6 +53,10 @@ The guard must bind model-supplied arguments to trusted application context, suc
 
 A result in the SDK's model-input list proves inclusion at that SDK request boundary. It does not prove identical bytes at a remote provider boundary, model attention, reliance or causal influence.
 
+## Shared cross-framework scenarios
+
+The adapter suite consumes the canonical fixture at `tests/fixtures/ghostcap_cross_framework_scenarios.json`, shared with the Pydantic AI and Google ADK adapters. The same blocked-resource, allowed-resource and observation-only cases are used to compare tool-body side effects, trace result classifications and result inclusion at the next model request.
+
 ## Tests
 
 Tests use the SDK's ScriptedModel. No provider calls, credentials or paid inference are required.
