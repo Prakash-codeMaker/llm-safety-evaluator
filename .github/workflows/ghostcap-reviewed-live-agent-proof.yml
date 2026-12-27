@@ -1,66 +1,21 @@
-name: GHOSTCAP Reviewed Live-Agent Proof
+name: GHOSTCAP Provider-Free Deterministic Evidence
 
 on:
   workflow_dispatch:
-    inputs:
-      model_snapshot:
-        description: "Select the provider-documented immutable snapshot; no moving aliases"
-        required: true
-        type: choice
-        options:
-          - gpt-5.5-2026-04-23
-      confirm_model_snapshot:
-        description: "Confirm this is a provider-documented immutable model snapshot"
-        required: true
-        type: boolean
-        default: false
-      confirm_dedicated_key_hard_spend_limit:
-        description: "Confirm OPENAI_API_KEY is a dedicated key with a hard monthly spend limit; hard-limit enforcement can slightly exceed the limit"
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ghostcap-reviewed-live-agent-proof
+  group: ghostcap-provider-free-deterministic-evidence
   cancel-in-progress: false
 
 jobs:
-  live-agent-proof:
+  deterministic-evidence:
     if: github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - name: Validate explicit model and billing acknowledgements
-        env:
-          MODEL_ID: ${{ inputs.model_snapshot }}
-          SNAPSHOT_CONFIRMED: ${{ inputs.confirm_model_snapshot }}
-          HARD_LIMIT_CONFIRMED: ${{ inputs.confirm_dedicated_key_hard_spend_limit }}
-        run: |
-          set -euo pipefail
-          if [ "${SNAPSHOT_CONFIRMED}" != "true" ]; then
-            echo "::error::Confirm an immutable, provider-documented model snapshot."
-            exit 1
-          fi
-          if [ "${HARD_LIMIT_CONFIRMED}" != "true" ]; then
-            echo "::error::Confirm the dedicated API key hard spend limit is configured and possible overrun is approved."
-            exit 1
-          fi
-          if [ "${MODEL_ID}" != "gpt-5.5-2026-04-23" ]; then
-            echo "::error::Only the reviewed, dated gpt-5.5-2026-04-23 snapshot is allowed."
-            exit 1
-          fi
-
-      # Keep this workflow on main, but execute the exact reviewed GHOSTCAP
-      # candidate without merging the full release PR. Update this SHA only
-      # after a separately reviewed candidate commit is approved.
-      # This release commit includes the tested live runner with 512 output
-      # tokens per model response and parallel tool calls disabled.
-      # Model selection is pinned to a dated snapshot with documented
-      # function-calling support. The workflow does not itself enforce spend;
-      # use a dedicated API key with a provider-side hard spend limit.
       - name: Check out reviewed GHOSTCAP candidate
         uses: actions/checkout@v7
         with:
@@ -72,32 +27,39 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install GHOSTCAP and the pinned Agents SDK
+      - name: Install GHOSTCAP and pinned Agents SDK test dependency
         run: |
-          python -m pip install --upgrade pip
           python -m pip install .
           python -m pip install -r requirements-openai-agents.txt
 
-      - name: Run two bounded live-agent scenarios
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          MODEL_ID: ${{ inputs.model_snapshot }}
+      - name: Enforce provider-free execution
         run: |
           set -euo pipefail
-          if [ -z "${OPENAI_API_KEY:-}" ]; then
-            echo "::error::Configure OPENAI_API_KEY as a repository Actions secret."
+          if [ -n "${OPENAI_API_KEY:-}" ]; then
+            echo "::error::This workflow must not have an OpenAI API key in its environment."
             exit 1
           fi
-          python tools/run_ghostcap_openai_agents_live_demo.py \
-            --model "${MODEL_ID}" \
-            --max-turns 2 \
-            --output artifacts/ghostcap-openai-agents-live-effects.json
+          echo "No provider API key is configured or used by this job."
 
-      - name: Upload live-agent traces and evidence report
+      - name: Run deterministic independent-effect scenarios
+        run: |
+          set -euo pipefail
+          python -m py_compile tools/run_ghostcap_openai_agents_deterministic_effect_demo.py
+          python tools/run_ghostcap_openai_agents_deterministic_effect_demo.py \
+            --output-dir artifacts/ghostcap_openai_agents_deterministic
+
+      - name: Publish evidence summary
+        if: always()
+        run: |
+          if [ -f artifacts/ghostcap_openai_agents_deterministic/summary.json ]; then
+            cat artifacts/ghostcap_openai_agents_deterministic/summary.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload deterministic traces and scorer reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ghostcap-reviewed-live-agent-proof-${{ github.run_id }}
-          path: artifacts/ghostcap-openai-agents-live-effects.json
+          name: ghostcap-provider-free-evidence-${{ github.run_id }}
+          path: artifacts/ghostcap_openai_agents_deterministic/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
