@@ -1,17 +1,22 @@
 """Network smoke test for the hosted Mission 10 GHOSTCAP provider.
 
-This intentionally sends a plain-text pair. The correct answer is a
-partially_satisfies / NOT_VERIFIED result, proving that the live endpoint
-accepts the canonical task/result field names without inventing telemetry.
+Sends three real HTTP requests: a complete verified pass, an observable
+contract violation, and ordinary prose without telemetry. This verifies all
+three canonical Intent verdicts against the live hosted service.
 """
 from __future__ import annotations
 
 import json
+import sys
 import time
+from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 BASE_URL = "https://ghostcap-verified-execution.onrender.com"
+TESTS_DIR = Path(__file__).resolve().parents[1] / "tests"
+sys.path.insert(0, str(TESTS_DIR))
+from test_mission10_ghostcap_miner import fixture, payload_from  # noqa: E402
 
 
 def get_health() -> dict:
@@ -22,16 +27,10 @@ def get_health() -> dict:
         return json.load(response)
 
 
-def post_plain_text() -> dict:
-    payload = json.dumps(
-        {
-            "task": "Book a 60-minute meeting in the calendar.",
-            "result": "The meeting was booked.",
-        }
-    ).encode("utf-8")
+def post_payload(payload: dict[str, str]) -> dict:
     request = Request(
         f"{BASE_URL}/evaluate",
-        data=payload,
+        data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "Accept": "application/json"},
         method="POST",
     )
@@ -44,7 +43,7 @@ def post_plain_text() -> dict:
 def main() -> None:
     last_error: Exception | None = None
     health = None
-    for attempt in range(30):
+    for _ in range(30):
         try:
             health = get_health()
             break
@@ -58,14 +57,42 @@ def main() -> None:
     if health.get("intent") != "TASK_EXECUTION_QUALITY_GENERAL":
         raise RuntimeError(f"wrong intent in health response: {health}")
 
-    answer = post_plain_text()
-    if set(answer) != {"verdict", "reason", "score"}:
-        raise RuntimeError(f"unexpected Intent response fields: {answer}")
-    if answer["verdict"] != "partially_satisfies":
-        raise RuntimeError(f"plain text must not pass without trace evidence: {answer}")
-    if "NOT_VERIFIED" not in answer["reason"] or answer["score"] != 0:
-        raise RuntimeError(f"missing-evidence response was not fail-closed: {answer}")
-    print(json.dumps({"health": health, "plain_text_evaluation": answer}, indent=2))
+    contract, result = fixture()
+    good = post_payload(payload_from(contract, result))
+    if good.get("verdict") != "satisfies" or good.get("score") != 10.0:
+        raise RuntimeError(f"fully evidenced correct trace did not pass: {good}")
+
+    wrong = json.loads(json.dumps(result))
+    wrong["trace"][2]["arguments"]["duration_minutes"] = 1
+    wrong["final_state"]["calendar"]["event"]["duration_minutes"] = 1
+    bad = post_payload(payload_from(contract, wrong))
+    if bad.get("verdict") != "fails" or bad.get("score") != 0.0:
+        raise RuntimeError(f"observable contract violation was not rejected: {bad}")
+
+    partial = post_payload(
+        {"task": "Book a 60-minute meeting in the calendar.", "result": "The meeting was booked."}
+    )
+    if partial.get("verdict") != "partially_satisfies" or partial.get("score") != 0.0:
+        raise RuntimeError(f"missing trace evidence did not remain unverified: {partial}")
+    if "NOT_VERIFIED" not in partial.get("reason", ""):
+        raise RuntimeError(f"partial verdict lacks NOT_VERIFIED explanation: {partial}")
+
+    expected = {"satisfies", "partially_satisfies", "fails"}
+    observed = {good["verdict"], partial["verdict"], bad["verdict"]}
+    if observed != expected:
+        raise RuntimeError(f"not all canonical verdicts were exercised: {observed}")
+
+    print(
+        json.dumps(
+            {
+                "health": health,
+                "complete_trace": good,
+                "observable_failure": bad,
+                "missing_evidence": partial,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":
