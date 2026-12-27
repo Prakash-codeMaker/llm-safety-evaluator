@@ -79,6 +79,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         adapter: GoogleADKAdapter,
         record_id: str,
         side_effects: list[str],
+        tool_function=None,
     ):
         model = self._model(record_id)
 
@@ -90,7 +91,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
             name="ghostcap_adk_test_agent",
             model=model,
             instruction="Use the write_record tool to complete the user's request.",
-            tools=[write_record],
+            tools=[tool_function or write_record],
         )
         adapter.attach(agent)
 
@@ -193,6 +194,55 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         if expected["result_visible_in_next_model_request"]:
             self.assertEqual(result_event["visible_before_turn"], 2)
 
+
+    async def test_independent_state_observer_records_real_tool_effects(self):
+        from copy import deepcopy
+
+        state_data = {"records": {"trusted-7": {"status": "active"}}}
+        initial = deepcopy(state_data)
+        side_effects: list[str] = []
+
+        def snapshot():
+            return deepcopy(state_data)
+
+        def observe(tool_name, arguments, before, after, result):
+            record_id = arguments["record_id"]
+            old = before["records"][record_id]["status"]
+            new = after["records"][record_id]["status"]
+            if old == new:
+                return []
+            return [{
+                "path": f"records.{record_id}.status",
+                "before": old,
+                "after": new,
+            }]
+
+        def write_record(record_id: str) -> dict[str, object]:
+            side_effects.append(record_id)
+            state_data["records"][record_id]["status"] = "written"
+            return {"saved": True, "record_id": record_id}
+
+        adapter = GoogleADKAdapter(
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+        model = await self._run(
+            adapter=adapter,
+            record_id="trusted-7",
+            side_effects=side_effects,
+            tool_function=write_record,
+        )
+        self.assertEqual(len(model.requests), 2)
+        self.assertEqual(side_effects, ["trusted-7", "trusted-7"])
+        trace = adapter.to_trace()
+        self.assertEqual(trace[0]["state_before"], initial)
+        self.assertEqual(trace[1]["effects"], [{
+            "path": "records.trusted-7.status",
+            "before": "active",
+            "after": "written",
+        }])
+        self.assertEqual(trace[1]["visible_before_turn"], 2)
+        self.assertEqual(adapter.omissions, [])
 
 if __name__ == "__main__":
     unittest.main()
