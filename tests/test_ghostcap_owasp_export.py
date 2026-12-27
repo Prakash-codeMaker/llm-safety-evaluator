@@ -16,7 +16,6 @@ from ghostcap_v06.recorder import TraceRecorder
 
 ROOT = Path(__file__).parent
 SCHEMA_PATH = ROOT / "fixtures" / "owasp_agentic_evidence" / "record-v0.1.0.schema.json"
-STAMP = "2026-12-27T10:00:00.000000Z"
 
 
 def make_context(**overrides):
@@ -44,6 +43,7 @@ class OWASPAgenticEvidenceExportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        Draft202012Validator.check_schema(cls.schema)
         cls.validator = Draft202012Validator(cls.schema)
 
     def make_trace(self):
@@ -156,7 +156,7 @@ class OWASPAgenticEvidenceExportTests(unittest.TestCase):
             self.assertEqual(actual, expected_record)
 
     def test_missing_tool_result_is_reported_without_fabrication(self):
-        trace = self.make_trace()[:2]
+        trace = self.make_trace()[:1]
         result = export_trace(trace, make_context())
         self.assertEqual(
             [record["kind"] for record in result.records],
