@@ -77,7 +77,7 @@ The adapter does **not** retain full prompts, credentials, error messages, or ra
 
 - The adapter targets Pydantic AI function tools that pass through these hooks. Hosted/native tools and tools executed outside this Pydantic AI lifecycle are not covered.
 - Visibility means a `ToolReturnPart` was present in the message list at the `before_model_request` hook. It does not prove the model relied on it, and later hooks or provider serialization could still transform the request.
-- Only dict results can be compared to object-shaped GHOSTCAP contract predicates. Non-dict results receive a type marker and a diagnostic; exact result assertions are unavailable.
+- JSON-compatible results are preserved; non-object values are wrapped under `value`. Non-JSON result types receive a type marker and a diagnostic; exact result assertions are unavailable.
 - Effects and external provider state are not independently observed by this adapter.
 - The in-memory recorder is run-scoped, not durable, multi-process, or restart-safe.
 
