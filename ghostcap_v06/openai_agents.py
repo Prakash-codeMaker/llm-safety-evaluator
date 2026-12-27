@@ -31,6 +31,8 @@ EffectObserver = Callable[
 ]
 CaptureEventSink = Callable[[dict[str, Any]], Any]
 CaptureActionReceiptSink = Callable[[dict[str, Any]], Any]
+ActorResolver = Callable[[Any], str | None | Any]
+EvidenceContextResolver = Callable[[Any, str, dict[str, Any]], dict[str, str] | None | Any]
 
 
 def _field(value: Any, name: str) -> Any:
@@ -186,8 +188,28 @@ class OpenAIAgentsHooks(_RunHooksBase):
         capture_event_sink: CaptureEventSink | None = None,
         capture_action_receipt_sink: CaptureActionReceiptSink | None = None,
         pre_execution_guard: Any | None = None,
+        actor_resolver: ActorResolver | None = None,
+        evidence_context_resolver: EvidenceContextResolver | None = None,
+        session_id: str | None = None,
+        trust_domain: str | None = None,
+        source: str | None = None,
+        include_context: bool | None = None,
     ) -> None:
-        self.recorder = recorder or TraceRecorder()
+        context_enabled = (
+            any(value is not None for value in (
+                actor_resolver, evidence_context_resolver, session_id, trust_domain, source
+            ))
+            if include_context is None
+            else include_context
+        )
+        self.recorder = recorder or TraceRecorder(
+            session_id=session_id,
+            source=source or ("ghostcap.openai_agents" if context_enabled else None),
+            trust_domain=trust_domain,
+            include_context=context_enabled,
+        )
+        self._actor_resolver = actor_resolver
+        self._evidence_context_resolver = evidence_context_resolver
         self._state_snapshot = state_snapshot
         self._effect_observer = effect_observer
         self._result_success = result_success
@@ -397,7 +419,6 @@ class OpenAIAgentsHooks(_RunHooksBase):
         early reservation, both callbacks can observe an empty pending set and
         miss the concurrency diagnostic.
         """
-        del agent
         call_id = None
         try:
             call_id = _field(context, "tool_call_id")
@@ -459,12 +480,46 @@ class OpenAIAgentsHooks(_RunHooksBase):
             if not isinstance(arguments, dict):
                 raise TypeError("tool arguments must decode to an object")
 
+            actor_id = None
+            if self._actor_resolver is not None:
+                try:
+                    actor_id = await self._resolve(self._actor_resolver(agent))
+                    if not isinstance(actor_id, str) or not actor_id.strip():
+                        raise TypeError("actor_resolver must return a non-empty stable actor ID")
+                except asyncio.CancelledError as exc:
+                    self._error("actor_resolver_cancelled", exc, call_id)
+                    raise
+                except Exception as exc:
+                    self._error("actor_resolver", exc, call_id)
+
+            evidence_context = None
+            if self._evidence_context_resolver is not None:
+                try:
+                    resolved_context = await self._resolve(
+                        self._evidence_context_resolver(agent, tool_name, deepcopy(arguments))
+                    )
+                    if resolved_context is not None:
+                        if not isinstance(resolved_context, Mapping):
+                            raise TypeError("evidence_context_resolver must return an object or None")
+                        evidence_context = dict(resolved_context)
+                except asyncio.CancelledError as exc:
+                    self._error("evidence_context_resolver_cancelled", exc, call_id)
+                    raise
+                except Exception as exc:
+                    self._error("evidence_context_resolver", exc, call_id)
+
             before = await self._snapshot(call_id, "pre_call")
             self.recorder.record_tool_call(
                 call_id,
                 tool_name,
                 arguments,
                 **({"state_before": before} if before is not None else {}),
+                **({"actor": actor_id} if actor_id is not None else {}),
+                **({"evidence_context": evidence_context} if evidence_context is not None else {}),
+            )
+            recorded_call = next(
+                event for event in reversed(self.recorder.to_list())
+                if event.get("kind") == "tool_call" and event.get("call_id") == call_id
             )
             capture_call_event = {
                 "kind": "tool_call",
@@ -473,8 +528,12 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 "tool": tool_name,
                 "arguments": arguments,
             }
-            if before is not None:
-                capture_call_event["state_before"] = before
+            for field in (
+                "state_before", "timestamp", "actor", "session_id", "source",
+                "trust_domain", "action", "object", "recipient", "approval_id",
+            ):
+                if field in recorded_call:
+                    capture_call_event[field] = recorded_call[field]
             await self._emit_capture_event(capture_call_event)
             pending_entry.update({
                 "_status": "started",
@@ -563,6 +622,11 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 ok=result_ok,
                 result=result_object,
                 **({"effects": effects} if effects is not None else {}),
+                **({"state_after": after} if after is not None else {}),
+            )
+            recorded_result = next(
+                event for event in reversed(self.recorder.to_list())
+                if event.get("kind") == "tool_result" and event.get("call_id") == call_id
             )
             capture_result_event = {
                 "kind": "tool_result",
@@ -570,8 +634,12 @@ class OpenAIAgentsHooks(_RunHooksBase):
                 "ok": result_ok,
                 "result": result_object,
             }
-            if effects is not None:
-                capture_result_event["effects"] = effects
+            for field in (
+                "effects", "state_after", "timestamp", "actor", "session_id",
+                "source", "trust_domain",
+            ):
+                if field in recorded_result:
+                    capture_result_event[field] = recorded_result[field]
             await self._emit_capture_event(capture_result_event)
             self._completed.add(call_id)
             del self._pending[call_id]

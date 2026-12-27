@@ -8,6 +8,15 @@ The scorer is deterministic and has no runtime dependencies. It does not call a 
 
 Before scoring, the complete task contract, trace, initial state and final state must each be bounded strict-JSON values, including otherwise-unused metadata. The in-process evaluator applies the same 100-container nesting limit as the file readers and rejects Python-only objects, non-finite numbers, cyclic containers and strings that cannot be encoded as valid UTF-8 Unicode scalar values. Nested assertion and state comparisons are iterative, so rejected deep input returns a validation failure rather than escaping as a recursion error.
 
+
+## Trace context and readiness audit
+
+A plain `TraceRecorder()` and default `OpenAIAgentsHooks` preserve the original trace shape and digest. The new context fields are opt-in: enable `include_context=True`, configure identity/context labels or resolvers, or pass explicit per-call context.
+
+The recorder can optionally stamp host-resolved `actor`, UTC `timestamp`, `session_id`, `source`, `trust_domain`, domain-resolved `action`/`object`/`recipient`/`approval_id`, and post-call `state_after`. These are context labels and observations, not authenticated facts merely because they appear in a trace. The SDK integration accepts explicit `actor_resolver` and `evidence_context_resolver` callbacks; resolver errors become instrumentation diagnostics and fail `hooks.evaluate()` closed.
+
+Run `ghostcap-audit-trace --trace ./trace.json --out ./readiness.json` to see missing 12-field profile coverage and call/result gaps. Add `--require-complete` to return exit code 1 when any tool call lacks a field or paired result. The auditor reports **presence**, not authenticity or semantic correctness. See the [12-field trace context profile](../docs/GHOSTCAP_TRACE_CONTEXT_PROFILE.md) for field semantics, threat boundaries and reviewer questions.
+
 ## Offline CLI input handling
 
 The `ghostcap` command accepts strict UTF-8 JSON files. Each input is capped at 25 MiB; duplicate object keys and non-standard constants (`NaN`, `Infinity`) are rejected; and object/array nesting is capped at 100 containers before JSON decoding. The same shared reader is used by the offline evidence-bundle verifier, external-attestation CLI and federation configuration loader, so these file-based trust boundaries reject deep nesting consistently rather than relying on Python's parser recursion limit.

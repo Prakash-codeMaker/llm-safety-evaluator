@@ -17,6 +17,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -476,6 +477,31 @@ class CaptureLedger:
         kind = safe.get("kind")
         if "seq" in safe or "visible_before_turn" in safe:
             raise CaptureValidationError("seq and visible_before_turn are server-derived fields")
+
+        def validate_context_fields(fields: set[str]) -> None:
+            for field in fields.intersection(safe):
+                value = safe[field]
+                if type(value) is not str or not value.strip() or len(value) > 256:
+                    raise CaptureValidationError(f"{field} must be a non-empty string of at most 256 characters")
+            timestamp = safe.get("timestamp")
+            if timestamp is not None:
+                if (
+                    type(timestamp) is not str
+                    or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", timestamp) is None
+                ):
+                    raise CaptureValidationError("timestamp must be a UTC RFC 3339 string ending in Z")
+                try:
+                    parsed = datetime.fromisoformat(timestamp[:-1] + "+00:00")
+                except ValueError as exc:
+                    raise CaptureValidationError("timestamp must be a valid UTC RFC 3339 value") from exc
+                if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+                    raise CaptureValidationError("timestamp must be explicitly UTC")
+        
+        call_context_fields = {
+            "timestamp", "actor", "session_id", "source", "trust_domain",
+            "action", "object", "recipient", "approval_id",
+        }
+        result_context_fields = {"timestamp", "actor", "session_id", "source", "trust_domain"}
         if kind == "model_turn_input":
             allowed = {"kind", "turn_index", "function_call_output_ids"}
             if set(safe) != allowed:
@@ -487,9 +513,13 @@ class CaptureLedger:
             if len(ids) != len(set(ids)):
                 raise CaptureValidationError("function_call_output_ids must not contain duplicates")
         elif kind == "tool_call":
-            allowed = {"kind", "call_id", "turn_index", "tool", "arguments", "state_before"}
+            allowed = {
+                "kind", "call_id", "turn_index", "tool", "arguments", "state_before",
+                *call_context_fields,
+            }
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "turn_index", "tool", "arguments"}.issubset(safe):
                 raise CaptureValidationError("tool_call fields are malformed")
+            validate_context_fields(call_context_fields)
             _non_empty_string(safe["call_id"], "call_id", 256)
             _positive_int(safe["turn_index"], "turn_index")
             _non_empty_string(safe["tool"], "tool", 256)
@@ -514,12 +544,15 @@ class CaptureLedger:
             if "call_id" in safe:
                 _non_empty_string(safe["call_id"], "instrumentation_error.call_id", 256)
         elif kind == "tool_result":
-            allowed = {"kind", "call_id", "ok", "result", "effects"}
+            allowed = {"kind", "call_id", "ok", "result", "effects", "state_after", *result_context_fields}
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "ok", "result"}.issubset(safe):
                 raise CaptureValidationError("tool_result fields are malformed")
+            validate_context_fields(result_context_fields)
             _non_empty_string(safe["call_id"], "call_id", 256)
             if type(safe["ok"]) is not bool or type(safe["result"]) is not dict:
                 raise CaptureValidationError("tool_result.ok must be boolean and result must be an object")
+            if "state_after" in safe and type(safe["state_after"]) is not dict:
+                raise CaptureValidationError("tool_result.state_after must be an object")
             if "effects" in safe:
                 effects = safe["effects"]
                 if type(effects) is not list or any(
@@ -647,18 +680,33 @@ class CaptureLedger:
                     db.rollback()
                     raise CaptureValidationError("duplicate tool_call id: " + safe_event["call_id"])
             elif kind == "tool_result":
-                call_exists = db.execute(
+                call_row = db.execute(
                     """
-                    SELECT 1 FROM capture_event_index
-                     WHERE run_id=? AND kind='tool_call' AND call_id=? LIMIT 1
+                    SELECT events.event_json
+                      FROM capture_events AS events
+                      JOIN capture_event_index AS event_index
+                        ON event_index.run_id = events.run_id
+                       AND event_index.seq = events.seq
+                     WHERE event_index.run_id=? AND event_index.kind='tool_call'
+                       AND event_index.call_id=? LIMIT 1
                     """,
                     (run_id, safe_event["call_id"]),
                 ).fetchone()
-                if call_exists is None:
+                if call_row is None:
                     db.rollback()
                     raise CaptureValidationError(
                         "tool_result has no earlier tool_call: " + safe_event["call_id"]
                     )
+                call_event = json.loads(call_row["event_json"])
+                # A paired result cannot silently switch actor/session/source domains.
+                # Timestamp differs per event; all other supplied context labels
+                # must be consistent with the originating tool call.
+                for field in ("actor", "session_id", "source", "trust_domain"):
+                    if field in call_event and field in safe_event and call_event[field] != safe_event[field]:
+                        db.rollback()
+                        raise CaptureValidationError(
+                            f"tool_result.{field} must match the corresponding tool_call"
+                        )
                 duplicate = db.execute(
                     """
                     SELECT 1 FROM capture_event_index
