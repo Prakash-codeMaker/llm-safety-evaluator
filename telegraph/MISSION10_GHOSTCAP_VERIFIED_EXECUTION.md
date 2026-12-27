@@ -187,14 +187,14 @@ The full CI run `52083534486` passed: Python 3.10/3.11/3.12 unit tests, dependen
 
 ## Wallet-free account-backed Telegraph MCP route
 
-A second evidence route is prepared for contributors who do not have a blockchain wallet. Anjoman email/Google accounts can create an API key; the official Telegraph MCP server accepts `TELEGRAPH_API_KEY` and charges the Anjoman account rather than a local wallet. For email/Google accounts, the account-generated Solana address can pay by x402 on Solana Devnet; Circle's faucet can supply test USDC without SOL fees.
+A no-local-wallet route is prepared for contributors who do not have a blockchain wallet. Anjoman email/Google accounts can create an API key; the official Telegraph MCP server accepts `TELEGRAPH_API_KEY` and charges the Anjoman account. The default and preferred mode is the account's Sepolia escrow balance. No wallet or signing is required for the MCP request.
 
 Repository implementation:
-- `tools/telegraph_account_mcp_evidence.mjs` — official MCP client that performs a read-only account check and one `TASK_EXECUTION_QUALITY_GENERAL` task/result ask; the request is capped at $0.01.
-- `.github/workflows/telegraph-account-mcp-evidence.yml` — manual-only `workflow_dispatch`, with selectable `solana` or `escrow` payment. It uses the GitHub secret `TELEGRAPH_API_KEY`, never a private key.
-- `telegraph/mission10/WALLET_FREE_MCP_EVIDENCE.md` — setup, funding, secret and artifact instructions.
+- `tools/telegraph_account_mcp_evidence.mjs` — official MCP client that performs a free read-only `telegraph_account` balance/limit check, then makes one `TASK_EXECUTION_QUALITY_GENERAL` task/result ask. It stops before the paid request if the spendable balance or daily allowance is insufficient; the ask budget is capped at $0.01.
+- `.github/workflows/telegraph-account-mcp-evidence.yml` — manual-only `workflow_dispatch` workflow. It fixes payment to Anjoman escrow, uses the GitHub Actions secret `TELEGRAPH_API_KEY`, and never receives a wallet/private key.
+- `telegraph/mission10/WALLET_FREE_MCP_EVIDENCE.md` — setup, faucet, website deposit, API-key and artifact instructions.
 - `telegraph/mission10/DEMO_SCRIPT.md` — time-coded 3-minute recording plan with explicit statements of what is and is not proven.
 
-The manual workflow is intentionally not part of routine CI and does not run paid requests on commits. It becomes dispatchable once the PR is merged to the default branch and the account key secret has been configured. No key or paid request has yet been created/run.
+The contributor must sign in to Anjoman, claim test USDC from the Anjoman faucet, deposit it from the website, create an API key and store it as the GitHub Actions secret. The API key cannot deposit or create other keys. It must never be committed, pasted into chat or printed in logs. The workflow is manually dispatched, not run on each commit. No account key, paid ask or payment receipt has yet been created or recorded.
 
-This provides genuine network-consumption evidence for the Mission 10 Intent once completed, but does not prove that GHOSTCAP itself was selected. A GHOSTCAP-specific routed request still requires on-chain miner registration, per-Intent validation and activation.
+This supplies genuine network-consumption evidence for the Mission 10 Intent once completed, but does not prove that GHOSTCAP itself received a routed request. A GHOSTCAP-specific ask still requires on-chain miner registration, per-Intent validation and activation.
