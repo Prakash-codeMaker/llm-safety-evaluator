@@ -1,0 +1,41 @@
+name: GHOSTCAP Pydantic AI Adapter
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "ghostcap_v06/**"
+      - "tests/test_ghostcap_v06_pydantic_ai_adapter.py"
+      - "pyproject.toml"
+      - ".github/workflows/ghostcap-pydantic-ai.yml"
+  pull_request:
+    branches: ["main", "fix/effect-evidence-unknown"]
+    paths:
+      - "ghostcap_v06/**"
+      - "tests/test_ghostcap_v06_pydantic_ai_adapter.py"
+      - "pyproject.toml"
+      - ".github/workflows/ghostcap-pydantic-ai.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: \${{ matrix.python-version }}
+      - name: Install GHOSTCAP with pinned optional adapter
+        run: python -m pip install ".[pydantic-ai]"
+      - name: Compile adapter and tests
+        run: python -m compileall -q ghostcap_v06 tests/test_ghostcap_v06_pydantic_ai_adapter.py
+      - name: Run deterministic adapter tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_pydantic_ai_adapter.py" -v
