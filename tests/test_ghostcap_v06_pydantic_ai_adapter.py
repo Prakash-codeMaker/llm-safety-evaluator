@@ -60,6 +60,25 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertNotIn("effects", trace[1])
         self.assertEqual(state.instrumentation_errors, [])
 
+    def test_json_array_result_is_preserved_without_stringification(self):
+        state = PydanticAITraceContext(trusted_context={"task_id": "demo"})
+        agent = Agent(
+            _scripted_model("list_tags", {"account_id": "A-17"}),
+            deps_type=PydanticAITraceContext,
+            capabilities=[create_pydantic_ai_hooks()],
+        )
+
+        @agent.tool_plain
+        def list_tags(account_id: str) -> list[str]:
+            return ["active", "premium"]
+
+        result = agent.run_sync("List account tags", deps=state)
+        self.assertEqual(result.output, "finished")
+        trace = state.recorder.to_list()
+        self.assertEqual(trace[1]["result"], {"value": ["active", "premium"]})
+        self.assertEqual(trace[1]["visible_before_turn"], 2)
+        self.assertEqual(state.instrumentation_errors, [])
+
     def test_preflight_denial_happens_before_side_effecting_function(self):
         state = PydanticAITraceContext(
             trusted_context={"allowed_account_id": "A-17"}
