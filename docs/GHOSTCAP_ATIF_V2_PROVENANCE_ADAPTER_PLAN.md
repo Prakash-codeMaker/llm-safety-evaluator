@@ -1,6 +1,6 @@
 # GHOSTCAP × Harbor ATIF v2.0 — Provenance Adapter Design
 
-**Status:** Design plan; implementation not yet claimed.  
+**Status:** First-pass implementation completed; synthetic CI validation passed (15 scenarios). Native Harbor ATIF validation and independent provider-boundary review remain outstanding.  
 **Target:** Convert Harbor ATIF v2.0 action evidence into GHOSTCAP v0.6-compatible traces without inventing model-visible observation, state snapshots, or side effects.
 
 ## 1. Why this adapter is needed
@@ -150,11 +150,13 @@ The adapter is not ready for model benchmarking until it passes fixtures for:
 11. **Unfinished event stream:** a call without a result is flagged as incomplete.
 12. **ATIF redaction/truncation metadata:** affected evidence is marked unavailable, not treated as original full output.
 
-Initial implementation status (27 December 2026):
+Implementation and validation status (28 December 2026):
 - consolidated ATIF v2 reader and converter implemented in `ghostcap_v06/atif_v2.py`;
 - local CLI added at `tools/convert_atif_v2.py`;
-- deterministic visibility, redaction, truncation, compaction, malformed-input and path-traversal tests added at `tools/test_atif_v2_adapter.py`;
-- CI integration is being added. Native Harbor-produced ATIF fixture validation, event-stream ingestion and independent provider-boundary review remain outstanding.
+- 15 deterministic adapter scenarios passed in [GitHub Actions run #45](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52155194794), including exact-inclusion verification and fail-closed controls;
+- the same CI run passed all three Harbor Oracle tasks and archived results as [artifact #17994391962](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52155194794/artifacts/17994391962);
+- converter CLI help check passed;
+- native Harbor-produced ATIF fixture validation, append-only event-stream ingestion, and independent review of the final provider-dispatch capture hook remain outstanding.
 
 Acceptance criteria for model-benchmark readiness:
 - deterministic conversion for the same input bytes and settings;
@@ -167,12 +169,12 @@ Acceptance criteria for model-benchmark readiness:
 
 | Phase | Deliverable | Exit condition |
 |---|---|---|
-| 1 | Consolidated ATIF v2 reader and schema fixtures | Strict parsing, trajectory isolation, malformed-input tests |
-| 2 | Action-to-GHOSTCAP converter | Correct tool-call/result pairs with visibility unknown by default |
-| 3 | Context-evidence manifest validator | Only exact pre-dispatch inclusion evidence sets visibility |
-| 4 | Event-stream reader | Correct interleaving and unfinished-call detection |
-| 5 | Native Harbor/harness integration | Reproducible traces with provenance coverage report |
-| 6 | Independent review and model experiments | Reviewed adapter plus preregistered multi-model plan |
+| 1 | Consolidated ATIF v2 reader and schema fixtures | **Complete:** strict parsing, trajectory isolation, malformed-input tests |
+| 2 | Action-to-GHOSTCAP converter | **Complete:** call/result pairs with visibility unknown by default |
+| 3 | Context-evidence manifest validator | **Complete for synthetic fixtures:** exact byte-verified inclusion only |
+| 4 | Event-stream reader | Pending: event interleaving and unfinished-call detection |
+| 5 | Native Harbor/harness integration | Pending: actual Harbor ATIF fixture and provider-dispatch capture evidence |
+| 6 | Independent review and model experiments | Pending: reviewed adapter, local-model trials and broader preregistered study |
 
 ## 8. Compatibility and dependencies
 
