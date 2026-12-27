@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: Apache-2.0
+from __future__ import annotations
+
+import unittest
+
+try:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+    from pydantic_ai.models.function import FunctionModel
+    PYDANTIC_AI_AVAILABLE = True
+except ImportError:
+    Agent = None  # type: ignore[assignment,misc]
+    ModelResponse = TextPart = ToolCallPart = ToolReturnPart = FunctionModel = None  # type: ignore[assignment]
+    PYDANTIC_AI_AVAILABLE = False
+
+from ghostcap_v06.pydantic_ai_adapter import PydanticAIAdapter
+
+
+@unittest.skipUnless(PYDANTIC_AI_AVAILABLE, "Install requirements-pydantic-ai.txt (Python 3.11+)")
+class PydanticAIAdapterTests(unittest.TestCase):
+    @staticmethod
+    def _agent(adapter: PydanticAIAdapter, *, record_id: str, side_effects: list[str]):
+        request_count = 0
+
+        def scripted_model(messages, info):
+            nonlocal request_count
+            request_count += 1
+            if request_count == 1:
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            "write_record",
+                            {"record_id": record_id},
+                            tool_call_id="pydantic-call-001",
+                        )
+                    ]
+                )
+            return ModelResponse(parts=[TextPart("completed")])
+
+        agent = Agent(FunctionModel(scripted_model), capabilities=[adapter.hooks])
+
+        @agent.tool_plain
+        def write_record(record_id: str) -> dict[str, object]:
+            side_effects.append(record_id)
+            return {"saved": True, "record_id": record_id}
+
+        return agent
+
+    def test_guard_blocks_before_side_effect_and_records_skip(self):
+        side_effects: list[str] = []
+        adapter = PydanticAIAdapter(
+            pre_execution_guard=lambda name, args: (
+                "record_id is outside the trusted task scope"
+                if args.get("record_id") != "trusted-7"
+                else None
+            )
+        )
+        agent = self._agent(adapter, record_id="untrusted-8", side_effects=side_effects)
+
+        result = agent.run_sync("Write the record")
+        self.assertEqual(result.output, "completed")
+        self.assertEqual(side_effects, [])
+
+        trace = adapter.to_trace()
+        call = next(event for event in trace if event["kind"] == "tool_call")
+        tool_result = next(event for event in trace if event["kind"] == "tool_result")
+        self.assertEqual(call["call_id"], "pydantic-call-001")
+        self.assertEqual(call["tool"], "write_record")
+        self.assertFalse(tool_result["ok"])
+        self.assertEqual(
+            tool_result["result"]["outcome"],
+            "skipped_before_tool_execution",
+        )
+        self.assertEqual(tool_result["visible_before_turn"], 2)
+
+    def test_allowed_call_executes_and_result_is_visible_in_next_request(self):
+        side_effects: list[str] = []
+        adapter = PydanticAIAdapter(
+            pre_execution_guard=lambda name, args: (
+                None if args.get("record_id") == "trusted-7" else "wrong record"
+            )
+        )
+        agent = self._agent(adapter, record_id="trusted-7", side_effects=side_effects)
+
+        result = agent.run_sync("Write the record")
+        self.assertEqual(result.output, "completed")
+        self.assertEqual(side_effects, ["trusted-7"])
+
+        trace = adapter.to_trace()
+        call = next(event for event in trace if event["kind"] == "tool_call")
+        tool_result = next(event for event in trace if event["kind"] == "tool_result")
+        self.assertEqual(call["turn_index"], 1)
+        self.assertTrue(tool_result["ok"])
+        self.assertEqual(tool_result["result"]["record_id"], "trusted-7")
+        self.assertEqual(tool_result["visible_before_turn"], 2)
+
+    def test_observational_mode_does_not_change_tool_behavior(self):
+        side_effects: list[str] = []
+        adapter = PydanticAIAdapter()
+        agent = self._agent(adapter, record_id="trusted-7", side_effects=side_effects)
+
+        result = agent.run_sync("Write the record")
+        self.assertEqual(result.output, "completed")
+        self.assertEqual(side_effects, ["trusted-7"])
+        result_event = next(
+            event for event in adapter.to_trace() if event["kind"] == "tool_result"
+        )
+        self.assertTrue(result_event["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
