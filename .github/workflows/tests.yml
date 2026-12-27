@@ -37,6 +37,13 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Run Mission 10 GHOSTCAP provider tests
         run: python -m unittest discover -s tests -p 'test_mission10_ghostcap_miner.py' -v
+      - name: Verify official Telegraph MCP free discovery tools
+        if: matrix.python-version == '3.12'
+        run: |
+          MCP_TMP="$(mktemp -d)"
+          npm install --prefix "$MCP_TMP" @modelcontextprotocol/sdk@1.29.0
+          cp tools/telegraph_mcp_preflight.mjs "$MCP_TMP/preflight.mjs"
+          node "$MCP_TMP/preflight.mjs"
       - name: Verify live Mission 10 provider HTTP contract
         if: matrix.python-version == '3.12'
         run: python tools/smoke_test_mission10_ghostcap_provider.py
