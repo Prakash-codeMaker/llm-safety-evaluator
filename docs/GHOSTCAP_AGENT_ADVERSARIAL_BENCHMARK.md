@@ -83,6 +83,14 @@ A passing run establishes that, for these scripted inputs and this SDK version, 
 
 Before production claims, run a separate cost-capped live-model evaluation against pinned provider/model versions; record model endpoint and actual served model identity where the provider makes them available; use independently operated identity, approval and resource-owned evidence sources; measure false accepts and false rejects across a preregistered adversarial suite; and obtain review from someone who did not author the integration.
 
+## Shared PostgreSQL action ledger
+
+The optional `PostgresRefundBackend` adapter uses a shared PostgreSQL database for cross-worker coordination. It serializes a given idempotency key with a transaction-scoped PostgreSQL advisory lock, locks the resource row with `SELECT ... FOR UPDATE`, and persists the resource mutation and Ed25519-signed receipt in one database transaction. Unique constraints provide an additional invariant for idempotency keys and run/task/action/tool-call identities; receipt rows have update/delete triggers.
+
+Install with `python -m pip install ".[postgres-action-ledger]"`. Configure each worker with the same trusted database DSN, policy, signing-key custody and schema. Do not expose the DSN or private signing key to the model/agent. The `postgres-action-ledger` CI job starts a PostgreSQL 16 service and runs two spawned Python processes with independent database connections. The tests cover one committed action plus one idempotent replay, distinct concurrent requests competing on the same resource version, signature verification, tamper rejection and idempotency-key conflicts.
+
+This validates shared-database coordination across independent processes connected to one PostgreSQL service. It does not prove consensus, cross-region failover behavior, replication durability, correct database isolation/permissions, or safety under a compromised database administrator. Production use still needs managed database security, backups, TLS, least-privilege roles, migration controls, monitoring and provider-side idempotency where external effects are involved.
+
 ## Signed resource receipts and independent workers
 
 The conflicting-receipt scenario now receives a resource-ledger receipt signed with Ed25519. The verifier supplies the public key and allowed source-system mapping independently from the model/tool output. The benchmark rejects an evidence object modified after signing and only updates the host-side payment state after the receipt signature, issuer, source and expected run/task/action context verify. The key is generated for the fixture; this proves the verifier's cryptographic path, not a production payment provider's identity or honesty.
