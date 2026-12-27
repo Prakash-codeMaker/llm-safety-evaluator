@@ -3,6 +3,7 @@ from .recorder import TraceRecorder
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, evaluate
+from .openai_agents_adapter import OpenAIAgentsAdapter
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -11,4 +12,5 @@ __all__ = [
     "AsyncInstrumentedToolExecutor",
     "ToolExecutionError",
     "evaluate",
+    "OpenAIAgentsAdapter",
 ]
