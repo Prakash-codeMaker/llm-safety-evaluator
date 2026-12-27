@@ -148,8 +148,16 @@ class GoogleADKAdapter:
                 "error": decision,
                 "ghostcap": {"blocked": True},
             }
+            trace_refusal: dict[str, Any] = {
+                "outcome": "blocked_before_tool_execution",
+                "reason": decision,
+            }
         elif isinstance(decision, dict):
             refusal = dict(decision)
+            trace_refusal = {
+                "outcome": "blocked_before_tool_execution",
+                "reason": "application supplied a custom refusal result",
+            }
         else:
             raise TypeError(
                 "pre_execution_guard must return None, a non-empty string, "
@@ -157,9 +165,9 @@ class GoogleADKAdapter:
             )
 
         sanitized_refusal = (
-            refusal
+            trace_refusal
             if self.result_sanitizer is None
-            else self.result_sanitizer(tool_name, refusal)
+            else self.result_sanitizer(tool_name, trace_refusal)
         )
         self.recorder.record_tool_result(
             call_id,
