@@ -117,9 +117,21 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         state.recorder.record_tool_call(call.tool_call_id, call.tool_name, dict(args))
         if preflight_check is None:
             return args
-        decision = preflight_check(state.trusted_context, call.tool_name, dict(args))
-        if inspect.isawaitable(decision):
-            decision = await decision
+        try:
+            decision = preflight_check(state.trusted_context, call.tool_name, dict(args))
+            if inspect.isawaitable(decision):
+                decision = await decision
+        except Exception as error:
+            try:
+                state.recorder.record_tool_result(
+                    call.tool_call_id,
+                    ok=False,
+                    result={"preflight_error": type(error).__name__},
+                )
+                state._mark_result_pending(call.tool_call_id)
+            except Exception as record_error:
+                state._diagnostic("preflight_record", call.tool_call_id, record_error)
+            raise
         if decision is True:
             return args
         if decision is not False:
