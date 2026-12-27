@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ghostcap_v06 import trace_sha256
 from ghostcap_v06.cli import DuplicateJSONKeyError, main, read_json
@@ -53,12 +54,45 @@ class GhostcapCliTests(unittest.TestCase):
             self.assertIn("must not overwrite an input file", stderr.getvalue())
             self.assertEqual(trace_path.read_text(encoding="utf-8"), original)
 
+    def test_strict_json_normalizes_decoder_recursion_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ordinary.json"
+            path.write_text('{"value": 1}', encoding="utf-8")
+            with patch(
+                "ghostcap_v06.strict_json.json.loads",
+                side_effect=RecursionError("simulated decoder recursion failure"),
+            ):
+                with self.assertRaisesRegex(ValueError, "JSON decoder recursion limit exceeded"):
+                    read_json(path)
+
     def test_strict_json_rejects_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "duplicate.json"
             path.write_text('{"task_id":"first","task_id":"second"}', encoding="utf-8")
             with self.assertRaises(DuplicateJSONKeyError):
                 read_json(path)
+
+    def test_strict_json_rejects_excessive_container_nesting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "deep.json"
+            path.write_text("[" * 101 + "0" + "]" * 101, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "maximum JSON container nesting depth"):
+                read_json(path)
+
+    def test_strict_json_accepts_maximum_supported_container_nesting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "depth-100.json"
+            path.write_text("[" * 100 + "0" + "]" * 100, encoding="utf-8")
+            self.assertEqual(len(read_json(path)), 1)
+
+    def test_strict_json_nesting_guard_ignores_brackets_inside_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "strings.json"
+            path.write_text(
+                json.dumps({"text": 'brackets []{} and escaped quote " safely'}),
+                encoding="utf-8",
+            )
+            self.assertEqual(read_json(path), {"text": 'brackets []{} and escaped quote " safely'})
 
     def test_strict_json_rejects_nonstandard_nan(self):
         with tempfile.TemporaryDirectory() as directory:

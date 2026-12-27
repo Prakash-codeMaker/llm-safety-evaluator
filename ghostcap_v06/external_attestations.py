@@ -23,8 +23,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .strict_json import read_strict_json
+
 ATTESTATION_SCHEMA = "ghostcap.external-action-attestation.v1"
 MAX_EVIDENCE_BYTES = 1024 * 1024
+MAX_ATTESTATION_PACKAGE_BYTES = 4 * 1024 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9._:/-]{1,256}")
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -743,10 +746,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        package = json.loads(
-            args.attestation.read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"invalid JSON constant: {value}")),
+        package = read_strict_json(
+            args.attestation,
+            max_bytes=MAX_ATTESTATION_PACKAGE_BYTES,
         )
         if type(package) is not dict:
             raise ValueError("attestation package must be a JSON object")

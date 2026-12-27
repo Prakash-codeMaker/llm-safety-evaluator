@@ -355,6 +355,25 @@ class ExternalAttestationTests(unittest.TestCase):
                 ExternalAttestationReplayStore(corrupt)
             self.assertEqual(corrupt.read_bytes(), original_bytes)
 
+    def test_cli_rejects_excessively_nested_attestation_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package_path = Path(directory) / "deep-attestation.json"
+            package_path.write_text(
+                '{"wrapper": ' + "[" * 101 + "0" + "]" * 101 + "}",
+                encoding="utf-8",
+            )
+            stderr = StringIO()
+            arguments = [
+                "--attestation", str(package_path),
+                "--expected-run-id", self.expected["expected_run_id"],
+                "--expected-task-id", self.expected["expected_task_id"],
+                "--expected-action-id", self.expected["expected_action_id"],
+            ]
+            with redirect_stderr(stderr):
+                result = external_attestations.main(arguments)
+            self.assertEqual(result, 2)
+            self.assertIn("maximum JSON container nesting depth", stderr.getvalue())
+
     def test_cli_persistent_replay_database_accepts_once_then_rejects_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

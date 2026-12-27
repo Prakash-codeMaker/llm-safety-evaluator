@@ -10,40 +10,15 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from . import SCHEMA_VERSION, evaluate
+from .strict_json import DuplicateJSONKeyError, read_strict_json
 
 PACKAGE_VERSION = "0.6.0a1"
 MAX_INPUT_BYTES = 25 * 1024 * 1024
 
 
-class DuplicateJSONKeyError(ValueError):
-    """Raised when an input JSON object repeats a key."""
-
-
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    value: dict[str, Any] = {}
-    for key, item in pairs:
-        if key in value:
-            raise DuplicateJSONKeyError(f"duplicate JSON object key: {key}")
-        value[key] = item
-    return value
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
-
-
 def read_json(path: Path) -> Any:
-    """Read bounded, strict UTF-8 JSON and reject duplicate object keys."""
-    size = path.stat().st_size
-    if size > MAX_INPUT_BYTES:
-        raise ValueError(f"{path}: exceeds the {MAX_INPUT_BYTES}-byte input limit")
-    raw = path.read_text(encoding="utf-8")
-    return json.loads(
-        raw,
-        object_pairs_hook=_unique_object,
-        parse_constant=_reject_constant,
-    )
-
+    """Read bounded, strict UTF-8 JSON with duplicate-key and nesting checks."""
+    return read_strict_json(path, max_bytes=MAX_INPUT_BYTES)
 
 def atomic_write(path: Path, content: str) -> None:
     """Write a report through a private temporary file and atomic rename."""
