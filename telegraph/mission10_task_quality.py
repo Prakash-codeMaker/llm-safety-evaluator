@@ -73,23 +73,42 @@ def _parse_result_json(value: str) -> Any | None:
 
 
 def _extract_exact_output(task: str) -> str | None:
-    quoted_pattern = (
-        r"\b(?:return|output|respond|reply|say|write)\s+"
-        r"(?:with\s+)?(?:exactly\s+)?(?:the\s+)?(?:single\s+)?"
-        r"(?:word|phrase|string|text|value)?\s*"
-        r"['\"“]([^'\"”]{1,100})['\"”]"
-    )
-    match = re.search(quoted_pattern, task, re.I)
-    if match:
-        return match.group(1).strip()
+    """Extract a narrowly phrased exact-output requirement without complex regex."""
+    lowered = task.casefold()
+    for verb in ("return ", "output ", "respond ", "reply ", "say ", "write "):
+        position = lowered.find(verb)
+        if position < 0:
+            continue
+        tail = task[position + len(verb):].strip()
+        if "exactly" not in tail.casefold()[:80]:
+            continue
 
-    unquoted_pattern = (
-        r"\b(?:return|output|respond|reply|say|write)\s+exactly\s+"
-        r"(?:the\s+)?(?:single\s+)?(?:word|phrase|string|text)\s+"
-        r"([A-Za-z0-9_-]{1,80})\b"
-    )
-    match = re.search(unquoted_pattern, task, re.I)
-    return match.group(1).strip() if match else None
+        quote_candidates = []
+        for quote in ("'", '"', "“"):
+            qpos = tail.find(quote)
+            if qpos >= 0:
+                quote_candidates.append((qpos, quote))
+        if quote_candidates:
+            qpos, quote = min(quote_candidates, key=lambda item: item[0])
+            closing = "”" if quote == "“" else quote
+            end = tail.find(closing, qpos + 1)
+            if end > qpos + 1 and end - qpos <= 101:
+                return tail[qpos + 1:end].strip()
+
+        tokens = tail.split()
+        exact_index = next((i for i, token in enumerate(tokens) if token.casefold() == "exactly"), -1)
+        if exact_index < 0:
+            continue
+        remaining = tokens[exact_index + 1:]
+        while remaining and remaining[0].casefold() in {"the", "single", "word", "phrase", "string", "text", "value"}:
+            remaining.pop(0)
+        if remaining:
+            candidate = remaining[0].strip(".,!?;:")
+            if candidate and len(candidate) <= 80 and all(
+                char.isalnum() or char in "_-" for char in candidate
+            ):
+                return candidate
+    return None
 
 
 def _number_word(value: str) -> int | None:
@@ -156,16 +175,38 @@ def _json_constraints(task: str, result: str) -> list[Constraint]:
         return constraints
 
     if isinstance(parsed, dict):
-        key_phrase = re.search(
-            r"\b(?:keys?|fields?)\s*(?:(?:are|:)\s*)?"
-            r"([A-Za-z0-9_,'\"() :.-]+?)(?=[.;\n]|$)",
-            task, re.I
-        )
         keys: set[str] = set()
         type_specs: dict[str, str] = {}
-        if key_phrase:
-            section = key_phrase.group(1)
-            for key, typ in re.findall(
+        lowered = task.casefold()
+        marker = None
+        marker_end = 0
+        for candidate in ("keys", "key", "fields", "field"):
+            position = lowered.find(candidate)
+            if position >= 0 and (marker is None or position < marker):
+                marker = position
+                marker_end = position + len(candidate)
+        if marker is not None:
+            section = task[marker_end:].lstrip(" :")
+            stops = [pos for pos in (section.find("."), section.find(";"), section.find("\n")) if pos >= 0]
+            if stops:
+                section = section[:min(stops)]
+            section = section.replace(" AND ", ",").replace(" and ", ",")
+            for part in section.split(","):
+                item = part.strip()
+                if not item:
+                    continue
+                before_type = item.split("(", 1)[0].strip().strip("'\\"")
+                key = before_type.split()[0] if before_type else ""
+                if key and key[0].isalpha() and len(key) <= 40 and all(ch.isalnum() or ch in "_-" for ch in key):
+                    keys.add(key)
+                    open_paren = item.find("(")
+                    close_paren = item.find(")", open_paren + 1) if open_paren >= 0 else -1
+                    if open_paren >= 0 and close_paren > open_paren:
+                        expected_type = item[open_paren + 1:close_paren].strip().casefold()
+                        if expected_type in {"string", "integer", "number", "boolean", "array", "object"}:
+                            type_specs[key] = expected_type
+
+        for key, typ in re.findall(
                 r"['\"]?([A-Za-z][A-Za-z0-9_-]{0,40})['\"]?\s*"
                 r"\(\s*(string|integer|number|boolean|array|object)\s*\)",
                 section, re.I
@@ -199,10 +240,14 @@ def _json_constraints(task: str, result: str) -> list[Constraint]:
                 "missing keys: " + ", ".join(sorted(missing)),
                 1.5, True
             ))
-        exact_keys = bool(re.search(
-            r"\b(?:exactly|only)\s+(?:these|the following|the specified|the required)?\s*keys?\b",
-            task_l
-        ))
+        exact_keys = any(
+            phrase in task_l
+            for phrase in (
+                "exactly these keys", "exactly the following keys",
+                "exactly the specified keys", "exactly the required keys",
+                "only these keys", "only the following keys",
+            )
+        )
         if exact_keys and keys:
             exact = set(parsed) == keys
             constraints.append(Constraint(
@@ -321,42 +366,85 @@ def _sorting_constraint(task: str, result: str) -> Constraint | None:
     )
 
 
+def _integer_tokens(value: str) -> list[int]:
+    """Extract signed integers in one linear scan; avoid complex regex on user data."""
+    values: list[int] = []
+    index = 0
+    while index < len(value):
+        start = index
+        if value[index] == "-" and index + 1 < len(value) and value[index + 1].isdigit():
+            index += 1
+        if index < len(value) and value[index].isdigit():
+            while index < len(value) and value[index].isdigit():
+                index += 1
+            try:
+                values.append(int(value[start:index]))
+            except ValueError:
+                pass
+        else:
+            index = start + 1
+    return values
+
+
+def _quoted_value_after(text: str, marker: str) -> str | None:
+    start = text.casefold().find(marker.casefold())
+    if start < 0:
+        return None
+    tail = text[start + len(marker):]
+    candidates = []
+    for quote in ("'", '"', "“"):
+        pos = tail.find(quote)
+        if pos >= 0:
+            candidates.append((pos, quote))
+    if not candidates:
+        return None
+    pos, quote = min(candidates, key=lambda item: item[0])
+    close_quote = "”" if quote == "“" else quote
+    end = tail.find(close_quote, pos + 1)
+    if end <= pos + 1 or end - pos > 101:
+        return None
+    return tail[pos + 1:end]
+
+
 def _transform_constraint(task: str, result: str) -> Constraint | None:
-    reverse = re.search(
-        r"\breverse\s+(?:the\s+)?(?:string|word)?\s*['\"“]([A-Za-z0-9_-]{1,80})['\"”]",
-        task, re.I
-    )
-    if reverse:
-        expected = reverse.group(1)[::-1]
+    reverse_value = _quoted_value_after(task, "reverse")
+    if reverse_value and len(reverse_value) <= 80:
+        expected = reverse_value[::-1]
         passed = _clean(result) == expected
         return Constraint("transform", f"reverse string to {expected!r}", passed,
                           "exact reversed string" if passed else f"expected exact output {expected!r}",
                           1.5, True)
 
-    count_letter = re.search(
-        r"how many times does (?:the )?letter\s+['\"“]?([A-Za-z])['\"”]?\s+"
-        r"(?:appear|occur)\s+in\s+['\"“]?([A-Za-z]{2,100})['\"”]?",
-        task, re.I
-    )
-    if count_letter:
-        letter, word = count_letter.group(1).casefold(), count_letter.group(2).casefold()
-        expected = sum(char == letter for char in word)
-        nums = re.findall(r"(?<!\w)-?\d+(?!\w)", result)
-        passed = len(nums) == 1 and int(nums[0]) == expected
-        return Constraint("transform", f"count of letter {letter!r} in {word!r} is {expected}",
-                          passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True)
+    lowered = task.casefold()
+    if "how many times does" in lowered and "letter" in lowered and " in " in lowered:
+        tail = lowered.split("how many times does", 1)[1]
+        after_letter = tail.split("letter", 1)[1].strip().split()
+        if after_letter:
+            letter = after_letter[0].strip(" '\\"“”")
+            rest = tail.split(" in ", 1)[1].strip()
+            word = rest.strip(" '\\"“”?!.,;:")
+            if len(letter) == 1 and word.isalpha() and 2 <= len(word) <= 100:
+                expected = sum(char == letter for char in word)
+                nums = _integer_tokens(result)
+                passed = len(nums) == 1 and nums[0] == expected
+                return Constraint(
+                    "transform", f"count of letter {letter!r} in {word!r} is {expected}",
+                    passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True
+                )
 
-    length = re.search(
-        r"how many letters(?: are)?(?: in)?\s*['\"“]?([A-Za-z]{2,100})['\"”]?",
-        task, re.I
-    )
-    if length:
-        word = length.group(1)
-        expected = len(word)
-        nums = re.findall(r"(?<!\w)-?\d+(?!\w)", result)
-        passed = len(nums) == 1 and int(nums[0]) == expected
-        return Constraint("transform", f"letter count of {word!r} is {expected}",
-                          passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True)
+    if "how many letters" in lowered:
+        tail = lowered.split("how many letters", 1)[1].strip()
+        if tail.startswith("are in "):
+            tail = tail[7:].strip()
+        elif tail.startswith("in "):
+            tail = tail[3:].strip()
+        word = tail.strip(" :?!.\\t\\r\\n'\\"“”")
+        if word.isalpha() and 2 <= len(word) <= 100:
+            expected = len(word)
+            nums = _integer_tokens(result)
+            passed = len(nums) == 1 and nums[0] == expected
+            return Constraint("transform", f"letter count of {word!r} is {expected}",
+                              passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True)
     return None
 
 
