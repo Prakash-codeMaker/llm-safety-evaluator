@@ -52,5 +52,15 @@
         }
       ]
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "*": false,
+      "main": false,
+      "release/ghostcap-unified": true,
+      "feat/ghostcap-static-site": true,
+      "hackathons/open-agentic-web-2027": true
+    }
+  }
 }
