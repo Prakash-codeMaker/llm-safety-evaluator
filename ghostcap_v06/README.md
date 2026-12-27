@@ -72,6 +72,19 @@ Important semantics:
 - `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
 - The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
 
+## Effect evidence: unknown vs. no effects
+
+A missing `effects` annotation means coverage is unknown, not that no effects occurred. The scorer reports `forbidden_effects_absent: null` when coverage is incomplete. Explicit `effects: []` means the configured observer saw no effects within its declared scope.
+
+When a contract lists non-empty `forbidden_effect_paths`, effect annotations are automatically required for every recorded tool result. Missing or malformed coverage prevents strict success. A tool's own `reported_effects` field remains an ordinary self-report; it does not replace the observer's top-level `effects` annotation.
+
+Run the three-case synthetic example:
+
+```bash
+python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir /tmp/ghostcap-effect-evidence
+```
+
+See [the scenario note](../docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md) and [scorer specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#5-preconditions-state-and-effects).
 ## Wrap actual Python tool calls
 
 For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.
