@@ -1,0 +1,48 @@
+[Unit]
+Description=GHOSTCAP isolated observer gateway
+After=network.target
+Documentation=https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/docs/GHOSTCAP_OBSERVER_OS_ISOLATION.md
+
+[Service]
+Type=simple
+User=ghostcap-observer
+Group=ghostcap-observer
+UMask=0077
+
+StateDirectory=ghostcap-observer
+StateDirectoryMode=0700
+RuntimeDirectory=ghostcap-observer
+RuntimeDirectoryMode=0700
+EnvironmentFile=/etc/ghostcap-observer/worker.env
+
+ExecStart=/opt/ghostcap-observer/venv/bin/ghostcap-observer-worker --config /etc/ghostcap-observer/worker.json
+Restart=no
+TimeoutStopSec=10s
+KillSignal=SIGTERM
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# The worker needs loopback HTTP for its producer client. Protected tools
+# should use observer-only Unix sockets or an explicitly reviewed allowlist.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+ReadWritePaths=/var/lib/ghostcap-observer /run/ghostcap-observer
+
+[Install]
+WantedBy=multi-user.target

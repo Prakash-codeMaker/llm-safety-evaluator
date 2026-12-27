@@ -26,12 +26,14 @@ classifiers = [
 openai-agents = ["openai-agents==0.28.0"]
 trace-signatures = ["cryptography>=41.0"]
 capture-service = ["cryptography>=41.0", "fastapi>=0.110,<1.0", "uvicorn>=0.27,<1.0"]
+observer-gateway = ["cryptography>=41.0"]
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
 ghostcap-compare = "ghostcap_v06.regression:main"
 ghostcap-pack = "ghostcap_v06.scenario_pack:main"
 ghostcap-capture = "ghostcap_v06.capture_service:main"
+ghostcap-observer-worker = "ghostcap_v06.observer_worker:main"
 ghostcap-action-service = "ghostcap_v06.action_gateway_service:main"
 ghostcap-verify-bundle = "ghostcap_v06.verification_bundle:main"
 ghostcap-verify-receipt = "ghostcap_v06.verification_bundle:verify_receipt_main"
@@ -43,6 +45,9 @@ ghostcap-verify-consistency = "ghostcap_v06.transparency_log:verify_consistency_
 ghostcap-federation = "ghostcap_v06.federation_service:main"
 ghostcap-verify-attestation = "ghostcap_v06.external_attestations:main"
 ghostcap-stripe-refund-attest = "ghostcap_v06.stripe_refunds:main"
+ghostcap-stripe-action = "ghostcap_v06.stripe_action_gateway:main"
+ghostcap-stripe-connect-smoke = "ghostcap_v06.stripe_connect_smoke:main"
+ghostcap-stripe-connect-smoke-local = "ghostcap_v06.stripe_connect_smoke_local:main"
 
 [project.urls]
 Homepage = "https://github.com/Prakash-codeMaker/llm-safety-evaluator"

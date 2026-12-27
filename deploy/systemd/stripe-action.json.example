@@ -1,0 +1,15 @@
+{
+  "database_path": "/var/lib/ghostcap-stripe-action/actions.sqlite3",
+  "policy_file": "/etc/ghostcap-stripe-action/policy.json",
+  "resource_bindings_file": "/etc/ghostcap-stripe-action/resource-bindings.json",
+  "principal_tokens_file": "/etc/ghostcap-stripe-action/principal-tokens.json",
+  "issuer_id": "ghostcap-stripe-action",
+  "key_id": "stripe-action-ed25519-2026-01",
+  "signing_key_file": "/etc/ghostcap-stripe-action/signing-ed25519.pem",
+  "stripe_secret_key_env": "GHOSTCAP_STRIPE_SECRET_KEY",
+  "stripe_api_version": "2026-12-16.endive",
+  "webhook_secret_env": "GHOSTCAP_STRIPE_WEBHOOK_SECRET",
+  "host": "127.0.0.1",
+  "port": 8766,
+  "require_live_mode": true
+}

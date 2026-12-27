@@ -702,7 +702,7 @@ class CaptureLedger:
         if type(envelope) is not dict or type(evidence) is not dict:
             raise CaptureValidationError("action receipt attestation and evidence must be objects")
         if (
-            envelope.get("schema") != "ghostcap.external-action-attestation.v1"
+            envelope.get("schema") != "ghostcap.external-action-attestation.v2"
             or envelope.get("algorithm") != "Ed25519"
             or any(
                 type(envelope.get(field)) is not str or not envelope[field]

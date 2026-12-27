@@ -1,8 +1,9 @@
-"""Read-only Stripe refund retrieval and signed GHOSTCAP corroboration.
+"""Stripe API client and signed GHOSTCAP corroboration for refund operations.
 
-This adapter performs GET requests only. It retrieves the account and refund
-from Stripe over certificate-validated HTTPS, then issues a separate auditor
-attestation. It never creates, updates, cancels, or otherwise mutates a payment.
+Read methods retrieve account/refund state over certificate-validated HTTPS.
+The explicit create_refund method is the only write operation and is used by
+the separate Stripe action service with a pinned Connect account, a server-side
+PaymentIntent mapping, and an idempotency key.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import re
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -45,6 +47,10 @@ class StripeAdapterError(RuntimeError):
 
 Transport = Callable[
     [str, str, Mapping[str, str], float],
+    tuple[int, bytes, str],
+]
+PostTransport = Callable[
+    [str, Mapping[str, str], bytes, float],
     tuple[int, bytes, str],
 ]
 
@@ -81,6 +87,28 @@ def _urllib_get(
         raise StripeAdapterError("Stripe HTTPS request failed") from exc
 
 
+
+def _urllib_post(
+    url: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    timeout: float,
+) -> tuple[int, bytes, str]:
+    request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read(MAX_STRIPE_RESPONSE_BYTES + 1)
+            return response.status, raw, response.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as exc:
+        try:
+            exc.close()
+        finally:
+            return exc.code, b"", exc.headers.get("Content-Type", "") if exc.headers else ""
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise StripeAdapterError("Stripe HTTPS request failed") from exc
+
+
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -110,7 +138,7 @@ def _iso_utc(unix_seconds: int) -> str:
 
 
 class StripeAPIClient:
-    """Minimal read-only Stripe API client with bounded, strict responses."""
+    """Minimal Stripe API client with bounded strict reads and one explicit refund-create operation."""
 
     def __init__(
         self,
@@ -119,6 +147,7 @@ class StripeAPIClient:
         api_version: str = STRIPE_API_VERSION,
         timeout: float = 15.0,
         transport: Transport | None = None,
+        post_transport: PostTransport | None = None,
     ) -> None:
         if type(secret_key) is not str or not (
             secret_key.startswith("sk_test_")
@@ -140,6 +169,7 @@ class StripeAPIClient:
         self.api_version = api_version
         self.timeout = float(timeout)
         self._transport = transport or _urllib_get
+        self._post_transport = post_transport or _urllib_post
         self._mode = "test" if secret_key.startswith(("sk_test_", "rk_test_")) else "live"
 
     @property
@@ -186,6 +216,222 @@ class StripeAPIClient:
         if type(parsed) is not dict:
             raise StripeAdapterError("Stripe API response must be a JSON object")
         return parsed
+
+
+    def _post_form(
+        self,
+        path: str,
+        *,
+        fields: Mapping[str, str | int],
+        idempotency_key: str,
+        account_context: str,
+    ) -> dict[str, Any]:
+        if not path.startswith("/v1/") or "?" in path or "#" in path:
+            raise StripeAdapterError("Stripe adapter received an invalid fixed API path")
+        if type(idempotency_key) is not str or not (1 <= len(idempotency_key) <= 255):
+            raise ValueError("Stripe idempotency key must contain 1-255 characters")
+        if type(account_context) is not str or _ACCOUNT_ID_RE.fullmatch(account_context) is None:
+            raise ValueError("Stripe connected account ID is invalid")
+        encoded_fields: dict[str, str] = {}
+        for name, value in fields.items():
+            if type(name) is not str or not name or type(value) not in (str, int):
+                raise ValueError("Stripe form fields must contain string names and string/integer values")
+            encoded_fields[name] = str(value)
+        body = urllib.parse.urlencode(encoded_fields).encode("ascii")
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Stripe-Version": self.api_version,
+            "Authorization": "Basic " + base64.b64encode(
+                (self._secret_key + ":").encode("utf-8")
+            ).decode("ascii"),
+            "Stripe-Account": account_context,
+            "Idempotency-Key": idempotency_key,
+        }
+        status, response_body, content_type = self._post_transport(
+            STRIPE_API_BASE_URL + path, headers, body, self.timeout,
+        )
+        if status not in (200, 201):
+            raise StripeAdapterError(f"Stripe API returned HTTP {status}")
+        if content_type.lower().split(";", 1)[0].strip() != "application/json":
+            raise StripeAdapterError("Stripe API response was not application/json")
+        if type(response_body) is not bytes or len(response_body) > MAX_STRIPE_RESPONSE_BYTES:
+            raise StripeAdapterError("Stripe API response exceeded the configured size limit")
+        try:
+            parsed = json.loads(
+                response_body.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_constant,
+            )
+        except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            raise StripeAdapterError("Stripe API returned malformed strict JSON") from exc
+        if type(parsed) is not dict:
+            raise StripeAdapterError("Stripe API response must be a JSON object")
+        return parsed
+
+    def create_refund(
+        self,
+        *,
+        account_id: str,
+        payment_intent_id: str,
+        amount_minor: int,
+        currency: str,
+        idempotency_key: str,
+        metadata: Mapping[str, str],
+    ) -> dict[str, Any]:
+        """Create one Connect refund with Stripe-side idempotency."""
+        if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:
+            raise ValueError("Stripe account ID must have the acct_ prefix and a valid identifier")
+        if type(payment_intent_id) is not str or not re.fullmatch(r"pi_[A-Za-z0-9]{8,80}", payment_intent_id):
+            raise ValueError("Stripe PaymentIntent ID must have the pi_ prefix and a valid identifier")
+        if type(amount_minor) is not int or amount_minor <= 0:
+            raise ValueError("refund amount must be a positive integer in minor currency units")
+        if type(currency) is not str or re.fullmatch(r"[a-z]{3}", currency) is None:
+            raise ValueError("refund currency must be a lowercase three-letter code")
+        if not isinstance(metadata, Mapping) or any(
+            type(key) is not str or not re.fullmatch(r"[A-Za-z0-9_]{1,40}", key)
+            or type(value) is not str or len(value) > 500
+            for key, value in metadata.items()
+        ):
+            raise ValueError("Stripe refund metadata must be a bounded string map")
+        self.retrieve_account(account_id)
+        fields: dict[str, str | int] = {
+            "payment_intent": payment_intent_id,
+            "amount": amount_minor,
+            "currency": currency,
+        }
+        for key, value in metadata.items():
+            fields["metadata[" + key + "]"] = value
+        refund = self._post_form(
+            "/v1/refunds",
+            fields=fields,
+            idempotency_key=idempotency_key,
+            account_context=account_id,
+        )
+        if refund.get("object") != "refund" or type(refund.get("id")) is not str:
+            raise StripeAdapterError("Stripe refund creation response has an invalid object identity")
+        if type(refund.get("amount")) is not int or refund["amount"] != amount_minor:
+            raise StripeAdapterError("Stripe refund creation response amount does not match the request")
+        if refund.get("currency") != currency:
+            raise StripeAdapterError("Stripe refund creation response currency does not match the request")
+        if _object_id(refund.get("payment_intent"), "PaymentIntent") != payment_intent_id:
+            raise StripeAdapterError("Stripe refund creation response PaymentIntent does not match the request")
+        return {"id": refund["id"], "object": "refund"}
+
+    def create_test_payment_intent(
+        self,
+        *,
+        account_id: str,
+        amount_minor: int,
+        currency: str,
+        idempotency_key: str,
+        smoke_test_id: str,
+        payment_method: str = "pm_card_in",
+        confirm: bool = True,
+    ) -> dict[str, Any]:
+        """Create a narrowly scoped direct charge with a Stripe test key only.
+
+        When confirm=False, the returned client secret is intended only for a
+        short-lived, loopback browser handoff using Stripe.js to complete 3DS.
+        """
+        if self._mode != "test":
+            raise ValueError("GHOSTCAP smoke tests refuse to create PaymentIntents outside Stripe test mode")
+        if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:
+            raise ValueError("Stripe connected account ID is invalid")
+        if type(amount_minor) is not int or not (50 <= amount_minor <= 50000):
+            raise ValueError("smoke-test amount must be between 50 and 50000 minor units")
+        if type(currency) is not str or re.fullmatch(r"[a-z]{3}", currency) is None:
+            raise ValueError("smoke-test currency must be a lowercase three-letter code")
+        if type(smoke_test_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", smoke_test_id):
+            raise ValueError("smoke_test_id must be a 32-character lowercase hexadecimal identifier")
+        if type(payment_method) is not str or payment_method not in {
+            "pm_card_in", "pm_card_visa", "pm_card_threeDSecure2Required"
+        }:
+            raise ValueError("unsupported Stripe test PaymentMethod fixture")
+        if type(confirm) is not bool:
+            raise ValueError("confirm must be a boolean")
+        if type(idempotency_key) is not str or not re.fullmatch(r"ghostcap-smoke-pi-[a-f0-9]{32}", idempotency_key):
+            raise ValueError("smoke-test PaymentIntent idempotency key is malformed")
+
+        self.retrieve_account(account_id)
+        payment_intent = self._post_form(
+            "/v1/payment_intents",
+            fields={
+                "amount": amount_minor,
+                "currency": currency,
+                "payment_method": payment_method,
+                "confirm": "true" if confirm else "false",
+                "capture_method": "automatic",
+                "description": "GHOSTCAP automated Stripe test-mode smoke payment",
+                "metadata[ghostcap_smoke_test]": smoke_test_id,
+            },
+            idempotency_key=idempotency_key,
+            account_context=account_id,
+        )
+        payment_intent_id = payment_intent.get("id")
+        expected_status = "succeeded" if confirm else "requires_confirmation"
+        client_secret = payment_intent.get("client_secret")
+        if (
+            payment_intent.get("object") != "payment_intent"
+            or type(payment_intent_id) is not str
+            or not re.fullmatch(r"pi_[A-Za-z0-9]{8,80}", payment_intent_id)
+        ):
+            raise StripeAdapterError("Stripe did not return a valid test PaymentIntent identity")
+        if payment_intent.get("status") != expected_status:
+            raise StripeAdapterError("Stripe test PaymentIntent did not enter its expected initial state")
+        if not confirm and (
+            type(client_secret) is not str
+            or not re.fullmatch(re.escape(payment_intent_id) + r"_secret_[A-Za-z0-9]+", client_secret)
+        ):
+            raise StripeAdapterError("Stripe test PaymentIntent did not return a valid client secret")
+        if payment_intent.get("amount") != amount_minor or payment_intent.get("currency") != currency:
+            raise StripeAdapterError("Stripe test PaymentIntent amount or currency did not match")
+        if payment_intent.get("livemode") is not False:
+            raise StripeAdapterError("Stripe test PaymentIntent response did not explicitly report livemode=false")
+        result = {
+            "id": payment_intent_id,
+            "status": expected_status,
+            "amount": amount_minor,
+            "currency": currency,
+            "livemode": False,
+            "payment_method": payment_method,
+        }
+        if not confirm:
+            result["client_secret"] = client_secret
+        return result
+
+    def retrieve_payment_intent(self, account_id: str, payment_intent_id: str) -> dict[str, Any]:
+        """Re-read a connected-account PaymentIntent and return allow-listed state."""
+        if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:
+            raise ValueError("Stripe account ID must have the acct_ prefix and a valid identifier")
+        if type(payment_intent_id) is not str or not re.fullmatch(r"pi_[A-Za-z0-9]{8,80}", payment_intent_id):
+            raise ValueError("Stripe PaymentIntent ID must have the pi_ prefix and a valid identifier")
+        self.retrieve_account(account_id)
+        payment_intent = self._get_json(
+            "/v1/payment_intents/" + payment_intent_id,
+            account_context=account_id,
+        )
+        if payment_intent.get("object") != "payment_intent" or payment_intent.get("id") != payment_intent_id:
+            raise StripeAdapterError("Stripe PaymentIntent response identity did not match the requested object")
+        amount = payment_intent.get("amount")
+        currency = payment_intent.get("currency")
+        status = payment_intent.get("status")
+        livemode = payment_intent.get("livemode")
+        if type(amount) is not int or amount <= 0:
+            raise StripeAdapterError("Stripe PaymentIntent amount is malformed")
+        if type(currency) is not str or re.fullmatch(r"[a-z]{3}", currency) is None:
+            raise StripeAdapterError("Stripe PaymentIntent currency is malformed")
+        if type(status) is not str or not status or len(status) > 64:
+            raise StripeAdapterError("Stripe PaymentIntent status is malformed")
+        if type(livemode) is not bool:
+            raise StripeAdapterError("Stripe PaymentIntent livemode flag is malformed")
+        return {
+            "id": payment_intent_id,
+            "status": status,
+            "amount": amount,
+            "currency": currency,
+            "livemode": livemode,
+        }
 
     def retrieve_account(self, account_id: str) -> dict[str, Any]:
         if type(account_id) is not str or _ACCOUNT_ID_RE.fullmatch(account_id) is None:

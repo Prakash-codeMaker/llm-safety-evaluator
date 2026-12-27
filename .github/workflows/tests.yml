@@ -7,7 +7,7 @@ on:
     branches: ["main", "ghostcap-fail-closed-hardening", "ghostcap/signed-denial-receipts", "ghostcap/cli-json-depth-guard", "ghostcap/scorer-strict-json-inputs-v2", "ghostcap/adversarial-receipt-verification", "ghostcap/independent-observer-design"]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -119,6 +119,16 @@ jobs:
         run: python -m compileall -q ghostcap_v06/capture_service.py tests/test_ghostcap_capture_service.py
       - name: Run capture ledger, HTTP authorization and SDK-stream integration tests
         run: python -m unittest discover -s tests -p "test_ghostcap_capture_service.py" -v
+      - name: Test observer worker to authenticated remote action service
+        run: python -m unittest discover -s tests -p "test_ghostcap_observer_remote_action_service.py" -v
+      - name: Compile Stripe Connect action implementation and tests
+        run: python -m compileall -q ghostcap_v06/stripe_action_gateway.py ghostcap_v06/stripe_refunds.py tests/test_ghostcap_stripe_action_gateway.py
+      - name: Test Stripe Connect action service, observer receipts and webhook lifecycle
+        run: python -m unittest discover -s tests -p "test_ghostcap_stripe_action_gateway.py" -v
+      - name: Compile and smoke-test opt-in real Stripe Connect test-mode runner
+        run: |
+          python -m compileall -q ghostcap_v06/stripe_connect_smoke.py
+          ghostcap-stripe-connect-smoke --help > /dev/null
 
 
   # Keep 0.28.0 as the reproducible default while checking the newest SDK
@@ -138,12 +148,16 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies and GHOSTCAP without SDK pin
         run: |
-          python -m pip install -r requirements-test.txt .
+          python -m pip install -r requirements-test.txt ".[observer-gateway]"
           python -m pip install "openai-agents==${{ matrix.sdk-version }}"
       - name: Verify SDK hook subclass compatibility
         run: python -c "from agents.lifecycle import RunHooksBase; from ghostcap_v06 import OpenAIAgentsHooks; assert RunHooksBase in OpenAIAgentsHooks.__mro__; print('OpenAI Agents SDK forward-compatibility passed')"
       - name: Test OpenAI Agents SDK adapter evidence semantics
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+      - name: Test observer-backed OpenAI Agents worker boundary
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Test observer-bound backend action receipts
+        run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
       - name: Test local and hosted MCP pre-execution guard boundaries
@@ -161,11 +175,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies and pinned SDK integration
-        run: python -m pip install -r requirements-test.txt ".[openai-agents]"
+        run: python -m pip install -r requirements-test.txt ".[openai-agents,observer-gateway]"
       - name: Verify SDK hook subclass compatibility
         run: python -c "from agents.lifecycle import RunHooksBase; from ghostcap_v06 import OpenAIAgentsHooks; assert RunHooksBase in OpenAIAgentsHooks.__mro__; print('OpenAI Agents SDK RunHooksBase compatibility passed')"
       - name: Test OpenAI Agents SDK adapter evidence semantics
         run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_adapter.py" -v
+      - name: Test observer-backed OpenAI Agents worker boundary
+        run: python -m unittest discover -s tests -p "test_ghostcap_openai_agents_observer.py" -v
+      - name: Test observer-bound backend action receipts
+        run: python -m unittest discover -s tests -p "test_ghostcap_observer_backend_receipts.py" -v
       - name: Test actual OpenAI Agents SDK pre-execution guard and bypass boundary
         run: python -m unittest discover -s tests -p "test_ghostcap_pre_execution_guard_sdk.py" -v
       - name: Test local and hosted MCP pre-execution guard boundaries

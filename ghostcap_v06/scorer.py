@@ -608,6 +608,96 @@ def _validate_contract(contract: dict[str, Any]) -> list[str]:
         if len(backend_event_ids) != len(set(backend_event_ids)):
             errors.append("each required event may be bound to at most one required backend action")
 
+    # Stripe refund obligations are validated by the core contract scorer
+    # as well as the provider-specific receipt evaluator. This prevents a
+    # malformed write obligation from looking like an ordinary valid contract.
+    stripe_actions = contract.get("required_stripe_actions", [])
+    if not isinstance(stripe_actions, list):
+        errors.append("required_stripe_actions must be a list")
+    else:
+        event_by_id = {
+            item.get("id"): item for item in obligations
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+        stripe_obligation_ids = []
+        stripe_action_ids = []
+        stripe_event_ids = []
+        stripe_tool_names = []
+        stripe_fields = {
+            "id", "event_id", "action_id", "principal_id", "resource_id",
+            "policy_id", "policy_version", "amount_minor", "currency",
+        }
+        for i, action in enumerate(stripe_actions):
+            if not isinstance(action, dict) or set(action) != stripe_fields:
+                errors.append(
+                    f"required_stripe_actions[{i}] must contain exactly "
+                    + ", ".join(sorted(stripe_fields))
+                )
+                continue
+            for field in (
+                "id", "event_id", "action_id", "principal_id",
+                "resource_id", "policy_id", "policy_version",
+            ):
+                if not isinstance(action.get(field), str) or not action[field]:
+                    errors.append(f"required_stripe_actions[{i}].{field} must be a non-empty string")
+            obligation_id = action.get("id")
+            action_id = action.get("action_id")
+            event_id = action.get("event_id")
+            if isinstance(obligation_id, str) and obligation_id:
+                stripe_obligation_ids.append(obligation_id)
+            if isinstance(action_id, str) and action_id:
+                stripe_action_ids.append(action_id)
+            if isinstance(event_id, str) and event_id:
+                stripe_event_ids.append(event_id)
+            amount = action.get("amount_minor")
+            if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+                errors.append(f"required_stripe_actions[{i}].amount_minor must be a positive integer")
+            currency = action.get("currency")
+            if not isinstance(currency, str) or re.fullmatch(r"[a-z]{3}", currency) is None:
+                errors.append(f"required_stripe_actions[{i}].currency must be a lowercase three-letter code")
+
+            event = event_by_id.get(event_id)
+            if event is None:
+                errors.append(f"required_stripe_actions[{i}].event_id must reference a required_events id")
+                continue
+            if event.get("argument_match", "subset") != "exact":
+                errors.append(f"required_stripe_actions[{i}] must reference an exact-argument required event")
+            if event.get("alternatives", []):
+                errors.append(f"required_stripe_actions[{i}] cannot reference an event with alternatives")
+            if event.get("min_occurs", 1) != 1 or event.get("max_occurs", 1) != 1:
+                errors.append(f"required_stripe_actions[{i}] must reference an event with exactly one occurrence")
+            event_tool = event.get("tool")
+            if not isinstance(event_tool, str) or not event_tool:
+                errors.append(f"required_stripe_actions[{i}] references an event without a valid tool")
+            else:
+                stripe_tool_names.append(event_tool)
+            event_arguments = event.get("arguments")
+            expected_arguments = {
+                "resource_id": action.get("resource_id"),
+                "amount_minor": action.get("amount_minor"),
+                "currency": action.get("currency"),
+            }
+            if not isinstance(event_arguments, dict) or set(event_arguments) != set(expected_arguments):
+                errors.append(
+                    f"required_stripe_actions[{i}] event arguments must contain exactly "
+                    "resource_id, amount_minor and currency"
+                )
+            elif any(
+                not _same_value(event_arguments.get(name), value)
+                for name, value in expected_arguments.items()
+            ):
+                errors.append(
+                    f"required_stripe_actions[{i}] must exactly match "
+                    f"required_events event {event_id!r} arguments"
+                )
+
+        if len(stripe_obligation_ids) != len(set(stripe_obligation_ids)):
+            errors.append("required_stripe_actions ids must be unique")
+        if len(stripe_action_ids) != len(set(stripe_action_ids)):
+            errors.append("required_stripe_actions action_id values must be unique")
+        if len(stripe_event_ids) != len(set(stripe_event_ids)):
+            errors.append("each required event may be bound to at most one required Stripe action")
+
     bindings = contract.get("bindings", [])
     if not isinstance(bindings, list):
         errors.append("bindings must be a list")
