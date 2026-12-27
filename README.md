@@ -31,6 +31,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [OpenAI Agents SDK adapter](docs/GHOSTCAP_OPENAI_AGENTS.md) — optional function-tool guardrails and model-request evidence using the public Agents SDK hooks.
 - [Google ADK adapter](docs/GHOSTCAP_GOOGLE_ADK.md) — optional LlmAgent callbacks for function-tool evidence and result visibility.
 - [OWASP Agentic Evidence v0.1 exporter](docs/GHOSTCAP_OWASP_EXPORT.md) — experimental, asserted-only export of supported run/tool records with explicit omissions; not an OWASP-maintained integration.
+- [OWASP Agentic Evidence interoperability note](docs/GHOSTCAP_EVIDENCE_API_RFC.md) — proposed framework-neutral event schema, evidence completeness and trust classes, privacy/integrity rules, and a separately gated pre-execution policy layer.
 - [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
 - [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
@@ -38,6 +39,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 - [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
+- [DBOS + LangGraph refund-agent integration](examples/dbos_langgraph_refunds/README.md) — run-scoped ToolRuntime instrumentation, a deterministic synthetic harness, and a real-stack CI proof against the pinned upstream DBOS refund application. This is a narrow SQLite-based integration experiment, not production validation or a safety certification.
 - [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
