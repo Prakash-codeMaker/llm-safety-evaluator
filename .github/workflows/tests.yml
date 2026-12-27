@@ -35,6 +35,8 @@ jobs:
         run: python -m compileall -q backend frontend evaluation ghostcap_v06 tests
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
+      - name: Run Mission 10 GHOSTCAP provider tests
+        run: python -m unittest discover -s tests -p 'test_mission10_ghostcap_miner.py' -v
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
         run: ghostcap --contract ghostcap_v06/examples/calendar_60m_contract.json --trace ghostcap_v06/examples/calendar_60m_trace_pass.json --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json --final-state ghostcap_v06/examples/calendar_60m_final_state.json > /dev/null
       - name: Smoke-test GHOSTCAP v0.6 order refund contract
