@@ -30,6 +30,64 @@ Exit codes: `0` means strict success, `1` means a valid invocation produced a no
 
 The repository-local compatibility command remains available at `tools/run_ghostcap_v06.py`.
 
+## Import Harbor ATIF v2 trajectories
+
+GHOSTCAP includes a strict first-pass converter for consolidated ATIF v2 trajectory documents. It does not yet read append-only event streams or Delta Mode trajectories.
+
+Convert one selected trajectory:
+
+```bash
+python tools/convert_atif_v2.py \
+  --atif agent/trajectory.atif.jsonl \
+  --trajectory-id traj-1 \
+  --out artifacts/ghostcap-trace.json
+```
+
+To provide model-visible observation evidence, pass a context-evidence JSONL manifest:
+
+```bash
+python tools/convert_atif_v2.py \
+  --atif agent/trajectory.atif.jsonl \
+  --trajectory-id traj-1 \
+  --context-manifest artifacts/context-evidence.jsonl \
+  --out artifacts/ghostcap-trace.json
+```
+
+The manifest must be produced by the runtime at the final provider-dispatch boundary. It includes the SHA-256 of the exact serialized request body, a byte range within that body, and a captured fragment file. The converter verifies that the fragment is the canonical serialization of the ATIF action output and that those exact bytes occupy the attested range. A hash assertion without request bytes and byte offsets is not accepted. Transformed, summarized, redacted, truncated, omitted, or compacted-away output remains unknown.
+
+Example context-evidence JSONL row:
+
+```json
+{
+  "schema_version": "ghostcap-context-evidence-0.1",
+  "trajectory_id": "traj-1",
+  "model_turn": 3,
+  "request_id": "request-3",
+  "capture_stage": "immediately_before_provider_dispatch",
+  "request_payload_file": "turn-3.request.bin",
+  "request_payload_sha256": "<sha256-of-exact-request-body>",
+  "included_actions": [
+    {
+      "action_id": "call_17",
+      "action_step_id": 2,
+      "output_fragment_file": "call_17.output.json",
+      "output_fragment_sha256": "<sha256-of-canonical-ATIF-output>",
+      "representation": "exact",
+      "start_byte": 1280,
+      "end_byte": 1424
+    }
+  ]
+}
+```
+
+This manifest is a GHOSTCAP harness evidence contract, not a standard ATIF field. The converter trusts the harness that captured the exact provider request; it verifies the files and byte-level consistency but cannot independently prove that the provider received the request. It never infers visibility from an ATIF output, later assistant text, or action chronology alone.
+
+The adapter deliberately omits state snapshots and effect annotations unless a separate trusted source provides them. Run its deterministic fixtures with:
+
+```bash
+python tools/test_atif_v2_adapter.py
+```
+
 ## Runtime instrumentation
 
 Use the recorder hooks at the actual model/tool boundaries. Do not construct these events later from incomplete summaries.
