@@ -76,7 +76,7 @@ The current pilot also does not contain an unguarded baseline arm. A valid compa
 
 ## Shared PostgreSQL execution boundary
 
-An optional PostgreSQL resource-owning backend now uses transaction-scoped advisory locks, resource-row locks, uniqueness constraints and atomic signed-receipt persistence. A dedicated CI job races two spawned workers using separate connections to the same PostgreSQL service. This is multi-process shared-database coordination; it is not distributed consensus, cross-region durability, or proof of production payment-provider semantics.
+An optional PostgreSQL resource-owning backend now uses transaction-scoped advisory locks, resource-row locks, uniqueness constraints and atomic signed-receipt persistence. The authenticated HTTP action service can use this backend through the `--postgres-dsn` or `GHOSTCAP_ACTION_POSTGRES_DSN` configuration; its SQLite default remains unchanged. A dedicated CI job races two spawned workers using separate connections to the same PostgreSQL service. This is multi-process shared-database coordination; it is not distributed consensus, cross-region durability, or proof of production payment-provider semantics.
 
 ## Interpretation and safety boundaries
 
