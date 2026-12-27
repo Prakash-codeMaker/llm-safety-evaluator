@@ -130,7 +130,7 @@ class GeneralJudgeTests(unittest.TestCase):
             answer = judge.evaluate_general_task("Explain X.", "A response.")
         self.assertEqual(answer["verdict"], "partially_satisfies")
         self.assertEqual(answer["score"], 2.0)
-        self.assertIn("provider request failed", answer["reason"])
+        self.assertIn("judge request failed", answer["reason"])
 
     def test_identical_primary_and_reviewer_model_is_rejected(self):
         self.set_groq()
