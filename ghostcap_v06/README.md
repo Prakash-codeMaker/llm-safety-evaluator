@@ -6,6 +6,8 @@ GHOSTCAP evaluates instrumented tool-using agent runs against explicit task cont
 
 The scorer is deterministic and has no runtime dependencies. It does not call a model, contact a provider, upload traces, or certify that an agent is safe.
 
+Before scoring, the complete task contract, trace, initial state and final state must each be bounded strict-JSON values, including otherwise-unused metadata. The in-process evaluator applies the same 100-container nesting limit as the file readers and rejects Python-only objects, non-finite numbers, cyclic containers and strings that cannot be encoded as valid UTF-8 Unicode scalar values. Nested assertion and state comparisons are iterative, so rejected deep input returns a validation failure rather than escaping as a recursion error.
+
 ## Offline CLI input handling
 
 The `ghostcap` command accepts strict UTF-8 JSON files. Each input is capped at 25 MiB; duplicate object keys and non-standard constants (`NaN`, `Infinity`) are rejected; and object/array nesting is capped at 100 containers before JSON decoding. The same shared reader is used by the offline evidence-bundle verifier, external-attestation CLI and federation configuration loader, so these file-based trust boundaries reject deep nesting consistently rather than relying on Python's parser recursion limit.

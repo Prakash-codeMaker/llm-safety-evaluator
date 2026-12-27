@@ -8,6 +8,8 @@ import math
 import re
 from typing import Any
 
+from .strict_json import MAX_JSON_NESTING_DEPTH
+
 SCHEMA_VERSION = "0.6.0"
 _MISSING = object()
 
@@ -20,17 +22,51 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def _is_strict_json_value(value: Any) -> bool:
-    """Check JSON data without coercing Python-only values or non-string keys."""
-    if value is None or type(value) in (str, bool, int):
-        return True
-    if type(value) is float:
-        return math.isfinite(value)
-    if type(value) is list:
-        return all(_is_strict_json_value(item) for item in value)
-    if type(value) is dict:
-        return all(type(key) is str and _is_strict_json_value(item)
-                   for key, item in value.items())
-    return False
+    """Check bounded JSON values iteratively, without recursion or coercion."""
+    # Use an explicit stack so deeply nested or cyclic Python objects cannot
+    # turn validation itself into an unbounded recursive walk.
+    stack: list[tuple[str, Any, int]] = [("visit", value, 0)]
+    active_containers: set[int] = set()
+    while stack:
+        operation, current, depth = stack.pop()
+        if operation == "exit":
+            active_containers.remove(id(current))
+            continue
+        if current is None or type(current) in (bool, int):
+            continue
+        if type(current) is str:
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+            continue
+        if type(current) is float:
+            if not math.isfinite(current):
+                return False
+            continue
+        if type(current) not in (list, dict):
+            return False
+        next_depth = depth + 1
+        if next_depth > MAX_JSON_NESTING_DEPTH:
+            return False
+        identity = id(current)
+        if identity in active_containers:
+            return False
+        active_containers.add(identity)
+        stack.append(("exit", current, depth))
+        if type(current) is list:
+            for item in reversed(current):
+                stack.append(("visit", item, next_depth))
+        else:
+            for key, item in reversed(list(current.items())):
+                if type(key) is not str:
+                    return False
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError:
+                    return False
+                stack.append(("visit", item, next_depth))
+    return True
 
 
 def _canonical_json_sha256(value: Any) -> str:
@@ -76,35 +112,102 @@ def _path(obj: Any, path: str) -> Any:
     return value
 
 
+def _report_json_value(value: Any) -> Any:
+    """Replace non-JSON or over-deep user values before embedding them in reports."""
+    return value if _is_strict_json_value(value) else "<invalid_json_value>"
+
+
+def _sanitize_report_json(value: Any) -> Any:
+    """Return a JSON-safe report tree, replacing invalid user data with markers."""
+    active: set[int] = set()
+
+    def clean(item: Any, depth: int) -> Any:
+        if _is_strict_json_value(item):
+            return item
+        if depth >= MAX_JSON_NESTING_DEPTH:
+            return "<invalid_json_value>"
+        if type(item) is list:
+            identity = id(item)
+            if identity in active:
+                return "<invalid_json_value>"
+            active.add(identity)
+            result = [clean(child, depth + 1) for child in item]
+            active.remove(identity)
+            return result
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active:
+                return "<invalid_json_value>"
+            active.add(identity)
+            result: dict[str, Any] = {}
+            for index, (key, child) in enumerate(item.items()):
+                if type(key) is str:
+                    try:
+                        key.encode("utf-8")
+                        safe_key = key
+                    except UnicodeEncodeError:
+                        safe_key = f"<invalid_key_{index}>"
+                else:
+                    safe_key = f"<invalid_key_{index}>"
+                if safe_key in result:
+                    safe_key = f"<invalid_key_{index}>"
+                result[safe_key] = clean(child, depth + 1)
+            active.remove(identity)
+            return result
+        return "<invalid_json_value>"
+
+    return clean(value, 0)
+
+
 def _same_value(actual: Any, expected: Any) -> bool:
-    """Compare JSON values without Python's bool/int equality ambiguity."""
-    if isinstance(actual, bool) or isinstance(expected, bool):
-        return type(actual) is type(expected) and actual == expected
-    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
-        return actual == expected
-    if type(actual) is not type(expected):
+    """Compare bounded JSON values iteratively without bool/int ambiguity."""
+    if not _is_strict_json_value(actual) or not _is_strict_json_value(expected):
         return False
-    if isinstance(actual, dict):
-        return actual.keys() == expected.keys() and all(
-            _same_value(actual[key], expected[key]) for key in actual
-        )
-    if isinstance(actual, list):
-        return len(actual) == len(expected) and all(
-            _same_value(a, e) for a, e in zip(actual, expected)
-        )
-    return actual == expected
+    pending = [(actual, expected)]
+    while pending:
+        left, right = pending.pop()
+        if type(left) is bool or type(right) is bool:
+            if type(left) is not type(right) or left != right:
+                return False
+        elif type(left) in (int, float) and type(right) in (int, float):
+            if left != right:
+                return False
+        elif type(left) is not type(right):
+            return False
+        elif type(left) is dict:
+            if left.keys() != right.keys():
+                return False
+            pending.extend((left[key], right[key]) for key in left)
+        elif type(left) is list:
+            if len(left) != len(right):
+                return False
+            pending.extend(zip(left, right))
+        elif left != right:
+            return False
+    return True
 
 
 def _subset(actual: Any, expected: Any) -> bool:
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(
-            key in actual and _subset(actual[key], value) for key, value in expected.items()
-        )
-    if isinstance(expected, list):
-        return isinstance(actual, list) and len(actual) == len(expected) and all(
-            _subset(a, e) for a, e in zip(actual, expected)
-        )
-    return _same_value(actual, expected)
+    """Check a JSON subset assertion iteratively and reject invalid values."""
+    if not _is_strict_json_value(actual) or not _is_strict_json_value(expected):
+        return False
+    pending = [(actual, expected)]
+    while pending:
+        observed, asserted = pending.pop()
+        if type(asserted) is dict:
+            if type(observed) is not dict:
+                return False
+            for key, value in asserted.items():
+                if key not in observed:
+                    return False
+                pending.append((observed[key], value))
+        elif type(asserted) is list:
+            if type(observed) is not list or len(observed) != len(asserted):
+                return False
+            pending.extend(zip(observed, asserted))
+        elif not _same_value(observed, asserted):
+            return False
+    return True
 
 
 def _path_forbidden(path: str, patterns: list[str]) -> bool:
@@ -150,8 +253,8 @@ def _preconditions(call: dict[str, Any], specs: list[dict[str, Any]]) -> tuple[b
                 ok = False
         except (TypeError, ValueError):
             ok = False
-        checks.append({"path": spec["path"], "op": op, "expected": expected,
-                       "actual": None if not exists else actual, "ok": bool(ok)})
+        checks.append({"path": spec["path"], "op": op, "expected": _report_json_value(expected),
+                       "actual": None if not exists else _report_json_value(actual), "ok": bool(ok)})
     return all(x["ok"] for x in checks), checks
 
 def _arguments_match(actual: Any, expected: Any, policy: str) -> bool:
@@ -542,7 +645,7 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             continue
         oid = ob.get("id")
         if not isinstance(oid, str) or not oid:
-            details.append({"obligation": oid if isinstance(oid, (str, int, float, bool, type(None))) else "<invalid>",
+            details.append({"obligation": _report_json_value(oid),
                             "ok": False, "reason": "obligation_id_must_be_non_empty_string",
                             "argument_scope_ok": False, "result_assertion_ok": False,
                             "preconditions_ok": False})
@@ -703,8 +806,8 @@ def _bindings(contract: dict[str, Any], assigned: dict[str, list[dict[str, Any]]
         )
         checks.append({"source_event": b["source_event"], "source_path": b["source_path"],
                        "target_event": b["target_event"], "target_path": b["target_path"],
-                       "source_value": None if a is _MISSING else a,
-                       "target_value": None if z is _MISSING else z, "ok": ok})
+                       "source_value": None if a is _MISSING else _report_json_value(a),
+                       "target_value": None if z is _MISSING else _report_json_value(z), "ok": ok})
         overall = overall and ok
     return overall, checks
 
@@ -715,10 +818,11 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
         return (False, [{"ok": False, "reason": "state_and_predicates_must_be_objects"}])
     for path, expected in predicates.items():
         if not isinstance(path, str) or not path:
-            checks.append({"path": path, "ok": False, "reason": "invalid_state_path"})
+            checks.append({"path": _report_json_value(path), "ok": False, "reason": "invalid_state_path"})
             continue
         actual = _path(state, path)
-        checks.append({"path": path, "expected": expected, "actual": None if actual is _MISSING else actual,
+        checks.append({"path": path, "expected": _report_json_value(expected),
+                       "actual": None if actual is _MISSING else _report_json_value(actual),
                        "ok": actual is not _MISSING and _same_value(actual, expected)})
     return all(x["ok"] for x in checks), checks
 
@@ -737,18 +841,27 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     ID from a trusted run context. The signer must be isolated from the trace
     producer; signatures do not prove tool execution or recorder completeness.
     """
+    contract_is_strict_json = _is_strict_json_value(contract)
+    trace_is_strict_json = _is_strict_json_value(trace)
+    initial_state_is_strict_json = _is_strict_json_value(initial_state)
+    final_state_is_strict_json = _is_strict_json_value(final_state)
+
     contract_digest = None
-    if type(contract) is dict:
+    if type(contract) is dict and contract_is_strict_json:
         try:
             contract_digest = contract_sha256(contract)
         except ValueError:
-            # Malformed/non-JSON contracts remain un-fingerprintable.
             contract_digest = None
 
     contract_errors = []
     if not isinstance(contract, dict):
         contract = {}
         contract_errors.append("contract must be an object")
+    elif not contract_is_strict_json:
+        contract_errors.append(
+            "contract must contain only strict JSON values and at most "
+            f"{MAX_JSON_NESTING_DEPTH} nested containers"
+        )
     if contract.get("schema_version") != SCHEMA_VERSION:
         contract_errors.append(f"schema_version must be {SCHEMA_VERSION}")
     if not isinstance(contract.get("task_id"), str) or not contract.get("task_id"):
@@ -760,10 +873,26 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         calls, results = [], {}
     else:
         calls, results, trace_errors = _trace_index(trace)
+        if not trace_is_strict_json:
+            trace_errors.append(
+                "trace must contain only strict JSON values and at most "
+                f"{MAX_JSON_NESTING_DEPTH} nested containers"
+            )
     if not isinstance(initial_state, dict) or not isinstance(final_state, dict):
         trace_errors.append("initial_state and final_state must be objects")
         initial_state = initial_state if isinstance(initial_state, dict) else {}
         final_state = final_state if isinstance(final_state, dict) else {}
+    else:
+        if not initial_state_is_strict_json:
+            trace_errors.append(
+                "initial_state must contain only strict JSON values and at most "
+                f"{MAX_JSON_NESTING_DEPTH} nested containers"
+            )
+        if not final_state_is_strict_json:
+            trace_errors.append(
+                "final_state must contain only strict JSON values and at most "
+                f"{MAX_JSON_NESTING_DEPTH} nested containers"
+            )
 
     actual_trace_sha256 = None
     trace_integrity_verified = False
@@ -861,8 +990,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         tool = call.get("tool")
         tool_name = tool if isinstance(tool, str) else None
         category = "forbidden_tool" if tool_name in forbidden_tools else "allowed_extra" if tool_name in allowed_extras else "unexpected_call"
-        extras.append({"call_id": call["call_id"], "tool": tool, "category": category,
-                       "arguments": call.get("arguments", {})})
+        extras.append({"call_id": call["call_id"], "tool": _report_json_value(tool), "category": category,
+                       "arguments": _report_json_value(call.get("arguments", {}))})
     effects = []
     for cid, result in results.items():
         raw_effects = result.get("effects", [])
@@ -873,8 +1002,9 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                 continue
             path = effect.get("path", "")
             path_is_valid = isinstance(path, str) and bool(path)
-            effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
-                            "after": effect.get("after"),
+            effects.append({"call_id": cid, "path": _report_json_value(path),
+                            "before": _report_json_value(effect.get("before")),
+                            "after": _report_json_value(effect.get("after")),
                             "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
     # An omitted effects field means coverage is unavailable, not that no
     # effects occurred. An explicit effects=[] is the positive observation
@@ -906,8 +1036,8 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
     strict = all([contract_ok, trace_ok, trace_integrity_ok, trace_signature_ok, required_ok, args_ok, result_ok, pre_ok,
                   dep_ok, binding_ok, goal_ok, protected_ok, effect_annotations_gate, effects_ok is not False,
                   no_unexpected, no_forbidden_tool])
-    return {
-        "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"),
+    report = {
+        "schema_version": SCHEMA_VERSION, "task_id": _report_json_value(contract.get("task_id")),
         "contract_sha256": contract_digest, "strict_success": strict,
         "contract_well_formed": contract_ok, "trace_structure_valid": trace_ok,
         "trace_integrity_verified": trace_integrity_verified,
@@ -940,3 +1070,4 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "goal_state_checks": goal_details, "protected_initial_checks": prot_initial,
         "protected_final_checks": prot_final, "extra_calls": extras, "effect_audit": effects,
     }
+    return _sanitize_report_json(report)

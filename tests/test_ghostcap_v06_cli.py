@@ -94,6 +94,13 @@ class GhostcapCliTests(unittest.TestCase):
             )
             self.assertEqual(read_json(path), {"text": 'brackets []{} and escaped quote " safely'})
 
+    def test_strict_json_rejects_escaped_unpaired_surrogate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "surrogate.json"
+            path.write_text('"\\ud800"', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "valid Unicode scalar values"):
+                read_json(path)
+
     def test_strict_json_rejects_nonstandard_nan(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "nan.json"
