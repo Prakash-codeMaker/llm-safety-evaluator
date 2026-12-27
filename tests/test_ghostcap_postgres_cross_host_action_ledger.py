@@ -85,7 +85,6 @@ class PostgresCrossHostActionLedgerTests(unittest.TestCase):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
         cls.context = multiprocessing.get_context("spawn")
-        cls.schema = "ghostcap_test_" + uuid.uuid4().hex[:16]
         cls.private_key = Ed25519PrivateKey.generate()
         cls.private_key_pem = cls.private_key.private_bytes(
             serialization.Encoding.PEM,
@@ -116,24 +115,19 @@ class PostgresCrossHostActionLedgerTests(unittest.TestCase):
             currency=cls.policy_values["currency"],
             max_refund_minor=cls.policy_values["max_refund_minor"],
         )
-        cls.backend = PostgresRefundBackend(
-            POSTGRES_DSN,
-            policy=cls.policy,
-            issuer_id="resource-ledger",
-            key_id="resource-ledger-key-v1",
-            private_key_pem=cls.private_key_pem,
-            source_system="payments-resource-ledger",
-            schema=cls.schema,
-        )
-
-    @classmethod
-    def tearDownClass(cls):
+    def setUp(self):
         import psycopg
 
-        with psycopg.connect(POSTGRES_DSN) as connection:
-            connection.execute(f'DROP SCHEMA IF EXISTS "{cls.schema}" CASCADE')
-
-    def setUp(self):
+        self.schema = "ghostcap_test_" + uuid.uuid4().hex[:16]
+        self.backend = PostgresRefundBackend(
+            POSTGRES_DSN,
+            policy=self.policy,
+            issuer_id="resource-ledger",
+            key_id="resource-ledger-key-v1",
+            private_key_pem=self.private_key_pem,
+            source_system="payments-resource-ledger",
+            schema=self.schema,
+        )
         self.resource_id = "resource-17"
         self.backend.seed_resource(
             resource_id=self.resource_id,
@@ -157,6 +151,12 @@ class PostgresCrossHostActionLedgerTests(unittest.TestCase):
             "expected_resource_version": 7,
             "idempotency_key": "ghostcap-postgres-refund-00017",
         }
+
+    def tearDown(self):
+        import psycopg
+
+        with psycopg.connect(POSTGRES_DSN) as connection:
+            connection.execute(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE')
 
     def _run_two_workers(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
         barrier = self.context.Barrier(2)
