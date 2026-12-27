@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -271,6 +272,30 @@ class Mission10MinerTests(unittest.TestCase):
         self.assertEqual(answer["verdict"], "fails")
         self.assertEqual(answer["score"], 0.0)
         self.assertIn("VERIFIED_FAIL", answer["reason"])
+
+    def test_open_ended_task_routes_to_general_judge(self):
+        expected = {
+            "verdict": "satisfies",
+            "reason": "JUDGED_PASS: both judges agreed.",
+            "score": 8.5,
+        }
+        with patch("telegraph.mission10_ghostcap_miner.evaluate_general_task", return_value=expected) as mocked:
+            answer = evaluate_payload({
+                "task": "Explain why database indexes improve lookup performance.",
+                "result": "Indexes provide structures that reduce the rows examined for many lookups.",
+            })
+        mocked.assert_called_once()
+        self.assertEqual(answer, expected)
+
+    def test_deterministic_exact_rule_does_not_call_general_judge(self):
+        with patch("telegraph.mission10_ghostcap_miner.evaluate_general_task") as mocked:
+            answer = evaluate_payload({
+                "task": "Return exactly the single word READY.",
+                "result": "READY",
+            })
+        mocked.assert_not_called()
+        self.assertEqual(answer["verdict"], "satisfies")
+        self.assertEqual(answer["score"], 10.0)
 
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaises(ValueError):
