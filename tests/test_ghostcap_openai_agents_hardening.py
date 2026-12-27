@@ -168,7 +168,7 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
         )
         self.assertTrue(all(event["ok"] for event in results))
 
-    def test_replayed_call_id_fails_closed_before_second_tool_execution(self):
+    def test_replayed_call_id_does_not_repeat_tool_execution_or_trace(self):
         side_effects: list[str] = []
         adapter = OpenAIAgentsAdapter()
 
@@ -187,11 +187,11 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
         agent = Agent(name="replay test", model=model, tools=[write_record])
 
         try:
-            with self.assertRaises(Exception):
-                Runner.run_sync(agent, "Write R-5", hooks=adapter.hooks)
+            result = Runner.run_sync(agent, "Write R-5", hooks=adapter.hooks)
         finally:
             adapter.finalize()
 
+        self.assertEqual(result.final_output, "completed")
         self.assertEqual(side_effects, ["R-5"])
         trace = adapter.to_trace()
         calls = [event for event in trace if event["kind"] == "tool_call"]
