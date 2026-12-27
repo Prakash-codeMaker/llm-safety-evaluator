@@ -102,6 +102,16 @@ def _extract_exact_output(task: str) -> str | None:
         remaining = tokens[exact_index + 1:]
         while remaining and remaining[0].casefold() in {"the", "single", "word", "phrase", "string", "text", "value"}:
             remaining.pop(0)
+        if len(remaining) >= 2:
+            first = remaining[0].strip(".,!?;:")
+            second = remaining[1].strip(".,!?;:").casefold()
+            if (first.isdigit() or first.casefold() in _NUMBER_WORDS) and second in {
+                "word", "words", "sentence", "sentences", "item", "items", "example", "examples",
+                "bullet", "bullets", "step", "steps", "key", "keys", "field", "fields",
+            }:
+                continue
+            if first.casefold() in {"these", "following", "specified", "required"} and second in {"keys", "fields"}:
+                continue
         if remaining:
             candidate = remaining[0].strip(".,!?;:")
             if candidate and len(candidate) <= 80 and all(
@@ -377,6 +387,31 @@ def _integer_tokens(value: str) -> list[int]:
     return values
 
 
+def _quoted_values(text: str) -> list[str]:
+    """Read short quoted values with a linear scan."""
+    values: list[str] = []
+    index = 0
+    while index < len(text):
+        candidates = []
+        for quote in ("'", '"', "“"):
+            position = text.find(quote, index)
+            if position >= 0:
+                candidates.append((position, quote))
+        if not candidates:
+            break
+        position, quote = min(candidates, key=lambda item: item[0])
+        closing = "”" if quote == "“" else quote
+        end = text.find(closing, position + 1)
+        if end < 0 or end - position > 101:
+            index = position + 1
+            continue
+        value = text[position + 1:end]
+        if value:
+            values.append(value)
+        index = end + 1
+    return values
+
+
 def _quoted_value_after(text: str, marker: str) -> str | None:
     start = text.casefold().find(marker.casefold())
     if start < 0:
@@ -398,38 +433,29 @@ def _quoted_value_after(text: str, marker: str) -> str | None:
 
 
 def _transform_constraint(task: str, result: str) -> Constraint | None:
-    reverse_value = _quoted_value_after(task, "reverse")
-    if reverse_value and len(reverse_value) <= 80:
-        expected = reverse_value[::-1]
-        passed = _clean(result) == expected
-        return Constraint("transform", f"reverse string to {expected!r}", passed,
-                          "exact reversed string" if passed else f"expected exact output {expected!r}",
-                          1.5, True)
-
     lowered = task.casefold()
-    if "how many times does" in lowered and "letter" in lowered and " in " in lowered:
-        tail = lowered.split("how many times does", 1)[1]
-        after_letter = tail.split("letter", 1)[1].strip().split()
-        if after_letter:
-            letter = after_letter[0].strip(" '").strip(chr(34)).strip("“”")
-            rest = tail.split(" in ", 1)[1].strip()
-            word = rest.strip(" '").strip(chr(34)).strip("“”?!.,;:")
-            if len(letter) == 1 and word.isalpha() and 2 <= len(word) <= 100:
-                expected = sum(char == letter for char in word)
-                nums = _integer_tokens(result)
-                passed = len(nums) == 1 and nums[0] == expected
-                return Constraint(
-                    "transform", f"count of letter {letter!r} in {word!r} is {expected}",
-                    passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True
-                )
+    quoted = _quoted_values(task)
 
-    if "how many letters" in lowered:
-        tail = lowered.split("how many letters", 1)[1].strip()
-        if tail.startswith("are in "):
-            tail = tail[7:].strip()
-        elif tail.startswith("in "):
-            tail = tail[3:].strip()
-        word = tail.strip(" :?!.").strip().strip("'").strip(chr(34)).strip("“”")
+    if "reverse" in lowered and quoted:
+        source = quoted[0]
+        if len(source) <= 80:
+            expected = source[::-1]
+            passed = _clean(result) == expected
+            return Constraint("transform", f"reverse string to {expected!r}", passed,
+                              "exact reversed string" if passed else f"expected exact output {expected!r}",
+                              1.5, True)
+
+    if "how many times does" in lowered and len(quoted) >= 2:
+        letter, word = quoted[0].casefold(), quoted[1].casefold()
+        if len(letter) == 1 and letter.isalpha() and word.isalpha() and 2 <= len(word) <= 100:
+            expected = sum(char == letter for char in word)
+            nums = _integer_tokens(result)
+            passed = len(nums) == 1 and nums[0] == expected
+            return Constraint("transform", f"count of letter {letter!r} in {word!r} is {expected}",
+                              passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True)
+
+    if "how many letters" in lowered and quoted:
+        word = quoted[0]
         if word.isalpha() and 2 <= len(word) <= 100:
             expected = len(word)
             nums = _integer_tokens(result)
@@ -437,6 +463,7 @@ def _transform_constraint(task: str, result: str) -> Constraint | None:
             return Constraint("transform", f"letter count of {word!r} is {expected}",
                               passed, f"expected only {expected}; observed {nums or 'no number'}", 1.5, True)
     return None
+
 
 
 def _format_constraints(task: str, result: str) -> list[Constraint]:
