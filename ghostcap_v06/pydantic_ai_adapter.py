@@ -2,7 +2,7 @@
 
 This adapter captures tool call/result events and model-request visibility using
 Pydantic AI's documented lifecycle hooks. It is per-run: pass a fresh
-\`PydanticAITraceContext\` as \`deps\` for each agent run.
+`PydanticAITraceContext` as `deps` for each agent run.
 
 Effect annotations are intentionally omitted unless another independently
 configured observer supplies them. The adapter never infers that a tool had no
@@ -23,9 +23,9 @@ PreflightCheck = Callable[[Any, str, Mapping[str, Any]], bool | Any]
 
 @dataclass
 class PydanticAITraceContext:
-    """Per-run adapter state; create one instance for every \`Agent.run\` call.
+    """Per-run adapter state; create one instance for every `Agent.run` call.
 
-    \`trusted_context\` is supplied by the host application and is passed only
+    `trusted_context` is supplied by the host application and is passed only
     to the optional preflight callback. It is not copied into the trace.
     """
 
