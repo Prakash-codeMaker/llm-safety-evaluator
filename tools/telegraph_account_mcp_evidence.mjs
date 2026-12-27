@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 const INTENT = "TASK_EXECUTION_QUALITY_GENERAL";
 const API_KEY = process.env.TELEGRAPH_API_KEY;
 const OUTPUT = resolve(process.env.GHOSTCAP_TELEGRAPH_MCP_EVIDENCE_OUTPUT || "artifacts/telegraph_account_mcp_evidence.json");
-const PAYMENT_METHOD = process.env.TELEGRAPH_KEY_PAYMENT || "solana";
+const PAYMENT_METHOD = process.env.TELEGRAPH_KEY_PAYMENT || "escrow";
 const MAX_BUDGET_USD = 0.01;
 
 function assert(condition, message) {
@@ -42,7 +42,7 @@ const serverEnv = {
   NO_COLOR: "1",
 };
 
-assert(API_KEY && API_KEY.startsWith("anjoman_"),
+assert(API_KEY && (API_KEY.startsWith("anjoman_") || API_KEY.startsWith("tgk_")),
   "Set TELEGRAPH_API_KEY to an Anjoman API key stored as a CI secret. The key is never printed or written to the evidence file.");
 assert(["escrow", "solana"].includes(PAYMENT_METHOD),
   "TELEGRAPH_KEY_PAYMENT must be escrow or solana for an email/Google Anjoman account.");
@@ -68,6 +68,20 @@ try {
   // This read-only call verifies key mode and payment readiness without spending.
   const account = await client.callTool({ name: "telegraph_account", arguments: {} });
   assert(!account?.isError, `telegraph_account failed: ${textContent(account).slice(0, 1000)}`);
+  let accountData;
+  try { accountData = JSON.parse(textContent(account)); }
+  catch { throw new Error("telegraph_account returned no parseable account/balance JSON; paid request was not sent."); }
+  const spendable = Number(accountData?.balance?.spendable_usd);
+  assert(Number.isFinite(spendable) && spendable >= MAX_BUDGET_USD,
+    `Anjoman spendable balance is ${accountData?.balance?.spendable_usd ?? "unknown"} USDC; need at least $0.01 before a paid request. Claim test USDC on Anjoman and deposit it from the website. Nothing was asked.`);
+  const dailyLimit = Number(accountData?.limits?.daily_limit_usd);
+  const spentToday = Number(accountData?.limits?.spent_today_usd);
+  assert(Number.isFinite(dailyLimit) && Number.isFinite(spentToday) &&
+      spentToday + MAX_BUDGET_USD <= dailyLimit + 1e-9,
+    "The MCP account's configured daily cap does not leave $0.01 available. Nothing was asked.");
+  const accountMessageLimit = Number(accountData?.spend_limit_per_message_usd);
+  assert(!Number.isFinite(accountMessageLimit) || accountMessageLimit >= MAX_BUDGET_USD,
+    "The Anjoman account's per-message spend limit is below $0.01. Nothing was asked.");
 
   const askDefinition = (listed.tools || []).find((tool) => tool.name === "telegraph_ask");
   const properties = askDefinition?.inputSchema?.properties || {};
@@ -117,6 +131,13 @@ try {
     intent: INTENT,
     task_result_request: askArgs.params,
     account_read_only_check: "passed",
+    account_balance_check: {
+      spendable_usd: accountData.balance.spendable_usd,
+      required_budget_usd: MAX_BUDGET_USD,
+      per_message_limit_usd: accountData.spend_limit_per_message_usd,
+      local_daily_limit_usd: accountData.limits.daily_limit_usd,
+      local_spent_today_before_ask_usd: accountData.limits.spent_today_usd,
+    },
     paid_ask_tool: "telegraph_ask",
     paid_ask_result_text: askText || null,
     paid_ask_structured_result: ask?.structuredContent || null,
