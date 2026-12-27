@@ -31,6 +31,19 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise AtifConversionError(f"duplicate JSON key: {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise AtifConversionError(f"non-standard JSON constant is not allowed: {value}")
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     try:
         raw = path.read_bytes()
@@ -47,7 +60,13 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
                 f"{path}:{line_number} exceeds the {MAX_NDJSON_LINE_BYTES}-byte NDJSON line limit"
             )
         try:
-            value = json.loads(line)
+            value = json.loads(
+                line,
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_json_constant,
+            )
+        except AtifConversionError:
+            raise
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise AtifConversionError(f"{path}:{line_number} is invalid JSON: {exc}") from exc
         if not isinstance(value, dict):
@@ -298,6 +317,8 @@ def convert_atif_v2_trajectory(
             for part in content
             if isinstance(part, dict) and part.get("type") == "action"
         ]
+        if any(not isinstance(marker, str) or not marker for marker in markers):
+            raise AtifConversionError(f"step {step_id} action markers must contain non-empty string IDs")
         if len(markers) != len(set(markers)):
             raise AtifConversionError(f"step {step_id} contains duplicate action markers")
 
