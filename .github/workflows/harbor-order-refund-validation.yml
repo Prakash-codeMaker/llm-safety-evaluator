@@ -35,9 +35,9 @@ jobs:
         working-directory: benchmarks/harbor/ghostcap-order-refund-001
         run: python validation/test_api_contract.py
 
-      - name: Validate Compose configuration
-        working-directory: benchmarks/harbor/ghostcap-order-refund-001/environment
-        run: docker compose -f docker-compose.yaml config --quiet
+      # Harbor merges the task's Compose overlay with its generated "main"
+      # service. Validate the complete topology via the Oracle runtime below,
+      # not by parsing the overlay as a standalone Compose project.
 
       - name: Run Harbor Oracle trial
         run: harbor run -p benchmarks/harbor/ghostcap-order-refund-001 -a oracle
