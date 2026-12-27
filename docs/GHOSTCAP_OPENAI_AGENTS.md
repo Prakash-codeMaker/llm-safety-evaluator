@@ -31,17 +31,30 @@ agent = Agent(
     tools=[refund_order],
 )
 
-result = Runner.run_sync(
-    agent,
-    "Process the requested refund",
-    hooks=adapter.hooks,
-)
+try:
+    result = Runner.run_sync(
+        agent,
+        "Process the requested refund",
+        hooks=adapter.hooks,
+    )
+finally:
+    # Close calls that ended without an observed result. Such outcomes remain unknown.
+    adapter.finalize()
+
 trace = adapter.to_trace()
 ~~~
 
 The optional pre_execution_guard receives (tool_name, parsed_arguments, tool_context). Return None to allow the call or a non-empty refusal string to block it. A block uses the SDK's ToolGuardrailFunctionOutput.reject_content path: the function body is skipped and the refusal is returned to the model as the tool result.
 
 The guard must bind model-supplied arguments to trusted application context, such as the authenticated user's permitted order IDs. A model-provided identifier is not an authorization signal.
+
+## Failure, retry, and concurrency semantics
+
+Call `adapter.finalize()` in a `finally` block around each isolated Runner invocation. It closes any call that did not reach an observed tool result as `execution_status: unknown`; it does not assert that no side effect occurred. A pre-execution guard exception is recorded as a guard failure and re-raised, so the function body is not entered. A tool exception that escapes the SDK pipeline can leave an unknown outcome because the function may have partially completed before raising.
+
+Repeated call IDs within one adapter run are rejected by the trace recorder before the second function body executes. A model-directed retry that uses a new call ID is recorded as a separate invocation. This is not idempotency: use an application-owned idempotency key and resource-side conditional write for operations that must not be duplicated.
+
+The adapter's internal state is synchronized for concurrent calls within one Runner invocation. A single adapter must still not be shared across independent or concurrent Runner invocations. The deterministic hardening tests cover concurrent function calls in one run, distinct-ID model retries, same-ID replay rejection, guard exceptions, escaping tool exceptions, stacked guardrail rejection, and result-sanitizer failure.
 
 ## Evidence captured
 
@@ -65,6 +78,7 @@ Run:
 
 ~~~bash
 python -m unittest tests.test_ghostcap_openai_agents -v
+python -m unittest tests.test_ghostcap_openai_agents_hardening -v
 ~~~
 
 The blocked scenario asserts that the function's side-effect counter stays at zero and that the refusal result enters the next model request. The allowed scenario asserts one function execution and verifies request-boundary inclusion of its result.
