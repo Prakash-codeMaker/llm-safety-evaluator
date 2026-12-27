@@ -34,6 +34,7 @@ A separate experimental track adds a deterministic scorer for tool-using AI agen
 - [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
 - [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
 - [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
+- [DBOS + LangGraph refund-agent integration experiment](examples/dbos_langgraph_refunds/README.md) — run-scoped ToolRuntime instrumentation and synthetic refund/approval-state scenarios; not yet a live DBOS integration.
 - [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
 
 **Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
