@@ -13,7 +13,10 @@ import secrets
 from pathlib import Path
 from urllib.parse import urlencode
 
-from validate_mission10_evalpool import DEFAULT_DATASET, INTENT_ID, load_rows, validate_rows
+try:
+    from .validate_mission10_evalpool import DEFAULT_DATASET, INTENT_ID, load_rows, validate_rows
+except ImportError:  # Support direct execution as `python tools/prepare_...py`.
+    from validate_mission10_evalpool import DEFAULT_DATASET, INTENT_ID, load_rows, validate_rows
 
 NODE = "https://devnode.telegraphprotocol.com"
 CHAIN_ID = 11155111
