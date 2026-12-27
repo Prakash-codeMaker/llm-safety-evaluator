@@ -429,7 +429,7 @@ def _transform_constraint(task: str, result: str) -> Constraint | None:
             tail = tail[7:].strip()
         elif tail.startswith("in "):
             tail = tail[3:].strip()
-        word = tail.strip(" :?!.\\t\\r\\n'\\"“”")
+        word = tail.strip(" :?!.").strip().strip("'").strip(chr(34)).strip("“”")
         if word.isalpha() and 2 <= len(word) <= 100:
             expected = len(word)
             nums = _integer_tokens(result)
