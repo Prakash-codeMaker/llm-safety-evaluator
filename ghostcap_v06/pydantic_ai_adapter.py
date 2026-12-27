@@ -166,7 +166,7 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
             raise TypeError("preflight_check must return the literal bool True or False")
         raise SkipToolExecution({"ghostcap_preflight": "denied"})
 
-    @hooks.on.wrap_tool_execute
+    @hooks.on.tool_execute
     async def capture_tool_lifecycle(
         ctx: Any, *, call: Any, tool_def: Any, args: dict[str, Any], handler: Any
     ) -> Any:
