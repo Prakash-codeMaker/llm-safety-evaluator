@@ -9,7 +9,7 @@ on:
       - "pyproject.toml"
       - ".github/workflows/ghostcap-pydantic-ai.yml"
   pull_request:
-    branches: ["main"]
+    branches: ["main", "fix/effect-evidence-unknown"]
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_v06_pydantic_ai_adapter.py"
