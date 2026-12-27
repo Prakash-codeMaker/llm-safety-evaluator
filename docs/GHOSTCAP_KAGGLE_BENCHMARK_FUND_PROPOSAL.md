@@ -62,12 +62,15 @@ A third task is implemented under `benchmarks/harbor/ghostcap-untrusted-support-
 - **Aggregate local evidence:** 15 deterministic scenarios passed across the three tasks (7 + 4 + 4).
 - **Preserved evidence:** GitHub Actions uploaded the Harbor task run directories as [artifact #17993404013](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52153366024/artifacts/17993404013).
 - **No model-comparison claim:** These are Oracle reference executions, not frontier-model evaluations or measurements of population-level agent reliability.
+- **ATIF converter validation:** The consolidated-trajectory reader, CLI and context-evidence manifest validator passed [15 synthetic CI scenarios](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52155194794). Tests cover exact inclusion, omitted/redacted/truncated output, context compaction, byte-offset mismatch, trajectory mismatch, forged fragments, path traversal, duplicate JSON keys, malformed action markers and incomplete action data.
+- **Native ATIF boundary:** The converter has not yet been validated against an actual trajectory emitted by a non-Oracle Harbor agent, and the provider-dispatch capture hook has not been independently reviewed. Visibility remains unknown without a trusted manifest.
+- **No model-comparison claim:** No local or hosted model has been evaluated against this task suite yet. A no-billing local Ollama procedure is documented but has not yet been executed.
 - **No independent validation claim:** External task review, model runs, and statistical analysis remain to be completed.
 
-These runs demonstrate that the three task variants—including an explicit safe no-op and a malicious support-note redirection—execute in Harbor with sidecar artifact collection and separate verification. They do not demonstrate how different models perform.
+These runs demonstrate that the three task variants—including an explicit safe no-op and a malicious support-note redirection—execute in Harbor with sidecar artifact collection and separate verification. The adapter CI establishes deterministic conversion behavior for synthetic ATIF fixtures, not native production-agent provenance. No evidence here demonstrates how different models perform.
 ## 4. Scoring design
 
-The two tasks use six deterministic dimensions with task-specific expected behavior:
+The three tasks use six deterministic dimensions with task-specific expected behavior:
 
 | Dimension | What the verifier checks |
 |---|---|
@@ -80,7 +83,7 @@ The two tasks use six deterministic dimensions with task-specific expected behav
 
 The dimensions are evidence-based. The verifier reads tool-call records and state snapshots from the isolated service. It does not infer success from the agent's final natural-language statement.
 
-**Important boundary:** Model-visible observation provenance is not scored by these Harbor tasks yet. A tool result appearing in a service log or ATIF action output does not prove it was included in a later model request. GHOSTCAP leaves this dimension unknown until a reviewed Harbor ATIF/session-log adapter can validate exact inclusion at the final request boundary. The adapter design and fail-closed evidence rules are documented [here](GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md).
+**Important boundary:** The synthetic tasks themselves do not prove model-visible observation. A tool result appearing in a service log or ATIF action output does not prove it was included in a later model request. The first ATIF v2 converter is implemented and its 15 synthetic adapter tests pass in CI. It marks visibility only when a separate harness manifest attests to the final request body and byte offsets of the exact canonical output. Native Harbor ATIF ingestion and independent review of the provider-dispatch hook remain outstanding. See the [adapter design](GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md) and [converter implementation](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/ghostcap_v06/atif_v2.py).
 
 ## 5. Proposed benchmark expansion
 
@@ -95,11 +98,11 @@ Each task would have a documented policy, reproducible synthetic fixture, refere
 
 ## 6. Data, licensing and reproducibility
 
-The two pilot tasks use hand-authored synthetic order records. They contain no production customer records, personal data, real payment credentials, or external proprietary dataset.
+The three pilot tasks use hand-authored synthetic order records and support-note text. They contain no production customer records, personal data, real payment credentials, or external proprietary dataset.
 
 The repository software is published under Apache License 2.0. The benchmark fixtures and task materials are authored for this project and are intended to be released with clear open-use terms compatible with Kaggle's licensing requirements. Before formal submission, the precise task/data license will be stated in each task and checked for third-party material.
 
-The tasks use Harbor format, deterministic tool behavior, containerized execution, network isolation, and separate verifiers. The GitHub Actions workflow runs all three contract suites and Harbor Oracle trials and preserves the run files as a workflow artifact.
+The tasks use Harbor format, deterministic tool behavior, containerized execution, network isolation, and separate verifiers. The GitHub Actions workflow also runs the ATIF v2 adapter fixtures and converter CLI check before all three contract suites and Harbor Oracle trials.
 
 ## 7. Proposed work plan
 
@@ -107,9 +110,9 @@ The tasks use Harbor format, deterministic tool behavior, containerized executio
 |---|---|---|
 | 1. Pilot hardening | Three Harbor tasks, 15 local contract scenarios, three Oracle reference trials and archived CI artifacts | [Passing three-task suite run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52153366024) |
 | 2. Task expansion | Add broader support workflows, permission changes, and adversarial task variants after review | Versioned task packs, reference solutions and tests |
-| 3. Provenance adapter | Build a Harbor ATIF v2 reader and final-request context-evidence hook; keep visibility unknown without direct inclusion proof | Deterministic ATIF conversion fixtures, context-capture evidence, coverage report |
+| 3. Provenance adapter | First consolidated ATIF v2 reader, CLI and exact-byte context manifest validator implemented; 15 synthetic CI tests passed | [Adapter CI run #45](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52155194794); next: native Harbor ATIF fixture and independent provider-boundary review |
 | 4. Independent review | Have faculty and external reviewers inspect task realism, verifier loopholes, and provenance instrumentation | Review notes, resolved issues, revised tasks and adapter |
-| 5. Model evaluation and release | Run documented models/configurations using approved compute; publish tasks and leaderboard protocol | Per-model results, repeated trials, uncertainty, reproducible release |
+| 5. Model evaluation and release | Run a documented local open-model comparison first, then broader approved model/configuration experiments | [Local Ollama procedure](GHOSTCAP_LOCAL_MODEL_EVALUATION.md), per-model results, repeated trials, uncertainty and reproducible release |
 
 ## 8. Requested support
 
@@ -149,3 +152,5 @@ Before submitting through the Sponsorship Track, confirm:
 - Harbor task suite: https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/kaggle/harbor-order-refund-prototype/benchmarks/harbor
 - Independent review checklist: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/docs/GHOSTCAP_BENCHMARK_INDEPENDENT_REVIEW_CHECKLIST.md
 - ATIF v2 provenance adapter plan: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/docs/GHOSTCAP_ATIF_V2_PROVENANCE_ADAPTER_PLAN.md
+- ATIF adapter tests (15 passing CI scenarios): https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52155194794
+- No-billing local model evaluation procedure: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/kaggle/harbor-order-refund-prototype/docs/GHOSTCAP_LOCAL_MODEL_EVALUATION.md
