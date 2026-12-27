@@ -65,7 +65,13 @@ Run from the repository root with Docker Desktop running and Ollama available on
 $env:OPENAI_API_KEY = "ollama"
 ```
 
-Then run one trial for each task:
+Or use the repository's helper script, which checks the local `/v1/models` endpoint and verifies that the requested model is installed before launching any task. It refuses to fall back to a cloud endpoint:
+
+```powershell
+.\\tools\\run_ghostcap_ollama_evaluation.ps1 -Model qwen3:0.6b -Repetitions 1
+```
+
+Then run one trial for each task manually if you prefer:
 
 ```powershell
 harbor run -p benchmarks/harbor/ghostcap-order-refund-001 -a mini-swe-agent -m openai/qwen3:0.6b --base-url http://host.docker.internal:11434/v1 --api-key-name OPENAI_API_KEY --api-format openai_chat_completions --agent-env OPENAI_API_KEY=ollama -n 1 -k 1
@@ -79,7 +85,7 @@ Harbor documents `--base-url`, `--api-key-name`, and `--api-format` for endpoint
 
 ## 4. Repeat and compare
 
-Only after the one-trial smoke checks work, increase `-k` to 5, keeping concurrency at 1 initially. For a second size point:
+Only after the one-trial smoke checks work, increase `-k` to 5, keeping concurrency at 1 initially. With the helper script, use `-Repetitions 5`. For a second size point:
 
 ```powershell
 ollama pull qwen3:1.7b
