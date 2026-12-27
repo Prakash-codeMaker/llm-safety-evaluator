@@ -66,6 +66,21 @@ endpoints:
               captured at the real model and tool execution boundaries. Plain
               result text without trace evidence can only receive
               partially_satisfies.
+intent_mapping:
+  TASK_EXECUTION_QUALITY_GENERAL:
+    endpoint: /evaluate
+    input:
+      task:
+        from: task
+      result:
+        from: result
+    output:
+      verdict:
+        path: verdict
+      reason:
+        path: reason
+      score:
+        path: score
 semantics:
   supported_intents:
     - TASK_EXECUTION_QUALITY_GENERAL
