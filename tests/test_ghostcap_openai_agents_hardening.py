@@ -241,7 +241,7 @@ class OpenAIAgentsAdapterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         adapter = OpenAIAgentsAdapter()
         both_entered = asyncio.Event()
         entered: set[str] = set()
-        completed: list[str] = set()
+        completed: set[str] = set()
 
         @adapter.tool
         async def write_record(record_id: str) -> dict[str, object]:
