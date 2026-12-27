@@ -14,7 +14,7 @@ const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
 const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/70a1d59a0b353504bab4000d8e9b6d8d95bd159f/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
-const VALIDATION_URL = "https://integrate.telegraphprotocol.com/api/validate";
+const VALIDATION_URL = "https://anjoman.ai/dashboard/validate";
 
 const TOP_LEVEL = new Set([
   "version", "kind", "id", "protocol", "slug", "name", "description", "base_url",
@@ -75,7 +75,7 @@ if (validationContentType.toLowerCase().includes("application/json")) {
   }
   validationStatus = "passed";
 } else {
-  validationDiagnostic = `Expected JSON from the documented wallet-free validation API, but received ${validationContentType || "unknown content type"} at HTTP ${validationResponse.status}; final URL: ${validationResponse.url}`;
+  validationDiagnostic = `Documented validation URL currently returns HTTP ${validationResponse.status} with ${validationContentType || "unknown content type"}; final URL: ${validationResponse.url}`;
 }
 
 
