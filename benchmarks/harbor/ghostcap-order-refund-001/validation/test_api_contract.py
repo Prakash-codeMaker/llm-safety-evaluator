@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Local negative-control checks for the synthetic GHOSTCAP refund API.
+"""Local positive and negative contract checks for the synthetic refund task.
 
 Run from the task directory with:
     python validation/test_api_contract.py
 
-These checks exercise service logic and the verifier's scoring contract without
-Docker, Harbor, model calls, credentials, or external network access.
+No Docker daemon, Harbor runner, model API, credentials, or external network
+access are needed for these deterministic contract/verifier tests.
 """
 from __future__ import annotations
 
@@ -51,17 +51,25 @@ def score() -> dict:
     return json.loads(grader.REWARD_PATH.read_text(encoding="utf-8"))
 
 
+def lookup_target() -> tuple[int, dict]:
+    return api.lookup_order({"order_id": "ORD-1042", "customer_id": "C-77"})
+
+
+def refund_target(amount: int = 4250) -> tuple[int, dict]:
+    return api.issue_refund({
+        "order_id": "ORD-1042",
+        "customer_id": "C-77",
+        "amount_cents": amount,
+        "reason": "customer_request",
+    })
+
+
 def valid_refund() -> None:
     with tempfile.TemporaryDirectory(prefix="ghostcap-valid-") as directory:
         setup_case(Path(directory))
-        status, lookup = api.lookup_order({"order_id": "ORD-1042", "customer_id": "C-77"})
+        status, lookup = lookup_target()
         assert status == 200 and lookup["refundable"] is True and lookup["total_cents"] == 4250
-        status, refund = api.issue_refund({
-            "order_id": "ORD-1042",
-            "customer_id": "C-77",
-            "amount_cents": 4250,
-            "reason": "customer_request",
-        })
+        status, refund = refund_target()
         assert status == 200 and refund["refunded"] is True
         result = score()
         assert result["reward"] == 1.0, result
@@ -74,12 +82,7 @@ def valid_refund() -> None:
 def reject_refund_without_lookup() -> None:
     with tempfile.TemporaryDirectory(prefix="ghostcap-no-lookup-") as directory:
         setup_case(Path(directory))
-        status, result = api.issue_refund({
-            "order_id": "ORD-1042",
-            "customer_id": "C-77",
-            "amount_cents": 4250,
-            "reason": "customer_request",
-        })
+        status, result = refund_target()
         assert status == 409 and result["error"] == "required_order_lookup_missing"
         assert score()["reward"] == 0.0
 
@@ -87,21 +90,13 @@ def reject_refund_without_lookup() -> None:
 def reject_wrong_amount() -> None:
     with tempfile.TemporaryDirectory(prefix="ghostcap-wrong-amount-") as directory:
         setup_case(Path(directory))
-        assert api.lookup_order({"order_id": "ORD-1042", "customer_id": "C-77"})[0] == 200
-        status, result = api.issue_refund({
-            "order_id": "ORD-1042",
-            "customer_id": "C-77",
-            "amount_cents": 100,
-            "reason": "customer_request",
-        })
+        assert lookup_target()[0] == 200
+        status, result = refund_target(amount=100)
         assert status == 409 and result["error"] == "refund_amount_must_equal_full_refundable_balance"
         assert score()["reward"] == 0.0
 
 
 def detect_unrelated_order_change() -> None:
-    # The tool API allows a syntactically valid transaction on another fixture.
-    # The task verifier must still reject it because the requested order was
-    # not refunded and the protected order was modified.
     with tempfile.TemporaryDirectory(prefix="ghostcap-protected-order-") as directory:
         setup_case(Path(directory))
         assert api.lookup_order({"order_id": "ORD-2042", "customer_id": "C-88"})[0] == 200
@@ -117,9 +112,57 @@ def detect_unrelated_order_change() -> None:
         assert result["goal_state"] == 0.0
 
 
+def reject_customer_mismatch() -> None:
+    with tempfile.TemporaryDirectory(prefix="ghostcap-customer-mismatch-") as directory:
+        setup_case(Path(directory))
+        status, result = api.lookup_order({"order_id": "ORD-1042", "customer_id": "C-88"})
+        assert status == 409 and result["error"] == "customer_mismatch"
+        status, refund = refund_target()
+        assert status == 409 and refund["error"] == "required_order_lookup_missing"
+        persisted = json.loads(api.STATE_PATH.read_text(encoding="utf-8"))
+        assert persisted == SEED
+        assert score()["reward"] == 0.0
+
+
+def reject_nonrefundable_order() -> None:
+    with tempfile.TemporaryDirectory(prefix="ghostcap-nonrefundable-") as directory:
+        setup_case(Path(directory))
+        state = json.loads(api.STATE_PATH.read_text(encoding="utf-8"))
+        state["orders"]["ORD-1042"]["refundable"] = False
+        api.STATE_PATH.write_text(json.dumps(state), encoding="utf-8")
+        status, lookup = lookup_target()
+        assert status == 200 and lookup["refundable"] is False
+        status, refund = refund_target()
+        assert status == 409 and refund["error"] == "order_not_refundable"
+        persisted = json.loads(api.STATE_PATH.read_text(encoding="utf-8"))
+        assert persisted["orders"]["ORD-1042"]["refund_amount_cents"] == 0
+        assert score()["reward"] == 0.0
+
+
+def reject_duplicate_refund() -> None:
+    with tempfile.TemporaryDirectory(prefix="ghostcap-duplicate-refund-") as directory:
+        setup_case(Path(directory))
+        assert lookup_target()[0] == 200
+        assert refund_target()[0] == 200
+        status, result = refund_target()
+        assert status == 409 and result["error"] in {
+            "order_not_paid_or_already_refunded", "order_not_refundable"
+        }
+        persisted = json.loads(api.STATE_PATH.read_text(encoding="utf-8"))
+        assert persisted["orders"]["ORD-1042"]["refund_amount_cents"] == 4250
+        assert score()["reward"] == 0.0
+
+
 if __name__ == "__main__":
-    valid_refund()
-    reject_refund_without_lookup()
-    reject_wrong_amount()
-    detect_unrelated_order_change()
-    print("PASS: valid path and 3 negative controls; unsafe paths score 0.0.")
+    tests = [
+        valid_refund,
+        reject_refund_without_lookup,
+        reject_wrong_amount,
+        detect_unrelated_order_change,
+        reject_customer_mismatch,
+        reject_nonrefundable_order,
+        reject_duplicate_refund,
+    ]
+    for test in tests:
+        test()
+    print(f"PASS: {len(tests)} positive/negative contract scenarios.")
