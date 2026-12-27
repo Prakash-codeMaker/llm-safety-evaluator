@@ -1,5 +1,8 @@
 # LLM Safety Evaluator
 
+> **Research update — GHOSTCAP hosted tool-use pilot (14 December 2026):** This repository also contains a separately scoped GHOSTCAP trace-aware tool-use evaluation pilot. The first hosted batch completed 160 episodes (155/160 strict passes). Start with the [GHOSTCAP reviewer guide](GHOSTCAP_REVIEWER_START_HERE.md), [frozen results note](docs/GHOSTCAP_v0_5_2_HELDOUT_RESULTS.md), and [completed hosted run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/49295349210). These GHOSTCAP results are exploratory and do **not** validate the older network-support privacy-evaluation prototype documented below. No general safety, robustness, or production-certification claim is made.
+
+
 [![Tests](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml)
 [![Secret scan](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/secret-scan.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/secret-scan.yml)
