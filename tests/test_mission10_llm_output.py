@@ -27,6 +27,13 @@ def outcome(verdict, confidence=0.94, *, external=False, missing=None, strengths
 
 
 class LLMOutputEvaluationTests(unittest.TestCase):
+    def setUp(self):
+        for name in (
+            "GROQ_API_KEY", "GROQ_JUDGE_MODEL", "GROQ_REVIEW_MODEL",
+            "EVAL_JUDGE_API_KEY", "EVAL_JUDGE_BASE_URL", "EVAL_JUDGE_MODEL", "EVAL_REVIEW_MODEL",
+        ):
+            os.environ.pop(name, None)
+
     def tearDown(self):
         for name in (
             "GROQ_API_KEY", "GROQ_JUDGE_MODEL", "GROQ_REVIEW_MODEL",
@@ -107,10 +114,11 @@ class LLMOutputEvaluationTests(unittest.TestCase):
 
     def test_http_endpoint_returns_exact_canonical_response_envelope(self):
         client = TestClient(app)
-        response = client.post(
-            "/evaluate-output",
-            json={"task": "What is 42?", "output": "42"},
-        )
+        with patch("telegraph.mission10_llm_output.judge._config", return_value=None):
+            response = client.post(
+                "/evaluate-output",
+                json={"task": "What is 42?", "output": "42"},
+            )
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(set(payload), {"rating", "score", "strengths", "errors"})

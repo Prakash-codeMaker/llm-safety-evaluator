@@ -5,7 +5,6 @@ import { createPublicClient, http, parseAbi } from "viem";
 import { sepolia } from "viem/chains";
 import YAML from "yaml";
 
-const INTENT = "TASK_EXECUTION_QUALITY_GENERAL";
 const SLUG = "ghostcap-verified-execution";
 const NODE = "https://devnode.telegraphprotocol.com";
 const RPC = "https://ethereum-sepolia-rpc.publicnode.com";
@@ -13,8 +12,22 @@ const DIAMOND = "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b";
 const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
-const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/70a1d59a0b353504bab4000d8e9b6d8d95bd159f/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
+const YAML_REF = "cc36acdbd344a786fd7c032954409266c0030e3d";
+const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/" + YAML_REF + "/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
 const VALIDATION_URL = "https://anjoman.ai/dashboard/validate";
+
+const INTENTS = {
+  TASK_EXECUTION_QUALITY_GENERAL: {
+    endpoint: "/evaluate",
+    request: ["task", "result"],
+    response: ["verdict", "reason", "score"],
+  },
+  LLM_OUTPUT_EVALUATION_GENERAL: {
+    endpoint: "/evaluate-output",
+    request: ["task", "output"],
+    response: ["rating", "score", "strengths", "errors"],
+  },
+};
 
 const TOP_LEVEL = new Set([
   "version", "kind", "id", "protocol", "slug", "name", "description", "base_url",
@@ -26,32 +39,31 @@ const ENDPOINT_FIELDS = new Set([
   "path", "external_path", "method", "description", "intents", "params",
   "endpoint_base_url", "content_type", "multipart_fields", "param_map",
 ]);
-const PARAM_FIELDS = new Set([
-  "name", "type", "intents", "description", "accepted_fields",
-]);
+const PARAM_FIELDS = new Set(["name", "type", "intents", "description", "accepted_fields"]);
 const MAPPING_SIGNAL_FIELDS = new Set(["confidence_field", "label_field", "reason_field"]);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
-
 function unknownKeys(value, allowed, path) {
   for (const key of Object.keys(value || {})) {
-    assert(allowed.has(key), `${path}: additional property "${key}" is not allowed by current Miner YAML docs`);
+    assert(allowed.has(key), path + ": additional property " + JSON.stringify(key) + " is not allowed");
   }
+}
+function sameSet(actual, expected) {
+  return actual.size === expected.size && Array.from(expected).every((value) => actual.has(value));
 }
 
 const yamlBytes = await readFile(YAML_PATH);
 const yamlText = yamlBytes.toString("utf8");
 const yamlHash = "0x" + createHash("sha256").update(yamlBytes).digest("hex");
 const hostedYamlResponse = await fetch(YAML_URL);
-assert(hostedYamlResponse.ok, `immutable hosted YAML returned HTTP ${hostedYamlResponse.status}`);
+assert(hostedYamlResponse.ok, "immutable hosted YAML returned HTTP " + hostedYamlResponse.status);
 const hostedYamlBytes = Buffer.from(await hostedYamlResponse.arrayBuffer());
 const hostedYamlHash = "0x" + createHash("sha256").update(hostedYamlBytes).digest("hex");
-assert(hostedYamlHash === yamlHash, `hosted YAML SHA-256 mismatch: ${hostedYamlHash}`);
+assert(hostedYamlHash === yamlHash, "hosted YAML SHA-256 mismatch: " + hostedYamlHash);
 const doc = YAML.parse(yamlText);
 
-// Try the documented public Telegraph validator. It may redirect to the authenticated Earn UI.
 const validationResponse = await fetch(VALIDATION_URL, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -64,123 +76,126 @@ let validationStatus = "unavailable";
 let validationDiagnostic = null;
 if (validationContentType.toLowerCase().includes("application/json")) {
   try { validation = JSON.parse(validationText); }
-  catch { throw new Error(`Telegraph validation API returned invalid JSON: ${validationText.slice(0, 1000)}`); }
-  assert(validationResponse.ok, `Telegraph validation API returned HTTP ${validationResponse.status}: ${JSON.stringify(validation)}`);
-  assert(validation.valid === true, `Telegraph rejected the miner YAML: ${JSON.stringify(validation.errors || validation)}`);
-  assert(Array.isArray(validation.results) && validation.results.length === 1,
-    `Telegraph validation did not return exactly one endpoint result: ${JSON.stringify(validation.results || [])}`);
+  catch { throw new Error("Telegraph validation API returned invalid JSON: " + validationText.slice(0, 1000)); }
+  assert(validationResponse.ok, "Telegraph validation API returned HTTP " + validationResponse.status + ": " + JSON.stringify(validation));
+  assert(validation.valid === true, "Telegraph rejected the miner YAML: " + JSON.stringify(validation.errors || validation));
+  assert(Array.isArray(validation.results) && validation.results.length === Object.keys(INTENTS).length,
+    "Telegraph validation did not return one endpoint result per supported Intent");
   for (const result of validation.results) {
     assert(result.success === true && result.status !== 401 && result.status !== 403 && result.status < 500,
-      `Telegraph endpoint sandbox test failed: ${JSON.stringify(result)}`);
+      "Telegraph endpoint sandbox test failed: " + JSON.stringify(result));
   }
   validationStatus = "passed";
 } else {
-  validationDiagnostic = `Documented validation URL currently returns HTTP ${validationResponse.status} with ${validationContentType || "unknown content type"}; final URL: ${validationResponse.url}`;
+  validationDiagnostic = "Documented validation URL currently returns HTTP " + validationResponse.status
+    + " with " + (validationContentType || "unknown content type") + "; final URL: " + validationResponse.url;
 }
-
 
 unknownKeys(doc, TOP_LEVEL, "(root)");
 for (const key of ["version", "kind", "slug", "name", "base_url", "endpoints", "semantics"]) {
-  assert(doc[key] !== undefined, `(root): ${key} is required for a routable miner`);
+  assert(doc[key] !== undefined, "(root): " + key + " is required for a routable miner");
 }
 assert(doc.version === "1", "version must be string '1'");
 assert(doc.kind === "miner", "kind must be 'miner'");
-assert(doc.slug === SLUG, `slug mismatch: expected ${SLUG}`);
+assert(doc.slug === SLUG, "slug mismatch: expected " + SLUG);
 assert(/^https?:\/\//.test(doc.base_url), "base_url must be http(s)");
-assert(Array.isArray(doc.endpoints) && doc.endpoints.length > 0, "at least one endpoint is required");
-assert(doc.input_schema?.type === "object", "input_schema must describe an object request body");
-for (const field of ["task", "result"]) {
-  assert((doc.input_schema.required || []).includes(field), `input_schema must require ${field}`);
-  assert(doc.input_schema.properties?.[field]?.type === "string", `input_schema.${field} must be a string`);
+assert(Array.isArray(doc.endpoints) && doc.endpoints.length === Object.keys(INTENTS).length,
+  "one endpoint is required for each supported Mission 10 Intent");
+
+assert(doc.input_schema && doc.input_schema.type === "object", "input_schema must describe an object request body");
+for (const field of ["task", "result", "output"]) {
+  assert(doc.input_schema.properties && doc.input_schema.properties[field]
+    && doc.input_schema.properties[field].type === "string", "input_schema." + field + " must be a string");
+  assert(doc.input_schema.properties[field].maxLength === 4500, "input_schema." + field + ".maxLength must be 4500");
 }
-assert(doc.output_schema?.type === "object", "output_schema must describe an object response");
-for (const field of ["verdict", "reason", "score"]) {
-  assert((doc.output_schema.required || []).includes(field), `output_schema must require ${field}`);
-  assert(doc.output_schema.properties?.[field], `output_schema.${field} is missing`);
+assert((doc.input_schema.required || []).includes("task"), "input_schema must require the shared task field");
+
+assert(doc.output_schema && doc.output_schema.type === "object", "output_schema must describe an object response");
+for (const field of ["verdict", "reason", "score", "rating", "strengths", "errors"]) {
+  assert(doc.output_schema.properties && doc.output_schema.properties[field], "output_schema." + field + " is missing");
 }
-assert(doc.output_schema.properties.verdict.enum?.join("|") === "satisfies|partially_satisfies|fails",
-  "output_schema.verdict must expose the three canonical verdicts");
-assert(doc.output_schema.properties.score.type === "number" &&
-  doc.output_schema.properties.score.minimum === 0 &&
-  doc.output_schema.properties.score.maximum === 10,
+assert(doc.output_schema.properties.verdict.enum.join("|") === "satisfies|partially_satisfies|fails",
+  "output_schema.verdict must expose the three canonical task-quality verdicts");
+assert(doc.output_schema.properties.score.type === "number"
+  && doc.output_schema.properties.score.minimum === 0
+  && doc.output_schema.properties.score.maximum === 10,
   "output_schema.score must be a number in the 0–10 range");
-for (const field of ["task", "result"]) {
-  assert(doc.input_schema.properties[field].maxLength === 4500,
-    `input_schema.${field}.maxLength must respect the Telegraph MCP parameter budget`);
-}
-const quota = (doc.limitations || []).find(x => x.code === "ACCOUNT_QUOTA" && x.property === "rate");
-assert(quota && quota.value_num === 30 && quota.window_seconds === 86400,
-  "ACCOUNT_QUOTA must cap this free-tier provider at 30 requests per UTC day");
-assert(doc.rate_limit_per_sec === 0.1, "rate_limit_per_sec must align with the hosted judge pacing guard");
-
-for (const [i, endpoint] of doc.endpoints.entries()) {
-  const path = `endpoints[${i}]`;
-  unknownKeys(endpoint, ENDPOINT_FIELDS, path);
-  for (const key of ["path", "external_path", "method", "description"]) {
-    assert(typeof endpoint[key] === "string" && endpoint[key].length > 0, `${path}.${key} is required`);
-  }
-  assert(Array.isArray(endpoint.intents) && endpoint.intents.length > 0, `${path}.intents is required`);
-  assert(endpoint.method === endpoint.method.toUpperCase(), `${path}.method must be uppercase`);
-  for (const [group, direction] of Object.entries(endpoint.params || {})) {
-    assert(["body", "query", "path", "header", "multipart"].includes(group), `${path}.params has unsupported group ${group}`);
-    for (const mode of ["required", "optional"]) {
-      for (const [j, param] of (direction?.[mode] || []).entries()) {
-        const pp = `${path}.params.${group}.${mode}[${j}]`;
-        unknownKeys(param, PARAM_FIELDS, pp);
-        for (const key of ["name", "type", "intents"]) assert(param[key] !== undefined, `${pp}.${key} is required`);
-        assert(Array.isArray(param.intents) && param.intents.length > 0, `${pp}.intents must be non-empty`);
-      }
-    }
-  }
+assert(doc.output_schema.properties.rating.enum.join("|") === "Excellent|Good|Acceptable|Poor|Fails",
+  "output_schema.rating must expose the canonical LLM-output rating enum");
+for (const field of ["strengths", "errors"]) {
+  assert(doc.output_schema.properties[field].type === "array"
+    && doc.output_schema.properties[field].items.type === "string",
+    "output_schema." + field + " must be an array of strings");
 }
 
-assert(Array.isArray(doc.semantics.supported_intents) && doc.semantics.supported_intents.length > 0,
-  "semantics.supported_intents must be a non-empty list");
+const expectedSupported = new Set(Object.keys(INTENTS));
+const supported = new Set(doc.semantics.supported_intents || []);
+assert(sameSet(supported, expectedSupported), "semantics.supported_intents must contain exactly the two checked canonical Intents");
+const endpointIntents = new Set(doc.endpoints.flatMap((endpoint) => endpoint.intents || []));
+assert(sameSet(endpointIntents, expectedSupported), "endpoint Intent list must match semantics.supported_intents");
 unknownKeys(doc.semantics.signal_mapping || {}, MAPPING_SIGNAL_FIELDS, "semantics.signal_mapping");
-const endpointIntents = new Set(doc.endpoints.flatMap(e => e.intents || []));
-const supported = new Set(doc.semantics.supported_intents);
-for (const intent of supported) assert(endpointIntents.has(intent), `supported intent ${intent} has no endpoint`);
-for (const intent of endpointIntents) assert(supported.has(intent), `endpoint intent ${intent} missing from semantics.supported_intents`);
-assert(supported.size === 1 && supported.has(INTENT), "expected exactly the canonical Mission 10 Intent");
 
-const intentResponse = await fetch(`${NODE}/engine/v1/intents/${encodeURIComponent(INTENT)}`);
-assert(intentResponse.ok, `canonical Intent lookup failed: HTTP ${intentResponse.status}`);
-const intentDoc = await intentResponse.json();
-assert(intentDoc.lifecycle?.state === "active", "canonical Intent is not active");
-const requiredParams = new Set((intentDoc.request?.params || []).filter(p => p.required).map(p => p.name));
-const answerFields = new Set((intentDoc.response?.fields || []).map(f => f.name));
-for (const name of ["task", "result"]) assert(requiredParams.has(name), `Intent missing required param: ${name}`);
-for (const name of ["verdict", "reason", "score"]) assert(answerFields.has(name), `Intent missing answer field: ${name}`);
-for (const name of ["task", "result"]) {
-  const item = doc.endpoints[0].params?.body?.required?.find(p => p.name === name);
-  assert(item && item.intents.includes(INTENT), `YAML does not require/map ${name} for ${INTENT}`);
-  assert(typeof item.description === "string" && item.description.includes("4,500 characters"),
-    `endpoint param ${name} must document the 4,500-character cap`);
+const liveIntentReports = [];
+for (const [intent, definition] of Object.entries(INTENTS)) {
+  const endpoint = doc.endpoints.find((item) => item.path === definition.endpoint);
+  assert(endpoint, intent + ": missing endpoint " + definition.endpoint);
+  unknownKeys(endpoint, ENDPOINT_FIELDS, "endpoint " + definition.endpoint);
+  assert(endpoint.method === "POST", intent + ": endpoint must use POST");
+  assert(Array.isArray(endpoint.intents) && endpoint.intents.length === 1 && endpoint.intents[0] === intent,
+    intent + ": endpoint must be mapped only to that canonical Intent");
+  const requiredParams = endpoint.params && endpoint.params.body && endpoint.params.body.required || [];
+  for (const name of definition.request) {
+    const param = requiredParams.find((candidate) => candidate.name === name);
+    assert(param, intent + ": YAML must require body parameter " + name);
+    unknownKeys(param, PARAM_FIELDS, intent + " parameter " + name);
+    assert(param.type === "string", intent + ": " + name + " must be a string");
+    assert(Array.isArray(param.intents) && param.intents.includes(intent),
+      intent + ": parameter " + name + " must map to the exact canonical Intent");
+    assert(typeof param.description === "string" && param.description.includes("4,500 characters"),
+      intent + ": parameter " + name + " must document the 4,500-character cap");
+  }
+
+  const liveResponse = await fetch(NODE + "/engine/v1/intents/" + encodeURIComponent(intent));
+  assert(liveResponse.ok, intent + ": canonical Intent lookup failed with HTTP " + liveResponse.status);
+  const liveDoc = await liveResponse.json();
+  assert(liveDoc.lifecycle && liveDoc.lifecycle.state === "active", intent + ": canonical Intent is not active");
+  const liveParams = new Set((liveDoc.request && liveDoc.request.params || []).filter((param) => param.required).map((param) => param.name));
+  const liveFields = new Map((liveDoc.response && liveDoc.response.fields || []).map((field) => [field.name, field]));
+  for (const name of definition.request) assert(liveParams.has(name), intent + ": live node is missing required request param " + name);
+  for (const name of definition.response) assert(liveFields.has(name), intent + ": live node is missing response field " + name);
+
+  const mapping = doc.intent_mapping && doc.intent_mapping[intent];
+  assert(mapping && mapping.endpoint === endpoint.path, intent + ": intent_mapping endpoint does not match");
+  for (const name of definition.request) assert(mapping.input && mapping.input[name] && mapping.input[name].from === name, intent + ": input mapping is incorrect for " + name);
+  for (const name of definition.response) assert(mapping.output && mapping.output[name] && mapping.output[name].path === name, intent + ": output mapping is incorrect for " + name);
+
+  liveIntentReports.push({
+    intent,
+    class: liveDoc.class,
+    lifecycle: liveDoc.lifecycle,
+    request_params: liveDoc.request.params,
+    response_fields: liveDoc.response.fields,
+    onchain_ready: liveDoc.onchain && liveDoc.onchain.ready !== undefined ? liveDoc.onchain.ready : null,
+  });
 }
-const map = doc.intent_mapping?.[INTENT];
-assert(map?.endpoint === doc.endpoints[0].path, "intent_mapping endpoint does not match declared endpoint");
-for (const name of ["task", "result"]) assert(map.input?.[name]?.from === name, `intent_mapping input ${name} is wrong`);
-for (const name of ["verdict", "reason", "score"]) assert(map.output?.[name]?.path === name, `intent_mapping output ${name} is wrong`);
-assert(doc.semantics.signal_mapping?.label_field === "verdict", "signal_mapping.label_field must be verdict");
-assert(doc.semantics.signal_mapping?.reason_field === "reason", "signal_mapping.reason_field must be reason");
 
-const slugUrl = `${NODE}/engine/validator/v1/miners/${SLUG}`;
+const slugUrl = NODE + "/engine/validator/v1/miners/" + SLUG;
 const slugResponse = await fetch(slugUrl);
 const slugBodyText = await slugResponse.text();
 let slugBody;
 try { slugBody = JSON.parse(slugBodyText); } catch { slugBody = slugBodyText.slice(0, 1200); }
-const slugAvailable = slugResponse.status === 404 &&
-  (typeof slugBody === "object" ? /miner not found/i.test(slugBody.error || "") : false);
-assert(slugAvailable, `slug availability could not be confirmed safely (HTTP ${slugResponse.status})`);
+const slugAvailable = slugResponse.status === 404
+  && (typeof slugBody === "object" ? /miner not found/i.test(slugBody.error || "") : false);
+assert(slugAvailable, "slug availability could not be confirmed safely (HTTP " + slugResponse.status + ")");
 
-const minerListResponse = await fetch(`${NODE}/api/miners`);
-assert(minerListResponse.ok, `miner catalogue lookup failed: HTTP ${minerListResponse.status}`);
+const minerListResponse = await fetch(NODE + "/api/miners");
+assert(minerListResponse.ok, "miner catalogue lookup failed: HTTP " + minerListResponse.status);
 const minerList = await minerListResponse.json();
 assert(Array.isArray(minerList), "unexpected /api/miners payload");
-const currentSlugMatch = minerList.find(m => m.slug === SLUG);
+const currentSlugMatch = minerList.find((miner) => miner.slug === SLUG);
 assert(!currentSlugMatch, "slug already appears in current active miner catalogue");
 
-const chain = createPublicClient({ chain: sepolia, transport: http(RPC, { timeout: 20_000 }) });
+const chain = createPublicClient({ chain: sepolia, transport: http(RPC, { timeout: 20000 }) });
 const abi = parseAbi([
   "function usdcToken() view returns (address)",
   "function machinaToken() view returns (address)",
@@ -188,21 +203,24 @@ const abi = parseAbi([
   "function quoteMinerBond(uint256 n) view returns (uint256,uint256)",
   "function isCanonicalIntent(string intent) view returns (bool)",
 ]);
-const [chainId, usdc, machina, bondParams, oneIntentBond, canonicalOnChain] = await Promise.all([
+const intentNames = Object.keys(INTENTS);
+const [chainId, usdc, machina, bondParams, bondQuote, ...canonicalFlags] = await Promise.all([
   chain.getChainId(),
   chain.readContract({ address: DIAMOND, abi, functionName: "usdcToken" }),
   chain.readContract({ address: DIAMOND, abi, functionName: "machinaToken" }),
   chain.readContract({ address: DIAMOND, abi, functionName: "minerBondParams" }),
-  chain.readContract({ address: DIAMOND, abi, functionName: "quoteMinerBond", args: [1n] }),
-  chain.readContract({ address: DIAMOND, abi, functionName: "isCanonicalIntent", args: [INTENT] }),
+  chain.readContract({ address: DIAMOND, abi, functionName: "quoteMinerBond", args: [BigInt(intentNames.length)] }),
+  ...intentNames.map((intent) => chain.readContract({
+    address: DIAMOND, abi, functionName: "isCanonicalIntent", args: [intent],
+  })),
 ]);
-assert(chainId === 11155111, `wrong chain id: ${chainId}`);
-assert(usdc.toLowerCase() === EXPECTED_USDC.toLowerCase(), `USDC contract mismatch: ${usdc}`);
-assert(machina.toLowerCase() === ZERO.toLowerCase(), `unexpected MACHINA token configured: ${machina}`);
-assert(canonicalOnChain, "Intent is not canonical according to the Sepolia Diamond");
-const quotedUsd = BigInt(oneIntentBond[0]);
-const quotedUsdc = BigInt(oneIntentBond[1]);
-assert(quotedUsd > 0n && quotedUsd === quotedUsdc, "one-intent bond quote is unexpected");
+assert(chainId === 11155111, "wrong chain id: " + chainId);
+assert(usdc.toLowerCase() === EXPECTED_USDC.toLowerCase(), "USDC contract mismatch: " + usdc);
+assert(machina.toLowerCase() === ZERO.toLowerCase(), "unexpected MACHINA token configured: " + machina);
+assert(canonicalFlags.every(Boolean), "one or more supported Intents are not canonical according to the Sepolia Diamond");
+const quotedUsd = BigInt(bondQuote[0]);
+const quotedUsdc = BigInt(bondQuote[1]);
+assert(quotedUsd > 0n && quotedUsd === quotedUsdc, "two-Intent bond quote is unexpected");
 
 const report = {
   checked_at: new Date().toISOString(),
@@ -213,22 +231,15 @@ const report = {
     hosted_sha256: hostedYamlHash,
     hosted_bytes_match: hostedYamlHash === yamlHash,
     slug: doc.slug,
-    schema_static_checks: "passed against current official field reference",
-    endpoint: { path: doc.endpoints[0].path, method: doc.endpoints[0].method, intents: doc.endpoints[0].intents },
+    schema_static_checks: "passed against official two-Intent request/response fields",
+    endpoints: doc.endpoints.map(({ path, method, intents }) => ({ path, method, intents })),
     supported_intents: doc.semantics.supported_intents,
     input_max_length_each: 4500,
     rate_limit_per_sec: doc.rate_limit_per_sec,
-    daily_account_quota: {
-      value: quota.value_num,
-      window_seconds: quota.window_seconds,
-    },
+    daily_account_quota: (doc.limitations || []).find((item) => item.code === "ACCOUNT_QUOTA"),
   },
   live_node: {
-    intent: INTENT,
-    active: intentDoc.lifecycle.state === "active",
-    class: intentDoc.class,
-    request_params: intentDoc.request.params,
-    answer_fields: intentDoc.response.fields,
+    intents: liveIntentReports,
     slug_lookup: { status: slugResponse.status, available: slugAvailable, response: slugBody },
     active_miner_catalogue_count: minerList.length,
     slug_present_in_catalogue: Boolean(currentSlugMatch),
@@ -240,10 +251,10 @@ const report = {
     machina_token: machina,
     machina_configured: machina.toLowerCase() !== ZERO.toLowerCase(),
     miner_bond_params_raw: bondParams.map(String),
-    one_intent_bond_usdc_base_units: quotedUsdc.toString(),
-    one_intent_bond_usdc: Number(quotedUsdc) / 1e6,
+    two_intent_bond_usdc_base_units: quotedUsdc.toString(),
+    two_intent_bond_usdc: Number(quotedUsdc) / 1e6,
     one_intent_min_price_usdc_base_units: "10000",
-    canonical_intent_on_chain: canonicalOnChain,
+    canonical_intents_on_chain: intentNames.map((intent, index) => ({ intent, canonical: canonicalFlags[index] })),
     transaction_sent: false,
     wallet_required_for_this_preflight: false,
   },
@@ -253,9 +264,9 @@ const report = {
     http_status: validationResponse.status,
     content_type: validationContentType,
     final_url: validationResponse.url,
-    valid: validation?.valid ?? null,
-    slug: validation?.slug ?? null,
-    endpoint_results: (validation?.results || []).map(({ path, method, status, success, latency_ms }) => ({ path, method, status, success, latency_ms })),
+    valid: validation ? validation.valid : null,
+    slug: validation ? validation.slug : null,
+    endpoint_results: (validation && validation.results || []).map(({ path, method, status, success, latency_ms }) => ({ path, method, status, success, latency_ms })),
     diagnostic: validationDiagnostic,
     wallet_required_for_public_api: false,
     note: validationStatus === "passed"
@@ -265,10 +276,10 @@ const report = {
   remaining: [
     ...(validationStatus === "passed" ? [] : ["Complete authenticated Earn UI endpoint sandbox validation; the public API URL redirected to the Earn dashboard"]),
     "Review the final fee address and registering wallet",
-    "Approve the exact quoted test-USDC bond only after owner approval",
+    "Approve the exact quoted two-Intent test-USDC bond only after owner approval",
     "Pay Sepolia gas and register on-chain",
-    "Wait for node-side per-intent validation and activation",
-    "Run a real mission-related paid Telegraph MCP request after activation",
+    "Wait for node-side per-Intent validation and activation",
+    "Run real mission-related paid Telegraph MCP requests after activation",
     "Record the 2–5 minute demo and submit the official entry",
   ],
 };

@@ -40,7 +40,7 @@ jobs:
       - name: Syntax-check wallet-free Anjoman MCP evidence runner
         if: matrix.python-version == '3.12'
         run: node --check tools/telegraph_account_mcp_evidence.mjs
-      - name: Verify official Telegraph MCP free discovery tools
+      - name: Verify official Telegraph MCP free discovery tools for both supported Intents
         if: matrix.python-version == '3.12'
         run: |
           MCP_TMP="$(mktemp -d)"

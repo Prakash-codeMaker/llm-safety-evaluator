@@ -4,13 +4,21 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-const INTENT = "TASK_EXECUTION_QUALITY_GENERAL";
-const telegraphHome = join(tmpdir(), `ghostcap-telegraph-mcp-home-${process.pid}`);
+const INTENTS = [
+  {
+    name: "TASK_EXECUTION_QUALITY_GENERAL",
+    params: ["task", "result"],
+    answers: ["verdict", "reason", "score"],
+  },
+  {
+    name: "LLM_OUTPUT_EVALUATION_GENERAL",
+    params: ["task", "output"],
+    answers: ["rating", "score", "strengths", "errors"],
+  },
+];
+const telegraphHome = join(tmpdir(), "ghostcap-telegraph-mcp-home-" + process.pid);
 await mkdir(telegraphHome, { recursive: true });
 
-// Pass a small allow-list rather than inheriting the CI environment. This
-// prevents unrelated CI secrets, Anjoman keys, and wallet variables from
-// reaching the child process at all.
 const serverEnv = {
   PATH: process.env.PATH || "",
   HOME: telegraphHome,
@@ -22,23 +30,20 @@ const serverEnv = {
 };
 
 function parseToolResult(result, toolName) {
-  if (result?.isError) {
+  if (result && result.isError) {
     const message = (result.content || [])
       .filter((part) => part.type === "text")
       .map((part) => part.text)
       .join("\n");
-    throw new Error(`${toolName} failed: ${message || "unknown MCP error"}`);
+    throw new Error(toolName + " failed: " + (message || "unknown MCP error"));
   }
-  const content = (result?.content || [])
+  const content = (result && result.content || [])
     .filter((part) => part.type === "text")
     .map((part) => part.text)
     .join("\n");
-  if (!content) throw new Error(`${toolName} returned no text content`);
-  try {
-    return JSON.parse(content);
-  } catch {
-    throw new Error(`${toolName} returned non-JSON content: ${content.slice(0, 800)}`);
-  }
+  if (!content) throw new Error(toolName + " returned no text content");
+  try { return JSON.parse(content); }
+  catch { throw new Error(toolName + " returned non-JSON content: " + content.slice(0, 800)); }
 }
 
 const transport = new StdioClientTransport({
@@ -53,50 +58,53 @@ const client = new Client(
 
 try {
   await client.connect(transport);
-
   const availableTools = await client.listTools();
-  const askTool = (availableTools.tools || []).find(tool => tool.name === "telegraph_ask");
+  const askTool = (availableTools.tools || []).find((tool) => tool.name === "telegraph_ask");
   if (!askTool) throw new Error("Official Telegraph MCP server did not expose telegraph_ask");
-  const askProperties = askTool.inputSchema?.properties || {};
+  const askProperties = (askTool.inputSchema && askTool.inputSchema.properties) || {};
   for (const field of ["intent", "params"]) {
     if (!Object.hasOwn(askProperties, field)) {
-      throw new Error(`telegraph_ask is missing the expected ${field} input for canonical Mission 10 requests`);
+      throw new Error("telegraph_ask is missing the expected " + field + " input");
     }
   }
 
-  // Both calls are official, read-only Telegraph MCP tools. No telegraph_ask,
-  // telegraph_ask_miner, wallet, API key, deposit, or payment route is invoked.
-  const intent = parseToolResult(
-    await client.callTool({
-      name: "telegraph_intent",
-      arguments: { intent: INTENT },
-    }),
-    "telegraph_intent",
-  );
-  const miners = parseToolResult(
-    await client.callTool({
-      name: "telegraph_find_miners",
-      arguments: { intent: INTENT, limit: 20 },
-    }),
-    "telegraph_find_miners",
-  );
-
-  const requiredParams = new Set(
-    (intent.params || []).filter((item) => item.required).map((item) => item.name),
-  );
-  const answerFields = new Set((intent.answer_fields || []).map((item) => item.name));
-  for (const field of ["task", "result"]) {
-    if (!requiredParams.has(field)) {
-      throw new Error(`Canonical Intent is missing required request parameter: ${field}`);
+  const reports = [];
+  for (const definition of INTENTS) {
+    const intent = parseToolResult(
+      await client.callTool({ name: "telegraph_intent", arguments: { intent: definition.name } }),
+      "telegraph_intent",
+    );
+    const miners = parseToolResult(
+      await client.callTool({ name: "telegraph_find_miners", arguments: { intent: definition.name, limit: 20 } }),
+      "telegraph_find_miners",
+    );
+    const requiredParams = new Set((intent.params || []).filter((item) => item.required).map((item) => item.name));
+    const answerFields = new Set((intent.answer_fields || []).map((item) => item.name));
+    for (const field of definition.params) {
+      if (!requiredParams.has(field)) throw new Error(definition.name + ": missing required parameter " + field);
     }
-  }
-  for (const field of ["verdict", "reason", "score"]) {
-    if (!answerFields.has(field)) {
-      throw new Error(`Canonical Intent is missing expected response field: ${field}`);
+    for (const field of definition.answers) {
+      if (!answerFields.has(field)) throw new Error(definition.name + ": missing response field " + field);
     }
-  }
-  if (!Array.isArray(miners.miners) || miners.miners.length === 0) {
-    throw new Error("telegraph_find_miners returned no providers for the target Intent");
+    if (!Array.isArray(miners.miners) || miners.miners.length === 0) {
+      throw new Error(definition.name + ": telegraph_find_miners returned no providers");
+    }
+    reports.push({
+      intent: intent.intent,
+      kind: intent.kind,
+      params: intent.params,
+      answer_fields: intent.answer_fields,
+      miner_count: miners.count,
+      miners: miners.miners.map((miner) => ({
+        id: miner.id,
+        slug: miner.slug,
+        name: miner.name,
+        status: miner.status,
+        price_usd: miner.price_usd,
+        rank: miner.rank,
+        endpoints: miner.endpoints,
+      })),
+    });
   }
 
   const proof = {
@@ -106,33 +114,8 @@ try {
     api_key_configured: false,
     wallet_configured: false,
     paid_tools_called: false,
-    ask_tool_schema: {
-      name: askTool.name,
-      properties: Object.keys(askProperties),
-    },
-    calls: [
-      {
-        tool: "telegraph_intent",
-        intent: intent.intent,
-        kind: intent.kind,
-        params: intent.params,
-        answer_fields: intent.answer_fields,
-      },
-      {
-        tool: "telegraph_find_miners",
-        intent: miners.intent,
-        count: miners.count,
-        miners: miners.miners.map((miner) => ({
-          id: miner.id,
-          slug: miner.slug,
-          name: miner.name,
-          status: miner.status,
-          price_usd: miner.price_usd,
-          rank: miner.rank,
-          endpoints: miner.endpoints,
-        })),
-      },
-    ],
+    ask_tool_schema: { name: askTool.name, properties: Object.keys(askProperties) },
+    calls: reports,
     note: "This proves free MCP discovery and schema access only. It is not a paid telegraph_ask or a routed request to the unregistered GHOSTCAP miner.",
   };
   const proofText = JSON.stringify(proof, null, 2);
