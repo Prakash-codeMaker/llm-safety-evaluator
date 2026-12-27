@@ -56,13 +56,15 @@ jobs:
       # Keep this workflow on main, but execute the exact reviewed GHOSTCAP
       # candidate without merging the full release PR. Update this SHA only
       # after a separately reviewed candidate commit is approved.
+      # This release commit includes the tested live runner with 512 output
+      # tokens per model response and parallel tool calls disabled.
       # Model selection is pinned to a dated snapshot with documented
       # function-calling support. The workflow does not itself enforce spend;
       # use a dedicated API key with a provider-side hard spend limit.
       - name: Check out reviewed GHOSTCAP candidate
         uses: actions/checkout@v7
         with:
-          ref: 14e13a2aeb642ed9b648ce27c4438d9473447e1b
+          ref: 04db751c840399bfc2ab5078dc7e0f85cd5af45b
           fetch-depth: 1
 
       - name: Set up Python
