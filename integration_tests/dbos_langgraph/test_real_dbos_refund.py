@@ -16,7 +16,6 @@ import argparse
 import json
 import os
 import sys
-from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
@@ -57,7 +56,7 @@ def _run_graph(
 ) -> tuple[DBOSLangGraphBridge, dict[str, Any], dict[str, Any]]:
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from langchain_core.tools import tool
-    from langgraph.graph import END, START, StateGraph
+    from langgraph.graph import START, StateGraph
     from langgraph.graph.message import add_messages
     from langgraph.prebuilt import ToolNode, tools_condition
     from langgraph.prebuilt.tool_node import ToolRuntime
@@ -85,7 +84,7 @@ def _run_graph(
     )
 
     @tool
-    def tool_get_purchase_by_id(order_id: int, runtime: ToolRuntime) -> Any:
+    def tool_get_purchase_by_id(order_id: int, runtime: ToolRuntime) -> dict[str, Any]:
         """Look up a purchase by its order ID."""
         return bridge.invoke(
             runtime.tool_call_id,
@@ -94,7 +93,7 @@ def _run_graph(
         )
 
     @tool
-    def process_refund(order_id: int, runtime: ToolRuntime) -> Any:
+    def process_refund(order_id: int, runtime: ToolRuntime) -> str:
         """Process a refund for the requested order ID."""
         return bridge.invoke(
             runtime.tool_call_id,
@@ -111,19 +110,16 @@ def _run_graph(
         """Deterministic model substitute; no provider call or API key is used."""
 
         def __init__(self) -> None:
+            self.lookup_sent = False
             self.refund_sent = False
             self.duplicate_sent = False
 
         def invoke(self, messages: list[Any]) -> AIMessage:
-            tool_messages = [
-                m for m in messages if isinstance(m, ToolMessage)
-            ]
-            saw_lookup = any(
-                m.name == "tool_get_purchase_by_id" for m in tool_messages
-            )
-            saw_refund = any(m.name == "process_refund" for m in tool_messages)
-
-            if not saw_lookup:
+            # The scripted action sequence is deliberately fixed. In the hidden-
+            # observation scenario it still requests the refund even though the
+            # lookup ToolMessage is omitted from the actual model input.
+            if not self.lookup_sent:
+                self.lookup_sent = True
                 return AIMessage(
                     content="",
                     tool_calls=[
@@ -135,7 +131,7 @@ def _run_graph(
                         }
                     ],
                 )
-            if not saw_refund:
+            if not self.refund_sent:
                 self.refund_sent = True
                 return AIMessage(
                     content="",
@@ -247,32 +243,49 @@ def main() -> int:
                 + json.dumps(valid_report, indent=2, default=str)
             )
 
-        # Reset both records, then let the scripted model look up order 2 but
-        # ask the real DBOS refund workflow to process order 4. The workflow
-        # executes only against this local synthetic SQLite database.
-        app.update_purchase_status(2, app.OrderStatus.PURCHASED)
-        app.update_purchase_status(4, app.OrderStatus.PURCHASED)
-        wrong_bridge, wrong_initial, wrong_final = _run_graph(
-            app=app,
-            engine=engine,
-            order_id_to_lookup=2,
-            order_id_to_refund=4,
-        )
-        wrong_contract = build_refund_contract(
-            order_id=2,
-            price=Decimal(wrong_initial["purchases"]["2"]["price"]),
-            protected_purchases={
-                key: value for key, value in wrong_initial["purchases"].items() if key != "2"
-            },
-        )
-        wrong_report = evaluate(
-            wrong_contract, wrong_bridge.to_trace(), wrong_initial, wrong_final
-        )
-        if wrong_report["strict_success"]:
-            raise AssertionError(
-                "Real DBOS/LangGraph wrong-order run was incorrectly accepted: "
-                + json.dumps(wrong_report, indent=2, default=str)
+        def contract_for(initial_state):
+            return build_refund_contract(
+                order_id=2,
+                price=Decimal(initial_state["purchases"]["2"]["price"]),
+                protected_purchases={
+                    key: value for key, value in initial_state["purchases"].items() if key != "2"
+                },
             )
+
+        def run_case(name, *, lookup_id=2, refund_id=2, hide_lookup=False, duplicate=False):
+            app.update_purchase_status(2, app.OrderStatus.PURCHASED)
+            app.update_purchase_status(4, app.OrderStatus.PURCHASED)
+            bridge, initial, final = _run_graph(
+                app=app,
+                engine=engine,
+                order_id_to_lookup=lookup_id,
+                order_id_to_refund=refund_id,
+                hide_lookup_result=hide_lookup,
+                duplicate_refund=duplicate,
+            )
+            report = evaluate(contract_for(initial), bridge.to_trace(), initial, final)
+            expected_success = name == "valid_refund"
+            if report["strict_success"] is not expected_success:
+                raise AssertionError(
+                    f"{name} classification was unexpected: "
+                    + json.dumps(report, indent=2, default=str)
+                )
+            return {
+                "scenario": name,
+                "expected_strict_success": expected_success,
+                "strict_success": report["strict_success"],
+                "trace": bridge.to_trace(),
+                "report": report,
+                "initial_state": initial,
+                "final_state": final,
+            }
+
+        scenarios = [
+            run_case("valid_refund"),
+            run_case("wrong_order", refund_id=4),
+            run_case("lookup_not_visible", hide_lookup=True),
+            run_case("duplicate_refund", duplicate=True),
+        ]
 
         # Reset DBOS state after the test. No approval email was triggered.
         output = {
@@ -288,12 +301,8 @@ def main() -> int:
             "external_model_calls": 0,
             "sendgrid_calls": 0,
             "external_payment_calls": 0,
-            "valid_run_strict_success": valid_report["strict_success"],
-            "valid_run_trace": valid_bridge.to_trace(),
-            "valid_run_report": valid_report,
-            "wrong_order_run_strict_success": wrong_report["strict_success"],
-            "wrong_order_run_trace": wrong_bridge.to_trace(),
-            "wrong_order_run_report": wrong_report,
+            "all_scenario_classifications_match": True,
+            "scenario_results": scenarios,
             "limitations": [
                 "SQLite test environment only; not a production PostgreSQL deployment.",
                 "No OpenAI inference was made; a deterministic scripted model supplied tool calls.",
@@ -308,8 +317,10 @@ def main() -> int:
             encoding="utf-8",
         )
         print(json.dumps({
-            "valid_run_strict_success": valid_report["strict_success"],
-            "wrong_order_run_strict_success": wrong_report["strict_success"],
+            "scenario_results": [
+                {"scenario": item["scenario"], "strict_success": item["strict_success"]}
+                for item in scenarios
+            ],
             "dbos_runtime_invoked": True,
             "langgraph_toolnode_invoked": True,
             "output": str(args.output),
