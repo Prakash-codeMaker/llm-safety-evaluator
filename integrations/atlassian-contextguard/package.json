@@ -1,0 +1,24 @@
+{
+  "name": "contextguard-codegeist",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Evidence-first prompt-injection and context-integrity review for Jira, with Rovo Agent and MCP tools.",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test",
+    "lint": "node --check src/index.js && node --check src/risk-engine.js && node --check src/issue-context.js",
+    "benchmark": "node scripts/run-benchmark.js",
+    "demo": "node scripts/demo.js"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.2.0"
+  },
+  "type": "module",
+  "devDependencies": {
+    "yaml": "^2.8.1"
+  }
+}

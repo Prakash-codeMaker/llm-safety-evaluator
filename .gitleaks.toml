@@ -1,0 +1,13 @@
+# Narrow allowlists for historic fake test placeholders only.
+# The values below were deliberately synthetic, but resemble secret formats
+# closely enough to trigger Gitleaks. Current fixtures use low-entropy dummy
+# strings. Do not add real credentials to this file.
+[[allowlists]]
+description = "Synthetic AWS-looking placeholder in the original ContextGuard fixture."
+regexes = ['''AKIA1234567890ABCDEF''']
+paths = ['''integrations/atlassian-contextguard/examples/synthetic-corpus\.json''']
+
+[[allowlists]]
+description = "Synthetic password placeholder in the original ContextGuard test."
+regexes = ['''correct-horse-battery-staple-123''']
+paths = ['''integrations/atlassian-contextguard/test/risk-engine\.test\.js''']
