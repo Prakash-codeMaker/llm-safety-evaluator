@@ -3,6 +3,7 @@ from .recorder import TraceRecorder
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, evaluate
+from .atif_v2 import AtifConversionError, convert_atif_v2_trajectory
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -11,4 +12,6 @@ __all__ = [
     "AsyncInstrumentedToolExecutor",
     "ToolExecutionError",
     "evaluate",
+    "AtifConversionError",
+    "convert_atif_v2_trajectory",
 ]
