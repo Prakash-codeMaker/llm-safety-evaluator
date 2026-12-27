@@ -37,10 +37,15 @@ The demo writes per-scenario JSON reports and summary.json. Run its tests with:
 
     python -m unittest discover -s tests -p test_ghostcap_dbos_langgraph_integration.py -v
 
-This harness uses synthetic purchase records and deterministic Python functions.
-It does not invoke DBOS, LangGraph, PostgreSQL, SendGrid, external APIs or a
-model. It is an integration-contract demonstration, not evidence that the
-DBOS application has already been connected.
+**Scope clarification:** This command runs the deterministic contract harness only.
+It uses synthetic purchase records and deterministic Python functions; it does
+not invoke DBOS, LangGraph, PostgreSQL, SendGrid, external APIs or a model.
+It is useful for fast, repeatable contract tests, but it is not the real-stack
+integration test. The separate CI job documented in
+[Real DBOS + LangGraph integration test](#real-dbos--langgraph-integration-test)
+checks out the pinned upstream DBOS application and executes the actual DBOS
+refund workflow through LangGraph's ToolNode. Keep the two evidence classes
+separate in reports and demos.
 
 Scenarios:
 
