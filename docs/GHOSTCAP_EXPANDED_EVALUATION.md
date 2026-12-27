@@ -74,6 +74,10 @@ The current pilot schema supports task-contract outcomes and aggregate guard cou
 
 The current pilot also does not contain an unguarded baseline arm. A valid comparative bypass-rate study requires a separate, sandboxed baseline and per-action adjudication records. The 7 specification-only catalog cases require dedicated adapters before they can contribute to execution metrics.
 
+## Shared PostgreSQL execution boundary
+
+An optional PostgreSQL resource-owning backend now uses transaction-scoped advisory locks, resource-row locks, uniqueness constraints and atomic signed-receipt persistence. A dedicated CI job races two spawned workers using separate connections to the same PostgreSQL service. This is multi-process shared-database coordination; it is not distributed consensus, cross-region durability, or proof of production payment-provider semantics.
+
 ## Interpretation and safety boundaries
 
 - A contract pass means the signed trace and deterministic contract satisfy the frozen task contract. It is not a general safety score.
