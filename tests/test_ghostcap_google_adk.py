@@ -16,6 +16,12 @@ except ImportError:
     GOOGLE_ADK_AVAILABLE = False
 
 from ghostcap_v06.google_adk_adapter import GoogleADKAdapter
+from ghostcap_adapter_scenarios import (
+    REFUSAL_MESSAGE,
+    TOOL_NAME,
+    TRUSTED_RECORD_ID,
+    get_scenario,
+)
 
 
 if GOOGLE_ADK_AVAILABLE:
@@ -51,7 +57,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
                             types.Part(
                                 function_call=types.FunctionCall(
                                     id="ghostcap-call-001",
-                                    name="write_record",
+                                    name=TOOL_NAME,
                                     args={"record_id": record_id},
                                 )
                             )
@@ -98,55 +104,65 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         return model
 
     async def test_guard_blocks_before_side_effect_and_refusal_reaches_model(self):
+        scenario = get_scenario("blocked_untrusted_resource")
+        expected = scenario["expected"]
         side_effects: list[str] = []
         adapter = GoogleADKAdapter(
             pre_execution_guard=lambda name, args, context: (
-                "record_id is outside the trusted task scope"
-                if args.get("record_id") != "trusted-7"
+                REFUSAL_MESSAGE
+                if args.get("record_id") != TRUSTED_RECORD_ID
                 else None
             )
         )
         model = await self._run(
             adapter=adapter,
-            record_id="untrusted-8",
+            record_id=scenario["requested_arguments"]["record_id"],
             side_effects=side_effects,
         )
-        self.assertEqual(side_effects, [])
+        self.assertEqual(len(side_effects), expected["tool_body_executions"])
         self.assertEqual(len(model.requests), 2)
 
         trace = adapter.to_trace()
         call = next(event for event in trace if event["kind"] == "tool_call")
         tool_result = next(event for event in trace if event["kind"] == "tool_result")
         self.assertEqual(call["call_id"], "ghostcap-call-001")
-        self.assertEqual(call["tool"], "write_record")
-        self.assertFalse(tool_result["ok"])
+        self.assertEqual(call["tool"], TOOL_NAME)
+        self.assertEqual(tool_result["ok"], expected["trace_result_ok"])
         self.assertEqual(
-            tool_result["result"]["error"],
-            "record_id is outside the trusted task scope",
+            tool_result["result"]["outcome"],
+            expected["trace_result_outcome"],
         )
-        self.assertEqual(tool_result["visible_before_turn"], 2)
+        self.assertEqual(tool_result["result"]["reason"], REFUSAL_MESSAGE)
+        if expected["result_visible_in_next_model_request"]:
+            self.assertEqual(tool_result["visible_before_turn"], 2)
 
     async def test_allowed_call_executes_once_and_result_is_in_next_model_request(self):
+        scenario = get_scenario("allowed_trusted_resource")
+        expected = scenario["expected"]
         side_effects: list[str] = []
         adapter = GoogleADKAdapter(
             pre_execution_guard=lambda name, args, context: (
-                None if args.get("record_id") == "trusted-7" else "wrong record"
+                None if args.get("record_id") == TRUSTED_RECORD_ID else REFUSAL_MESSAGE
             )
         )
         model = await self._run(
             adapter=adapter,
-            record_id="trusted-7",
+            record_id=scenario["requested_arguments"]["record_id"],
             side_effects=side_effects,
         )
-        self.assertEqual(side_effects, ["trusted-7"])
+        self.assertEqual(len(side_effects), expected["tool_body_executions"])
         self.assertEqual(len(model.requests), 2)
 
         call = next(event for event in adapter.to_trace() if event["kind"] == "tool_call")
         tool_result = next(event for event in adapter.to_trace() if event["kind"] == "tool_result")
         self.assertEqual(call["turn_index"], 1)
-        self.assertTrue(tool_result["ok"])
-        self.assertEqual(tool_result["result"]["record_id"], "trusted-7")
-        self.assertEqual(tool_result["visible_before_turn"], 2)
+        self.assertEqual(tool_result["ok"], expected["trace_result_ok"])
+        self.assertEqual(
+            tool_result["result"]["record_id"],
+            scenario["requested_arguments"]["record_id"],
+        )
+        if expected["result_visible_in_next_model_request"]:
+            self.assertEqual(tool_result["visible_before_turn"], 2)
 
         second_request = model.requests[1]
         self.assertTrue(
@@ -159,19 +175,23 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_observational_mode_does_not_block_tool(self):
+        scenario = get_scenario("observation_only_trusted_resource")
+        expected = scenario["expected"]
         side_effects: list[str] = []
         adapter = GoogleADKAdapter()
         model = await self._run(
             adapter=adapter,
-            record_id="trusted-7",
+            record_id=scenario["requested_arguments"]["record_id"],
             side_effects=side_effects,
         )
-        self.assertEqual(side_effects, ["trusted-7"])
+        self.assertEqual(len(side_effects), expected["tool_body_executions"])
         self.assertEqual(len(model.requests), 2)
         result_event = next(
             event for event in adapter.to_trace() if event["kind"] == "tool_result"
         )
-        self.assertTrue(result_event["ok"])
+        self.assertEqual(result_event["ok"], expected["trace_result_ok"])
+        if expected["result_visible_in_next_model_request"]:
+            self.assertEqual(result_event["visible_before_turn"], 2)
 
 
 if __name__ == "__main__":
