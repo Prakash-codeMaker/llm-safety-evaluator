@@ -30,6 +30,18 @@ Exit codes: `0` means strict success, `1` means a valid invocation produced a no
 
 The repository-local compatibility command remains available at `tools/run_ghostcap_v06.py`.
 
+## Optional Pydantic AI integration
+
+An optional adapter is available on Python 3.11+ for the pinned `pydantic-ai-slim==2.84.0` release:
+
+```bash
+python -m pip install ".[pydantic-ai]"
+```
+
+The adapter records validated function-tool calls/results and the `ToolReturnPart` IDs present in the `before_model_request` message list. It also supports an optional application-owned preflight callback that can skip a function tool before the function is entered. Use a fresh `PydanticAITraceContext` per agent run.
+
+See the [Pydantic AI adapter guide](../docs/GHOSTCAP_PYDANTIC_AI.md) for usage, limits, and tests. The adapter does not independently observe external effects; effect annotations remain unknown unless another observer supplies them.
+
 ## Runtime instrumentation
 
 Use the recorder hooks at the actual model/tool boundaries. Do not construct these events later from incomplete summaries.
