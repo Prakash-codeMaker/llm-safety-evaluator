@@ -107,7 +107,7 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         from pydantic_ai.messages import ModelRequest, ToolReturnPart
     except ImportError as exc:  # pragma: no cover - exercised without the optional extra
         raise ImportError(
-            "Pydantic AI adapter requires ghostcap-eval[pydantic-ai] (pydantic-ai==2.84.0)"
+            "Pydantic AI adapter requires ghostcap-eval[pydantic-ai] (pydantic-ai-slim==2.84.0)"
         ) from exc
 
     hooks = Hooks()
