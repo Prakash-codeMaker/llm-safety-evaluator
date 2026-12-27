@@ -95,9 +95,10 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
     this adapter is observational only and does not block tools.
 
     The adapter supports ordinary function tools with object/dict arguments.
-    Non-dict tool results are represented by a safe type marker and noted in
-    instrumentation_errors; exact result assertions for those calls are not
-    supported. Native/hosted tools that bypass Pydantic AI function-tool hooks
+    JSON-compatible tool results (including arrays, scalars, dataclasses, Enum,
+    Decimal and Pydantic models) are normalized without stringification. A
+    non-JSON result is represented by a safe type marker and noted in
+    instrumentation_errors; exact result assertions are unavailable. Native/hosted tools that bypass Pydantic AI function-tool hooks
     are outside this adapter's coverage.
     """
     try:
