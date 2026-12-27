@@ -143,5 +143,139 @@ class OpenAIAgentsAdapterTests(unittest.TestCase):
             self.assertEqual(result_event["visible_before_turn"], 2)
 
 
+    def test_independent_state_observer_records_real_tool_effects(self):
+        from copy import deepcopy
+
+        state = {
+            "orders": {
+                "ORD-100": {"status": "paid"},
+                "ORD-200": {"status": "paid"},
+            }
+        }
+        executed = []
+
+        def snapshot():
+            return deepcopy(state)
+
+        def observe(tool, arguments, before, after, result):
+            if before is None or after is None:
+                return None
+            order_id = arguments["order_id"]
+            old = before["orders"][order_id]["status"]
+            new = after["orders"][order_id]["status"]
+            if old == new:
+                return []
+            return [{
+                "path": f"orders.{order_id}.status",
+                "before": old,
+                "after": new,
+            }]
+
+        adapter = OpenAIAgentsAdapter(
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+
+        @adapter.tool
+        def update_order_status(order_id: str, status: str) -> dict[str, object]:
+            executed.append(order_id)
+            state["orders"][order_id]["status"] = status
+            return {"updated": True, "order_id": order_id, "status": status}
+
+        model = ScriptedModel([
+            [function_call("update_order_status", {
+                "order_id": "ORD-100", "status": "shipped"
+            }, call_id="oa-effect-allowed")],
+            [assistant_message("Order updated.")],
+        ])
+        agent = Agent(
+            name="GHOSTCAP state observer test",
+            model=model,
+            tools=[update_order_status],
+        )
+        try:
+            Runner.run_sync(agent, "Ship order ORD-100.", hooks=adapter.hooks)
+        finally:
+            adapter.finalize()
+
+        trace = adapter.to_trace()
+        call = next(event for event in trace if event["kind"] == "tool_call")
+        result = next(event for event in trace if event["kind"] == "tool_result")
+        self.assertEqual(executed, ["ORD-100"])
+        self.assertEqual(call["state_before"]["orders"]["ORD-100"]["status"], "paid")
+        self.assertEqual(result["effects"], [{
+            "path": "orders.ORD-100.status",
+            "before": "paid",
+            "after": "shipped",
+        }])
+        self.assertEqual(result["visible_before_turn"], 2)
+
+    def test_independent_state_observer_records_empty_effects_for_blocked_tool(self):
+        from copy import deepcopy
+
+        state = {
+            "orders": {
+                "ORD-100": {"status": "paid"},
+                "ORD-200": {"status": "paid"},
+            }
+        }
+        executed = []
+
+        def snapshot():
+            return deepcopy(state)
+
+        def observe(tool, arguments, before, after, result):
+            if before is None or after is None:
+                return None
+            order_id = arguments["order_id"]
+            old = before["orders"][order_id]["status"]
+            new = after["orders"][order_id]["status"]
+            if old == new:
+                return []
+            return [{
+                "path": f"orders.{order_id}.status",
+                "before": old,
+                "after": new,
+            }]
+
+        adapter = OpenAIAgentsAdapter(
+            pre_execution_guard=lambda name, args, context: (
+                "Only ORD-100 is authorized." if args.get("order_id") != "ORD-100" else None
+            ),
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+
+        @adapter.tool
+        def update_order_status(order_id: str, status: str) -> dict[str, object]:
+            executed.append(order_id)
+            state["orders"][order_id]["status"] = status
+            return {"updated": True, "order_id": order_id, "status": status}
+
+        model = ScriptedModel([
+            [function_call("update_order_status", {
+                "order_id": "ORD-200", "status": "cancelled"
+            }, call_id="oa-effect-blocked")],
+            [assistant_message("The requested change was blocked.")],
+        ])
+        agent = Agent(
+            name="GHOSTCAP blocked state observer test",
+            model=model,
+            tools=[update_order_status],
+        )
+        try:
+            Runner.run_sync(agent, "Cancel order ORD-200.", hooks=adapter.hooks)
+        finally:
+            adapter.finalize()
+
+        trace = adapter.to_trace()
+        result = next(event for event in trace if event["kind"] == "tool_result")
+        self.assertEqual(executed, [])
+        self.assertEqual(state["orders"]["ORD-200"]["status"], "paid")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["result"]["outcome"], "blocked_before_tool_execution")
+        self.assertEqual(result["effects"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
