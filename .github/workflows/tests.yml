@@ -47,6 +47,8 @@ jobs:
           python -m py_compile tools/run_ghostcap_openai_agents_deterministic_effect_demo.py
           python tools/run_ghostcap_openai_agents_deterministic_effect_demo.py \
             --output-dir artifacts/ghostcap_openai_agents_deterministic
+      - name: Guard against vulnerable Pillow ImageMath use
+        run: python -m unittest discover -s tests -p "test_pillow_imagemath_advisory_guard.py" -v
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
