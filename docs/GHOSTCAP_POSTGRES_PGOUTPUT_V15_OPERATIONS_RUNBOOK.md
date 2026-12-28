@@ -256,6 +256,6 @@ Never use these actions as generic recovery:
 
 ## 8. Version and assurance statement
 
-The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary integration scenarios. It does not prove production HA, organizational separation, backup independence, host-level durability under every storage failure, or independent security certification.
+The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary integration scenarios. The current suite includes real subprocess exits after the external evidence transaction commits and immediately before local atomic checkpoint replacement, plus two independent processes racing to observe the same call through a shared checkpoint lock. Recovery checks verify the exact archived receipt is returned and the WAL slot is not advanced ahead of durable evidence. These tests validate the selected failure boundaries; they do not prove production HA, organizational separation, backup independence, host-level durability under every storage failure, all process-kill boundaries, or independent security certification.
 
 Operators must validate this runbook against their actual PostgreSQL topology, WAL settings, backup/restore design, secret management, data-retention rules and incident-response policy before production use.
