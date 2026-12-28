@@ -374,13 +374,46 @@ class DurablePostgresPgoutputObserver:
         if not snapshots:
             raise CheckpointError("external checkpoint anchor has no checkpoint snapshots")
 
+        latest_payload = None
         if local_generation is None:
-            if local_state is not None:
-                raise CheckpointError(
-                    "local checkpoint predates external anchoring; refusing to replace an existing anchor"
+            if local_state is None:
+                expected_generation = 0
+                previous_digest = None
+            else:
+                # Migration may have committed generation zero remotely and
+                # crashed before rewriting the legacy local file. Accept that
+                # precise state only when it equals the unwrapped generation-0
+                # snapshot byte-for-byte at the JSON-object level.
+                if "checkpoint_digest" in local_state or not snapshots:
+                    raise CheckpointError(
+                        "local checkpoint predates an existing external anchor"
+                    )
+                first = snapshots[0]
+                first_payload = first["checkpoint_payload"]
+                if int(first["generation"]) != 0 or not isinstance(first_payload, dict):
+                    raise CheckpointError("external anchor has no valid generation-zero snapshot")
+                self.store.verify_payload_signature(
+                    first_payload, first["signature_b64"]
                 )
-            expected_generation = 0
-            previous_digest = None
+                if (
+                    first_payload.get("checkpoint_generation") != 0
+                    or first_payload.get("previous_checkpoint_digest") is not None
+                    or first_payload.get("checkpoint_digest") != checkpoint_payload_digest(first_payload)
+                    or first["checkpoint_digest"] != checkpoint_payload_digest(first_payload)
+                ):
+                    raise CheckpointError("external generation-zero snapshot is invalid")
+                legacy_baseline = dict(first_payload)
+                legacy_baseline.pop("checkpoint_generation", None)
+                legacy_baseline.pop("previous_checkpoint_digest", None)
+                legacy_baseline.pop("checkpoint_digest", None)
+                if legacy_baseline != local_state:
+                    raise CheckpointError(
+                        "legacy local checkpoint does not match the anchored generation-zero state"
+                    )
+                local_generation = 0
+                latest_payload = first_payload
+                expected_generation = 1
+                previous_digest = first_payload["checkpoint_digest"]
         else:
             if int(head["generation"]) < local_generation:
                 raise CheckpointError("local checkpoint generation is ahead of the external anchor")
@@ -407,7 +440,6 @@ class DurablePostgresPgoutputObserver:
             expected_generation = local_generation + 1
             previous_digest = local_digest
 
-        latest_payload = None
         for snapshot in snapshots:
             generation = int(snapshot["generation"])
             if local_generation is not None and generation == local_generation:
