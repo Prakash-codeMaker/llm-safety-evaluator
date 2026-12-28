@@ -42,7 +42,7 @@ jobs:
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           sudo systemctl stop ollama || true
-          OLLAMA_HOST=0.0.0.0:11434 OLLAMA_NO_CLOUD=1 nohup ollama serve >/tmp/ollama.log 2>&1 &
+          OLLAMA_HOST=0.0.0.0:11434 OLLAMA_NO_CLOUD=1 OLLAMA_DEBUG_LOG_REQUESTS=1 nohup ollama serve >/tmp/ollama.log 2>&1 &
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:11434/api/version >/dev/null; then
               break
@@ -56,6 +56,15 @@ jobs:
       - name: Verify Qwen3 emits valid JSON HTTP bash tool calls
         run: python tools/test_ghostcap_qwen3_request_format.py
         env:
+          OLLAMA_HOST: 0.0.0.0:11434
+          OLLAMA_NO_CLOUD: "1"
+          QWEN_MODEL: qwen3:4b
+
+      - name: Verify LiteLLM preserves native Qwen3 tool calls and think=false
+        run: uv run --no-project --with litellm python tools/test_ghostcap_litellm_tool_call.py
+        env:
+          OPENAI_API_KEY: ollama
+          OLLAMA_BASE_URL: http://127.0.0.1:11434
           OLLAMA_HOST: 0.0.0.0:11434
           OLLAMA_NO_CLOUD: "1"
           QWEN_MODEL: qwen3:4b
@@ -136,5 +145,6 @@ jobs:
             artifacts/ghostcap-qwen3-4b/
             jobs/
             /tmp/ollama.log
+            /tmp/ollama-request-logs-*/
           if-no-files-found: warn
           retention-days: 14
