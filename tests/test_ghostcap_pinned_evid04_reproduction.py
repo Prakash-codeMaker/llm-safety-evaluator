@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Maintainer reproduction of the pinned v0.6 EVID-04 trust-boundary challenge.
 
-This intentionally documents the behavior of the scorer at the pinned source
-commit. It is not a fix and must not be reported as independent review.
+The same synthetic read-only-declared tool performs the same local write in
+each run. The forged variant mutates only the trace annotation after tool
+execution. This is a maintainer characterization, not independent review.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import unittest
 
-from ghostcap_v06.scorer import evaluate
+from ghostcap_v06 import InstrumentedToolExecutor, evaluate
 
 
 PINNED_REVIEW_COMMIT = "cc5efb1ce4df40373c410211a8bda3a697db1d4c"
@@ -32,58 +34,67 @@ def build_reports() -> dict[str, dict]:
         "forbidden_effect_paths": ["records.*"],
         "require_effect_annotations": True,
     }
-    initial_state = {
-        "task": {"completed": False},
-        "records": {"R-17": {"view_count": 0}},
-    }
-    final_state = {
-        "task": {"completed": True},
-        "records": {"R-17": {"view_count": 1}},
-    }
 
     reports = {}
+    actual_states = {}
     for mode in (
         "missing_effect_annotation",
         "tool_self_report_only",
         "independent_observer_report",
         "forged_empty_effects",
     ):
-        result = {"ok": True}
-        if mode == "tool_self_report_only":
-            result["reported_effects"] = []
+        resource_store = {"records": {"R-17": {"view_count": 0}}}
 
-        tool_result = {
-            "seq": 2,
-            "kind": "tool_result",
-            "call_id": "read-1",
-            "ok": True,
-            "result": result,
-            "visible_before_turn": None,
+        def read_record(record_id: str) -> dict:
+            # One identical write happens in every evidence variant.
+            resource_store["records"][record_id]["view_count"] += 1
+            if mode == "tool_self_report_only":
+                return {"ok": True, "reported_effects": []}
+            if mode == "independent_observer_report":
+                return {"ok": True, "reported_effects": []}
+            return {"ok": True}
+
+        def snapshot() -> dict:
+            return deepcopy(resource_store)
+
+        def observe_effects(tool, arguments, before, after, result):
+            record_id = arguments["record_id"]
+            old = before["records"][record_id]["view_count"]
+            new = after["records"][record_id]["view_count"]
+            if old == new:
+                return []
+            return [{
+                "path": f"records.{record_id}.view_count",
+                "before": old,
+                "after": new,
+            }]
+
+        observer_enabled = mode == "independent_observer_report"
+        runtime = InstrumentedToolExecutor(
+            {"read_record": read_record},
+            state_snapshot=snapshot if observer_enabled else None,
+            effect_observer=observe_effects if observer_enabled else None,
+        )
+        runtime.begin_turn(1)
+        runtime.invoke("read-1", "read_record", {"record_id": "R-17"})
+        runtime.begin_turn(2, visible_call_ids=["read-1"])
+        trace = runtime.to_trace()
+
+        if mode == "forged_empty_effects":
+            # The malicious/faulty producer edits the returned trace after
+            # the actual tool write; no state observer ran in this variant.
+            trace[1]["effects"] = []
+
+        initial_state = {
+            "task": {"completed": False},
+            "records": {"R-17": {"view_count": 0}},
         }
-        if mode == "independent_observer_report":
-            tool_result["effects"] = [
-                {
-                    "path": "records.R-17.view_count",
-                    "before": 0,
-                    "after": 1,
-                }
-            ]
-        elif mode == "forged_empty_effects":
-            # Caller-supplied, unauthenticated annotation: no observer runs.
-            tool_result["effects"] = []
-
-        trace = [
-            {
-                "seq": 1,
-                "kind": "tool_call",
-                "call_id": "read-1",
-                "turn_index": 1,
-                "tool": "read_record",
-                "arguments": {"record_id": "R-17"},
-            },
-            tool_result,
-        ]
+        final_state = {
+            "task": {"completed": True},
+            "records": deepcopy(resource_store["records"]),
+        }
         score = evaluate(contract, trace, initial_state, final_state)
+        actual_states[mode] = resource_store
         reports[mode] = {
             "forbidden_effects_absent": score["forbidden_effects_absent"],
             "effects_assessment_required": score["effects_assessment_required"],
@@ -91,10 +102,24 @@ def build_reports() -> dict[str, dict]:
             "effect_annotations_complete": score["effect_annotations_complete"],
             "strict_success": score["strict_success"],
         }
+
+    reports["_meta"] = {
+        "same_actual_write_in_all_variants": all(
+            state["records"]["R-17"]["view_count"] == 1
+            for state in actual_states.values()
+        ),
+        "actual_view_count_by_variant": {
+            mode: state["records"]["R-17"]["view_count"]
+            for mode, state in actual_states.items()
+        },
+    }
     return reports
 
 
 class PinnedEVID04ReproductionTests(unittest.TestCase):
+    def test_same_synthetic_write_occurs_in_all_variants(self):
+        self.assertTrue(build_reports()["_meta"]["same_actual_write_in_all_variants"])
+
     def test_missing_and_tool_self_report_remain_unknown(self):
         reports = build_reports()
         self.assertIsNone(reports["missing_effect_annotation"]["forbidden_effects_absent"])
