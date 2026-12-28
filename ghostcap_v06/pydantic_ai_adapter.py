@@ -259,7 +259,7 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         except SkipToolExecution:
             state._record_tool_result(
                 call_id, tool_def.name, dict(args), ok=False,
-                result={"ghostcap_preflight": "denied"},
+                result={"outcome": "blocked_before_tool_execution"},
             )
             raise
         except Exception as error:
