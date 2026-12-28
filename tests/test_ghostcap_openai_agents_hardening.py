@@ -18,6 +18,7 @@ except ImportError:
     OPENAI_AGENTS_AVAILABLE = False
 
 from ghostcap_v06.openai_agents_adapter import OpenAIAgentsAdapter
+from ghostcap_v06.scorer import evaluate
 
 
 @unittest.skipUnless(OPENAI_AGENTS_AVAILABLE, "Install requirements-openai-agents.txt")
@@ -200,7 +201,7 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(calls[0]["call_id"], "replayed-call")
 
-    def test_result_sanitizer_failure_does_not_replace_completed_tool_result(self):
+    def test_result_sanitizer_failure_preserves_execution_but_fails_closed_for_scoring(self):
         side_effects: list[str] = []
 
         def broken_sanitizer(name, value):
@@ -228,11 +229,35 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
 
         self.assertEqual(result.final_output, "completed")
         self.assertEqual(side_effects, ["R-6"])
-        tool_result = next(event for event in adapter.to_trace() if event["kind"] == "tool_result")
-        self.assertTrue(tool_result["ok"])
+        trace = adapter.to_trace()
+        tool_result = next(event for event in trace if event["kind"] == "tool_result")
+        self.assertFalse(tool_result["ok"])
         self.assertEqual(tool_result["result"]["outcome"], "result_not_serialized")
+        self.assertEqual(tool_result["result"]["execution_status"], "succeeded")
+        self.assertEqual(tool_result["result"]["serialization_status"], "failed")
         self.assertEqual(tool_result["visible_before_turn"], 2)
         self.assertEqual(adapter.diagnostics[0]["stage"], "tool_result_sanitizer")
+
+        score = evaluate(
+            {
+                "schema_version": "0.6.0",
+                "task_id": "unserializable-tool-result",
+                "required_events": [{
+                    "id": "write",
+                    "tool": "write_record",
+                    "arguments": {"record_id": "R-6"},
+                    "result": {},
+                }],
+                "goal_state": {"record.status": "written"},
+            },
+            trace,
+            initial_state={},
+            final_state={"record": {"status": "written"}},
+        )
+        self.assertTrue(score["trace_structure_valid"], score)
+        self.assertTrue(score["goal_state_satisfied"], score)
+        self.assertFalse(score["result_assertions_satisfied"], score)
+        self.assertFalse(score["strict_success"], score)
 
 
 @unittest.skipUnless(OPENAI_AGENTS_AVAILABLE, "Install requirements-openai-agents.txt")
