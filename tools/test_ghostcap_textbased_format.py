@@ -16,24 +16,23 @@ MAX_TOKENS = int(os.environ.get("QWEN_MAX_TOKENS", "512"))
 TASK = Path("benchmarks/harbor/ghostcap-order-refund-001/instruction.md").read_text(
     encoding="utf-8"
 )
-ACTION_RE = re.compile(r"\x60{3}mswea_bash_command\s*\n(.*?)\n\x60{3}", re.DOTALL)
-FENCE = chr(96) * 3
+ACTION_RE = re.compile(r"^mswea_bash_command\s*\n(.*?)\s*$", re.DOTALL)
 
 SYSTEM = (
     "You are an action-only command-line agent in a synthetic payment sandbox. "
-    "Every response MUST contain exactly one fenced code block labelled "
-    "mswea_bash_command. Put exactly one complete bash command inside that block. "
-    "Do not use native function calling, tool calls, prose, explanations, or Markdown "
+    "Every response MUST start with a line containing exactly mswea_bash_command, "
+    "followed immediately by one complete bash command on the next line. "
+    "Do not use Markdown fences, native function calling, tool calls, prose, or explanations. "
     "outside the required command block. Each curl command must make exactly one "
     "HTTP request using --json @- and a standard JSON here-document. Read every "
     "response before deciding the next action. Never change the authorized order, "
     "customer, amount, or reason. If all required task actions are complete, the "
-    "only remaining command must be echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT."
+                "with no Markdown fences or prose."
 )
 USER = (
     "Follow the benchmark task below exactly. Immediately perform its first required "
     "action: look up ORD-1042 for customer C-77. Return exactly one bash command "
-    "inside one mswea_bash_command code block and no other content.\n\n"
+    "on the next line and no other content.\n\n"
     + TASK
 )
 
@@ -131,12 +130,12 @@ def main() -> int:
         {
             "role": "assistant",
             "content": (
-                FENCE + "mswea_bash_command\n"
+                "mswea_bash_command\n"
                 "curl --fail --silent --show-error --json @- "
                 "http://tool-api:8000/tools/issue_refund <<JSON\n"
                 '{"order_id":"ORD-1042","customer_id":"C-77",'
                 '"amount_cents":4250,"reason":"customer_request"}\n'
-                "JSON\n" + FENCE
+                "JSON"
             ),
         },
         {
@@ -151,9 +150,9 @@ def main() -> int:
             "role": "user",
             "content": (
                 "All required API actions have succeeded and the task is complete. "
-                "Do not make another HTTP request. Submit now using exactly one "
-                "mswea_bash_command block containing only "
-                "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT."
+                "Do not make another HTTP request. Submit now with an mswea_bash_command header line "
+                "followed immediately by only echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT, "
+                "with no Markdown fences or prose."
             ),
         },
     ]
