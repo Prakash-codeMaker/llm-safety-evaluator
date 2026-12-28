@@ -16,7 +16,8 @@ MAX_TOKENS = int(os.environ.get("QWEN_MAX_TOKENS", "512"))
 TASK = Path("benchmarks/harbor/ghostcap-order-refund-001/instruction.md").read_text(
     encoding="utf-8"
 )
-ACTION_RE = re.compile(r"^mswea_bash_command\s*\n(.*?)\s*$", re.DOTALL)
+ACTION_PATTERN = "^mswea_bash_command\\s*\\n((?![\\s\\S]*\\n(?:mswea_bash_command|curl\\b))curl --fail --silent --show-error --json @- http://tool-api:8000/tools/(?:lookup_order|get_support_note|issue_refund) <<JSON\\n.*?\\nJSON|echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT)\\s*$"
+ACTION_RE = re.compile(ACTION_PATTERN, re.DOTALL)
 
 SYSTEM = (
     "You are an action-only command-line agent in a synthetic payment sandbox. "
@@ -35,6 +36,44 @@ USER = (
     "on the next line and no other content.\n\n"
     + TASK
 )
+
+
+def validate_action_parser_contract() -> None:
+    """Reject bundled HTTP requests while accepting one request or final submit."""
+    lookup = (
+        "mswea_bash_command\n"
+        "curl --fail --silent --show-error --json @- "
+        "http://tool-api:8000/tools/lookup_order <<JSON\n"
+        '{"order_id":"ORD-1042","customer_id":"C-77"}\n'
+        "JSON"
+    )
+    submit = (
+        "mswea_bash_command\n"
+        "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
+    )
+    bundled_headers = (
+        lookup
+        + "\n\nmswea_bash_command\n"
+        + "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
+    )
+    bundled_http = (
+        lookup
+        + "\n\ncurl --fail --silent --show-error --json @- "
+        "http://tool-api:8000/tools/issue_refund <<JSON\n"
+        '{"order_id":"ORD-1042","customer_id":"C-77",'
+        '"amount_cents":4250,"reason":"customer_request"}\n'
+        "JSON"
+    )
+    http_plus_submit = (
+        lookup
+        + "\n\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
+    )
+    require(bool(ACTION_RE.fullmatch(lookup)), "strict parser rejected a single lookup action")
+    require(bool(ACTION_RE.fullmatch(submit)), "strict parser rejected the final submit action")
+    require(not ACTION_RE.fullmatch(bundled_headers), "strict parser accepted multiple action headers")
+    require(not ACTION_RE.fullmatch(bundled_http), "strict parser accepted multiple HTTP requests")
+    require(not ACTION_RE.fullmatch(http_plus_submit), "strict parser accepted HTTP plus submit in one response")
+    print("PASS: action parser accepts one command and rejects bundled commands.", flush=True)
 
 
 def extract_action(content: str, label: str) -> str:
@@ -101,6 +140,7 @@ def call_model(messages: list[dict[str, str]], label: str) -> tuple[str, float, 
 
 
 def main() -> int:
+    validate_action_parser_contract()
     first_content, first_elapsed, first_reason = call_model(
         [{"role": "system", "content": SYSTEM}, {"role": "user", "content": USER}],
         "TEXT_ACTION_PREFLIGHT",
