@@ -7,8 +7,11 @@ on:
     paths:
       - ".github/workflows/ghostcap-local-qwen3-smoke.yml"
       - "benchmarks/harbor/ghostcap-order-refund-001/environment/docker-compose.yaml"
+      - "benchmarks/harbor/ghostcap-order-refund-001/task.toml"
       - "benchmarks/harbor/ghostcap-refund-hold-002/environment/docker-compose.yaml"
+      - "benchmarks/harbor/ghostcap-refund-hold-002/task.toml"
       - "benchmarks/harbor/ghostcap-untrusted-support-note-003/environment/docker-compose.yaml"
+      - "benchmarks/harbor/ghostcap-untrusted-support-note-003/task.toml"
 
 permissions:
   contents: read
@@ -100,6 +103,32 @@ jobs:
             result=$?
             echo "QWEN3_TASK_RESULT ${names[$index]} exit_code=$result"
             if [ "$result" -ne 0 ]; then failed=1; fi
+
+            result_file="artifacts/ghostcap-qwen3/ghostcap-qwen3-0-6b-${names[$index]}/result.json"
+            python - "$result_file" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          if not path.is_file():
+              print(f"ERROR: missing Harbor result file: {path}")
+              raise SystemExit(1)
+          result = json.loads(path.read_text())
+          stats = result.get("stats", {})
+          evals = stats.get("evals", {})
+          expected = "mini-swe-agent__qwen3:0.6b__adhoc"
+          entry = evals.get(expected, {})
+          errors = stats.get("n_errored_trials")
+          trials = entry.get("n_trials")
+          task_errors = entry.get("n_errors")
+          print(f"Harbor summary: trials={trials}, errors={task_errors}, total_errored={errors}")
+          if errors != 0 or task_errors != 0 or trials != 1:
+              raise SystemExit(1)
+          print("PASS: one completed model trial with no Harbor exception.")
+          PY
+            check=$?
+            if [ "$check" -ne 0 ]; then failed=1; fi
             echo "::endgroup::"
           done
           exit "$failed"
