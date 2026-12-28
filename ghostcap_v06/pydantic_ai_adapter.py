@@ -283,9 +283,10 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
                 result={"outcome": "blocked_before_tool_execution"},
             )
             raise
-        except Exception as error:
-            # An exception may occur after a partial write; observe state before
-            # recording the outcome, but never claim no effect without an observer.
+        except BaseException as error:
+            # Cancellation and interruption can happen after a partial commit.
+            # Observe the state boundary, retain the failure, then propagate the
+            # original BaseException without converting it to a successful result.
             state._record_tool_result(
                 call_id, tool_def.name, dict(args), ok=False,
                 result={"error_type": type(error).__name__},
