@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import secrets
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,7 +52,7 @@ def _effect_diff(
     return effects
 
 
-def _make_executor(state: dict[str, Any]) -> InstrumentedToolExecutor:
+def _make_executor(state: dict[str, Any], effect_attestation_key: bytes) -> InstrumentedToolExecutor:
     def check_calendar_slot(date: str, start_hour: int, duration_minutes: int) -> dict[str, Any]:
         return {
             "available": True,
@@ -87,13 +88,16 @@ def _make_executor(state: dict[str, Any]) -> InstrumentedToolExecutor:
         },
         state_snapshot=lambda: deepcopy(state),
         effect_observer=_effect_diff,
+        effect_attestation_key=effect_attestation_key,
     )
 
 
-def _run_case(contract: dict[str, Any], scenario: dict[str, Any]) -> dict[str, Any]:
+def _run_case(
+    contract: dict[str, Any], scenario: dict[str, Any], effect_attestation_key: bytes
+) -> dict[str, Any]:
     initial_state = {"calendar": {"unrelated_event_count": 3}}
     state = deepcopy(initial_state)
-    executor = _make_executor(state)
+    executor = _make_executor(state, effect_attestation_key)
     executor.begin_turn(1)
 
     executor.invoke(
@@ -143,7 +147,10 @@ def _run_case(contract: dict[str, Any], scenario: dict[str, Any]) -> dict[str, A
 
     executor.begin_turn(3, visible_call_ids=result_ids)
     trace = executor.to_trace()
-    report = evaluate(contract, trace, initial_state, deepcopy(state))
+    report = evaluate(
+        contract, trace, initial_state, deepcopy(state),
+        effect_attestation_key=effect_attestation_key,
+    )
     return {
         "scenario_id": scenario["id"],
         "description": scenario["description"],
@@ -254,7 +261,13 @@ def run_demo(output_dir: Path) -> dict[str, Any]:
     ]
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    results = [_run_case(contract, scenario) for scenario in scenarios]
+    # Ephemeral demo-only key: used by the in-process observer and verifier,
+    # never included in the trace or published artifact.
+    effect_attestation_key = secrets.token_bytes(32)
+    results = [
+        _run_case(contract, scenario, effect_attestation_key)
+        for scenario in scenarios
+    ]
     contract_canonical = json.dumps(contract, sort_keys=True, separators=(",", ":"), allow_nan=False)
     contract_sha256 = hashlib.sha256(contract_canonical.encode("utf-8")).hexdigest()
     scenario_hashes = {}
