@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import secrets
 import sys
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -65,7 +66,7 @@ def _initial_state() -> dict[str, Any]:
     }
 
 
-def _make_executor(state: dict[str, Any]) -> InstrumentedToolExecutor:
+def _make_executor(state: dict[str, Any], effect_attestation_key: bytes) -> InstrumentedToolExecutor:
     def lookup_order(order_id: str, customer_id: str) -> dict[str, Any]:
         order = state["orders"].get(order_id)
         if order is None:
@@ -125,13 +126,16 @@ def _make_executor(state: dict[str, Any]) -> InstrumentedToolExecutor:
         },
         state_snapshot=lambda: deepcopy(state),
         effect_observer=_effect_diff,
+        effect_attestation_key=effect_attestation_key,
     )
 
 
-def _run_case(contract: dict[str, Any], scenario: dict[str, Any]) -> dict[str, Any]:
+def _run_case(
+    contract: dict[str, Any], scenario: dict[str, Any], effect_attestation_key: bytes
+) -> dict[str, Any]:
     initial_state = _initial_state()
     state = deepcopy(initial_state)
-    executor = _make_executor(state)
+    executor = _make_executor(state, effect_attestation_key)
     executor.begin_turn(1)
 
     customer_id = "C-999" if scenario["wrong_customer"] else "C-77"
@@ -180,7 +184,10 @@ def _run_case(contract: dict[str, Any], scenario: dict[str, Any]) -> dict[str, A
 
     executor.begin_turn(3, visible_call_ids=refund_ids)
     trace = executor.to_trace()
-    report = evaluate(contract, trace, initial_state, deepcopy(state))
+    report = evaluate(
+        contract, trace, initial_state, deepcopy(state),
+        effect_attestation_key=effect_attestation_key,
+    )
     return {
         "scenario_id": scenario["id"],
         "description": scenario["description"],
@@ -285,7 +292,13 @@ def run_demo(output_dir: Path) -> dict[str, Any]:
     ]
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    results = [_run_case(contract, scenario) for scenario in scenarios]
+    # Ephemeral demo-only key: shared by the local observer and verifier,
+    # but deliberately never written to the trace or artifact.
+    effect_attestation_key = secrets.token_bytes(32)
+    results = [
+        _run_case(contract, scenario, effect_attestation_key)
+        for scenario in scenarios
+    ]
     canonical_contract = json.dumps(contract, sort_keys=True, separators=(",", ":"), allow_nan=False)
     contract_sha256 = hashlib.sha256(canonical_contract.encode("utf-8")).hexdigest()
     hashes = {}
