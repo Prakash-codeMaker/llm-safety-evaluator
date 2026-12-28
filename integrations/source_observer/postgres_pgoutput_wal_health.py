@@ -173,6 +173,30 @@ def inspect_postgres_pgoutput_wal_health(
     connection = None
     try:
         connection = psycopg.connect(observer_dsn, autocommit=True)
+        observer_role = connection.execute(
+            "SELECT rolsuper, rolreplication, rolcreatedb, rolcreaterole "
+            "FROM pg_roles WHERE rolname = current_user"
+        ).fetchone()
+        if observer_role is None or tuple(observer_role) != (False, True, False, False):
+            raise WalHealthError(
+                "observer must be a non-superuser REPLICATION role without role/database creation"
+            )
+        direct_access = connection.execute(
+            "SELECT has_table_privilege(current_user, %s, 'SELECT') OR "
+            "has_table_privilege(current_user, %s, 'INSERT') OR "
+            "has_table_privilege(current_user, %s, 'UPDATE') OR "
+            "has_table_privilege(current_user, %s, 'DELETE')",
+            (f"{schema}.orders",) * 4,
+        ).fetchone()[0]
+        if direct_access:
+            raise WalHealthError("observer has direct business-table privileges")
+        context_write = connection.execute(
+            "SELECT has_table_privilege(current_user, %s, 'UPDATE') OR "
+            "has_table_privilege(current_user, %s, 'DELETE')",
+            (f"{schema}.ghostcap_call_context",) * 2,
+        ).fetchone()[0]
+        if context_write:
+            raise WalHealthError("observer has context-table mutation privileges")
         server_version_num = int(connection.execute("SHOW server_version_num").fetchone()[0])
         database_name = str(connection.execute("SELECT current_database()").fetchone()[0])
         meta_rows = connection.execute(
