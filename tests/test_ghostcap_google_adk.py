@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 
 try:
@@ -200,12 +201,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         state_data = {"records": {"R-9": {"status": "active"}}}
 
         def snapshot():
-            from copy import deepcopy
-            return snapshot_state(state_data)
-
-        def snapshot_state(value):
-            from copy import deepcopy
-            return deepcopy(value)
+            return deepcopy(state_data)
 
         def observe(tool_name, arguments, before, after, result):
             old = before["records"]["R-9"]["status"]
