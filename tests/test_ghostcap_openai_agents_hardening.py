@@ -237,8 +237,18 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
 
 @unittest.skipUnless(OPENAI_AGENTS_AVAILABLE, "Install requirements-openai-agents.txt")
 class OpenAIAgentsAdapterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_parallel_function_calls_are_recorded_and_visible_independently(self):
-        adapter = OpenAIAgentsAdapter()
+    async def test_parallel_function_calls_keep_per_call_effects_unknown(self):
+        from copy import deepcopy
+
+        state_data: dict[str, dict[str, object]] = {}
+        adapter = OpenAIAgentsAdapter(
+            state_snapshot=lambda: deepcopy(state_data),
+            effect_observer=lambda tool, args, before, after, result: [
+                {"path": f"records.{key}", "before": before.get(key), "after": after.get(key)}
+                for key in sorted(set(before) | set(after))
+                if before.get(key) != after.get(key)
+            ],
+        )
         both_entered = asyncio.Event()
         entered: set[str] = set()
         completed: set[str] = set()
@@ -249,6 +259,7 @@ class OpenAIAgentsAdapterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             if len(entered) == 2:
                 both_entered.set()
             await asyncio.wait_for(both_entered.wait(), timeout=5)
+            state_data[record_id] = {"saved": True}
             completed.add(record_id)
             return {"saved": True, "record_id": record_id}
 
@@ -279,7 +290,11 @@ class OpenAIAgentsAdapterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({event["call_id"] for event in calls}, {"parallel-call-A", "parallel-call-B"})
         self.assertEqual({event["call_id"] for event in results}, {"parallel-call-A", "parallel-call-B"})
         self.assertEqual({event["visible_before_turn"] for event in results}, {2})
-        self.assertEqual(adapter.diagnostics, [])
+        self.assertTrue(all("effects" not in event for event in results))
+        self.assertEqual(
+            [item["stage"] for item in adapter.diagnostics],
+            ["effect_observation_concurrent_tool_calls"] * 2,
+        )
 
 
 if __name__ == "__main__":
