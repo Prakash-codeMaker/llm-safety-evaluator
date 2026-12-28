@@ -146,7 +146,7 @@ def _validate_receipt_payload_shape(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return ["payload must be an object"]
     missing = sorted(RECEIPT_PAYLOAD_FIELDS - set(payload))
-    extra = sorted(set(payload) - RECEIPT_PAYLOAD_FIELDS)
+    extra = sorted((str(key) for key in set(payload) - RECEIPT_PAYLOAD_FIELDS))
     if missing:
         errors.append("payload is missing fields: " + ", ".join(missing))
     if extra:
@@ -172,7 +172,8 @@ def _validate_receipt_payload_shape(payload: Any) -> list[str]:
         if field in payload and not _is_sha256(payload[field]):
             errors.append(f"payload.{field} must be a lowercase SHA-256 hex digest")
 
-    if payload.get("coverage_status") not in {"complete", "partial", "unavailable"}:
+    coverage_status = payload.get("coverage_status")
+    if not isinstance(coverage_status, str) or coverage_status not in ("complete", "partial", "unavailable"):
         errors.append("payload.coverage_status must be complete, partial, or unavailable")
     effects = payload.get("effects")
     if not isinstance(effects, list):
