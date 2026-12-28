@@ -1,0 +1,37 @@
+name: Telegraph account-backed MCP evidence
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  account-backed-mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Install MCP client SDK
+        run: npm install --no-save @modelcontextprotocol/sdk@1.29.0
+      - name: Make one capped, mission-related Telegraph MCP request
+        env:
+          TELEGRAPH_API_KEY: ${{ secrets.TELEGRAPH_API_KEY }}
+          TELEGRAPH_KEY_PAYMENT: escrow
+          TELEGRAPH_DAILY_LIMIT_USD: "0.01"
+          TELEGRAPH_MAX_ASK_USD: "0.01"
+          TELEGRAPH_MAX_BUDGET_USDC: "10000"
+          GHOSTCAP_TELEGRAPH_MCP_EVIDENCE_OUTPUT: artifacts/telegraph_account_mcp_evidence.json
+        run: node tools/telegraph_account_mcp_evidence.mjs
+      - name: Upload MCP receipt evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-telegraph-account-mcp-evidence
+          path: artifacts/telegraph_account_mcp_evidence.json
+          if-no-files-found: error
+          retention-days: 90
