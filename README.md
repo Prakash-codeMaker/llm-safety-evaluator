@@ -98,6 +98,7 @@ These commands run local/provider-free tests and scripted model doubles. They do
 - [OWASP Agentic Evidence v0.1 exporter](docs/GHOSTCAP_OWASP_EXPORT.md)
 - [Effect-evidence scenario and trust boundaries](docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md)
 - [Cross-framework benchmark](docs/GHOSTCAP_CROSS_FRAMEWORK_BENCHMARK.md)
+- [Effect-observation and evidence-integrity review](docs/GHOSTCAP_EFFECT_OBSERVATION_REVIEW.md)
 - [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
 - [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
 - [Design-partner launch kit](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
