@@ -38,6 +38,8 @@ The deterministic demo writes one JSON report per variant and prints a summary. 
 - In this demo, the observer reads a separate in-memory mock resource store. This proves only that the scripted observer observed the write in that synthetic store.
 - A real deployment would need a source-of-truth observer outside the executing tool's trust domain, an invocation-unique binding (such as an idempotency key recorded by the resource), and a bounded observation window.
 - A point-in-time read showing no change would not prove absence if the write could still arrive later.
+- Concurrent tool calls can make a global before/after diff ambiguous. The framework adapters now omit per-call effect annotations for all overlapping calls instead of assigning the combined delta to one of them.
+- This overlap detector covers calls routed through the same adapter instance only; background jobs, other processes and uninstrumented writers require separate isolation or observation.
 - Effect annotations are only as complete as their declared observation scope. Missing paths, systems, or event sources must remain unknown.
 
 ## Alignment
