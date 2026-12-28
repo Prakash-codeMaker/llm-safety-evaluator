@@ -221,6 +221,13 @@ class PostgresEvidenceStore:
             raise EvidenceStoreError(
                 "evidence writer requires schema USAGE and must not have schema CREATE"
             )
+        schema_owner = connection.execute(
+            "SELECT n.nspowner = r.oid FROM pg_namespace n "
+            "JOIN pg_roles r ON r.rolname = current_user WHERE n.nspname = %s",
+            (self.schema,),
+        ).fetchone()
+        if schema_owner is None or schema_owner[0]:
+            raise EvidenceStoreError("evidence writer must not own the evidence schema")
         for name in ("checkpoint_snapshots", "receipt_archive"):
             table = self._table(name)
             privileges = connection.execute(
@@ -262,6 +269,13 @@ class PostgresEvidenceStore:
             raise EvidenceStoreError(
                 "anchor writer permissions must be SELECT/INSERT/UPDATE only"
             )
+        anchor_owner = connection.execute(
+            "SELECT pg_get_userbyid(c.relowner) = current_user "
+            "FROM pg_class c WHERE c.oid = to_regclass(%s)",
+            (anchor,),
+        ).fetchone()
+        if anchor_owner is None or anchor_owner[0]:
+            raise EvidenceStoreError("evidence writer must not own checkpoint_anchor_heads")
 
     @staticmethod
     def _head_values(payload: dict[str, Any], receipt_digest: str | None):
