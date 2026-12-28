@@ -23,18 +23,19 @@ class GhostcapCliTests(unittest.TestCase):
             "--out", str(report),
         ]
 
-    def test_saved_report_uses_private_file_and_compact_stdout(self):
+    def test_saved_unsigned_report_fails_closed_and_uses_compact_stdout(self):
         with tempfile.TemporaryDirectory() as directory:
             report_path = Path(directory) / "report.json"
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 exit_code = main(self._args(report_path))
-            self.assertEqual(exit_code, 0)
+            self.assertEqual(exit_code, 1)
             self.assertTrue(report_path.exists())
             saved = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertTrue(saved["strict_success"])
+            self.assertFalse(saved["strict_success"])
+            self.assertEqual(saved["effect_attestations_missing_call_ids"], ["slot", "create"])
             summary = json.loads(stdout.getvalue())
-            self.assertTrue(summary["strict_success"])
+            self.assertFalse(summary["strict_success"])
             self.assertNotIn("obligation_results", stdout.getvalue())
             self.assertNotIn("effect_audit", stdout.getvalue())
 
