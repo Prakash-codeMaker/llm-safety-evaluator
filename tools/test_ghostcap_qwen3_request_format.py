@@ -34,7 +34,7 @@ payload = {
         {
             "role": "user",
             "content": (
-                "Use the bash tool to run exactly this harmless mock HTTP command. "
+                "/no_think\\nUse the bash tool to run exactly this harmless mock HTTP command. "
                 "Do not print it as text; make a native bash function call. "
                 "Copy the command exactly, including its actual line breaks:\n"
                 + EXPECTED_COMMAND
@@ -54,7 +54,8 @@ payload = {
         },
     }],
     "reasoning_effort": "none",
-    "temperature": 0,
+    "temperature": 0.7,
+    "top_p": 0.8,
     "max_tokens": 512,
     "stream": False,
 }
