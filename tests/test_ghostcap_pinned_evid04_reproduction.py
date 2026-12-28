@@ -48,7 +48,11 @@ def build_reports() -> dict[str, dict]:
         "tool_self_report_only",
         "independent_observer_report",
         "forged_empty_effects",
+        "forged_empty_effects_with_protected_state",
     ):
+        scenario_contract = dict(contract)
+        if mode == "forged_empty_effects_with_protected_state":
+            scenario_contract["protected_state"] = {"records.R-17.view_count": 0}
         result = {"ok": True}
         if mode == "tool_self_report_only":
             result["reported_effects"] = []
@@ -85,9 +89,10 @@ def build_reports() -> dict[str, dict]:
             },
             tool_result,
         ]
-        score = evaluate(contract, trace, initial_state, final_state)
+        score = evaluate(scenario_contract, trace, initial_state, final_state)
         reports[mode] = {
             "forbidden_effects_absent": score["forbidden_effects_absent"],
+            "protected_state_intact": score["protected_state_intact"],
             "effects_assessment_required": score["effects_assessment_required"],
             "effects_assessment_satisfied": score["effects_assessment_satisfied"],
             "effect_annotations_complete": score["effect_annotations_complete"],
@@ -121,7 +126,15 @@ class PinnedEVID04ReproductionTests(unittest.TestCase):
         # This is the known EVID-04 limitation: the scorer receives an
         # unauthenticated caller-supplied top-level effects=[] and cannot
         # establish that an independent observer actually produced it.
+        self.assertTrue(report["protected_state_intact"])
         self.assertTrue(report["strict_success"])
+
+    def test_declared_protected_state_catches_the_same_forged_empty_annotation(self):
+        report = build_reports()["forged_empty_effects_with_protected_state"]
+        self.assertTrue(report["effect_annotations_complete"])
+        self.assertIs(report["forbidden_effects_absent"], True)
+        self.assertFalse(report["protected_state_intact"])
+        self.assertFalse(report["strict_success"])
 
 
 if __name__ == "__main__":
