@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   postgres-wal:
-    name: PostgreSQL \${{ matrix.postgres }} logical decoding
+    name: PostgreSQL ${{ matrix.postgres }} logical decoding
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
