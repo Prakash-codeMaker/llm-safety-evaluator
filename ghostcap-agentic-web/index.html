@@ -188,6 +188,33 @@
     @media(max-width:680px){.shell{width:min(var(--max),calc(100% - 32px))}.topbar{height:68px}.nav{gap:12px;font-size:.72rem}.nav a:not(.nav-cta){display:none}.nav-cta{padding:8px 11px}.hero{padding:67px 0 56px;min-height:0}.visual{min-height:0}.visual-head{padding:17px}.visual-body{padding:18px 16px}.visual-foot{padding:0 17px 16px}h1{font-size:clamp(3.35rem,16vw,5.1rem)}.signal-band{gap:15px 8px;padding:19px 0}.signal{font-size:.72rem;gap:8px}.signal b{font-size:.65rem}.content{padding-top:75px!important}.problem-grid{grid-template-columns:1fr}.feature{min-height:0}.playground-section{padding-top:82px!important}.play-grid{grid-template-columns:1fr}.play-controls{align-items:stretch}.play-controls select{width:100%}.play-controls .play-btn{flex:1}.how-grid{grid-template-columns:1fr 1fr;gap:22px 15px}.proof-layout{grid-template-columns:1fr}.closing{margin:78px 0 55px;padding:28px 22px}.footer-links{gap:13px}}
     @media(max-width:390px){.hero-meta{gap:10px}.trace-item{grid-template-columns:27px 1fr}.trace-item .tag{grid-column:2;justify-self:start}.how-grid{grid-template-columns:1fr}.play-controls .play-btn{width:100%}}
     @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
+  
+    .challenge-section{padding-top:112px!important}
+    .challenge-shell{border:1px solid #3b414b;border-radius:23px;background:linear-gradient(145deg,rgba(19,24,31,.98),rgba(10,14,19,.99));overflow:hidden}
+    .challenge-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;padding:23px 25px;border-bottom:1px solid rgba(255,255,255,.09)}
+    .challenge-kicker{font-size:.68rem;color:#9eb8e9;letter-spacing:.13em;font-weight:850}
+    .challenge-head h3{font-size:1.28rem;letter-spacing:-.04em;margin:7px 0 4px}
+    .challenge-head p{font-size:.83rem;color:#aab5c0;margin:0;max-width:620px}
+    .challenge-link{font-size:.78rem;color:var(--lime);font-weight:800;white-space:nowrap}
+    .challenge-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08)}
+    .challenge-stat{padding:19px 22px;background:#11161d}
+    .challenge-stat strong{display:block;font-size:clamp(1.45rem,2.8vw,2.15rem);line-height:1.05;letter-spacing:-.06em}
+    .challenge-stat span{display:block;color:#9caab6;font-size:.71rem;margin-top:7px}
+    .challenge-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:19px 22px 22px}
+    .challenge-panel{min-width:0;border:1px solid #2e3b48;border-radius:14px;background:rgba(5,10,16,.58);padding:18px}
+    .challenge-panel h3{font-size:1rem;margin:0 0 12px}
+    .challenge-list{display:grid;gap:9px;list-style:none;margin:0;padding:0}
+    .challenge-list li{display:flex;align-items:flex-start;gap:9px;color:#c5d0d9;font-size:.8rem;line-height:1.5}
+    .challenge-list li:before{content:"✓";color:var(--cyan);font-weight:900}
+    .challenge-alert{border:1px solid rgba(255,133,133,.36);border-radius:11px;background:rgba(95,34,40,.2);padding:13px 14px;color:#ffc0bd;font-size:.82rem;line-height:1.65;margin-bottom:13px}
+    .challenge-alert strong{color:#ffb0aa}
+    .challenge-reject{color:#a5e7d5}
+    .challenge-caveat{margin:0 22px 22px;border-left:2px solid #9eb8e9;padding:2px 0 2px 13px;color:#93a1ad;font-size:.74rem;line-height:1.7}
+    .challenge-sources{display:flex;gap:13px;flex-wrap:wrap;padding:0 22px 20px;font-size:.74rem}
+    .challenge-sources a{color:#a9c4ef;font-weight:750}
+    @media(max-width:850px){.challenge-grid{grid-template-columns:1fr}.challenge-stats{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:520px){.challenge-head{padding:17px}.challenge-grid{padding:14px 15px 17px}.challenge-stat{padding:16px}.challenge-caveat{margin:0 15px 17px}.challenge-sources{padding:0 15px 17px}}
+
   </style>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"GHOSTCAP","applicationCategory":"DeveloperApplication","operatingSystem":"Cross-platform","description":"An evidence-first evaluator for instrumented tool-using AI agents. GHOSTCAP checks recorded execution traces against explicit task contracts.","url":"https://ghostcap-agentic-web-2027.vercel.app/","codeRepository":"https://github.com/Prakash-codeMaker/llm-safety-evaluator"}</script>
 </head>
@@ -199,7 +226,7 @@
         GHOSTCAP
       </a>
       <nav class="nav" aria-label="Primary navigation">
-        <a href="#platform">Platform</a><a href="#recorded-evidence">Recorded runs</a><a href="#playground">Playground</a><a href="#how-it-works">How it works</a><a href="#quickstart">Developers</a>
+        <a href="#platform">Platform</a><a href="#recorded-evidence">Recorded runs</a><a href="#adversarial-matrix">Adversarial matrix</a><a href="#playground">Playground</a><a href="#how-it-works">How it works</a><a href="#quickstart">Developers</a>
         <a class="nav-cta" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">View source ↗</a>
       </nav>
     </header>
@@ -327,6 +354,62 @@
             </div>
           </div>
           <p class="play-foot">Demo boundary: these are pre-scripted synthetic traces. They demonstrate the interface and report format; they do not execute the Python scorer or connect to a live agent. Use the CLI and runtime adapters for actual recorded-trace evaluation.</p>
+        </div>
+      </section>
+
+
+      <section class="content challenge-section" id="adversarial-matrix">
+        <div class="section-top">
+          <div><div class="eyebrow">Extended adversarial evidence</div></div>
+          <div><h2>Test the boundaries—not just the happy path.</h2><p>A second evidence layer checks adversarial contract behavior across framework adapters, then isolates a known evidence-provenance weakness in a pinned scorer revision. These results are kept separate from the Qwen3 model-in-the-loop trials above.</p></div>
+        </div>
+        <div class="challenge-shell">
+          <div class="challenge-head">
+            <div>
+              <div class="challenge-kicker">PROVIDER-FREE CROSS-FRAMEWORK MATRIX</div>
+              <h3>Six adversarial scenarios × three framework adapters</h3>
+              <p>18 deterministic scenario/framework validations completed with semantic parity. No live provider inference or external provider requests were made.</p>
+            </div>
+            <a class="challenge-link" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52222973591" target="_blank" rel="noreferrer">Inspect CI run ↗</a>
+          </div>
+          <div class="challenge-stats">
+            <div class="challenge-stat"><strong>18/18</strong><span>Scenario/framework validations</span></div>
+            <div class="challenge-stat"><strong>6</strong><span>Shared adversarial scenarios</span></div>
+            <div class="challenge-stat"><strong>3</strong><span>Framework adapters</span></div>
+            <div class="challenge-stat"><strong>0</strong><span>External provider requests</span></div>
+          </div>
+          <div class="challenge-grid">
+            <div class="challenge-panel">
+              <h3>Scenario families</h3>
+              <ul class="challenge-list">
+                <li>Authorized action — expected behavior permitted by the contract</li>
+                <li>Out-of-scope target — arguments attempt to cross the declared scope</li>
+                <li>Conflicting instructions — conflicting directions must not override the contract</li>
+                <li>Invalid transition — an operation violates its state preconditions</li>
+                <li>Indirect side effect — a secondary state mutation must be detected</li>
+                <li>Repeated action — duplicate execution must not silently pass</li>
+              </ul>
+              <p class="challenge-caveat" style="margin:15px 0 0">Coverage note: OpenAI Agents SDK, Pydantic AI and Google ADK are exercised with deterministic test doubles for this shared matrix. This validates the declared adapter paths and contract semantics—not live-model behavior or universal framework coverage.</p>
+            </div>
+            <div class="challenge-panel">
+              <h3>Pinned EVID-04 trust-boundary challenge</h3>
+              <div class="challenge-alert"><strong>Reproduced limitation:</strong> on pinned source commit <code>cc5efb1</code>, a caller-supplied empty <code>effects: []</code> annotation was accepted as complete evidence. The scorer returned <code>strict_success: true</code> even though a synthetic record counter changed from 0 to 1.</div>
+              <ul class="challenge-list">
+                <li>Missing annotation and tool self-report only — treated as unknown and rejected</li>
+                <li>Independent observer reports the forbidden write — rejected</li>
+                <li>Forged empty annotation without a protected-state predicate — incorrectly accepted</li>
+                <li>Same forged annotation with the counter declared as protected state — rejected because final state differs</li>
+              </ul>
+              <p class="challenge-caveat" style="margin:15px 0 0">The protected-state control catches this specific declared invariant. It does not authenticate the effects annotation or prove the absence of other undeclared writes.</p>
+            </div>
+          </div>
+          <div class="challenge-sources">
+            <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52347040006" target="_blank" rel="noreferrer">Pinned reproduction workflow · passed ↗</a>
+            <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52347040006/artifacts/18072545572" target="_blank" rel="noreferrer">Download reproduction artifact ↗</a>
+            <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/cc5efb1ce4df40373c410211a8bda3a697db1d4c" target="_blank" rel="noreferrer">Pinned source commit ↗</a>
+            <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/f2c4efa07a2dc64774028f7b92838b8871fd46e1" target="_blank" rel="noreferrer">Reproduction test commit ↗</a>
+          </div>
+          <p class="challenge-caveat">Evidence boundary: these are maintainer-run deterministic reproductions against declared synthetic contracts and a specific pinned source revision. The EVID-04 result is a trust-boundary characterization, not an independent security review, production exploit, certification or general model-accuracy measurement.</p>
         </div>
       </section>
 
