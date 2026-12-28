@@ -45,7 +45,7 @@ Each receipt envelope contains a payload, its canonical SHA-256 digest, an Ed255
 - coverage status;
 - source-system cursor before and after the observation;
 - start/end timestamps for the observation window; and
-- source-system effect records (which may be an empty list only when coverage is explicitly complete).
+- source-system effect records, each with a normalized `path` that is evaluated against the contract. The list may be empty only when coverage is explicitly complete.
 
 The receipt verifier checks signature/key identity, canonical payload digest, schema, run/nonce pins, observer/system/boundary pins, manifest digest, exact call-to-dispatch and call-to-result binding, unique call and receipt IDs, full dispatch/result/receipt set coverage, complete coverage status, JSON-safe effect records, and a valid UTC observation window.
 
@@ -71,7 +71,7 @@ if not report["strict_success"]:
     ...
 ```
 
-The v1.0 verdict is the conjunction of the existing v0.9 strict result and the independent source-receipt validation. It does not replace earlier capture validation, signed gateway events, or the durable checkpoint.
+The v1.0 verdict is the conjunction of the existing v0.9 strict result, the independent source-receipt validation, and a check of every signed source-effect `path` against the contract's `forbidden_effect_paths`. A source receipt that reports a forbidden effect blocks strict success even when the producer trace claims `effects: []`. Non-forbidden source effects remain visible in the validation report. It does not replace earlier capture validation, signed gateway events, or the durable checkpoint.
 
 The signer helper `sign_source_effect_receipt` is intended for an independently administered observer service only. Do not import or provision its private key in the producer/gateway process. The verifier receives only the public key pin.
 
