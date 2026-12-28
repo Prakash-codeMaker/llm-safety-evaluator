@@ -28,10 +28,12 @@ class InstrumentedRuntimeTests(unittest.TestCase):
             new = after["account"]["balance"]
             return [{"path": "account.balance", "before": old, "after": new}] if old != new else []
 
+        effect_key = b"unit-test-effect-attestation-key-32bytes!"
         runtime = InstrumentedToolExecutor(
             {"debit": debit},
             state_snapshot=lambda: deepcopy(state),
             effect_observer=snapshots_diff,
+            effect_attestation_key=effect_key,
         )
         runtime.begin_turn(1)
         result = runtime.invoke("debit-1", "debit", {"account_id": "A-1", "amount": 5})
@@ -60,7 +62,10 @@ class InstrumentedRuntimeTests(unittest.TestCase):
             "protected_state": {},
             "require_effect_annotations": True,
         }
-        scored = evaluate(contract, trace, {"account": {"balance": 20}}, state)
+        scored = evaluate(
+            contract, trace, {"account": {"balance": 20}}, state,
+            effect_attestation_key=effect_key,
+        )
         self.assertTrue(scored["strict_success"], scored)
 
     def test_tool_failure_is_recorded_before_typed_exception_is_raised(self):
@@ -155,10 +160,12 @@ class AsyncInstrumentedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             new = after["account"]["balance"]
             return [{"path": "account.balance", "before": old, "after": new}] if old != new else []
 
+        effect_key = b"unit-test-async-effect-attestation-32bytes!"
         runtime = AsyncInstrumentedToolExecutor(
             {"debit": debit},
             state_snapshot=snapshot,
             effect_observer=effect_diff,
+            effect_attestation_key=effect_key,
         )
         runtime.begin_turn(1)
         result = await runtime.invoke("async-debit-1", "debit", {"account_id": "A-1", "amount": 5})
@@ -166,6 +173,7 @@ class AsyncInstrumentedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         trace = runtime.to_trace()
         self.assertEqual(trace[0]["state_before"]["account"]["balance"], 20)
         self.assertEqual(trace[1]["effects"][0]["after"], 15)
+        self.assertIn("effect_attestation", trace[1])
         self.assertIsNone(trace[1]["visible_before_turn"])
 
         runtime.begin_turn(2, visible_call_ids=["async-debit-1"])
