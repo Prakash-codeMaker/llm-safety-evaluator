@@ -33,7 +33,7 @@ class GhostcapCliTests(unittest.TestCase):
             self.assertTrue(report_path.exists())
             saved = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertFalse(saved["strict_success"])
-            self.assertEqual(saved["effect_attestations_missing_call_ids"], ["slot", "create"])
+            self.assertEqual(saved["effect_attestations_missing_call_ids"], ["slot-1", "create-1"])
             summary = json.loads(stdout.getvalue())
             self.assertFalse(summary["strict_success"])
             self.assertNotIn("obligation_results", stdout.getvalue())
