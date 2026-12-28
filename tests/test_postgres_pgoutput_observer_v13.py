@@ -108,15 +108,15 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
     def tearDown(self):
         try:
-            evidence_schema = getattr(self, "evidence_schema", None)
+            evidence_database = getattr(self, "evidence_database", None)
             evidence_role = getattr(self, "evidence_role", None)
-            if evidence_schema or evidence_role:
+            if evidence_database or evidence_role:
                 from psycopg import sql
                 with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
-                    if evidence_schema:
+                    if evidence_database:
                         connection.execute(
-                            sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
-                                sql.Identifier(evidence_schema)
+                            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                                sql.Identifier(evidence_database)
                             )
                         )
                     if evidence_role:
@@ -546,6 +546,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         suffix = uuid.uuid4().hex[:10]
         self.evidence_schema = "gcap_ev_" + suffix
         self.evidence_role = "gcap_evw_" + suffix
+        self.evidence_database = "gcap_edb_" + suffix
         evidence_password = "evidence-" + uuid.uuid4().hex
         with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
             connection.execute(
@@ -557,13 +558,23 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                     sql.Literal(evidence_password),
                 )
             )
+            connection.execute(
+                sql.SQL("CREATE DATABASE {}").format(
+                    sql.Identifier(self.evidence_database)
+                )
+            )
+        evidence_admin_dsn = make_conninfo(
+            ADMIN_DSN, dbname=self.evidence_database
+        )
+        with psycopg.connect(evidence_admin_dsn, autocommit=True) as connection:
             for statement in render_evidence_schema_sql(
                 self.evidence_schema, self.evidence_role
             ).split(";"):
                 if statement.strip():
                     connection.execute(statement)
         self.evidence_dsn = make_conninfo(
-            self.config.observer_dsn,
+            ADMIN_DSN,
+            dbname=self.evidence_database,
             user=self.evidence_role,
             password=evidence_password,
         )
