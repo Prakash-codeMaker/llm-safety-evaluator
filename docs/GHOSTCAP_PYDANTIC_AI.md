@@ -104,6 +104,8 @@ run_context = PydanticAITraceContext(
 
 Both callbacks must be supplied together. The snapshot is captured before tool execution and again when the tool result is finalized, including a preflight refusal or a tool exception that may have partially committed. The observer receives the tool name, recorded arguments, before/after snapshots and sanitized result. It must derive effects from the independent state source—not from the tool's self-reported output.
 
+The lifecycle wrapper also records a tool result when execution is interrupted by a `BaseException` such as task cancellation, then re-raises the original interruption. If the tool partially committed before cancellation, the configured observer may capture that state delta; if observation is unavailable, effects remain unknown.
+
 An explicit `effects: []` means no changes were observed within the observer's declared scope. Missing snapshots, `None` results, or observer errors leave the annotation unknown; they are not converted into an empty list. Instrumentation diagnostics are stored in `instrumentation_errors` and do not replace a completed business result.
 
 The adapter detects overlapping tool-execution windows within the same run context. When calls overlap, effect annotations for all overlapping calls are omitted rather than assigning the combined state delta to one call. This prevents a concurrent write from being presented as a per-call observation. If per-call attribution is required, serialize writes to the observed state or use an invocation-keyed transaction/audit log. This detector cannot see writes from other processes or uninstrumented code; the application's observer must account for those separately.
