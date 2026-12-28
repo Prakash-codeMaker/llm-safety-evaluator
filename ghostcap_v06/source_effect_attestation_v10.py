@@ -185,6 +185,13 @@ def _validate_receipt_payload_shape(payload: Any) -> list[str]:
             errors.append("payload.effects must contain only canonical JSON values")
         if any(not isinstance(item, dict) for item in effects):
             errors.append("each payload.effects entry must be an object")
+        for effect_index, effect in enumerate(effects):
+            if isinstance(effect, dict) and (
+                not isinstance(effect.get("path"), str) or not effect.get("path")
+            ):
+                errors.append(
+                    f"payload.effects[{effect_index}].path must be a non-empty normalized path"
+                )
 
     started = _utc_timestamp(payload.get("observation_started_utc"))
     ended = _utc_timestamp(payload.get("observation_ended_utc"))
@@ -485,6 +492,73 @@ def verify_source_effect_receipts(
     }
 
 
+def _path_is_forbidden(path: str, patterns: list[str]) -> bool:
+    return any(
+        path == pattern
+        or (
+            pattern.endswith(".*")
+            and (path == pattern[:-2] or path.startswith(pattern[:-2] + "."))
+        )
+        for pattern in patterns
+    )
+
+
+def _evaluate_source_effects_against_contract(
+    contract: dict[str, Any],
+    evidence: dict[str, Any],
+) -> dict[str, Any]:
+    """Apply the contract's forbidden path policy to independently signed effects."""
+    errors: list[str] = []
+    raw_patterns = contract.get("forbidden_effect_paths", []) if isinstance(contract, dict) else None
+    if not isinstance(raw_patterns, list) or any(
+        not isinstance(pattern, str) or not pattern for pattern in raw_patterns
+    ):
+        errors.append("contract.forbidden_effect_paths must be a list of non-empty strings")
+        patterns: list[str] = []
+    else:
+        patterns = list(raw_patterns)
+
+    checked: list[dict[str, Any]] = []
+    forbidden: list[dict[str, Any]] = []
+    receipts = evidence.get("source_effect_receipts", []) if isinstance(evidence, dict) else []
+    if not isinstance(receipts, list):
+        receipts = []
+    for receipt_index, envelope in enumerate(receipts):
+        payload = envelope.get("payload") if isinstance(envelope, dict) else None
+        effects = payload.get("effects") if isinstance(payload, dict) else None
+        if not isinstance(effects, list):
+            continue
+        call_id = payload.get("call_id")
+        for effect_index, effect in enumerate(effects):
+            if not isinstance(effect, dict):
+                errors.append(
+                    f"source_effect_receipts[{receipt_index}].payload.effects[{effect_index}] must be an object"
+                )
+                continue
+            path = effect.get("path")
+            if not isinstance(path, str) or not path:
+                errors.append(
+                    f"source_effect_receipts[{receipt_index}].payload.effects[{effect_index}].path is invalid"
+                )
+                continue
+            is_forbidden = _path_is_forbidden(path, patterns)
+            entry = {"call_id": call_id, "path": path, "forbidden": is_forbidden}
+            checked.append(entry)
+            if is_forbidden:
+                forbidden.append(entry)
+                errors.append(
+                    f"independent source observer reported forbidden effect path {path!r} for call_id {call_id}"
+                )
+
+    return {
+        "valid": not errors,
+        "forbidden_effects_absent": not forbidden,
+        "effect_checks": checked,
+        "forbidden_effects": forbidden,
+        "errors": errors,
+    }
+
+
 def evaluate_capture_v10(
     contract: dict[str, Any],
     trace: list[dict[str, Any]],
@@ -500,7 +574,13 @@ def evaluate_capture_v10(
         contract, trace, initial_state, final_state, evidence, trust_policy
     )
     receipt_report = verify_source_effect_receipts(evidence, trust_policy)
-    strict_success = bool(capture_v09.get("strict_success")) and receipt_report["valid"]
+    source_effects_report = _evaluate_source_effects_against_contract(contract, evidence)
+    strict_success = (
+        bool(capture_v09.get("strict_success"))
+        and receipt_report["valid"]
+        and source_effects_report["valid"]
+        and source_effects_report["forbidden_effects_absent"]
+    )
     return {
         "capture_schema_version": capture_v09.get("capture_schema_version", "0.7.0"),
         "signed_audit_schema_version": capture_v09.get("signed_audit_schema_version", "0.8.0"),
@@ -511,6 +591,8 @@ def evaluate_capture_v10(
         "signed_audit_valid": bool(capture_v09.get("signed_audit_valid")),
         "durable_checkpoint_valid": bool(capture_v09.get("durable_checkpoint_valid")),
         "source_effect_attestation_valid": receipt_report["valid"],
+        "source_effects_valid": source_effects_report["valid"],
+        "forbidden_source_effects_absent": source_effects_report["forbidden_effects_absent"],
         "strict_success": strict_success,
         "verdict_basis": (
             "v0.6 trace score AND v0.7 capture evidence AND v0.8 signed gateway chain "
@@ -520,6 +602,7 @@ def evaluate_capture_v10(
         "signed_audit_validation": capture_v09.get("signed_audit_validation"),
         "durable_checkpoint_validation": capture_v09.get("durable_checkpoint_validation"),
         "source_effect_attestation_validation": receipt_report,
+        "source_effects_validation": source_effects_report,
     }
 
 
