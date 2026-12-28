@@ -1,5 +1,7 @@
 services:
   main:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       tool-api:
         condition: service_healthy
