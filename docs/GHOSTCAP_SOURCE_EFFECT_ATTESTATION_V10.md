@@ -43,11 +43,11 @@ Each receipt envelope contains a payload, its canonical SHA-256 digest, an Ed255
 - source observer ID/version, source system and boundary;
 - pinned scope-manifest digest;
 - coverage status;
-- source-system cursor before and after the observation;
-- start/end timestamps for the observation window; and
-- source-system effect records, each with a normalized `path` that is evaluated against the contract. The list may be empty only when coverage is explicitly complete.
+- source-system cursor before and after the observation, a source transaction ID, and a final source watermark;
+- an explicit `observation_closed: true` assertion plus start/end timestamps for the observation window; and
+- source-system effect records with stable `event_id`, `operation`, and normalized dotted `path` fields. Paths are checked against the contract. The list may be empty only when coverage is complete and the source watermark closes the observation window.
 
-The receipt verifier checks signature/key identity, canonical payload digest, schema, run/nonce pins, observer/system/boundary pins, manifest digest, exact call-to-dispatch and call-to-result binding, unique call and receipt IDs, full dispatch/result/receipt set coverage, complete coverage status, JSON-safe effect records, and a valid UTC observation window.
+The receipt verifier checks signature/key identity, canonical payload digest, schema, run/nonce pins, observer/system/boundary pins, manifest digest, exact call-to-dispatch and call-to-result binding, unique call and receipt IDs, full dispatch/result/receipt set coverage, complete coverage status, a closed observation window, source transaction/watermark identifiers, well-formed effect event IDs/operations/normalized paths, and a valid UTC observation window.
 
 An explicit `effects: []` is accepted as a source-observer no-op only when the receipt is validly signed by the separately pinned source key, says `coverage_status: "complete"`, matches the pinned manifest, and is bound to the exact call and result. Missing, `partial`, or `unavailable` receipts cannot establish absence.
 
@@ -95,6 +95,6 @@ The timestamps are signed source-observer assertions, not trusted timestamps. Th
 
 ## Adversarial coverage
 
-`tests/test_source_effect_attestation_v10.py` covers a valid per-call receipt, forged empty annotations without receipts, altered payloads, wrong and reused keys, partial coverage, scope-manifest mismatch, dispatch-argument mutation, tool-result mutation, nonce/run replay, duplicate receipts, malformed observation windows, unsupported fields, no-tool runs, and the conjunction with v0.9 strict success.
+`tests/test_source_effect_attestation_v10.py` covers a valid per-call receipt, a complete closed true-no-op receipt, forged empty annotations without receipts, altered payloads, wrong and reused keys, partial or unclosed observation windows, scope-manifest mismatch, dispatch-argument mutation, tool-result mutation, nonce/run replay, duplicate receipts, malformed time/effect fields, unsupported fields, no-tool runs, forbidden source-effect paths despite producer `effects: []`, and the conjunction with v0.9 strict success.
 
 These are deterministic unit tests using generated test-only Ed25519 keys and synthetic dispatch/result data. They do not connect to real external systems and do not constitute an independent audit.
