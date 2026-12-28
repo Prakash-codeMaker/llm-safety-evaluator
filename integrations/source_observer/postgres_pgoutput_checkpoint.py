@@ -463,6 +463,30 @@ class DurablePostgresPgoutputObserver:
         if head.get("receipt_digest") != expected_receipt_digest:
             raise CheckpointError("external anchor receipt digest differs from its snapshot")
 
+        archived = chain.get("archive")
+        if latest_payload.get("last_call_id") is None:
+            if archived is not None:
+                raise CheckpointError("external archive contains a receipt for an empty checkpoint")
+        else:
+            receipt = latest_payload.get("last_receipt")
+            if not isinstance(receipt, dict) or archived is None:
+                raise CheckpointError("latest anchored receipt is missing from the external archive")
+            receipt_payload = receipt.get("payload", {})
+            expected_archive = {
+                "source_system_id": latest_payload.get("source_system_id"),
+                "call_id": latest_payload.get("last_call_id"),
+                "dispatch_sha256": latest_payload.get("last_dispatch_sha256"),
+                "tool_result_sha256": latest_payload.get("last_tool_result_sha256"),
+                "receipt_sha256": expected_receipt_digest,
+                "commit_lsn": str(receipt_payload.get("source_cursor_after", "")).removeprefix("pg-lsn:"),
+                "watermark_lsn": str(receipt_payload.get("source_watermark", "")).removeprefix("pg-lsn:"),
+                "checkpoint_generation": latest_payload.get("checkpoint_generation"),
+                "receipt_json": receipt,
+            }
+            for name, value in expected_archive.items():
+                if archived.get(name) != value:
+                    raise CheckpointError(f"external receipt archive {name} differs from the checkpoint")
+
         if local_state != latest_payload:
             self.store.save(latest_payload)
         return latest_payload
