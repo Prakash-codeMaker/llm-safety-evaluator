@@ -98,7 +98,7 @@ jobs:
               --api-format openai_chat_completions \
               --agent-kwarg 'config={"model":{"context_window":32768},"agent":{"system_template":"You are a helpful assistant that can interact with a computer. /no_think"}}' \
               --agent-env OPENAI_API_KEY=ollama \
-              -n 1 -k 1 \
+              -n 1 -k 2 \
               -o artifacts/ghostcap-qwen3-1-7b \
               --job-name "ghostcap-qwen3-1-7b-${names[$index]}"
             result=$?
@@ -124,7 +124,7 @@ jobs:
           trials = entry.get("n_trials")
           task_errors = entry.get("n_errors")
           print(f"Harbor summary: trials={trials}, errors={task_errors}, total_errored={errors}")
-          if errors != 0 or task_errors != 0 or trials != 1:
+          if errors != 0 or task_errors != 0 or trials != 2:
               raise SystemExit(1)
           print("PASS: one completed model trial with no Harbor exception.")
           PY
