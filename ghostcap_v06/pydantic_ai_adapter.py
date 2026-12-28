@@ -153,6 +153,7 @@ class PydanticAITraceContext:
                 self._diagnostic("effect_observer", call_id, error)
             return effects
 
+        effects = None
         if self.state_snapshot is not None and self.effect_observer is not None:
             effects, concurrent = self._effect_observation.complete(call_id, observe_effects)
             if concurrent:
