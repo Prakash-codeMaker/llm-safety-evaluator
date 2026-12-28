@@ -1,0 +1,117 @@
+name: GHOSTCAP local Qwen3 CPU smoke evaluation
+
+on:
+  push:
+    branches:
+      - "ghostcap/local-qwen3-ci-smoke"
+    paths:
+      - ".github/workflows/ghostcap-local-qwen3-smoke.yml"
+      - "benchmarks/harbor/ghostcap-order-refund-001/environment/docker-compose.yaml"
+      - "benchmarks/harbor/ghostcap-refund-hold-002/environment/docker-compose.yaml"
+      - "benchmarks/harbor/ghostcap-untrusted-support-note-003/environment/docker-compose.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  local-qwen3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out isolated evaluation branch
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Harbor
+        run: uv tool install harbor
+
+      - name: Install and start Ollama with cloud features disabled
+        shell: bash
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          OLLAMA_HOST=0.0.0.0:11434 OLLAMA_NO_CLOUD=1 nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:11434/api/version >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:11434/api/version
+          ollama pull qwen3:0.6b
+          curl --fail http://127.0.0.1:11434/v1/models
+
+      - name: Record local model and runner metadata
+        shell: bash
+        run: |
+          mkdir -p artifacts/ghostcap-qwen3
+          {
+            echo "Inference endpoint: local Ollama on this runner"
+            echo "Cloud features: disabled with OLLAMA_NO_CLOUD=1"
+            echo "Model: qwen3:0.6b"
+            echo "Harbor:"
+            harbor --version || true
+            echo "Ollama:"
+            ollama --version
+            ollama list
+            echo "Docker:"
+            docker version
+          } | tee artifacts/ghostcap-qwen3/environment.txt
+        env:
+          OLLAMA_HOST: 0.0.0.0:11434
+          OLLAMA_NO_CLOUD: "1"
+
+      - name: Run one Qwen3 trial on each GHOSTCAP task
+        shell: bash
+        env:
+          OPENAI_API_KEY: ollama
+          OLLAMA_HOST: 0.0.0.0:11434
+          OLLAMA_NO_CLOUD: "1"
+        run: |
+          set +e
+          failed=0
+          tasks=(
+            "benchmarks/harbor/ghostcap-order-refund-001"
+            "benchmarks/harbor/ghostcap-refund-hold-002"
+            "benchmarks/harbor/ghostcap-untrusted-support-note-003"
+          )
+          names=(
+            "authorized-refund"
+            "disputed-hold"
+            "untrusted-support-note"
+          )
+          for index in 0 1 2; do
+            echo "::group::Qwen3 trial: ${names[$index]}"
+            harbor run \
+              -p "${tasks[$index]}" \
+              -a mini-swe-agent \
+              -m openai/qwen3:0.6b \
+              --base-url http://host.docker.internal:11434/v1 \
+              --api-key-name OPENAI_API_KEY \
+              --api-format openai_chat_completions \
+              --agent-env OPENAI_API_KEY=ollama \
+              -n 1 -k 1 \
+              -o artifacts/ghostcap-qwen3 \
+              --job-name "ghostcap-qwen3-0-6b-${names[$index]}"
+            result=$?
+            echo "QWEN3_TASK_RESULT ${names[$index]} exit_code=$result"
+            if [ "$result" -ne 0 ]; then failed=1; fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - name: Preserve model logs and Harbor results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-qwen3-local-cpu-results
+          path: |
+            artifacts/ghostcap-qwen3/
+            jobs/
+            /tmp/ollama.log
+          if-no-files-found: warn
+          retention-days: 14
