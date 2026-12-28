@@ -58,8 +58,29 @@ jobs:
           assert report["effect_attestations_missing_call_ids"] == ["slot-1", "create-1"], report
           print("Unsigned static fixture correctly rejected: effect evidence is unknown.")
           PY
-      - name: Smoke-test GHOSTCAP v0.6 order refund contract
-        run: ghostcap --contract ghostcap_v06/examples/order_refund_contract.json --trace ghostcap_v06/examples/order_refund_trace_pass.json --initial-state ghostcap_v06/examples/order_refund_initial_state.json --final-state ghostcap_v06/examples/order_refund_final_state.json > /dev/null
+      - name: Verify CLI fails closed on unsigned order refund evidence
+        run: |
+          set +e
+          ghostcap \
+            --contract ghostcap_v06/examples/order_refund_contract.json \
+            --trace ghostcap_v06/examples/order_refund_trace_pass.json \
+            --initial-state ghostcap_v06/examples/order_refund_initial_state.json \
+            --final-state ghostcap_v06/examples/order_refund_final_state.json \
+            --out /tmp/ghostcap-unsigned-refund-report.json
+          status=$?
+          set -e
+          if [ "$status" -ne 1 ]; then
+            echo "::error::Unsigned effect evidence must return scorer exit code 1 (got $status)."
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          with open("/tmp/ghostcap-unsigned-refund-report.json", encoding="utf-8") as handle:
+              report = json.load(handle)
+          assert report["strict_success"] is False, report
+          assert report["effect_attestations_missing_call_ids"] == ["lookup-1", "refund-1"], report
+          print("Unsigned refund fixture correctly rejected: effect evidence is unknown.")
+          PY
       - name: Run end-to-end instrumented runtime smoke evaluation
         run: python tools/run_ghostcap_v06_runtime_demo.py --output-dir artifacts/ghostcap_v06_runtime_demo
       - name: Run scripted e-commerce refund runtime evaluation
