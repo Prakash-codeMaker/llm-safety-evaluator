@@ -751,6 +751,53 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_evidence_writer_cannot_mutate_archive_or_checkpoint_history(self):
+        observer = self._anchored_observer()
+        observer.initialize()
+        with psycopg.connect(self.evidence_dsn) as connection:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'UPDATE "{self.evidence_schema}".checkpoint_snapshots '
+                    "SET signature_b64 = signature_b64"
+                )
+            connection.rollback()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'DELETE FROM "{self.evidence_schema}".receipt_archive'
+                )
+            connection.rollback()
+
+    def test_anchor_failure_prevents_postgres_slot_acknowledgement(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        from integrations.source_observer.postgres_pgoutput_evidence import (
+            EvidenceStoreError,
+        )
+        observer = self._anchored_observer()
+        initialized = observer.initialize()
+        self._commit()
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            before = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (initialized["slot_name"],),
+            ).fetchone()[0]
+        with patch.object(
+            observer.evidence_store,
+            "commit_transition",
+            side_effect=EvidenceStoreError("simulated evidence-store outage"),
+        ):
+            with self.assertRaisesRegex(CheckpointError, "simulated evidence-store outage"):
+                observer.observe(self.dispatch, self.result)
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            after = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (initialized["slot_name"],),
+            ).fetchone()[0]
+        self.assertEqual(after, before)
+
     def test_external_archive_rejects_conflicting_retry_and_preserves_original_receipt(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
             CheckpointError,
