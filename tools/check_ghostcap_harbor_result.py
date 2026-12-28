@@ -289,6 +289,15 @@ def main() -> int:
         )
 
         trial_dir = reward_path.parent.parent
+        agent_trajectory = read_json(
+            trial_dir / "agent/mini-swe-agent.trajectory.json"
+        )
+        exit_status = (agent_trajectory.get("info") or {}).get("exit_status")
+        require(
+            exit_status == "Submitted",
+            f"trial {trial_number} did not terminate cleanly: {exit_status!r}",
+        )
+        print(f"Trial {trial_number} agent exit: {exit_status}")
         events = load_events(
             trial_dir / "artifacts/var/log/ghostcap/tool-events.jsonl"
         )
