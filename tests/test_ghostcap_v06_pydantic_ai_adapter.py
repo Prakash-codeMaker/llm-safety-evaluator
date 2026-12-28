@@ -159,6 +159,51 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertEqual(trace[1]["result"], {"error_type": "ValueError"})
 
 
+    def test_base_exception_after_partial_write_is_recorded_before_propagation(self):
+        class SyntheticCancellation(BaseException):
+            pass
+
+        state_data = {"records": {"R-9": {"status": "active"}}}
+
+        def snapshot():
+            from copy import deepcopy
+            return deepcopy(state_data)
+
+        def observe(tool_name, arguments, before, after, result):
+            old = before["records"]["R-9"]["status"]
+            new = after["records"]["R-9"]["status"]
+            if old == new:
+                return []
+            return [{"path": "records.R-9.status", "before": old, "after": new}]
+
+        state = PydanticAITraceContext(
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+        agent = Agent(
+            _scripted_model("partially_write_record", {"record_id": "R-9"}),
+            deps_type=PydanticAITraceContext,
+            capabilities=[create_pydantic_ai_hooks()],
+        )
+
+        @agent.tool_plain(retries=0)
+        def partially_write_record(record_id: str) -> dict:
+            state_data["records"][record_id]["status"] = "partially_written"
+            raise SyntheticCancellation()
+
+        with self.assertRaises(SyntheticCancellation):
+            agent.run_sync("Write R-9", deps=state)
+
+        trace = state.recorder.to_list()
+        self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
+        self.assertFalse(trace[1]["ok"])
+        self.assertEqual(trace[1]["result"]["error_type"], "SyntheticCancellation")
+        self.assertEqual(trace[1]["effects"], [{
+            "path": "records.R-9.status",
+            "before": "active",
+            "after": "partially_written",
+        }])
+
     def test_independent_state_observer_records_effects_and_pre_state(self):
         from copy import deepcopy
 
