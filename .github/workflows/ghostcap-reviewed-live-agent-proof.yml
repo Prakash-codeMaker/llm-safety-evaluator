@@ -19,12 +19,12 @@ jobs:
   deterministic-evidence:
     if: github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out reviewed GHOSTCAP candidate
         uses: actions/checkout@v7
         with:
-          ref: bb304528a08a6914125ea92803cbc87056f4988c
+          ref: 7c38389b58c4ab7a76db86826cedd25858d2f06d
           fetch-depth: 1
 
       - name: Set up Python
@@ -69,6 +69,13 @@ jobs:
           python -m compileall -q ghostcap_v06/google_adk_adapter.py tests/test_ghostcap_google_adk.py
           python -m unittest discover -s tests -p "test_ghostcap_google_adk.py" -v
 
+      - name: Run identical six-scenario matrix across all three frameworks
+        run: |
+          set -euo pipefail
+          python -m py_compile tools/run_ghostcap_cross_framework_deterministic_matrix.py
+          python tools/run_ghostcap_cross_framework_deterministic_matrix.py \
+            --output-dir artifacts/ghostcap_cross_framework_matrix
+
       - name: Record three-framework observer test results
         run: |
           set -euo pipefail
@@ -91,12 +98,17 @@ jobs:
           if [ -f artifacts/ghostcap_openai_agents_deterministic/framework_observer_ci.json ]; then
             cat artifacts/ghostcap_openai_agents_deterministic/framework_observer_ci.json >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f artifacts/ghostcap_cross_framework_matrix/summary.json ]; then
+            cat artifacts/ghostcap_cross_framework_matrix/summary.json >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload deterministic traces and scorer reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ghostcap-provider-free-evidence-${{ github.run_id }}
-          path: artifacts/ghostcap_openai_agents_deterministic/
+          path: |
+            artifacts/ghostcap_openai_agents_deterministic/
+            artifacts/ghostcap_cross_framework_matrix/
           if-no-files-found: warn
           retention-days: 30
