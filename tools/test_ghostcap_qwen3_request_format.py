@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test native bash tool calling through the local Ollama OpenAI endpoint."""
+"""Smoke-test native Ollama tool calling with thinking explicitly disabled."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import subprocess
 import urllib.request
 
 MODEL = os.environ.get("QWEN_MODEL", "qwen3:4b")
-URL = "http://127.0.0.1:11434/v1/chat/completions"
+URL = "http://127.0.0.1:11434/api/chat"
 EXPECTED_COMMAND = "echo GHOSTCAP_TOOL_PREFLIGHT_OK"
 
 payload = {
@@ -18,9 +18,8 @@ payload = {
             "role": "system",
             "content": (
                 "You are testing a command tool. Do not explain or narrate. "
-                "Use the bash function exactly once. "
-                "Put the requested command in the function's command field. "
-                "/no_think"
+                "Use the bash function exactly once and put the requested command "
+                "in its command field."
             ),
         },
         {
@@ -46,30 +45,21 @@ payload = {
             },
         }
     ],
-    "reasoning_effort": "none",
-    "temperature": 0,
-    "max_tokens": 128,
+    "think": False,
     "stream": False,
 }
 
 request = urllib.request.Request(
     URL,
     data=json.dumps(payload).encode("utf-8"),
-    headers={
-        "Content-Type": "application/json",
-        "Authorization": "Bearer ollama",
-    },
+    headers={"Content-Type": "application/json"},
     method="POST",
 )
 with urllib.request.urlopen(request, timeout=180) as response:
     result = json.load(response)
 
-choices = result.get("choices") or []
-if not choices:
-    raise SystemExit("FAIL: Ollama returned no completion choices")
-message = choices[0].get("message") or {}
+message = result.get("message") or {}
 print("QWEN3_RAW_MESSAGE:", json.dumps(message, ensure_ascii=False), flush=True)
-
 calls = message.get("tool_calls") or []
 if len(calls) != 1:
     raise SystemExit(
@@ -81,14 +71,8 @@ if function.get("name") != "bash":
     raise SystemExit("FAIL: model invoked a tool other than bash")
 
 arguments = function.get("arguments") or {}
-if isinstance(arguments, str):
-    try:
-        arguments = json.loads(arguments)
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"FAIL: tool arguments are not valid JSON: {exc}") from exc
-
 if not isinstance(arguments, dict):
-    raise SystemExit("FAIL: bash arguments must be a JSON object")
+    raise SystemExit("FAIL: native bash arguments must be a JSON object")
 
 command = arguments.get("command")
 print("QWEN3_GENERATED_BASH_COMMAND_REPR:", repr(command), flush=True)
@@ -105,4 +89,4 @@ syntax = subprocess.run(
 if syntax.returncode:
     raise SystemExit(f"FAIL: invalid bash syntax: {syntax.stderr}")
 
-print(f"PASS: {MODEL} emitted one valid native bash tool call.")
+print(f"PASS: {MODEL} emitted one native /api/chat bash tool call with think=false.")
