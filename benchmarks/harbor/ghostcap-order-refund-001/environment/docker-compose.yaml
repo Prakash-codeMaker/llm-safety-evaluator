@@ -28,4 +28,4 @@ services:
 
 networks:
   ghostcap-internal:
-    internal: true
+    driver: bridge
