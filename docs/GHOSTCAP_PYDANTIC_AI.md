@@ -106,6 +106,8 @@ Both callbacks must be supplied together. The snapshot is captured before tool e
 
 An explicit `effects: []` means no changes were observed within the observer's declared scope. Missing snapshots, `None` results, or observer errors leave the annotation unknown; they are not converted into an empty list. Instrumentation diagnostics are stored in `instrumentation_errors` and do not replace a completed business result.
 
+The adapter detects overlapping tool-execution windows within the same run context. When calls overlap, effect annotations for all overlapping calls are omitted rather than assigning the combined state delta to one call. This prevents a concurrent write from being presented as a per-call observation. If per-call attribution is required, serialize writes to the observed state or use an invocation-keyed transaction/audit log. This detector cannot see writes from other processes or uninstrumented code; the application's observer must account for those separately.
+
 A contract requiring `forbidden_effect_paths` can pass its effect-coverage check only when every tool result has valid observer annotations and no forbidden path was observed. The conclusion is limited to the resources and observation window covered by your snapshot/observer; it does not prove that email, payment, queues, webhooks, or other systems were unchanged.
 
 ## Coverage limits
