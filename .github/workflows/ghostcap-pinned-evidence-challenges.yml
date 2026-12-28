@@ -36,6 +36,8 @@ jobs:
           python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir "$GITHUB_WORKSPACE/artifacts/pinned-effect-evidence"
       - name: Characterize the EVID-04 forged empty-annotation boundary at the pinned commit
         working-directory: /tmp/ghostcap-pinned
+        env:
+          GHOSTCAP_PINNED_REVIEW_COMMIT: cc5efb1ce4df40373c410211a8bda3a697db1d4c
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           python tests/test_ghostcap_pinned_evid04_reproduction.py | tee "$GITHUB_WORKSPACE/artifacts/evid04-reproduction.json"
