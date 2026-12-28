@@ -18,7 +18,7 @@ def main() -> int:
     result = json.loads(result_path.read_text(encoding="utf-8"))
     stats = result.get("stats", {})
     evals = stats.get("evals", {})
-    expected = "mini-swe-agent__qwen3:1.7b__adhoc"
+    expected = "mini-swe-agent__qwen3:4b__adhoc"
     entry = evals.get(expected, {})
     errors = stats.get("n_errored_trials")
     trials = entry.get("n_trials")
