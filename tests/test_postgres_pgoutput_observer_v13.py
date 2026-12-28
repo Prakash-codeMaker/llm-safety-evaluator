@@ -694,7 +694,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             checkpoint_payload_digest,
         )
         observer = self._anchored_observer()
-        initialized = observer.initialize()
+        initialized = observer.initialize(bootstrap_evidence_anchor=True)
         self.assertTrue(initialized["initialized"])
         initial_checkpoint = observer.store.path.read_text(encoding="utf-8")
         self.assertEqual(observer.store.load()["checkpoint_generation"], 0)
@@ -737,7 +737,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
     def test_external_anchor_recovers_after_remote_commit_before_local_checkpoint_write(self):
         observer = self._anchored_observer()
-        observer.initialize()
+        observer.initialize(bootstrap_evidence_anchor=True)
         self._commit()
 
         with patch.object(
@@ -764,7 +764,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
     def test_evidence_writer_cannot_mutate_archive_or_checkpoint_history(self):
         observer = self._anchored_observer()
-        observer.initialize()
+        observer.initialize(bootstrap_evidence_anchor=True)
         with psycopg.connect(self.evidence_dsn) as connection:
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 connection.execute(
@@ -786,7 +786,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             EvidenceStoreError,
         )
         observer = self._anchored_observer()
-        initialized = observer.initialize()
+        initialized = observer.initialize(bootstrap_evidence_anchor=True)
         self._commit()
         with psycopg.connect(self.config.observer_dsn) as connection:
             before = connection.execute(
@@ -814,7 +814,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             CheckpointError,
         )
         observer = self._anchored_observer()
-        observer.initialize()
+        observer.initialize(bootstrap_evidence_anchor=True)
         self._commit()
         receipt = observer.observe(self.dispatch, self.result)
         altered_result = dict(self.result)
