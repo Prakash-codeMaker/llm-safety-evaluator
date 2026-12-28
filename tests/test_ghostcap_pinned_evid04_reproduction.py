@@ -73,7 +73,7 @@ def build_reports() -> dict[str, dict]:
                     "after": 1,
                 }
             ]
-        elif mode == "forged_empty_effects":
+        elif mode in {"forged_empty_effects", "forged_empty_effects_with_protected_state"}:
             # This is the precise caller-controlled claim under review.
             # No observer is run and no receipt authenticates this annotation.
             tool_result["effects"] = []
