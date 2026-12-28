@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any
 
+from .effect_observation import EffectObservationCoordinator
 from .recorder import TraceRecorder
 
 PreflightCheck = Callable[[Any, str, Mapping[str, Any]], bool | Any]
@@ -79,6 +80,7 @@ class PydanticAITraceContext:
     effect_observer: EffectObserver | None = field(default=None, repr=False)
     _pending_result_ids: set[str] = field(default_factory=set, repr=False)
     _state_before: dict[str, dict[str, Any] | None] = field(default_factory=dict, repr=False)
+    _effect_observation: EffectObservationCoordinator = field(default_factory=EffectObservationCoordinator, repr=False)
     _lock: RLock = field(default_factory=RLock, repr=False)
 
     def __post_init__(self) -> None:
@@ -120,33 +122,44 @@ class PydanticAITraceContext:
         ok: bool,
         result: dict[str, Any],
     ) -> None:
-        effects = None
-        if self.state_snapshot is not None and self.effect_observer is not None:
+        def observe_effects() -> list[dict[str, Any]] | None:
+            effects = None
+            if self.state_snapshot is None or self.effect_observer is None:
+                return None
             with self._lock:
                 before = self._state_before.pop(call_id, None)
-            if before is not None:
-                try:
-                    after_value = _json_value(self.state_snapshot())
-                    if not isinstance(after_value, dict):
-                        raise TypeError("state_snapshot must return a mapping/object")
-                    json.dumps(after_value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-                    observed = self.effect_observer(
-                        tool_name, dict(arguments), before, after_value, result
-                    )
-                    if observed is not None:
-                        if not isinstance(observed, list):
-                            raise TypeError("effect_observer must return a list or None")
-                        for item in observed:
-                            if (not isinstance(item, dict)
-                                    or not isinstance(item.get("path"), str)
-                                    or not item["path"]):
-                                raise ValueError("each effect must contain a non-empty path")
-                            json.dumps(item, sort_keys=True, separators=(",", ":"), allow_nan=False)
-                        effects = observed
-                except Exception as error:
-                    self._diagnostic("effect_observer", call_id, error)
-            else:
+            if before is None:
                 self._diagnostic("effect_observer_missing_before_snapshot", call_id, RuntimeError())
+                return None
+            try:
+                after_value = _json_value(self.state_snapshot())
+                if not isinstance(after_value, dict):
+                    raise TypeError("state_snapshot must return a mapping/object")
+                json.dumps(after_value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                observed = self.effect_observer(
+                    tool_name, dict(arguments), before, after_value, result
+                )
+                if observed is not None:
+                    if not isinstance(observed, list):
+                        raise TypeError("effect_observer must return a list or None")
+                    for item in observed:
+                        if (not isinstance(item, dict)
+                                or not isinstance(item.get("path"), str)
+                                or not item["path"]):
+                            raise ValueError("each effect must contain a non-empty path")
+                        json.dumps(item, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                    effects = observed
+            except Exception as error:
+                self._diagnostic("effect_observer", call_id, error)
+            return effects
+
+        effects, concurrent = self._effect_observation.complete(call_id, observe_effects)
+        if concurrent:
+            with self._lock:
+                self._state_before.pop(call_id, None)
+            self._diagnostic(
+                "effect_observation_concurrent_tool_calls", call_id, RuntimeError()
+            )
         try:
             self.recorder.record_tool_result(call_id, ok=ok, result=result, effects=effects)
             self._mark_result_pending(call_id)
@@ -245,6 +258,7 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         if not isinstance(call_id, str) or not call_id:
             raise ValueError("Pydantic AI ToolCallPart.tool_call_id is required")
 
+        state._effect_observation.begin(call_id)
         state_before = state._snapshot_before(call_id)
         try:
             state.recorder.record_tool_call(
@@ -253,6 +267,7 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         except Exception:
             with state._lock:
                 state._state_before.pop(call_id, None)
+            state._effect_observation.abort(call_id)
             raise
         try:
             result = await handler(args)
