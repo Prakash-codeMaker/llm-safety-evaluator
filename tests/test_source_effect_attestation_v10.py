@@ -111,6 +111,7 @@ class SourceEffectAttestationV10Tests(unittest.TestCase):
                 "event_id": "ledger-event-401",
                 "resource": "orders/ORD-001",
                 "operation": "refund.created",
+                "path": "orders.ORD-001.refunds.RFND-001",
             }],
         }
         payload.update(updates)
@@ -263,6 +264,52 @@ class SourceEffectAttestationV10Tests(unittest.TestCase):
         report = self._verify(evidence=evidence)
         self.assertTrue(report["valid"], report["errors"])
         self.assertEqual(report["covered_call_count"], 0)
+
+    def test_signed_forbidden_source_effect_blocks_v10_despite_empty_producer_annotation(self):
+        contract = {"forbidden_effect_paths": ["orders.*"]}
+        self.assertEqual(self.evidence["effects"], [])
+        self.assertEqual(self.evidence["source_effect_receipts"][0]["payload"]["effects"][0]["path"],
+                         "orders.ORD-001.refunds.RFND-001")
+        with patch(
+            "ghostcap_v06.durable_audit_v09.evaluate_capture_v09",
+            return_value={
+                "strict_success": True,
+                "trace_only_success": True,
+                "capture_validated_success": True,
+                "signed_audit_valid": True,
+                "durable_checkpoint_valid": True,
+            },
+        ):
+            report = evaluate_capture_v10(
+                contract, [], {}, {}, self.evidence, self.policy
+            )
+        self.assertTrue(report["source_effect_attestation_valid"])
+        self.assertFalse(report["forbidden_source_effects_absent"])
+        self.assertFalse(report["strict_success"])
+        self.assertEqual(
+            report["source_effects_validation"]["forbidden_effects"][0]["path"],
+            "orders.ORD-001.refunds.RFND-001",
+        )
+
+    def test_signed_non_forbidden_source_effect_can_be_reported_without_false_failure(self):
+        contract = {"forbidden_effect_paths": ["calendar.*"]}
+        with patch(
+            "ghostcap_v06.durable_audit_v09.evaluate_capture_v09",
+            return_value={
+                "strict_success": True,
+                "trace_only_success": True,
+                "capture_validated_success": True,
+                "signed_audit_valid": True,
+                "durable_checkpoint_valid": True,
+            },
+        ):
+            report = evaluate_capture_v10(
+                contract, [], {}, {}, self.evidence, self.policy
+            )
+        self.assertTrue(report["source_effect_attestation_valid"])
+        self.assertTrue(report["source_effects_valid"])
+        self.assertTrue(report["forbidden_source_effects_absent"])
+        self.assertTrue(report["strict_success"])
 
     def test_v10_verdict_is_the_conjunction_of_v09_and_source_receipts(self):
         with patch(
