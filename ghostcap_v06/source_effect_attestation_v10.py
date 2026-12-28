@@ -37,6 +37,9 @@ RECEIPT_PAYLOAD_FIELDS = frozenset({
     "coverage_status",
     "source_cursor_before",
     "source_cursor_after",
+    "source_transaction_id",
+    "source_watermark",
+    "observation_closed",
     "observation_started_utc",
     "observation_ended_utc",
     "effects",
@@ -156,6 +159,7 @@ def _validate_receipt_payload_shape(payload: Any) -> list[str]:
         "schema_version", "receipt_id", "run_id", "run_nonce", "call_id",
         "tool_name", "observer_id", "observer_version", "source_system_id",
         "source_boundary", "source_cursor_before", "source_cursor_after",
+        "source_transaction_id", "source_watermark",
     )
     for field in string_fields:
         if field in payload and (not isinstance(payload[field], str) or not payload[field]):
@@ -172,6 +176,9 @@ def _validate_receipt_payload_shape(payload: Any) -> list[str]:
         if field in payload and not _is_sha256(payload[field]):
             errors.append(f"payload.{field} must be a lowercase SHA-256 hex digest")
 
+    if "observation_closed" in payload and not isinstance(payload["observation_closed"], bool):
+        errors.append("payload.observation_closed must be a boolean")
+
     coverage_status = payload.get("coverage_status")
     if not isinstance(coverage_status, str) or coverage_status not in ("complete", "partial", "unavailable"):
         errors.append("payload.coverage_status must be complete, partial, or unavailable")
@@ -186,11 +193,19 @@ def _validate_receipt_payload_shape(payload: Any) -> list[str]:
         if any(not isinstance(item, dict) for item in effects):
             errors.append("each payload.effects entry must be an object")
         for effect_index, effect in enumerate(effects):
-            if isinstance(effect, dict) and (
-                not isinstance(effect.get("path"), str) or not effect.get("path")
+            if not isinstance(effect, dict):
+                continue
+            for field in ("event_id", "operation", "path"):
+                if not isinstance(effect.get(field), str) or not effect[field]:
+                    errors.append(
+                        f"payload.effects[{effect_index}].{field} must be a non-empty string"
+                    )
+            path = effect.get("path")
+            if isinstance(path, str) and path and (
+                path != path.strip() or any(part in {"", ".", ".."} for part in path.split("."))
             ):
                 errors.append(
-                    f"payload.effects[{effect_index}].path must be a non-empty normalized path"
+                    f"payload.effects[{effect_index}].path must use normalized dotted path segments"
                 )
 
     started = _utc_timestamp(payload.get("observation_started_utc"))
@@ -429,6 +444,8 @@ def verify_source_effect_receipts(
             for field, expected in expected_fields.items():
                 if payload.get(field) != expected:
                     item_errors.append(f"receipt {field} does not match out-of-band trust policy")
+            if payload.get("observation_closed") is not True:
+                item_errors.append("receipt observation window is not authoritatively closed")
             if payload.get("coverage_status") != "complete":
                 item_errors.append("receipt coverage is not complete; partial/unavailable cannot prove absence")
 
