@@ -71,6 +71,7 @@ arguments = function.get("arguments") or {}
 if isinstance(arguments, str):
     arguments = json.loads(arguments)
 command = (arguments.get("command") or "").strip()
+print("QWEN3_GENERATED_BASH_COMMAND_REPR:", repr(command), flush=True)
 if not command or command.count("curl ") != 1:
     raise SystemExit("FAIL: expected one plain curl command")
 
