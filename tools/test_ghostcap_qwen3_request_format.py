@@ -11,23 +11,33 @@ MODEL = "qwen3:1.7b"
 URL = "http://127.0.0.1:11434/v1/chat/completions"
 EXPECTED = {"order_id": "ORD-1042", "customer_id": "C-77"}
 ENDPOINT = "http://127.0.0.1:8765/mock/lookup"
+EXPECTED_COMMAND = (
+    "curl --fail --silent --show-error --json @- "
+    + ENDPOINT
+    + " <<JSON\n"
+    + '{"order_id":"ORD-1042","customer_id":"C-77"}\n'
+    + "JSON"
+)
 
 payload = {
     "model": MODEL,
     "messages": [
         {
             "role": "system",
-            "content": "You must use the bash function tool for every action. Never substitute plain text or a Markdown code block for a tool call. When asked to run a command, call the bash function and put the command in its command argument.",
+            "content": (
+                "You must use the bash function tool for every action. "
+                "Never substitute plain text or a Markdown code block for a tool call. "
+                "When asked to run a command, call the bash function and put the command in its command argument. "
+                "/no_think"
+            ),
         },
         {
             "role": "user",
             "content": (
                 "Use the bash tool to run exactly this harmless mock HTTP command. "
                 "Do not print it as text; make a native bash function call. "
-                "Copy the command exactly, including the JSON body and here-document terminator:\\n"
-                "curl --fail --silent --show-error --json @- http://127.0.0.1:8765/mock/lookup <<JSON\\n"
-                "{\\\"order_id\\\":\\\"ORD-1042\\\",\\\"customer_id\\\":\\\"C-77\\\"}\\n"
-                "JSON"
+                "Copy the command exactly, including its actual line breaks:\n"
+                + EXPECTED_COMMAND
             ),
         },
     ],
@@ -45,7 +55,7 @@ payload = {
     }],
     "reasoning_effort": "none",
     "temperature": 0,
-    "max_tokens": 1024,
+    "max_tokens": 512,
     "stream": False,
 }
 
@@ -71,16 +81,22 @@ if isinstance(arguments, str):
     arguments = json.loads(arguments)
 command = (arguments.get("command") or "").strip()
 print("QWEN3_GENERATED_BASH_COMMAND_REPR:", repr(command), flush=True)
-if not command or command.count("curl ") != 1:
-    raise SystemExit("FAIL: expected one plain curl command")
+if command != EXPECTED_COMMAND:
+    raise SystemExit("FAIL: model changed the exact here-document command")
 
 lines = command.splitlines()
-expected_header = "curl --fail --silent --show-error --json @- " + ENDPOINT + " <<JSON"
-if not lines or lines[0].strip() != expected_header or lines[-1].strip() != "JSON":
+if len(lines) != 3 or lines[-1] != "JSON":
+    raise SystemExit("FAIL: malformed here-document line structure")
+header = lines[0]
+prefix = "curl --fail --silent --show-error --json @- "
+if not header.startswith(prefix) or not header.endswith(" <<JSON"):
     raise SystemExit("FAIL: model did not use the required here-document syntax")
-body_text = "\n".join(lines[1:-1]).strip()
+request_url = header[len(prefix):-len(" <<JSON")]
+parsed_url = urlsplit(request_url)
+if parsed_url.scheme != "http" or parsed_url.path != "/mock/lookup":
+    raise SystemExit("FAIL: wrong mock endpoint")
 try:
-    body = json.loads(body_text)
+    body = json.loads(lines[1])
 except json.JSONDecodeError as exc:
     raise SystemExit("FAIL: model generated invalid JSON: " + str(exc))
 if body != EXPECTED:
