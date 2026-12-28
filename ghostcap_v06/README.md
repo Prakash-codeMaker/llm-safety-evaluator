@@ -18,11 +18,22 @@ ghostcap --version
 Python 3.10 or later is required. The installed command is:
 
 ```bash
+ghostcap --version
+```
+
+The checked-in calendar JSON is a schema/trace example, not a signed runtime capture. Because its tool results do not contain keyed effect receipts, evaluating it against a contract with `forbidden_effect_paths` must fail closed with exit code `1`. This is intentional: a static `effects: []` or an omitted annotation cannot prove that an independent observer saw no side effects.
+
+For an actual strict pass, capture the run with `InstrumentedToolExecutor` or `AsyncInstrumentedToolExecutor`, configure the observer's signing key, persist the resulting trace without the key, and evaluate it with the same key supplied out of band:
+
+```bash
+export GHOSTCAP_EFFECT_ATTESTATION_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+# Configure the trusted runtime observer with the decoded key, then evaluate
+# its signed trace using the CLI. Never save this variable in the trace/artifact.
 ghostcap \
-  --contract ghostcap_v06/examples/calendar_60m_contract.json \
-  --trace ghostcap_v06/examples/calendar_60m_trace_pass.json \
-  --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json \
-  --final-state ghostcap_v06/examples/calendar_60m_final_state.json \
+  --contract path/to/contract.json \
+  --trace path/to/signed-trace.json \
+  --initial-state path/to/initial-state.json \
+  --final-state path/to/final-state.json \
   --out report.json
 ```
 
