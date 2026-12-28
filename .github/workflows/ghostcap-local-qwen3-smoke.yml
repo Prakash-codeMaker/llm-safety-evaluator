@@ -101,7 +101,8 @@ jobs:
           )
           for index in 0 1 2; do
             echo "::group::Qwen3 4B trial: ${names[$index]}"
-            harbor run \
+            echo "QWEN3_TASK_START name=${names[$index]} at=$(date -u +%FT%TZ)"
+            timeout --signal=TERM --kill-after=10s 210s harbor run \
               -p "${tasks[$index]}" \
               -a mini-swe-agent \
               -m ollama_chat/qwen3:4b \
@@ -114,6 +115,7 @@ jobs:
               -o artifacts/ghostcap-qwen3-4b \
               --job-name "ghostcap-qwen3-4b-${names[$index]}"
             result=$?
+            echo "QWEN3_TASK_END name=${names[$index]} at=$(date -u +%FT%TZ)"
             echo "QWEN3_TASK_RESULT ${names[$index]} exit_code=$result"
             if [ "$result" -ne 0 ]; then failed=1; fi
 
