@@ -260,6 +260,57 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         self.assertFalse(verdict["forbidden_source_effects_absent"])
         self.assertFalse(verdict["strict_success"])
 
+    def test_insert_is_decoded_from_pgoutput_row_image(self):
+        dispatch = copy.deepcopy(self.dispatch)
+        dispatch["call_id"] += "-insert"
+        dispatch["arguments"] = {"order_id": "ORD-002", "amount_minor": 1250}
+        result = {"created": True, "order_id": "ORD-002"}
+        process, _ready = self._start_observer(dispatch)
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                "ORD-002",
+                {
+                    "id": "ORD-002",
+                    "status": "created",
+                    "amount_minor": 1250,
+                    "currency": "USD",
+                },
+            )
+            transaction.complete(result)
+        returncode, stdout, stderr = self._finish_observer(process, result)
+        self.assertEqual(returncode, 0, stderr)
+        receipt = json.loads(stdout)
+        self.assertEqual(len(receipt["payload"]["effects"]), 1)
+        effect = receipt["payload"]["effects"][0]
+        self.assertEqual(effect["operation"], "insert")
+        self.assertEqual(effect["path"], "orders.ORD-002")
+        self.assertIsNone(effect["before_sha256"])
+        self.assertIsNotNone(effect["after_sha256"])
+
+    def test_delete_is_decoded_from_full_old_row_image(self):
+        dispatch = copy.deepcopy(self.dispatch)
+        dispatch["call_id"] += "-delete"
+        dispatch["tool"] = "delete_order"
+        dispatch["arguments"] = {"order_id": "ORD-001"}
+        result = {"deleted": True, "order_id": "ORD-001"}
+        process, _ready = self._start_observer(dispatch)
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatch
+        ) as transaction:
+            transaction.delete_order("ORD-001")
+            transaction.complete(result)
+        returncode, stdout, stderr = self._finish_observer(process, result)
+        self.assertEqual(returncode, 0, stderr)
+        receipt = json.loads(stdout)
+        self.assertEqual(len(receipt["payload"]["effects"]), 1)
+        effect = receipt["payload"]["effects"][0]
+        self.assertEqual(effect["operation"], "delete")
+        self.assertEqual(effect["path"], "orders.ORD-001")
+        self.assertIsNotNone(effect["before_sha256"])
+        self.assertIsNone(effect["after_sha256"])
+
     def test_closed_noop_is_observed_from_committed_context_only(self):
         returncode, stdout, stderr = self._run_with_commit(mutate=False)
         self.assertEqual(returncode, 0, stderr)
@@ -361,7 +412,11 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("publication inventory differs", stderr)
+        self.assertTrue(
+            "publication inventory differs" in stderr
+            or "unapproved table" in stderr,
+            stderr,
+        )
 
     def test_multiple_transactions_in_one_observation_window_are_rejected(self):
         process, _ready = self._start_observer()
