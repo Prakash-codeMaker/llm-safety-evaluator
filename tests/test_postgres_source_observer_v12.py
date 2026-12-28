@@ -393,6 +393,10 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
 
     def test_unknown_relation_change_in_same_transaction_is_rejected(self):
         extra_table = f"out_of_scope_{uuid.uuid4().hex[:6]}"
+        # Open the observer first, then create a new table. The database-wide
+        # publication should include it; the post-window inventory check must
+        # reject the receipt even if the catalog changed while the slot was open.
+        process, _ready = self._start_observer()
         with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
             connection.execute(
                 f'CREATE TABLE "{self.schema}"."{extra_table}" (value text)'
@@ -400,7 +404,6 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
             connection.execute(
                 f'GRANT INSERT ON "{self.schema}"."{extra_table}" TO "{self.app_role}"'
             )
-        process, _ready = self._start_observer()
         with begin_postgres_source_transaction(
             self.config.app_dsn, self.schema, self.dispatch
         ) as transaction:
