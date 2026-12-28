@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "integrations/source_observer/postgres_*.py"
+      - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_source_observer_v12.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "requirements-postgres-source-observer.txt"
@@ -12,6 +13,7 @@ on:
   pull_request:
     paths:
       - "integrations/source_observer/postgres_*.py"
+      - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_source_observer_v12.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "requirements-postgres-source-observer.txt"
@@ -24,7 +26,7 @@ permissions:
 
 jobs:
   postgres-wal:
-    name: PostgreSQL ${{ matrix.postgres }} logical decoding
+    name: PostgreSQL ${{ matrix.postgres }} pgoutput decoding
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
