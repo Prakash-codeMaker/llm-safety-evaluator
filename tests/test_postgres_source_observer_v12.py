@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import copy
 import importlib.util
 import json
@@ -32,6 +33,7 @@ if PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE:
         OBSERVER_VERSION,
         SOURCE_BOUNDARY,
         SourceObserverError,
+        _load_signing_key,
         _scope_manifest,
     )
     from integrations.source_observer.postgres_source import (
@@ -296,15 +298,14 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         self.assertIn("no committed source transaction", stderr)
 
     def test_dispatch_nonce_substitution_is_rejected(self):
-        process, _ready = self._start_observer()
-        self._commit()
         altered = copy.deepcopy(self.dispatch)
         altered["run_nonce"] += "-substituted"
-        returncode, stdout, stderr = self._finish_observer(process, altered_result=self.result) if False else (None, None, None)
-        # Supply the substituted dispatch as the result line is not possible by protocol;
-        # the observer receives dispatch before the action, so mismatch the committed
-        # context by changing the dispatch sent to the process instead.
-        self.assertIsNone(returncode)
+        process, _ready = self._start_observer(altered)
+        self._commit()
+        returncode, stdout, stderr = self._finish_observer(process)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("dispatch differs", stderr)
 
     def test_tool_result_mismatch_is_rejected(self):
         process, _ready = self._start_observer()
@@ -400,12 +401,8 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         if os.name == "nt":
             self.skipTest("POSIX owner-only permissions are not available")
         os.chmod(self.key_file, 0o644)
-        process, _ready = self._start_observer()
-        self._commit()
-        returncode, stdout, stderr = self._finish_observer(process)
-        self.assertNotEqual(returncode, 0)
-        self.assertEqual(stdout.strip(), "")
-        self.assertIn("owner-only (0600)", stderr)
+        with self.assertRaisesRegex(SourceObserverError, "owner-only \(0600\)"):
+            _load_signing_key(self.key_file)
 
     def test_app_role_cannot_be_granted_replication_or_schema_owner(self):
         with psycopg.connect(ADMIN_DSN) as connection:
@@ -448,7 +445,8 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
                 ("T1JELTAwMQ==",),
             ).fetchone()
         self.assertIsNotNone(row)
-        self.assertIn("paid", row[0])
+        restored = json.loads(base64.b64decode(row[0]).decode("utf-8"))
+        self.assertEqual(restored["status"], "paid")
 
 
 if __name__ == "__main__":
