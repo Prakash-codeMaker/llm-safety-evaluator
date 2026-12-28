@@ -8,6 +8,7 @@ commit. It is not a fix and must not be reported as independent review.
 from __future__ import annotations
 
 import json
+import os
 import unittest
 
 from ghostcap_v06.scorer import evaluate
@@ -95,6 +96,10 @@ def build_reports() -> dict[str, dict]:
     return reports
 
 
+@unittest.skipUnless(
+    os.environ.get("GHOSTCAP_PINNED_REVIEW_COMMIT") == PINNED_REVIEW_COMMIT,
+    "This reproduction must run only against its explicitly pinned source commit.",
+)
 class PinnedEVID04ReproductionTests(unittest.TestCase):
     def test_missing_and_tool_self_report_remain_unknown(self):
         reports = build_reports()
