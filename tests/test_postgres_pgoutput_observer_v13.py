@@ -856,6 +856,40 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(after, before)
 
+    def test_missing_anchored_slot_fails_closed_without_recreation(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        observer = self._anchored_observer()
+        initialized = observer.initialize(bootstrap_evidence_anchor=True)
+        self._commit()
+        observer.observe(self.dispatch, self.result)
+
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            connection.execute(
+                "SELECT pg_drop_replication_slot(%s)",
+                (initialized["slot_name"],),
+            )
+
+        with self.assertRaisesRegex(
+            (CheckpointError, SourceObserverError),
+            "slot|replication|logical",
+        ):
+            observer.initialize()
+
+        with psycopg.connect(ADMIN_DSN) as connection:
+            slot = connection.execute(
+                "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s",
+                (initialized["slot_name"],),
+            ).fetchone()
+        self.assertIsNone(slot)
+
+        with psycopg.connect(self.evidence_dsn) as connection:
+            head = connection.execute(
+                f'SELECT generation, last_call_id FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+        self.assertEqual(tuple(head), (1, self.dispatch["call_id"]))
+
     def test_external_transaction_rolls_back_archive_when_snapshot_insert_fails(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
             CheckpointError,
