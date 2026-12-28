@@ -1,0 +1,114 @@
+name: GHOSTCAP Provider-Free Deterministic Evidence
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/ghostcap-reviewed-live-agent-proof.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-provider-free-deterministic-evidence
+  cancel-in-progress: false
+
+jobs:
+  deterministic-evidence:
+    if: github.repository == 'Prakash-codeMaker/llm-safety-evaluator' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out reviewed GHOSTCAP candidate
+        uses: actions/checkout@v7
+        with:
+          ref: 7c38389b58c4ab7a76db86826cedd25858d2f06d
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install GHOSTCAP and pinned Agents SDK test dependency
+        run: |
+          python -m pip install .
+          python -m pip install -r requirements-openai-agents.txt
+
+      - name: Enforce provider-free execution
+        run: |
+          set -euo pipefail
+          if [ -n "${OPENAI_API_KEY:-}" ]; then
+            echo "::error::This workflow must not have an OpenAI API key in its environment."
+            exit 1
+          fi
+          echo "No provider API key is configured or used by this job."
+
+      - name: Run deterministic adversarial effect matrix
+        run: |
+          set -euo pipefail
+          python -m py_compile tools/run_ghostcap_openai_agents_deterministic_effect_demo.py
+          python tools/run_ghostcap_openai_agents_deterministic_effect_demo.py \
+            --output-dir artifacts/ghostcap_openai_agents_deterministic
+
+      - name: Install pinned Pydantic AI adapter test dependency
+        run: python -m pip install ".[pydantic-ai]"
+
+      - name: Run provider-free Pydantic AI observer tests
+        run: |
+          python -m compileall -q ghostcap_v06/pydantic_ai_adapter.py tests/test_ghostcap_v06_pydantic_ai_adapter.py
+          python -m unittest discover -s tests -p "test_ghostcap_v06_pydantic_ai_adapter.py" -v
+
+      - name: Install pinned Google ADK adapter test dependency
+        run: python -m pip install -r requirements-google-adk.txt
+
+      - name: Run provider-free Google ADK observer tests
+        run: |
+          python -m compileall -q ghostcap_v06/google_adk_adapter.py tests/test_ghostcap_google_adk.py
+          python -m unittest discover -s tests -p "test_ghostcap_google_adk.py" -v
+
+      - name: Run identical six-scenario matrix across all three frameworks
+        run: |
+          set -euo pipefail
+          python -m py_compile tools/run_ghostcap_cross_framework_deterministic_matrix.py
+          python tools/run_ghostcap_cross_framework_deterministic_matrix.py \
+            --output-dir artifacts/ghostcap_cross_framework_matrix
+
+      - name: Record three-framework observer test results
+        run: |
+          set -euo pipefail
+          cat > artifacts/ghostcap_openai_agents_deterministic/framework_observer_ci.json <<'JSON'
+          {
+            "provider_inference_performed": false,
+            "openai_agents_adversarial_matrix": "passed",
+            "pydantic_ai_effect_observer_tests": "passed",
+            "google_adk_effect_observer_tests": "passed",
+            "scope": "OpenAI Agents runs the six-case scenario matrix; Pydantic AI and Google ADK run deterministic adapter-level tests for independent before/after effects, including blocked no-op behavior."
+          }
+          JSON
+
+      - name: Publish evidence summary
+        if: always()
+        run: |
+          if [ -f artifacts/ghostcap_openai_agents_deterministic/summary.json ]; then
+            cat artifacts/ghostcap_openai_agents_deterministic/summary.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f artifacts/ghostcap_openai_agents_deterministic/framework_observer_ci.json ]; then
+            cat artifacts/ghostcap_openai_agents_deterministic/framework_observer_ci.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f artifacts/ghostcap_cross_framework_matrix/summary.json ]; then
+            cat artifacts/ghostcap_cross_framework_matrix/summary.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload deterministic traces and scorer reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-provider-free-evidence-${{ github.run_id }}
+          path: |
+            artifacts/ghostcap_openai_agents_deterministic/
+            artifacts/ghostcap_cross_framework_matrix/
+          if-no-files-found: warn
+          retention-days: 30

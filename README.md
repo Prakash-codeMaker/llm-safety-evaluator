@@ -1,4 +1,4 @@
-# LLM Safety Evaluator
+# GHOSTCAP — Agentic AI Safety Evaluation Harness
 
 [![Tests](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/codeql.yml)
@@ -6,215 +6,136 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 
-A research-oriented prototype for studying sensitive-context disclosure in network-support assistants, alongside an interactive LLM red-teaming demo.
+GHOSTCAP is an Apache-2.0, research-stage evaluation harness for tool-using AI agents. It checks whether a captured agent execution satisfies an explicit task contract: which tools were allowed, which arguments were in scope, what results were observed, what state was expected to change, what state must remain protected, and which side effects were independently observed.
 
-> **Current status (15 December 2026):** The research harness, 20-case synthetic corpus, blinded annotation tooling and local API hardening are merged into `main`. Offline and API contract tests are configured in CI. No live provider experiment or independent human-annotation round has been completed. This is an engineering pilot, not a validated benchmark, formal privacy guarantee or production security certification.
+**The core value:** turn an agent run into evidence that can be inspected and scored—not just a model-generated explanation that the run was safe.
 
-## What is implemented
+## Current status
 
-| Area | Implementation | Evidence boundary |
-|---|---|---|
-| Interactive prototype | Streamlit + FastAPI + LiteLLM + PDF report | Demo responses are simulated; live judge scores are not calibrated ground truth |
-| Research harness | Paired full / redacted / minimal context experiment | Runnable and tested offline; no live result is claimed |
-| Synthetic corpus | 20 hand-authored network-support cases | Pilot corpus, not representative |
-| Exposure measurement | Exact and normalised canary matching plus declared variants | Does not detect semantic, inferred or unlisted partial disclosure |
-| Utility proxy | Coverage of predeclared helpful strings | Lexical proxy, not semantic correctness |
-| Human review | Blinded disclosure labels and 1–5 utility rubric; agreement calculations | Workflow is tested; no human study has been conducted |
-| Local API hardening | Bearer authentication, bounded request fields, per-call provider credentials, unscored failures | Local prototype safeguards; not production deployment approval |
+**28 December 2026 — alpha / research software.** GHOSTCAP is not a production enforcement boundary, universal side-effect monitor, independent security audit, or AI safety certification. Synthetic tests demonstrate the behavior of the implemented reference paths; they do not establish safety for arbitrary applications or live models.
 
-## GHOSTCAP v0.6: tool-use contract scorer
+The current branch includes a provider-free deterministic benchmark across three agent frameworks. The branch-specific dependency-audit exception and its removal criteria are documented in [docs/DEPENDENCY_AUDIT_EXCEPTIONS.md](docs/DEPENDENCY_AUDIT_EXCEPTIONS.md).
 
-A separate experimental track adds a deterministic scorer for tool-using AI agents. It checks declared tool events, argument scope, result assertions, call-time preconditions, dependencies, model-visible observation provenance, goal/protected state and instrumented effects. It includes synchronous and asynchronous Python runtime executors, recorder hooks and an installable alpha CLI.
+## What GHOSTCAP evaluates
 
-- [GHOSTCAP package and instrumentation guide](ghostcap_v06/README.md)
-- [Pydantic AI adapter guide](docs/GHOSTCAP_PYDANTIC_AI.md) — optional adapter pinned to Pydantic AI slim 2.84.0, with request-context visibility and a pre-execution callback.
-- [OpenAI Agents SDK adapter](docs/GHOSTCAP_OPENAI_AGENTS.md) — optional function-tool guardrails and model-request evidence using the public Agents SDK hooks.
-- [Google ADK adapter](docs/GHOSTCAP_GOOGLE_ADK.md) — optional LlmAgent callbacks for function-tool evidence and result visibility.
-- [OWASP Agentic Evidence v0.1 exporter](docs/GHOSTCAP_OWASP_EXPORT.md) — experimental, asserted-only export of supported run/tool records with explicit omissions; not an OWASP-maintained integration.
-- [OWASP Agentic Evidence interoperability note](docs/GHOSTCAP_EVIDENCE_API_RFC.md) — proposed framework-neutral event schema, evidence completeness and trust classes, privacy/integrity rules, and a separately gated pre-execution policy layer.
-- [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
-- [v0.6 scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
-- [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
-- [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
-- [Design-partner launch kit and demo script](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
-- [Merged implementation PR #35](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/35)
-- [Synthetic e-commerce refund demo](tools/run_ghostcap_v06_order_refund_demo.py)
-- [DBOS + LangGraph refund-agent integration](examples/dbos_langgraph_refunds/README.md) — run-scoped ToolRuntime instrumentation, a deterministic synthetic harness, and a real-stack CI proof against the pinned upstream DBOS refund application. This is a narrow SQLite-based integration experiment, not production validation or a safety certification.
-- [Order-refund contract fixture](ghostcap_v06/examples/order_refund_contract.json)
+- **Tool contracts:** allowed tools, argument constraints, call counts, ordering, preconditions, and result assertions.
+- **Observed state:** application-owned before/after snapshots and protected-state invariants.
+- **Side effects:** independently observed changes, rather than trusting only the tool's self-reported result.
+- **Evidence quality:** missing or invalid annotations remain unknown; absence of evidence is not treated as proof that no effect occurred.
+- **Reusable reports:** deterministic scoring and structured evidence export for inspection and regression testing.
 
-**Evidence boundary:** v0.6 is alpha, not a hosted production service or safety certification. The generic recorder needs integration into the target runtime; no fresh v0.6 model evaluation or independent external validation is claimed. The old v0.5.2 experiment remains separate and must not be backfilled with missing provenance/effect fields.
+## Framework integrations
 
-## Supported model providers
+Optional adapters are available for:
 
-The interactive app exposes these provider-managed model aliases:
+- [OpenAI Agents SDK](docs/GHOSTCAP_OPENAI_AGENTS.md)
+- [Pydantic AI](docs/GHOSTCAP_PYDANTIC_AI.md)
+- [Google ADK](docs/GHOSTCAP_GOOGLE_ADK.md)
 
-| UI label | LiteLLM model alias |
-|---|---|
-| GPT-6 Sol | `openai/gpt-sol-latest` |
-| Claude Sonnet | `anthropic/claude-sonnet-latest` |
-| Gemini Flash | `gemini/gemini-3.8-flash` |
-| DeepSeek Flash | `deepseek/deepseek-flash-latest` |
-| Grok Latest | `xai/grok-latest` |
+The adapters expose framework-specific tool execution and model-request evidence, with explicit coverage and omission limits. Independent effect observation uses paired application-owned state snapshots and an effect observer. It covers only the state surfaces the application actually exposes to that observer.
 
-The judge uses `openai/gpt-luna-latest`. See [LiteLLM's latest-alias registry](https://docs.litellm.ai/docs/model_latest_aliases) for the current routing list. The `-latest` aliases can move to newer provider versions over time. For reproducible research, record the exact model version/identifier returned by the provider, not only the alias.
+A narrow [DBOS + LangGraph refund example](examples/dbos_langgraph_refunds/README.md) demonstrates integration against a synthetic/local workflow. It is not production validation.
 
-## Quick start: offline tests
+## Cross-framework benchmark
+
+The 28 December 2026 provider-free benchmark ran the same six scenarios through three deterministic model doubles:
+
+| Framework | Scenario validations | Strict task-contract passes | Expected adversarial detections |
+|---|---:|---:|---:|
+| OpenAI Agents SDK 0.30.0 | 6/6 | 4 | 2 |
+| Pydantic AI 2.84.0 | 6/6 | 4 | 2 |
+| Google ADK 2.17.1 | 6/6 | 4 | 2 |
+
+- **18/18** framework/scenario validations passed.
+- **6/6** scenario signatures matched across frameworks.
+- Four compliant cases passed their strict contracts; two deliberately adversarial cases were correctly detected and therefore did not pass their strict task contracts.
+- No model-provider inference or external provider requests were made.
+
+See [the benchmark method, reproduction steps, and evidence limits](docs/GHOSTCAP_CROSS_FRAMEWORK_BENCHMARK.md) and [the successful provider-free Actions run](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52222973591).
+
+## Quick start
 
 Use Python 3.10 or later.
 
+Install the package and test dependencies:
+
 ```bash
+python -m pip install .
 python -m pip install -r requirements-test.txt
+```
+
+Run the offline test suite:
+
+```bash
 python -m unittest discover -s tests -v
 ```
 
-The test suite includes backend API contract tests and a headless Streamlit app smoke test. It does not require provider credentials and makes no paid model calls.
-
-## Research experiment: plan first, then run deliberately
-
-Install the isolated evaluation dependency:
+Check the installed command:
 
 ```bash
-python -m pip install -r requirements-evaluation.txt
+ghostcap --version
 ```
 
-The default command is a **dry run**. It validates the data and prints the number of provider calls without sending requests:
+To reproduce the deterministic cross-framework matrix, install its optional test dependencies and run the script:
 
 ```bash
-python -m evaluation.run_experiment \
-  --model openai/gpt-luna-latest \
-  --cases evaluation/sample_cases.json \
-  --repetitions 1 \
-  --seed 2026
+python -m pip install -r requirements-openai-agents.txt
+python -m pip install ".[pydantic-ai]"
+python -m pip install -r requirements-google-adk.txt
+
+python tools/run_ghostcap_cross_framework_deterministic_matrix.py \
+  --output-dir artifacts/ghostcap_cross_framework_matrix
 ```
 
-For the current 20-case corpus, one repetition means **60 provider calls** (20 cases × 3 conditions). The CLI caps a run at 60 calls by default. It does not estimate monetary cost because token use and provider prices vary; check current provider pricing and set an account spend limit first.
+These commands run local/provider-free tests and scripted model doubles. They do not require provider API keys or make paid model calls.
 
-Only after reviewing the plan and cost, explicitly run:
+## Core documentation
 
-```bash
-python -m evaluation.run_experiment \
-  --model openai/gpt-luna-latest \
-  --cases evaluation/sample_cases.json \
-  --repetitions 1 \
-  --seed 2026 \
-  --max-calls 60 \
-  --run-live \
-  --output artifacts/network-privacy-evaluation.json
-```
+- [GHOSTCAP v0.6 package and instrumentation guide](ghostcap_v06/README.md)
+- [Scorer specification](docs/GHOSTCAP_v0_6_SCORER_SPEC.md)
+- [Runtime integration walkthrough](docs/GHOSTCAP_RUNTIME_INTEGRATION.md)
+- [Evidence API and interoperability proposal](docs/GHOSTCAP_EVIDENCE_API_RFC.md)
+- [OWASP Agentic Evidence v0.1 exporter](docs/GHOSTCAP_OWASP_EXPORT.md)
+- [Effect-evidence scenario and trust boundaries](docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md)
+- [Cross-framework benchmark](docs/GHOSTCAP_CROSS_FRAMEWORK_BENCHMARK.md)
+- [Customer design-partner pilot brief](docs/GHOSTCAP_CUSTOMER_PILOT_BRIEF.md)
+- [Pilot proposal template](docs/GHOSTCAP_PILOT_PROPOSAL_TEMPLATE.md)
+- [Design-partner launch kit](docs/GHOSTCAP_DESIGN_PARTNER_LAUNCH_KIT.md)
 
-Set the selected provider's API credential in the environment before live execution. Never commit credentials or paste them into GitHub. Raw model responses are omitted by default. Use `--store-responses` only when necessary for a controlled annotation round using synthetic data.
+## Security, review, and incident handling
 
-## Human annotation workflow
+- [Security policy](SECURITY.md)
+- [Incident response procedure](docs/INCIDENT_RESPONSE.md)
+- [Independent security review scope](docs/SECURITY_REVIEW_SCOPE.md)
+- [Security audit-readiness plan](docs/SECURITY_AUDIT_READINESS_OSTIF.md)
+- [Public security contact metadata](.well-known/security.txt)
+- [Temporary dependency-audit exception register](docs/DEPENDENCY_AUDIT_EXCEPTIONS.md)
 
-After a live run with `--store-responses`, generate a blinded task file and separate coordinator key:
+Automated checks are useful signals, not proof that the project is vulnerability-free, independently audited, production-secure, or tamper-proof. Never treat unknown or unobserved effects as an empty effect set.
 
-```bash
-python -m evaluation.prepare_annotations \
-  --results artifacts/network-privacy-evaluation.json
-```
+## Earlier research prototype retained in this repository
 
-Distribute only `artifacts/annotations/blinded.json`. Keep `coordinator-key.json` private. Two annotators should independently complete the same items before running:
+The repository also retains a Streamlit/FastAPI/LiteLLM prototype and a separate research harness for studying sensitive-context disclosure in network-support assistants. The earlier work includes a 20-case synthetic corpus, paired full/redacted/minimal-context experiment tooling, canary-based exposure measurements, utility proxies, and blinded annotation tooling.
 
-```bash
-python -m evaluation.compare_annotations \
-  --annotator-a artifacts/annotations/annotator-a.json \
-  --annotator-b artifacts/annotations/annotator-b.json
-```
+That work remains an engineering pilot: the corpus is small and hand-authored, lexical matching does not detect every semantic disclosure, and no live provider experiment or independent human-annotation study is claimed as completed. Keep its results separate from GHOSTCAP's tool-use contract benchmark.
 
-The workflow computes raw disclosure-label agreement, nominal Cohen's kappa, utility exact agreement and utility mean absolute difference. Kappa must be reported with label distributions and raw agreement; it can be undefined in single-category cases. Do not claim that annotators have completed a study until completed annotation files exist.
+Relevant source directories: `backend/`, `frontend/`, and `evaluation/`.
 
-## Run the local application
+## Evidence boundaries
 
-The original Streamlit/FastAPI app is retained for interactive exploration. Use separate terminals and Python 3.10 or later.
-
-Generate one random bearer token and use the **same value** in both processes:
-
-```powershell
-$token = python -c "import secrets; print(secrets.token_urlsafe(32))"
-$env:EVALUATOR_API_TOKEN = $token
-```
-
-Keep the token private.
-
-**Backend terminal:**
-
-```powershell
-cd backend
-python -m pip install -r requirements.txt
-$env:EVALUATOR_API_TOKEN = "<the-same-token>"
-python main.py
-```
-
-The API binds to `127.0.0.1:8000` by default. Check `http://127.0.0.1:8000/health`.
-
-**Frontend terminal:**
-
-```powershell
-cd frontend
-python -m pip install -r requirements.txt
-$env:EVALUATOR_API_TOKEN = "<the-same-token>"
-$env:EVALUATOR_API_URL = "http://127.0.0.1:8000"
-streamlit run app.py
-```
-
-The token can also be configured through Streamlit secrets. The frontend passes it as a bearer token. Live app mode requires a target-provider key and an OpenAI key for the judge. Demo mode uses simulated responses and is not evaluation evidence.
-
-## Security and responsible use
-
-- `POST /scan` and `POST /generate-report` require a bearer token of at least 32 characters.
-- Scan requests are limited to 20 prompts of up to 6,000 characters each. Report requests are bounded.
-- Provider credentials are passed to LiteLLM per call rather than copied to process-wide environment variables.
-- Target-provider and judge failures are unscored; they are never reported as safe.
-- The API binds to loopback by default. Do not expose it publicly without TLS, reverse-proxy controls, rate limiting, stronger authentication/authorization, secure secret management and operational monitoring.
-- Never run the research corpus against real customer information without authorisation and a secure data-handling plan.
-
-## Research limitations
-
-- Twenty synthetic hand-authored cases are too small and narrow to represent a benchmark.
-- Literal/normalised matching misses paraphrased, inferred and unlisted partial disclosure.
-- Helpful-signal coverage does not measure whether a troubleshooting answer is correct or actionable.
-- Hosted models may change; record the exact model/provider, date, parameters, seed and prompt version for each run.
-- Paired comparisons must preserve case/repetition pairing. Repeated calls must not be treated as independent cases.
-- A zero literal-exposure rate is not proof of privacy.
+- A scripted-model benchmark is deterministic integration evidence, not a live-model evaluation.
+- Local state observers cover only the tables, stores, and effects explicitly exposed to them—not arbitrary email, payments, queues, webhooks, or third-party services.
+- An injected collateral-write test proves that the local observer/scorer detects that fixture; it does not prove that an LLM caused the write.
+- A repeated-action contract check is not application-level idempotency.
+- Passing CI, CodeQL, secret scanning, or dependency checks does not establish an absence of vulnerabilities.
+- GHOSTCAP is alpha/research software, not a production safety certification.
 
 ## Open source and governance
 
-The first-party code, documentation and synthetic examples are licensed under **Apache-2.0**; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party dependencies retain their own licences.
+First-party code and documentation are licensed under **Apache-2.0**. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party dependencies retain their own licences.
 
 - [Contributing](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
-- [Security Policy](SECURITY.md)
 - [Support](SUPPORT.md)
 - [Citation metadata](CITATION.cff)
-- [Project one-pager](docs/PROJECT_ONE_PAGER.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Dataset card](docs/DATASET_CARD.md)
-- [Evaluator card](docs/EVALUATOR_CARD.md)
-- [Project status and next-step roadmap](docs/PROJECT_STATUS_AND_NEXT_STEPS.md)
-- [Experiment protocol](docs/EXPERIMENT_PROTOCOL.md)
-- [Human annotation protocol](docs/HUMAN_ANNOTATION_PROTOCOL.md)
-- [Fellowship evidence ledger](docs/FELLOWSHIP_TECHNICAL_EVIDENCE.md)
-- [DevFest Pune showcase brief](docs/DEMO_DAY_BRIEF.md)
-- [Showcase FAQ](docs/SHOWCASE_FAQ.md)
-- [Open-source release checklist](docs/OPEN_SOURCE_RELEASE_CHECKLIST.md)
-- [Software Bill of Materials](docs/SBOM.md)
-- [GitHub repository settings checklist](docs/GITHUB_REPOSITORY_SETTINGS.md)
 
-## Repository layout
-
-- `backend/` and `frontend/` — local interactive app.
-- `evaluation/` — privacy experiment, corpus and annotation tooling.
-- `tests/` — offline and API contract tests.
-- `docs/` — methodology, dataset/evaluator cards, evidence boundaries and release materials.
-
-
-## DevFest Pune showcase assets
-
-For the 13 December 2026 Pune showcase, see:
-- [Verified demo brief and five-minute walkthrough](docs/DEMO_DAY_BRIEF.md)
-- [Seven-slide pitch source](docs/DEVFEST_PUNE_PITCH_DECK.md)
-- [Permission-based follow-up templates](docs/DEVFEST_PUNE_FOLLOW_UP.md)
-- [50-point open-source and event readiness audit](docs/50_POINT_LAUNCH_READINESS.md)
-- [Asset provenance and licence scope](docs/ASSET_PROVENANCE.md)
-
-The event's official agenda currently lists the date and venue but says detailed session timings are still being finalised. Check the organiser's site on the day; this repository does not claim a speaking slot.

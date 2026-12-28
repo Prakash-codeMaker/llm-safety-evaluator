@@ -1,0 +1,7 @@
+Contact: mailto:p9340297@gmail.com
+Expires: 2027-12-31T23:59:00.000Z
+Preferred-Languages: en
+Canonical: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/SECURITY.md
+Policy: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/SECURITY.md
+
+Please use GitHub's private vulnerability reporting flow when it is enabled for this repository. Do not post exploit details, credentials, personal data, customer traces or unreleased vulnerability information in public issues. Email is an initial contact route only; agree a secure channel with the maintainer before sending sensitive technical details. No response-time SLA or bug bounty is currently offered.
