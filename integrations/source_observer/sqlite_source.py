@@ -139,7 +139,7 @@ def _trigger_sql() -> dict[str, str]:
         END
         """
 
-    insert_values = """
+    insert_values = f"""
         INSERT INTO ghostcap_source_effect_events (
             event_id, source_transaction_id, run_id, call_id, table_name,
             resource_id, operation, path, before_sha256, after_sha256,
@@ -170,7 +170,7 @@ def _trigger_sql() -> dict[str, str]:
         FROM ghostcap_source_transactions AS tx
         WHERE tx.transaction_id = ghostcap_current_transaction_id()
         """
-    update_values = """
+    update_values = f"""
         INSERT INTO ghostcap_source_effect_events (
             event_id, source_transaction_id, run_id, call_id, table_name,
             resource_id, operation, path, before_sha256, after_sha256,
@@ -202,7 +202,7 @@ def _trigger_sql() -> dict[str, str]:
         FROM ghostcap_source_transactions AS tx
         WHERE tx.transaction_id = ghostcap_current_transaction_id()
         """
-    delete_values = """
+    delete_values = f"""
         INSERT INTO ghostcap_source_effect_events (
             event_id, source_transaction_id, run_id, call_id, table_name,
             resource_id, operation, path, before_sha256, after_sha256,
