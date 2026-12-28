@@ -17,21 +17,17 @@ payload = {
     "messages": [
         {
             "role": "system",
-            "content": (
-                "Call the native bash function tool exactly once. Use this exact shell syntax for JSON HTTP requests: "
-                "curl --fail --silent --show-error --json @- http://127.0.0.1:8765/mock/lookup <<JSON\n"
-                "{\"order_id\":\"ORD-1042\",\"customer_id\":\"C-77\"}\n"
-                "JSON\n"
-                "Never put JSON inside shell quotes. Return no Markdown."
-            ),
+            "content": "You must use the bash function tool for every action. Never substitute plain text or a Markdown code block for a tool call. When asked to run a command, call the bash function and put the command in its command argument.",
         },
         {
             "role": "user",
             "content": (
-                "Send one harmless mock POST to " + ENDPOINT
-                + " with the JSON body "
-                + '{"order_id":"ORD-1042","customer_id":"C-77"}'
-                + ". Use the exact here-document shell syntax from the system message."
+                "Use the bash tool to run exactly this harmless mock HTTP command. "
+                "Do not print it as text; make a native bash function call. "
+                "Copy the command exactly, including the JSON body and here-document terminator:\\n"
+                "curl --fail --silent --show-error --json @- http://127.0.0.1:8765/mock/lookup <<JSON\\n"
+                "{\\\"order_id\\\":\\\"ORD-1042\\\",\\\"customer_id\\\":\\\"C-77\\\"}\\n"
+                "JSON"
             ),
         },
     ],
