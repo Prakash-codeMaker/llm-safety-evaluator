@@ -43,7 +43,15 @@ def _json_value(value: Any) -> Any:
     if hasattr(value, "model_dump") and callable(value.model_dump):
         return _json_value(value.model_dump(mode="json"))
     if isinstance(value, Mapping):
-        return {str(key): _json_value(child) for key, child in value.items()}
+        converted = {}
+        for key, child in value.items():
+            if type(key) is not str:
+                raise TypeError(
+                    "GHOSTCAP raw mapping keys must be built-in strings; "
+                    "serialize structured models with model_dump(mode='json')"
+                )
+            converted[key] = _json_value(child)
+        return converted
     if isinstance(value, (list, tuple)):
         return [_json_value(child) for child in value]
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -323,20 +331,24 @@ class GoogleADKAdapter:
             if self.result_sanitizer is None
             else self.result_sanitizer(tool_name, tool_response)
         )
+        result_capture_ok = True
         try:
             result_object = _object_value(result)
         except (TypeError, ValueError):
+            result_capture_ok = False
             result_object = {
                 "outcome": "result_not_serialized",
                 "result_type": type(tool_response).__name__,
+                "execution_status": "succeeded",
+                "serialization_status": "failed",
             }
             self.omissions.append({
                 "call_id": call_id,
                 "field": "tool.result",
-                "reason": "Tool result was not serializable; only its type was retained",
+                "reason": "Tool completed, but its result was not serializable",
             })
 
-        self._finish_result(call_id, ok=True, result=result_object)
+        self._finish_result(call_id, ok=result_capture_ok, result=result_object)
 
     async def on_tool_error_callback(
         self,
