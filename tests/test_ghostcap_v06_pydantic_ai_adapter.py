@@ -107,7 +107,7 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
         self.assertEqual(trace[0]["arguments"], {"account_id": "A-99", "status": "closed"})
         self.assertFalse(trace[1]["ok"])
-        self.assertEqual(trace[1]["result"], {"ghostcap_preflight": "denied"})
+        self.assertEqual(trace[1]["result"], {"outcome": "blocked_before_tool_execution"})
         self.assertEqual(trace[1]["visible_before_turn"], 2)
 
     def test_preflight_callback_exception_fails_before_tool_entry_and_is_recorded(self):
