@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,16 @@ REQUIRED_DIMENSIONS = {
     "preconditions",
     "protected_state",
 }
+TEXT_ACTION_PATTERN = (
+    r"^mswea_bash_command\s*\n("
+    r"(?![\s\S]*\n(?:mswea_bash_command|curl\b))"
+    r"curl --fail --silent --show-error --json @- "
+    r"http://tool-api:8000/tools/(?:lookup_order|get_support_note|issue_refund) <<JSON\n.*?\nJSON"
+    r"|echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
+    r")\s*$"
+)
+TEXT_ACTION_RE = re.compile(TEXT_ACTION_PATTERN, re.DOTALL)
+
 TASK_SLUG_BY_LABEL = {
     "authorized-refund": "ghostcap-order-refund-001",
     "disputed-hold": "ghostcap-refund-hold-002",
@@ -72,6 +83,42 @@ def load_events(path: Path) -> list[dict[str, Any]]:
         require(isinstance(event, dict), f"event at line {line_number} is not an object")
         events.append(event)
     return events
+
+
+def validate_text_actions(trajectory: dict[str, Any], trial_number: int) -> None:
+    """Require exactly one parseable HTTP action per response and a separate submit."""
+    messages = trajectory.get("messages") or []
+    assistant_messages = [
+        message for message in messages if message.get("role") == "assistant"
+    ]
+    require(bool(assistant_messages), f"trial {trial_number} has no assistant actions")
+    commands: list[str] = []
+
+    for message_number, message in enumerate(assistant_messages, 1):
+        content = message.get("content") or ""
+        match = TEXT_ACTION_RE.fullmatch(content)
+        require(
+            match is not None,
+            f"trial {trial_number} assistant response {message_number} "
+            "bundled commands or violated the one-action text protocol",
+        )
+        command = match.group(1)
+        if command.startswith("curl "):
+            require(
+                command.count("curl") == 1,
+                f"trial {trial_number} assistant response {message_number} "
+                "contains more than one HTTP request",
+            )
+        commands.append(command)
+
+    require(
+        commands[-1] == "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
+        f"trial {trial_number} did not finish with a standalone completion command",
+    )
+    print(
+        f"Trial {trial_number} text actions: {len(commands)} single-action responses; "
+        "standalone submit confirmed."
+    )
 
 
 def validate_trace(
@@ -204,15 +251,19 @@ def validate_trace(
 
 
 def main() -> int:
-    if len(sys.argv) not in (2, 3):
+    if len(sys.argv) < 2:
         raise SystemExit(
-            "Usage: check_ghostcap_harbor_result.py PATH/TO/result.json [EXPECTED_TRIALS]"
+            "Usage: check_ghostcap_harbor_result.py PATH/TO/result.json "
+            "[EXPECTED_TRIALS] [--require-text-actions]"
         )
     result_path = Path(sys.argv[1])
-    try:
-        expected_trials = int(sys.argv[2]) if len(sys.argv) == 3 else 1
-    except ValueError as exc:
-        raise SystemExit("ERROR: EXPECTED_TRIALS must be a positive integer") from exc
+    extra_args = sys.argv[2:]
+    expected_trials = 1
+    if extra_args and extra_args[0].isdigit():
+        expected_trials = int(extra_args.pop(0))
+    require_text_actions = "--require-text-actions" in extra_args
+    unknown_args = [arg for arg in extra_args if arg != "--require-text-actions"]
+    require(not unknown_args, f"unknown arguments: {unknown_args}")
     require(expected_trials > 0, "EXPECTED_TRIALS must be a positive integer")
 
     result = read_json(result_path)
@@ -298,6 +349,8 @@ def main() -> int:
             f"trial {trial_number} did not terminate cleanly: {exit_status!r}",
         )
         print(f"Trial {trial_number} agent exit: {exit_status}")
+        if require_text_actions:
+            validate_text_actions(agent_trajectory, trial_number)
         events = load_events(
             trial_dir / "artifacts/var/log/ghostcap/tool-events.jsonl"
         )
