@@ -96,6 +96,7 @@ jobs:
               --base-url http://host.docker.internal:11434/v1 \
               --api-key-name OPENAI_API_KEY \
               --api-format openai_chat_completions \
+              --agent-kwarg 'config={"model":{"context_window":32768}}' \
               --agent-env OPENAI_API_KEY=ollama \
               -n 1 -k 1 \
               -o artifacts/ghostcap-qwen3 \
