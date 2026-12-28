@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "release/ghostcap-unified"]
   pull_request:
     branches: ["main", "fix/effect-evidence-unknown", "release/ghostcap-unified"]
 
