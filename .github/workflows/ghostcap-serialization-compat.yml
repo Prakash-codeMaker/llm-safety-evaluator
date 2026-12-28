@@ -8,7 +8,6 @@ on:
       - "tests/test_ghostcap_serialization_compat.py"
       - "tests/test_ghostcap_pinned_evid04_reproduction.py"
       - ".github/workflows/ghostcap-serialization-compat.yml"
-      - ".github/workflows/ghostcap-pinned-evidence-challenges.yml"
       - "tools/run_ghostcap_v06_effect_evidence_demo.py"
       - "tests/test_ghostcap_v06_effect_evidence_demo.py"
       - "docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md"
