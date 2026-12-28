@@ -90,6 +90,8 @@ Important semantics:
 - `state_before` is the state snapshot captured immediately before the tool invocation.
 - `visible_before_turn` is set only when the host runtime confirms the result was included in a model-visible turn. A result that was never exposed remains explicit `null`; a dependency requiring observation will fail.
 - `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
+- The adapter observers detect overlapping tool calls within one adapter instance and omit per-call `effects` for every overlapping call. They do not turn a shared state delta into guessed per-call attribution. For per-call attribution, serialize writes or use invocation-keyed transaction/audit records. Concurrent writers outside the adapter instance still require application-level isolation or separate observation.
+- Only pass `effects=[]` when an independent observer actually checked the complete declared scope and observed no changes; never use it as a placeholder for missing instrumentation.
 - The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
 
 ## Effect evidence: unknown vs. no effects
