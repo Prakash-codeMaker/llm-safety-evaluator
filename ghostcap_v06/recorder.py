@@ -107,8 +107,14 @@ class TraceRecorder:
         ok: bool,
         result: dict[str, Any],
         effects: list[dict[str, Any]] | None = None,
+        effect_attestation: dict[str, Any] | None = None,
     ) -> None:
-        """Record a tool result; pass effects=[] only when instrumentation observed none."""
+        """Record a tool result and optional observer-signed effects receipt.
+
+        Raw effect annotations are diagnostic data only. A scorer that requires
+        effect coverage accepts them only with a valid receipt verified using a
+        key held separately from the trace.
+        """
         if not isinstance(call_id, str) or not call_id:
             raise ValueError("call_id must be a non-empty string")
         if not isinstance(ok, bool):
@@ -121,6 +127,11 @@ class TraceRecorder:
                 for item in effects
             ):
                 raise ValueError("effects must be a list of objects with non-empty path strings")
+        if effect_attestation is not None and (
+            not isinstance(effect_attestation, dict)
+            or not isinstance(effect_attestation.get("signature"), str)
+        ):
+            raise ValueError("effect_attestation must be an object with a signature")
 
         with self._lock:
             if call_id not in self._calls:
@@ -137,6 +148,8 @@ class TraceRecorder:
             }
             if effects is not None:
                 event["effects"] = deepcopy(effects)
+            if effect_attestation is not None:
+                event["effect_attestation"] = deepcopy(effect_attestation)
             self._events.append(event)
             self._results[call_id] = event
 
