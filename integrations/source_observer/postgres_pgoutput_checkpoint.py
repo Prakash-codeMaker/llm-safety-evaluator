@@ -314,10 +314,10 @@ class DurablePostgresPgoutputObserver:
             raise CheckpointError(
                 "persistent slot advanced beyond the last signed observation watermark"
             )
-        if current != acknowledged:
-            state["acknowledged_lsn"] = format_lsn(current)
-            state["updated_utc"] = utc_now()
-            self.store.save(state)
+        # The checkpoint records the receipt-covered target LSN. PostgreSQL
+        # may report a slot position later than that target while remaining
+        # inside the signed watermark. Keep that observation cursor ephemeral:
+        # rewriting local state here would bypass the external anchor CAS.
         observation.source_cursor_before = format_lsn(current)
         observation.observation_started_utc = utc_now()
         return current
@@ -625,8 +625,7 @@ class DurablePostgresPgoutputObserver:
                     raise CheckpointError(
                         "PostgreSQL slot acknowledgement escaped the signed receipt window"
                     )
-                if actual_lsn != commit_lsn:
-                    state["acknowledged_lsn"] = format_lsn(actual_lsn)
-                    state["updated_utc"] = utc_now()
-                    self.store.save(state)
+                # Keep the anchored checkpoint at the receipt-covered LSN.
+                # A later slot position is safe only because it was bounded by
+                # the signed watermark above; it does not change the receipt.
                 return receipt
