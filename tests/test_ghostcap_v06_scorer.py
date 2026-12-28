@@ -258,7 +258,7 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["effect_annotations_complete"])
         self.assertEqual(result["effect_annotations_missing_call_ids"], ["w"])
 
-    def test_explicit_empty_effect_annotations_satisfy_coverage(self):
+    def test_unsigned_empty_effect_annotations_do_not_satisfy_coverage(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "effect-coverage-explicit",
             "required_events": [{"id": "write", "tool": "write_target", "arguments": {"id": "T"},
@@ -271,8 +271,10 @@ class ContractScorerTests(unittest.TestCase):
             ev(2, "tool_result", "w", ok=True, result={"written": True}, visible_before_turn=2, effects=[]),
         ]
         result = evaluate(contract, trace, {}, {"target": {"done": True}})
-        self.assertTrue(result["strict_success"], result)
-        self.assertTrue(result["effect_annotations_complete"])
+        self.assertFalse(result["strict_success"], result)
+        self.assertFalse(result["effect_annotations_complete"])
+        self.assertIsNone(result["forbidden_effects_absent"])
+        self.assertEqual(result["effect_attestations_missing_call_ids"], ["w"])
 
     def test_boolean_is_not_accepted_as_visible_turn_index(self):
         trace = calendar_trace()
@@ -338,7 +340,9 @@ class ContractScorerTests(unittest.TestCase):
             "require_effect_annotations": True,
         }
         result = evaluate(contract, trace, {}, {"done": True})
-        self.assertTrue(result["strict_success"], result)
+        self.assertFalse(result["strict_success"], result)
+        self.assertFalse(result["effect_annotations_complete"])
+        self.assertEqual(result["effect_attestations_missing_call_ids"], ["lookup-1"])
 
     def test_unexposed_tool_result_is_explicitly_null_and_fails_required_observation(self):
         trace = calendar_trace()
