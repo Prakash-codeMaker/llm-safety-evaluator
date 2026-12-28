@@ -15,7 +15,7 @@ import litellm
 
 MODEL = os.environ.get("QWEN_MODEL", "qwen3:4b")
 BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-EXPECTED_COMMAND = "echo GHOSTCAP_LITELLM_TOOL_PREFLIGHT_OK"
+EXPECTED_COMMAND = "echo GHOSTCAP_TOOL_PREFLIGHT_OK"
 
 tool = {
     "type": "function",
@@ -83,6 +83,7 @@ print(
             "elapsed_seconds": round(elapsed, 2),
             "finish_reason": choice.finish_reason,
             "tool_call_count": len(calls),
+            "tool_calls": [call.model_dump() for call in calls],
             "content_preview": (message.content or "")[:1200],
         },
         ensure_ascii=False,
