@@ -625,6 +625,57 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             slot_name,
         )
 
+
+    def _durable_worker_env(self, observer):
+        repo_root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env.update({
+            "GHOSTCAP_WORKER_OBSERVER_DSN": self.config.observer_dsn,
+            "GHOSTCAP_WORKER_SCHEMA": self.schema,
+            "GHOSTCAP_WORKER_PUBLICATION": self.config.publication_name,
+            "GHOSTCAP_WORKER_KEY_FILE": str(self.key_file),
+            "GHOSTCAP_WORKER_CHECKPOINT_FILE": str(observer.store.path),
+            "GHOSTCAP_WORKER_SLOT_NAME": observer.slot_name,
+            "GHOSTCAP_WORKER_DISPATCH_JSON": json.dumps(self.dispatch),
+            "GHOSTCAP_WORKER_RESULT_JSON": json.dumps(self.result),
+        })
+        if observer.evidence_store is not None:
+            env["GHOSTCAP_WORKER_EVIDENCE_DSN"] = self.evidence_dsn
+            env["GHOSTCAP_WORKER_EVIDENCE_SCHEMA"] = self.evidence_schema
+            env["GHOSTCAP_WORKER_SAME_SERVER_TEST_OVERRIDE"] = "1"
+        else:
+            env.pop("GHOSTCAP_WORKER_EVIDENCE_DSN", None)
+            env["GHOSTCAP_WORKER_EVIDENCE_SCHEMA"] = "ghostcap_evidence"
+            env["GHOSTCAP_WORKER_SAME_SERVER_TEST_OVERRIDE"] = "0"
+        return env
+
+    @staticmethod
+    def _durable_worker_bootstrap():
+        return """
+import json
+import os
+import sys
+from integrations.source_observer.postgres_pgoutput_checkpoint import (
+    DurablePostgresPgoutputObserver,
+)
+observer = DurablePostgresPgoutputObserver(
+    os.environ["GHOSTCAP_WORKER_OBSERVER_DSN"],
+    os.environ["GHOSTCAP_WORKER_SCHEMA"],
+    os.environ["GHOSTCAP_WORKER_PUBLICATION"],
+    os.environ["GHOSTCAP_WORKER_KEY_FILE"],
+    os.environ["GHOSTCAP_WORKER_CHECKPOINT_FILE"],
+    os.environ["GHOSTCAP_WORKER_SLOT_NAME"],
+    evidence_dsn=os.environ.get("GHOSTCAP_WORKER_EVIDENCE_DSN") or None,
+    evidence_schema=os.environ["GHOSTCAP_WORKER_EVIDENCE_SCHEMA"],
+    allow_same_evidence_server_for_testing=(
+        os.environ["GHOSTCAP_WORKER_SAME_SERVER_TEST_OVERRIDE"] == "1"
+    ),
+)
+dispatch = json.loads(os.environ["GHOSTCAP_WORKER_DISPATCH_JSON"])
+tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
+"""
+
     def test_durable_slot_persists_checkpoint_and_duplicate_retry_is_idempotent(self):
         from integrations.source_observer.postgres_pgoutput_observer import parse_lsn
         observer = self._durable_observer()
@@ -1012,6 +1063,158 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         )
         with self.assertRaisesRegex(CheckpointError, "signature verification failed"):
             observer.initialize()
+
+
+    def test_two_processes_share_checkpoint_lock_and_return_one_receipt(self):
+        observer = self._durable_observer()
+        observer.initialize()
+        self._commit()
+
+        repo_root = Path(__file__).resolve().parents[1]
+        env = self._durable_worker_env(observer)
+        script = self._durable_worker_bootstrap() + """
+print("READY", flush=True)
+if sys.stdin.readline().strip() != "GO":
+    raise SystemExit(9)
+receipt = observer.observe(dispatch, tool_result)
+print(json.dumps(receipt, sort_keys=True), flush=True)
+"""
+        processes = [
+            subprocess.Popen(
+                [sys.executable, "-c", script],
+                cwd=repo_root,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            for _ in range(2)
+        ]
+        try:
+            for process in processes:
+                self.assertEqual(process.stdout.readline().strip(), "READY")
+            for process in processes:
+                process.stdin.write("GO\n")
+                process.stdin.flush()
+
+            receipts = []
+            for process in processes:
+                stdout, stderr = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 0, stderr)
+                lines = [line for line in stdout.splitlines() if line.strip()]
+                self.assertEqual(len(lines), 1, stdout)
+                receipts.append(json.loads(lines[0]))
+            self.assertEqual(receipts[0], receipts[1])
+            state = observer.store.load()
+            self.assertEqual(state["last_call_id"], self.dispatch["call_id"])
+            self.assertEqual(state["last_receipt"], receipts[0])
+            with psycopg.connect(self.config.observer_dsn) as connection:
+                slot = connection.execute(
+                    "SELECT active FROM pg_replication_slots WHERE slot_name = %s",
+                    (observer.slot_name,),
+                ).fetchone()
+            self.assertIsNotNone(slot)
+            self.assertFalse(slot[0])
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                try:
+                    process.communicate(timeout=5)
+                except Exception:
+                    pass
+
+    def test_real_process_exit_after_external_anchor_commit_recovers_receipt(self):
+        observer = self._anchored_observer()
+        observer.initialize(bootstrap_evidence_anchor=True)
+        self._commit()
+
+        repo_root = Path(__file__).resolve().parents[1]
+        env = self._durable_worker_env(observer)
+        script = self._durable_worker_bootstrap() + """
+commit_transition = observer.evidence_store.commit_transition
+def commit_then_exit(*args, **kwargs):
+    commit_transition(*args, **kwargs)
+    os._exit(73)
+observer.evidence_store.commit_transition = commit_then_exit
+observer.observe(dispatch, tool_result)
+raise SystemExit("fault injection did not terminate the worker")
+"""
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(completed.returncode, 73, completed.stderr)
+
+        # The worker really exited after the remote transaction returned but
+        # before writing the local checkpoint or acknowledging the WAL slot.
+        local_state = observer.store.load()
+        self.assertEqual(local_state["checkpoint_generation"], 0)
+        with psycopg.connect(self.evidence_dsn) as connection:
+            head = connection.execute(
+                f'SELECT generation, last_call_id FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+            archive_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+        self.assertEqual(tuple(head), (1, self.dispatch["call_id"]))
+        self.assertEqual(archive_count, 1)
+
+        recovered = observer.observe(self.dispatch, self.result)
+        self.assertEqual(recovered["payload"]["call_id"], self.dispatch["call_id"])
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
+        self.assertEqual(observer.store.load()["last_receipt"], recovered)
+        with psycopg.connect(self.evidence_dsn) as connection:
+            self.assertEqual(
+                connection.execute(
+                    f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_real_process_exit_before_atomic_replace_replays_unacknowledged_wal(self):
+        observer = self._durable_observer()
+        observer.initialize()
+        self._commit()
+        original_state = observer.store.load()
+
+        repo_root = Path(__file__).resolve().parents[1]
+        env = self._durable_worker_env(observer)
+        script = self._durable_worker_bootstrap() + """
+import integrations.source_observer.postgres_pgoutput_checkpoint as checkpoint_module
+def terminate_before_replace(*args, **kwargs):
+    os._exit(74)
+checkpoint_module.os.replace = terminate_before_replace
+observer.observe(dispatch, tool_result)
+raise SystemExit("fault injection did not terminate the worker")
+"""
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(completed.returncode, 74, completed.stderr)
+        self.assertEqual(observer.store.load(), original_state)
+        abandoned_temps = list(
+            observer.store.directory.glob(f".{observer.store.path.name}.*.tmp")
+        )
+        self.assertEqual(len(abandoned_temps), 1)
+
+        # Since checkpoint replacement precedes slot acknowledgement, the
+        # old checkpoint and unadvanced slot let a fresh process safely replay.
+        receipt = observer.observe(self.dispatch, self.result)
+        self.assertEqual(receipt["payload"]["call_id"], self.dispatch["call_id"])
+        self.assertEqual(observer.store.load()["last_receipt"], receipt)
+        self.assertEqual(observer.observe(self.dispatch, self.result), receipt)
 
 
 if __name__ == "__main__":
