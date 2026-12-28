@@ -15,12 +15,12 @@ Each cell uses a fresh GitHub Actions environment, pins Pydantic 2.14.4, and res
 
 | CPython | Pydantic | OpenAI Agents SDK | Status |
 |---|---|---|---|
-| 3.12.13 | 2.14.4 | 0.28.0 | Queued in PR workflow |
-| 3.12.13 | 2.14.4 | 0.29.0 | Queued in PR workflow |
-| 3.12.13 | 2.14.4 | 0.30.0 | Queued in PR workflow |
-| 3.12.16 | 2.14.4 | 0.28.0 | Queued in PR workflow |
-| 3.12.16 | 2.14.4 | 0.29.0 | Queued in PR workflow |
-| 3.12.16 | 2.14.4 | 0.30.0 | Queued in PR workflow |
+| 3.12.13 | 2.14.4 | 0.28.0 | Passed in PR workflow run #18 |
+| 3.12.13 | 2.14.4 | 0.29.0 | Passed in PR workflow run #18 |
+| 3.12.13 | 2.14.4 | 0.30.0 | Passed in PR workflow run #18 |
+| 3.12.16 | 2.14.4 | 0.28.0 | Passed in PR workflow run #18 |
+| 3.12.16 | 2.14.4 | 0.29.0 | Passed in PR workflow run #18 |
+| 3.12.16 | 2.14.4 | 0.30.0 | Passed in PR workflow run #18 |
 
 A dependency resolver rejection is a dependency-compatibility result, not a test failure. Record the full resolver output and do not bypass declared package constraints. pip check must pass before tests execute.
 
@@ -79,3 +79,26 @@ python -m unittest discover -s tests -p "test_ghostcap_serialization_compat.py" 
 ```
 
 These remain maintainer-generated deterministic integration tests, not an external independent reproduction or security audit.
+
+
+## Completed maintainer CI — 28 December 2026
+
+On PR #118 head `3735b23233082b387726d57f8eef549653613ca5`, the following provider-free maintainer CI gates completed successfully:
+
+| Validation | Result | Evidence |
+|---|---|---|
+| OpenAI Agents SDK compatibility | 6/6 cells passed | [Workflow run #18](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891806) |
+| Pydantic AI adapter + shared serialization tests | Python 3.11 and 3.12 passed | [Workflow run #65](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891787) |
+| Google ADK adapter tests | Python 3.11 and 3.12 passed | [Workflow run #44](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891815) |
+| Core unit tests | Python 3.10, 3.11 and 3.12 passed | [Workflow run #2093](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891794) |
+| Dependency audit | Passed under documented policy | [Workflow run #2093](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891794) |
+| DBOS + LangGraph integration | Passed | [Workflow run #61](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891861) |
+| Pinned v0.6 effect-evidence / EVID-04 reproduction | Passed at exact SHA `cc5efb1ce4df40373c410211a8bda3a697db1d4c` | Included in [workflow run #18](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891806) |
+
+The pinned reproduction executes the same mock `read_record` write in four variants. Missing evidence and tool self-report remain unknown; an observer-produced effect detects the write; a forged top-level `effects: []` annotation produces `forbidden_effects_absent: true` and `strict_success: true`. This confirms the known EVID-04 trust-boundary limitation in the pinned scorer. The reproducer is maintainer-run characterization, not independent review or a fix.
+
+Pinned reproduction reports are retained as [GitHub Actions artifact](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52344891806/artifacts/18069874567), SHA-256 `21a1ecd11999d7c1c54bd9397d1c8fc658854f5d345496911d0de3fd68280a51`.
+
+**Audit qualification:** the dependency-audit job passed with the repository's single documented Pillow 13.0.0 / CVE-2026-137940 exception. The advisory is not resolved, and a passing job under that exception is not a claim of zero known vulnerabilities.
+
+These are maintainer-generated deterministic CI results. No independent human review or external reproduction of PR #105 has been received. GHOSTCAP remains alpha/research software, not production safety assurance or certification.
