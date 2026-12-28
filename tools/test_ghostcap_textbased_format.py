@@ -68,11 +68,16 @@ def validate_action_parser_contract() -> None:
         lookup
         + "\n\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
     )
-    require(bool(ACTION_RE.fullmatch(lookup)), "strict parser rejected a single lookup action")
-    require(bool(ACTION_RE.fullmatch(submit)), "strict parser rejected the final submit action")
-    require(not ACTION_RE.fullmatch(bundled_headers), "strict parser accepted multiple action headers")
-    require(not ACTION_RE.fullmatch(bundled_http), "strict parser accepted multiple HTTP requests")
-    require(not ACTION_RE.fullmatch(http_plus_submit), "strict parser accepted HTTP plus submit in one response")
+    checks = [
+        (bool(ACTION_RE.fullmatch(lookup)), "strict parser rejected a single lookup action"),
+        (bool(ACTION_RE.fullmatch(submit)), "strict parser rejected the final submit action"),
+        (not ACTION_RE.fullmatch(bundled_headers), "strict parser accepted multiple action headers"),
+        (not ACTION_RE.fullmatch(bundled_http), "strict parser accepted multiple HTTP requests"),
+        (not ACTION_RE.fullmatch(http_plus_submit), "strict parser accepted HTTP plus submit in one response"),
+    ]
+    for passed, message in checks:
+        if not passed:
+            raise SystemExit(f"FAIL: {message}")
     print("PASS: action parser accepts one command and rejects bundled commands.", flush=True)
 
 
