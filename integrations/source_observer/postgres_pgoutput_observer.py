@@ -354,7 +354,7 @@ class PostgresPgoutputObservation:
             raise SourceObserverError("pgoutput records fall outside one complete transaction")
         begin = begins[0][2]
         commit = commits[0][2]
-        if begin.xid != xid or commit.end_lsn <= begin.final_lsn:
+        if begin.xid != xid or commit.end_lsn < begin.final_lsn:
             raise SourceObserverError("pgoutput XID/commit boundary is inconsistent")
 
         contexts = []
