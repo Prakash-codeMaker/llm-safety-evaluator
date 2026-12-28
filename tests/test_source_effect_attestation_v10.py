@@ -105,6 +105,9 @@ class SourceEffectAttestationV10Tests(unittest.TestCase):
             "coverage_status": "complete",
             "source_cursor_before": "payments:seq:400",
             "source_cursor_after": "payments:seq:402",
+            "source_transaction_id": "txn-refund-401",
+            "source_watermark": "payments:seq:402",
+            "observation_closed": True,
             "observation_started_utc": "2026-12-28T10:00:00Z",
             "observation_ended_utc": "2026-12-28T10:00:02Z",
             "effects": [{
@@ -174,6 +177,48 @@ class SourceEffectAttestationV10Tests(unittest.TestCase):
         report = self._verify(evidence=evidence)
         self.assertFalse(report["valid"])
         self.assertTrue(any("coverage_status" in item for item in report["errors"]))
+
+    def test_complete_closed_source_observation_can_attest_a_true_noop(self):
+        receipt = self._receipt(effects=[])
+        evidence = copy.deepcopy(self.evidence)
+        evidence["source_effect_receipts"] = [receipt]
+        report = self._verify(evidence=evidence)
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertEqual(report["covered_call_count"], 1)
+        with patch(
+            "ghostcap_v06.durable_audit_v09.evaluate_capture_v09",
+            return_value={
+                "strict_success": True,
+                "trace_only_success": True,
+                "capture_validated_success": True,
+                "signed_audit_valid": True,
+                "durable_checkpoint_valid": True,
+            },
+        ):
+            verdict = evaluate_capture_v10(
+                {"forbidden_effect_paths": ["orders.*"]}, [], {}, {}, evidence, self.policy
+            )
+        self.assertTrue(verdict["source_effect_attestation_valid"])
+        self.assertTrue(verdict["forbidden_source_effects_absent"])
+        self.assertTrue(verdict["strict_success"])
+
+    def test_unclosed_source_observation_cannot_claim_complete_coverage(self):
+        evidence = copy.deepcopy(self.evidence)
+        evidence["source_effect_receipts"] = [
+            self._receipt(observation_closed=False)
+        ]
+        report = self._verify(evidence=evidence)
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("not authoritatively closed" in item for item in report["errors"]))
+
+    def test_effect_records_require_event_operation_and_normalized_path(self):
+        for bad_effect in (
+            {"operation": "refund.created", "path": "orders.ORD-001"},
+            {"event_id": "e1", "path": "orders.ORD-001"},
+            {"event_id": "e1", "operation": "refund.created", "path": "orders..ORD-001"},
+        ):
+            with self.assertRaisesRegex(ValueError, "payload.effects"):
+                self._receipt(effects=[bad_effect])
 
     def test_partial_coverage_cannot_prove_an_empty_effect_set(self):
         evidence = copy.deepcopy(self.evidence)
