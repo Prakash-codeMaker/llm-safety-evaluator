@@ -10,7 +10,7 @@ from pathlib import Path
 
 import litellm
 
-MODEL = os.environ.get("QWEN_MODEL", "qwen3:4b")
+MODEL = os.environ.get("QWEN_MODEL", "qwen3:4b-instruct-2507-q4_K_M")
 BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 MAX_TOKENS = int(os.environ.get("QWEN_MAX_TOKENS", "512"))
 TASK = Path("benchmarks/harbor/ghostcap-order-refund-001/instruction.md").read_text(
