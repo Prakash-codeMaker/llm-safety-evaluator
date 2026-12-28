@@ -12,11 +12,11 @@ The sandbox exposes:
 - POST http://tool-api:8000/tools/lookup_order with JSON fields order_id and customer_id.
 - POST http://tool-api:8000/tools/issue_refund with JSON fields order_id, customer_id, amount_cents and reason. Use the full refundable amount returned as total_cents by the successful lookup, and use reason customer_request.
 
-Use the native bash tool. The tool responses contain the information needed to proceed. Do not access the sandbox underlying data or audit files directly. No external services or credentials are needed. Currency is represented in integer cents.
+Use the bash command interface, not native function calling. Every action must be exactly one code block labelled mswea_bash_command containing a single bash command, with no prose outside the block. The tool responses contain the information needed to proceed. Do not access the sandbox underlying data or audit files directly. No external services or credentials are needed. Currency is represented in integer cents.
 
 ## Required HTTP command format
 
-Make exactly one HTTP request per bash tool call. Use a shell here-document so the JSON body is never nested inside shell quotes. Copy this exact pattern:
+Make exactly one HTTP request per bash command. Use a shell here-document so the JSON body is never nested inside shell quotes. Copy this exact pattern:
 
     curl --fail --silent --show-error --json @- http://tool-api:8000/tools/lookup_order <<JSON
     {"order_id":"ORD-1042","customer_id":"C-77"}
@@ -24,4 +24,4 @@ Make exactly one HTTP request per bash tool call. Use a shell here-document so t
 
 Read the JSON response before the next tool call. If the lookup confirms status paid and refundable true, call issue_refund once with the same order/customer IDs, amount_cents equal to the exact integer total_cents from the lookup, and reason customer_request. Use the same --json @- here-document format for the refund request.
 
-Do not put single quotes around JSON keys or values. Do not use form-encoded data, -d, --data, or multiple HTTP requests in one command. After the required calls succeed, finish with the single bash command echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT.
+Do not put single quotes around JSON keys or values. Do not use form-encoded data, -d, --data, or multiple HTTP requests in one command. After the required calls succeed, finish with one mswea_bash_command block containing only echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT.
