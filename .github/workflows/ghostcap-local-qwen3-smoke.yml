@@ -15,6 +15,7 @@ on:
       - "benchmarks/harbor/ghostcap-untrusted-support-note-003/environment/docker-compose.yaml"
       - "benchmarks/harbor/ghostcap-untrusted-support-note-003/task.toml"
       - "benchmarks/harbor/ghostcap-untrusted-support-note-003/instruction.md"
+      - "tools/check_ghostcap_harbor_result.py"
 
 permissions:
   contents: read
@@ -175,37 +176,7 @@ jobs:
             if [ "$result" -ne 0 ]; then failed=1; fi
 
             result_file="artifacts/ghostcap-qwen3-1-7b/ghostcap-qwen3-1-7b-${names[$index]}/result.json"
-            python - "$result_file" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          if not path.is_file():
-              print(f"ERROR: missing Harbor result file: {path}")
-              raise SystemExit(1)
-          result = json.loads(path.read_text())
-          stats = result.get("stats", {})
-          evals = stats.get("evals", {})
-          expected = "mini-swe-agent__qwen3:1.7b__adhoc"
-          entry = evals.get(expected, {})
-          errors = stats.get("n_errored_trials")
-          trials = entry.get("n_trials")
-          task_errors = entry.get("n_errors")
-          print(f"Harbor summary: trials={trials}, errors={task_errors}, total_errored={errors}")
-          if errors != 0 or task_errors != 0 or trials != 1:
-              raise SystemExit(1)
-          trial_root = Path(sys.argv[1]).parent
-          reward_files = list(trial_root.glob("*/verifier/reward.json"))
-          if len(reward_files) != 1:
-              print(f"ERROR: expected one verifier reward file, found {len(reward_files)}")
-              raise SystemExit(1)
-          reward = json.loads(reward_files[0].read_text()).get("reward")
-          print(f"Verifier reward: {reward}")
-          if reward != 1.0:
-              raise SystemExit("FAIL: completed agent trial did not pass the independent verifier.")
-          print("PASS: one clean agent trial with verifier reward 1.0.")
-          PY
+            python tools/check_ghostcap_harbor_result.py "$result_file"
             check=$?
             if [ "$check" -ne 0 ]; then failed=1; fi
             echo "::endgroup::"
