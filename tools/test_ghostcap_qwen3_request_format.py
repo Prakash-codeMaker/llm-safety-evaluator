@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import urllib.request
+from urllib.parse import urlsplit
 
 MODEL = "qwen3:1.7b"
 URL = "http://127.0.0.1:11434/v1/chat/completions"
