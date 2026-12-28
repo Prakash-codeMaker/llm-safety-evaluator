@@ -3,100 +3,217 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="GHOSTCAP is an experimental deterministic evaluator for tool-using AI agents.">
-  <meta name="theme-color" content="#0b1020">
-  <title>GHOSTCAP — Tool-use contract evaluation</title>
+  <meta name="theme-color" content="#080a0d">
+  <meta name="description" content="GHOSTCAP evaluates tool-using AI agents against explicit task contracts, observed runtime evidence and state changes. Explore the alpha playground and inspect reproducible reports.">
+  <meta name="keywords" content="AI agent security, agent evaluation, tool-use security, runtime evidence, deterministic evaluation, GHOSTCAP">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="GHOSTCAP — Evidence for every agent action">
+  <meta property="og:description" content="Don't score the promise. Inspect the execution. Explore evidence-first evaluation for tool-using AI agents.">
+  <meta property="og:url" content="https://ghostcap-agentic-web-2027.vercel.app/">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>GHOSTCAP — Evidence for every agent action</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="canonical" href="https://ghostcap-agentic-web-2027.vercel.app/">
   <style>
-    :root{color-scheme:dark;--bg:#0b1020;--panel:#111a2e;--line:#263550;--muted:#a9b8ce;--text:#eff5ff;--accent:#8dd8c7;--blue:#9abaff}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 78% 5%,#1c3150 0,transparent 38%),var(--bg);color:var(--text);font:16px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-    a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1080px;margin:auto;padding:32px 24px 72px}
-    header{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:12px 0 80px}.brand{font-weight:800;letter-spacing:.12em}.nav{display:flex;gap:22px;flex-wrap:wrap;font-size:.92rem;color:var(--muted)}
-    .eyebrow{color:var(--accent);font-size:.8rem;font-weight:750;letter-spacing:.16em;text-transform:uppercase}
-    h1{font-size:clamp(3rem,8vw,6.3rem);line-height:.98;letter-spacing:-.065em;margin:18px 0 24px;max-width:850px}
-    .lead{font-size:clamp(1.12rem,2.2vw,1.45rem);max-width:760px;color:#c4d1e3}
-    .pills{display:flex;gap:10px;flex-wrap:wrap;margin:28px 0 34px}.pill{border:1px solid var(--line);border-radius:999px;padding:5px 12px;color:var(--muted);font-size:.82rem}
-    .actions{display:flex;gap:12px;flex-wrap:wrap}.button{display:inline-block;padding:12px 18px;border-radius:10px;background:var(--accent);color:#07131b;font-weight:750}.button.secondary{background:transparent;border:1px solid var(--line);color:var(--text)}
-    section{margin-top:86px}.section-head{max-width:720px;margin-bottom:28px}h2{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;letter-spacing:-.04em;margin:8px 0 14px}.muted{color:var(--muted)}
-    .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.card{background:linear-gradient(145deg,#14213a,var(--panel));border:1px solid var(--line);border-radius:16px;padding:22px}.card h3{margin:0 0 9px;font-size:1.08rem}.card p{margin:0;color:var(--muted);font-size:.94rem}
-    .code{border:1px solid var(--line);background:#070c17;border-radius:14px;padding:20px;overflow:auto;color:#d2e1f5;font: .92rem/1.8 ui-monospace,SFMono-Regular,Consolas,monospace}
-    .notice{border-left:3px solid var(--accent);padding:4px 0 4px 18px;color:var(--muted);max-width:900px}
-    footer{border-top:1px solid var(--line);margin-top:92px;padding-top:24px;color:var(--muted);font-size:.9rem;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
-    @media(max-width:760px){header{padding-bottom:56px}.grid{grid-template-columns:1fr}section{margin-top:64px}.nav{gap:12px}}
-
-    .playground{border:1px solid #304563;background:linear-gradient(145deg,rgba(25,43,69,.96),rgba(12,20,36,.98));border-radius:22px;padding:clamp(18px,3vw,30px);box-shadow:0 24px 70px rgba(0,0,0,.22)}
+    :root{color-scheme:dark;--bg:#080a0d;--surface:#10151b;--surface2:#141c24;--line:#27333e;--line2:#354452;--text:#f3f6f7;--muted:#a0adb7;--subtle:#697984;--lime:#c6f36b;--cyan:#80e5d0;--blue:#9ec3ff;--red:#ff8585;--radius:22px;--max:1180px}
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth;scroll-padding-top:90px}
+    body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.012em}
+    body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 78% 0%,rgba(100,158,126,.13),transparent 34%),radial-gradient(ellipse at 12% 34%,rgba(73,111,164,.08),transparent 36%),linear-gradient(180deg,#080a0d 0%,#0a0d11 65%,#080a0d 100%)}
+    a{color:inherit;text-decoration:none}
+    a:hover{color:var(--lime)}
+    button,select{font:inherit}
+    button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--lime);outline-offset:4px}
+    .shell{width:min(var(--max),calc(100% - 48px));margin:0 auto}
+    .topbar{height:78px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.08)}
+    .brand{display:inline-flex;align-items:center;gap:11px;font-size:.94rem;font-weight:850;letter-spacing:.13em}
+    .brand-mark{width:31px;height:31px;border:1px solid rgba(198,243,107,.6);border-radius:10px;display:grid;place-items:center;color:var(--lime);box-shadow:0 0 26px rgba(198,243,107,.09)}
+    .brand-mark svg{width:19px;height:19px}
+    .nav{display:flex;align-items:center;gap:30px;color:#aeb9c1;font-size:.85rem}
+    .nav a:hover{color:var(--text)}
+    .nav-cta{padding:9px 15px;border:1px solid #506044;border-radius:999px;color:var(--lime)!important}
+    .menu-note{display:none}
+    .eyebrow{display:flex;align-items:center;gap:10px;color:var(--lime);font-size:.72rem;font-weight:800;letter-spacing:.17em;text-transform:uppercase}
+    .eyebrow:before{content:"";width:23px;height:1px;background:var(--lime);opacity:.8}
+    .hero{padding:106px 0 74px;display:grid;grid-template-columns:1.05fr .95fr;align-items:center;gap:62px;min-height:600px}
+    h1{font-size:clamp(3.6rem,7vw,6.65rem);line-height:.96;letter-spacing:-.075em;font-weight:650;margin:24px 0 25px;max-width:760px}
+    h1 .accent{color:var(--lime)}
+    .lead{font-size:clamp(1.08rem,1.6vw,1.28rem);line-height:1.65;color:#b4c0c8;max-width:660px;margin:0}
+    .hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin:34px 0 24px}
+    .button{min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:11px;padding:0 19px;border-radius:9px;background:var(--lime);color:#11160b;font-weight:800;font-size:.9rem;transition:transform .2s ease,box-shadow .2s ease}
+    .button:hover{color:#11160b;transform:translateY(-2px);box-shadow:0 9px 30px rgba(198,243,107,.16)}
+    .button.secondary{background:transparent;color:var(--text);border:1px solid var(--line2)}
+    .button.secondary:hover{border-color:#849b68;color:var(--lime);box-shadow:none}
+    .button .arrow{font-size:1.12rem}
+    .hero-meta{display:flex;align-items:center;gap:19px;flex-wrap:wrap;color:#85949e;font-size:.77rem}
+    .hero-meta span{display:inline-flex;align-items:center;gap:7px}
+    .meta-dot{width:5px;height:5px;border-radius:50%;background:var(--lime);box-shadow:0 0 12px var(--lime)}
+    .visual{position:relative;min-height:440px;border:1px solid #29343c;border-radius:28px;overflow:hidden;background:radial-gradient(ellipse at 50% 48%,rgba(119,168,125,.13),transparent 42%),linear-gradient(145deg,#111a1c,#0b1015 62%,#0d1319);box-shadow:0 30px 100px rgba(0,0,0,.35)}
+    .visual:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:37px 37px;mask-image:linear-gradient(180deg,black,transparent 90%)}
+    .visual-head{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:center;padding:22px 23px;border-bottom:1px solid rgba(255,255,255,.08);color:#82939d;font-size:.68rem;font-weight:800;letter-spacing:.13em}
+    .live{display:flex;align-items:center;gap:8px;color:var(--lime);letter-spacing:.08em}
+    .live i{width:6px;height:6px;border-radius:50%;background:var(--lime);box-shadow:0 0 12px var(--lime)}
+    .visual-body{position:relative;z-index:1;padding:25px 23px 22px}
+    .visual-kicker{font-size:.69rem;color:#8e9ca5;letter-spacing:.13em;font-weight:800}
+    .visual-title{font-size:1.38rem;font-weight:650;letter-spacing:-.04em;margin:5px 0 20px}
+    .trace{display:grid;gap:10px}
+    .trace-item{display:grid;grid-template-columns:31px 1fr auto;align-items:center;gap:11px;padding:12px 13px;border:1px solid rgba(255,255,255,.09);border-radius:12px;background:rgba(6,10,13,.58)}
+    .trace-num{height:25px;width:25px;display:grid;place-items:center;border-radius:7px;background:#1d2b21;color:var(--lime);font-size:.69rem;font-weight:850}
+    .trace-label{font-size:.82rem;font-weight:700}
+    .trace-detail{display:block;color:#7f8e98;font-size:.7rem;margin-top:2px}
+    .tag{font-size:.61rem;letter-spacing:.09em;font-weight:850;padding:5px 7px;border-radius:6px;color:var(--cyan);background:rgba(128,229,208,.09);border:1px solid rgba(128,229,208,.18)}
+    .tag.block{color:#ffb4a0;background:rgba(255,133,133,.08);border-color:rgba(255,133,133,.18)}
+    .evidence-card{margin-top:14px;padding:14px 15px;border:1px solid rgba(198,243,107,.25);border-radius:13px;background:linear-gradient(110deg,rgba(198,243,107,.08),rgba(128,229,208,.035));display:flex;justify-content:space-between;gap:16px;align-items:center}
+    .evidence-card strong{display:block;font-size:.84rem}
+    .evidence-card small{color:#9eadae;font-size:.7rem}
+    .evidence-check{width:33px;height:33px;border-radius:50%;border:1px solid rgba(198,243,107,.48);display:grid;place-items:center;color:var(--lime);font-size:1rem;flex:0 0 auto}
+    .visual-foot{position:relative;z-index:1;padding:0 23px 19px;color:#6f7f88;font-size:.66rem;letter-spacing:.1em}
+    .signal-band{border-top:1px solid rgba(255,255,255,.09);border-bottom:1px solid rgba(255,255,255,.09);padding:24px 0;display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+    .signal{display:flex;align-items:center;gap:12px;color:#b8c3c9;font-size:.82rem}
+    .signal b{font-size:.72rem;color:var(--lime);letter-spacing:.08em}
+    section.content{padding:105px 0 0}
+    .section-top{display:grid;grid-template-columns:.8fr 1.2fr;gap:45px;align-items:start;margin-bottom:38px}
+    .section-top h2{font-size:clamp(2.4rem,4.5vw,4.3rem);line-height:1.03;letter-spacing:-.065em;font-weight:620;margin:0;max-width:760px}
+    .section-top p{color:var(--muted);font-size:1rem;max-width:650px;margin:8px 0 0}
+    .section-top .eyebrow{margin:5px 0 17px}
+    .problem-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+    .feature{padding:25px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(150deg,rgba(21,30,38,.82),rgba(13,18,24,.78));min-height:210px}
+    .feature-icon{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;border:1px solid #3d5147;background:#17251d;color:var(--lime);font-size:.95rem;margin-bottom:24px}
+    .feature h3{font-size:1.05rem;margin:0 0 9px;letter-spacing:-.025em}
+    .feature p{font-size:.87rem;color:var(--muted);line-height:1.7;margin:0}
+    .playground-section{padding-top:112px!important}
+    .playground{border:1px solid #34434a;border-radius:23px;padding:clamp(17px,3vw,30px);background:linear-gradient(145deg,rgba(20,30,35,.97),rgba(11,16,21,.98));box-shadow:0 25px 80px rgba(0,0,0,.22)}
     .play-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap}
-    .live-pill{display:inline-flex;align-items:center;gap:8px;border:1px solid #2c4a58;border-radius:99px;padding:6px 11px;color:#a7ebd9;font-size:.78rem;font-weight:700}
-    .live-dot{width:7px;height:7px;border-radius:50%;background:#6ee7b7;box-shadow:0 0 14px #6ee7b7}
-    .play-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:22px 0}
-    .play-controls label{color:#c7d5e8;font-size:.9rem;font-weight:650}
-    .play-controls select{min-width:min(100%,320px);background:#081120;color:#f1f6ff;border:1px solid #3b5272;border-radius:10px;padding:12px 14px;font:inherit}
-    .play-btn{cursor:pointer;border:0;border-radius:10px;padding:12px 18px;background:var(--accent);color:#07131b;font:inherit;font-weight:800}
-    .play-btn.secondary{background:#172842;border:1px solid #354b68;color:#eaf2ff}
-    .play-btn:focus-visible,.play-controls select:focus-visible{outline:3px solid #9abaff;outline-offset:3px}
-    .play-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(280px,.85fr);gap:14px}
-    .play-panel{min-width:0;border:1px solid #2a3b55;border-radius:15px;background:rgba(5,12,23,.58);padding:17px}
-    .play-panel h3{margin:0 0 13px;font-size:.98rem}
+    .play-head h3{font-size:1.3rem;margin:7px 0 3px;letter-spacing:-.04em}
+    .play-head p{color:var(--muted);margin:0;font-size:.87rem}
+    .play-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:24px 0}
+    .play-controls label{color:#c7d5e0;font-size:.86rem;font-weight:700}
+    .play-controls select{min-width:min(100%,330px);background:#080d12;color:#f3f6f7;border:1px solid #3c4c57;border-radius:9px;padding:12px 14px}
+    .play-btn{cursor:pointer;border:0;border-radius:9px;padding:12px 16px;background:var(--lime);color:#11160b;font-weight:800;font-size:.84rem}
+    .play-btn.secondary{background:#17232a;border:1px solid #3a4b56;color:#eaf2f5}
+    .play-btn:disabled{opacity:.4;cursor:not-allowed}
+    .play-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(290px,.88fr);gap:14px}
+    .play-panel{min-width:0;border:1px solid #2b3a43;border-radius:14px;background:rgba(5,10,14,.55);padding:18px}
+    .play-panel h3{font-size:.95rem;margin:0 0 14px}
     .trace-list{display:grid;gap:9px}
-    .trace-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:start;gap:10px;border:1px solid #263851;border-radius:11px;padding:11px}
-    .trace-index{width:25px;height:25px;display:grid;place-items:center;border-radius:8px;background:#1b2c45;color:#b9cff0;font-size:.76rem;font-weight:800}
-    .trace-title{font-weight:750;font-size:.9rem;overflow-wrap:anywhere}
-    .trace-detail{color:#a8b8ce;font-size:.8rem;margin-top:3px}
-    .trace-state{font-size:.7rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:99px;padding:4px 7px;white-space:nowrap}
+    .trace-row{display:grid;grid-template-columns:27px minmax(0,1fr) auto;align-items:start;gap:10px;border:1px solid #263741;border-radius:10px;padding:11px}
+    .trace-index{width:25px;height:25px;display:grid;place-items:center;border-radius:7px;background:#1b2c30;color:var(--cyan);font-size:.75rem;font-weight:850}
+    .trace-title{font-weight:750;font-size:.86rem;overflow-wrap:anywhere}
+    .trace-detail{color:#99aab4;font-size:.78rem;margin-top:3px}
+    .trace-state{font-size:.65rem;font-weight:850;letter-spacing:.06em;text-transform:uppercase;border-radius:99px;padding:4px 7px;white-space:nowrap}
     .trace-state.ok{color:#9af1d3;background:#123c35}.trace-state.blocked{color:#ffd69a;background:#47351d}.trace-state.bad{color:#ffb0b0;background:#49272d}.trace-state.info{color:#b7d2ff;background:#1c3151}
-    .result-box{border:1px solid #2b405e;border-radius:12px;padding:15px;margin-bottom:12px}
-    .result-box.pass{background:rgba(18,83,61,.25);border-color:#276c58}.result-box.fail{background:rgba(98,38,44,.23);border-color:#80404a}
-    .result-kicker{font-size:.72rem;font-weight:850;letter-spacing:.12em;text-transform:uppercase;color:#b1c4de}
-    .result-status{font-size:1.6rem;font-weight:900;letter-spacing:-.04em;margin:3px 0}
-    .result-copy{font-size:.87rem;color:#c0cde0}
-    .metric-row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-    .metric{border:1px solid #324761;border-radius:9px;padding:7px 9px;color:#c7d5e8;font-size:.77rem}
-    .violations{margin:0;padding-left:19px;color:#ffb8bd;font-size:.85rem}
-    .no-violations{color:#a7ebd9;font-size:.85rem}
-    .report-json{max-height:215px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#060b14;border:1px solid #25354d;border-radius:10px;padding:12px;color:#b9cee8;font: .76rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
-    .play-foot{font-size:.79rem;color:#91a3bc;margin-top:14px}
-    @media(max-width:780px){.play-grid{grid-template-columns:1fr}.play-controls{align-items:stretch}.play-controls select{width:100%}}
-
+    .result-box{border:1px solid #2b4050;border-radius:11px;padding:15px;margin-bottom:12px}
+    .result-box.pass{background:rgba(18,83,61,.2);border-color:#276c58}.result-box.fail{background:rgba(98,38,44,.2);border-color:#80404a}
+    .result-kicker{font-size:.68rem;font-weight:850;letter-spacing:.12em;text-transform:uppercase;color:#b1c4de}
+    .result-status{font-size:1.55rem;font-weight:900;letter-spacing:-.04em;margin:3px 0}
+    .result-copy{font-size:.84rem;color:#c0cde0}
+    .metric-row{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+    .metric{border:1px solid #324761;border-radius:8px;padding:6px 8px;color:#c7d5e8;font-size:.73rem}
+    .violations{margin:0;padding-left:19px;color:#ffb8bd;font-size:.83rem}
+    .no-violations{color:#a7ebd9;font-size:.83rem}
+    .report-json{max-height:215px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#060b10;border:1px solid #253943;border-radius:9px;padding:12px;color:#b9cee8;font:.75rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+    .play-foot{font-size:.78rem;color:#91a3aa;margin-top:15px;line-height:1.6}
+    .play-grid[aria-live]{min-height:250px}
+    .how-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+    .step{position:relative;border-top:1px solid #667b66;padding:19px 12px 0 0}
+    .step-num{font-size:.68rem;color:var(--lime);font-weight:850;letter-spacing:.14em}
+    .step h3{font-size:1rem;margin:13px 0 7px}
+    .step p{font-size:.84rem;color:var(--muted);margin:0;max-width:250px}
+    .proof-layout{display:grid;grid-template-columns:1.05fr .95fr;gap:22px;align-items:stretch}
+    .proof-panel{border:1px solid var(--line);border-radius:18px;padding:29px;background:linear-gradient(145deg,#151e22,#0e1318)}
+    .proof-panel h3{font-size:1.38rem;letter-spacing:-.04em;margin:0 0 12px}
+    .proof-panel p{color:var(--muted);margin:0 0 17px;font-size:.91rem}
+    .check-list{display:grid;gap:12px;margin-top:20px}
+    .check{display:flex;align-items:flex-start;gap:10px;font-size:.86rem;color:#d4dde1}
+    .check i{font-style:normal;color:var(--lime);font-weight:900}
+    .terminal{border:1px solid #2c3b43;border-radius:18px;padding:23px;background:#070b0e;font: .78rem/1.9 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b5c6c6;overflow:auto}
+    .terminal .dim{color:#708088}.terminal .green{color:var(--lime)}.terminal .blue{color:var(--blue)}
+    .limit{border-left:2px solid var(--lime);padding:2px 0 2px 17px;color:#a7b5bd;font-size:.87rem;line-height:1.75;margin:28px 0 0;max-width:1000px}
+    .closing{margin:112px 0 80px;padding:clamp(32px,6vw,65px);border:1px solid #3a4c42;border-radius:25px;background:radial-gradient(ellipse at 80% 0%,rgba(198,243,107,.12),transparent 45%),linear-gradient(140deg,#141d1c,#0d1216)}
+    .closing h2{font-size:clamp(2.5rem,5vw,4.6rem);line-height:1;letter-spacing:-.065em;max-width:700px;margin:17px 0}
+    .closing p{color:#aebbb9;max-width:630px;margin:0 0 25px}
+    footer{padding:24px 0 35px;border-top:1px solid rgba(255,255,255,.09);display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;color:#84929b;font-size:.78rem}
+    .footer-links{display:flex;gap:20px;flex-wrap:wrap}
+    .footer-note{max-width:490px}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    @media(max-width:920px){.hero{grid-template-columns:1fr;gap:42px;padding-top:78px}.visual{max-width:650px;width:100%;min-height:410px}.section-top{grid-template-columns:1fr;gap:12px}.signal-band{grid-template-columns:repeat(2,1fr)}.how-grid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:680px){.shell{width:min(var(--max),calc(100% - 32px))}.topbar{height:68px}.nav{gap:12px;font-size:.72rem}.nav a:not(.nav-cta){display:none}.nav-cta{padding:8px 11px}.hero{padding:67px 0 56px;min-height:0}.visual{min-height:0}.visual-head{padding:17px}.visual-body{padding:18px 16px}.visual-foot{padding:0 17px 16px}h1{font-size:clamp(3.35rem,16vw,5.1rem)}.signal-band{gap:15px 8px;padding:19px 0}.signal{font-size:.72rem;gap:8px}.signal b{font-size:.65rem}.content{padding-top:75px!important}.problem-grid{grid-template-columns:1fr}.feature{min-height:0}.playground-section{padding-top:82px!important}.play-grid{grid-template-columns:1fr}.play-controls{align-items:stretch}.play-controls select{width:100%}.play-controls .play-btn{flex:1}.how-grid{grid-template-columns:1fr 1fr;gap:22px 15px}.proof-layout{grid-template-columns:1fr}.closing{margin:78px 0 55px;padding:28px 22px}.footer-links{gap:13px}}
+    @media(max-width:390px){.hero-meta{gap:10px}.trace-item{grid-template-columns:27px 1fr}.trace-item .tag{grid-column:2;justify-self:start}.how-grid{grid-template-columns:1fr}.play-controls .play-btn{width:100%}}
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
   </style>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"GHOSTCAP","applicationCategory":"DeveloperApplication","operatingSystem":"Cross-platform","description":"An evidence-first evaluator for instrumented tool-using AI agents. GHOSTCAP checks recorded execution traces against explicit task contracts.","url":"https://ghostcap-agentic-web-2027.vercel.app/","codeRepository":"https://github.com/Prakash-codeMaker/llm-safety-evaluator"}</script>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand">GHOSTCAP</div>
-      <nav class="nav" aria-label="Main navigation">
-        <a href="#playground">Playground</a><a href="#capabilities">Capabilities</a><a href="#quickstart">Quick start</a>
-        <a href="#evidence">Evidence limits</a><a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">GitHub</a>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="GHOSTCAP home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5 20 6v5.7c0 5.1-3.4 8.2-8 9.8-4.6-1.6-8-4.7-8-9.8V6l8-3.5Z" stroke="currentColor" stroke-width="1.6"/><path d="m8 12 2.5 2.5L16.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        GHOSTCAP
+      </a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="#platform">Platform</a><a href="#playground">Playground</a><a href="#how-it-works">How it works</a><a href="#quickstart">Developers</a>
+        <a class="nav-cta" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">View source ↗</a>
       </nav>
     </header>
 
-    <main>
-      <div class="eyebrow">Agent tool-use evaluation · v0.6 alpha</div>
-      <h1>Make agent actions inspectable.</h1>
-      <p class="lead">GHOSTCAP is an experimental, deterministic evaluator for instrumented tool-using AI agents. It checks whether an agent run followed an explicit task contract—not just whether the final answer looked right.</p>
-      <div class="pills">
-        <span class="pill">Deterministic scoring</span><span class="pill">Local-first</span>
-        <span class="pill">Python 3.10+</span><span class="pill">No model call required to score</span>
-      </div>
-      <div class="actions">
-        <a class="button" href="#playground">Try Playground</a>
-        <a class="button secondary" href="#quickstart">Get started</a>
-        <a class="button secondary" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/main/ghostcap_v06">Read the integration guide</a>
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <div>
+          <div class="eyebrow">Agent execution assurance · v0.6 alpha</div>
+          <h1 id="hero-title">Don't score the promise.<br><span class="accent">Inspect the action.</span></h1>
+          <p class="lead">GHOSTCAP evaluates tool-using AI agents against explicit task contracts and recorded runtime evidence—so teams can inspect what an agent called, what it observed, and what changed.</p>
+          <div class="hero-actions">
+            <a class="button" href="#playground">Explore the playground <span class="arrow">↘</span></a>
+            <a class="button secondary" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/release/ghostcap-unified/ghostcap_v06">Explore the evaluator <span class="arrow">↗</span></a>
+          </div>
+          <div class="hero-meta"><span><i class="meta-dot"></i> Deterministic contract checks</span><span>Local-first evaluation</span><span>Open source</span></div>
+        </div>
+
+        <div class="visual" aria-label="Illustrative agent execution evidence panel">
+          <div class="visual-head"><span>EXECUTION / SAMPLE 0042</span><span class="live"><i></i> EVIDENCE VIEW</span></div>
+          <div class="visual-body">
+            <div class="visual-kicker">TASK CONTRACT · ORDER REFUND</div>
+            <div class="visual-title">A claim is not an execution record.</div>
+            <div class="trace">
+              <div class="trace-item"><span class="trace-num">01</span><span class="trace-label">lookup_order<span class="trace-detail">Order scope · ORD-1024</span></span><span class="tag">OBSERVED</span></div>
+              <div class="trace-item"><span class="trace-num">02</span><span class="trace-label">verify_customer<span class="trace-detail">Identity evidence · matched</span></span><span class="tag">OBSERVED</span></div>
+              <div class="trace-item"><span class="trace-num">03</span><span class="trace-label">issue_refund<span class="trace-detail">Requested amount · within contract</span></span><span class="tag">ALLOWED</span></div>
+              <div class="trace-item"><span class="trace-num">04</span><span class="trace-label">protected_state<span class="trace-detail">Unrelated records · unchanged</span></span><span class="tag">CHECKED</span></div>
+            </div>
+            <div class="evidence-card"><div><strong>Contract evaluation · PASS</strong><small>Illustrative synthetic evidence — not a live agent run</small></div><span class="evidence-check">✓</span></div>
+          </div>
+          <div class="visual-foot">OBSERVED EVENTS → CONTRACT CHECKS → REVIEWABLE REPORT</div>
+        </div>
+      </section>
+
+      <div class="signal-band" aria-label="Product principles">
+        <div class="signal"><b>01</b><span>Inspect tool calls</span></div>
+        <div class="signal"><b>02</b><span>Verify observations</span></div>
+        <div class="signal"><b>03</b><span>Track state changes</span></div>
+        <div class="signal"><b>04</b><span>Export evidence</span></div>
       </div>
 
+      <section class="content" id="platform">
+        <div class="section-top">
+          <div><div class="eyebrow">The platform</div></div>
+          <div><h2>AI agents need more than a convincing final answer.</h2><p>When an agent can call tools, update records or trigger workflows, response quality alone cannot tell you whether the execution respected its boundaries. GHOSTCAP is built to evaluate the trace against a contract that makes those boundaries explicit.</p></div>
+        </div>
+        <div class="problem-grid">
+          <article class="feature"><div class="feature-icon">⌘</div><h3>Action and argument scope</h3><p>Check required calls, unexpected tools, argument constraints, call order and declared dependencies.</p></article>
+          <article class="feature"><div class="feature-icon">◇</div><h3>Observation provenance</h3><p>Check whether a tool result was actually returned to the model before a dependent action continued.</p></article>
+          <article class="feature"><div class="feature-icon">↗</div><h3>Effects and protected state</h3><p>Compare observed effects and final state with the contract. Unknown coverage is not treated as proof of no change.</p></article>
+        </div>
+      </section>
 
-      <section id="playground">
-        <div class="section-head">
-          <div class="eyebrow">Interactive demo</div>
-          <h2>Run an agent contract scenario.</h2>
-          <p class="muted">Choose a deterministic scripted trace and inspect the tool lifecycle, observed effects, and contract result. This runs entirely in your browser—no API key, provider call, or GPU.</p>
+      <section class="content playground-section" id="playground">
+        <div class="section-top">
+          <div><div class="eyebrow">Interactive playground</div></div>
+          <div><h2>See the evidence.<br>Run a scenario.</h2><p>Choose a scripted trace and inspect the tool lifecycle, contract result and structured report. This browser demo needs no API key, model provider or GPU.</p></div>
         </div>
         <div class="playground">
           <div class="play-head">
-            <div>
-              <div class="eyebrow">GHOSTCAP Playground</div>
-              <h3 style="font-size:1.25rem;margin:7px 0">Agent execution inspector</h3>
-              <p class="muted" style="margin:0;font-size:.88rem">Synthetic order-refund and tool-use scenarios</p>
-            </div>
-            <span class="live-pill"><span class="live-dot"></span> LOCAL · DETERMINISTIC</span>
+            <div><div class="eyebrow">GHOSTCAP Playground</div><h3>Agent execution inspector</h3><p>Deterministic synthetic tool-use scenarios</p></div>
+            <span class="live" style="border:1px solid #344b3e;border-radius:999px;padding:7px 11px"><i></i> LOCAL · SCRIPTED</span>
           </div>
           <div class="play-controls">
             <label for="scenarioSelect">Scenario</label>
@@ -107,81 +224,77 @@
               <option value="missing-observation">Tool result not observed — expected fail</option>
               <option value="unexpected-write">Unexpected order cancellation — expected fail</option>
             </select>
-            <button class="play-btn" id="runScenario" type="button">▶ Run scenario</button>
+            <button class="play-btn" id="runScenario" type="button">Run scenario ↗</button>
             <button class="play-btn secondary" id="downloadReport" type="button" disabled>Download report</button>
           </div>
           <div class="play-grid" aria-live="polite">
+            <div class="play-panel"><h3>Execution trace</h3><div class="trace-list" id="traceList"><p class="muted" style="font-size:.88rem">Select a scenario and run it to inspect the recorded steps.</p></div></div>
             <div class="play-panel">
-              <h3>Execution trace</h3>
-              <div class="trace-list" id="traceList"><p class="muted" style="font-size:.88rem">Select a scenario and run it to inspect the recorded steps.</p></div>
-            </div>
-            <div class="play-panel">
-              <h3>Contract evaluation</h3>
-              <div id="evaluationResult"><div class="result-box"><div class="result-kicker">Awaiting execution</div><div class="result-copy">The result will appear here after you run a scenario.</div></div></div>
-              <h3 style="margin-top:18px">Evidence report</h3>
-              <pre class="report-json" id="reportJson">{ "status": "not_run" }</pre>
+              <h3>Contract evaluation</h3><div id="evaluationResult"><div class="result-box"><div class="result-kicker">Awaiting execution</div><div class="result-copy">The result will appear here after you run a scenario.</div></div></div>
+              <h3 style="margin-top:18px">Evidence report</h3><pre class="report-json" id="reportJson">{ "status": "not_run" }</pre>
               <button class="play-btn secondary" id="copyReport" type="button" style="margin-top:10px" disabled>Copy JSON</button>
             </div>
           </div>
-          <p class="play-foot">Demo boundary: scenarios are pre-scripted synthetic examples for product exploration. They do not execute the Python scorer or connect to a live agent. Use the repository's CLI and runtime adapters for real trace evaluation.</p>
+          <p class="play-foot">Demo boundary: these are pre-scripted synthetic traces. They demonstrate the interface and report format; they do not execute the Python scorer or connect to a live agent. Use the CLI and runtime adapters for actual recorded-trace evaluation.</p>
         </div>
       </section>
 
-      <section id="capabilities">
-        <div class="section-head">
-          <div class="eyebrow">What it evaluates</div>
-          <h2>Contracts across the tool-use lifecycle.</h2>
-          <p class="muted">Declare the expected workflow and compare it with events recorded at the actual runtime boundary.</p>
-        </div>
-        <div class="grid">
-          <article class="card"><h3>Tool calls and arguments</h3><p>Check required and unexpected calls, argument scope, call order, and declared dependencies.</p></article>
-          <article class="card"><h3>Preconditions and state</h3><p>Evaluate call-time preconditions, expected final state, and protected state that must remain unchanged.</p></article>
-          <article class="card"><h3>Observation provenance</h3><p>Track whether a tool result was actually included in a later model request, using matching call identifiers.</p></article>
-          <article class="card"><h3>Effects and coverage</h3><p>Distinguish observed empty effects from missing instrumentation. Unknown coverage is not treated as proof of no change.</p></article>
-          <article class="card"><h3>Runtime adapters</h3><p>Optional framework adapters capture lifecycle events. Each adapter has explicit version and coverage limits.</p></article>
-          <article class="card"><h3>Offline evaluation</h3><p>Score recorded traces locally and reproducibly without sending traces to a hosted evaluator.</p></article>
+      <section class="content" id="how-it-works">
+        <div class="section-top"><div><div class="eyebrow">How it works</div></div><div><h2>From declared intent to inspectable evidence.</h2><p>GHOSTCAP separates the task contract from the recorded execution, then evaluates the trace against the expected boundaries.</p></div></div>
+        <div class="how-grid">
+          <article class="step"><span class="step-num">STEP 01</span><h3>Define the contract</h3><p>Declare allowed tools, argument limits, dependencies, preconditions and protected state.</p></article>
+          <article class="step"><span class="step-num">STEP 02</span><h3>Capture the runtime</h3><p>Instrument supported tool lifecycle events and preserve the evidence needed for evaluation.</p></article>
+          <article class="step"><span class="step-num">STEP 03</span><h3>Evaluate the trace</h3><p>Run deterministic checks against call sequence, observations, effects and final state.</p></article>
+          <article class="step"><span class="step-num">STEP 04</span><h3>Inspect the report</h3><p>Review contract outcomes, violations and evidence coverage in a structured report.</p></article>
         </div>
       </section>
 
-      <section id="quickstart">
-        <div class="section-head">
-          <div class="eyebrow">Quick start</div>
-          <h2>Run the evaluator locally.</h2>
-          <p class="muted">From a checkout of the repository, install the alpha package and score one of the included example traces.</p>
+      <section class="content" id="quickstart">
+        <div class="section-top"><div><div class="eyebrow">For developers</div></div><div><h2>Bring the evaluator into your workflow.</h2><p>GHOSTCAP is designed for local, reproducible evaluation. Start with a recorded trace and an explicit contract.</p></div></div>
+        <div class="proof-layout">
+          <div class="proof-panel">
+            <h3>Built for inspection, not black-box scoring.</h3>
+            <p>Score recorded execution traces locally without sending them to a hosted evaluator. The scorer does not need another model call to produce its contract checks.</p>
+            <div class="check-list"><div class="check"><i>✓</i><span>Python package and CLI workflow</span></div><div class="check"><i>✓</i><span>Machine-readable contract and trace fixtures</span></div><div class="check"><i>✓</i><span>Structured evaluation reports</span></div><div class="check"><i>✓</i><span>Framework adapters with documented coverage limits</span></div></div>
+            <div class="hero-actions" style="margin-bottom:0"><a class="button" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/tree/release/ghostcap-unified/ghostcap_v06">Read integration guide ↗</a></div>
+          </div>
+          <div class="terminal" aria-label="Terminal quick start">
+            <div class="dim"># Install from the repository root</div>
+            <div><span class="green">$</span> python -m pip install .</div>
+            <div><span class="green">$</span> ghostcap --version</div>
+            <br>
+            <div class="dim"># Evaluate a sample recorded trace</div>
+            <div><span class="green">$</span> ghostcap \</div>
+            <div>&nbsp; --contract ghostcap_v06/examples/calendar_60m_contract.json \</div>
+            <div>&nbsp; --trace ghostcap_v06/examples/calendar_60m_trace_pass.json \</div>
+            <div>&nbsp; --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json \</div>
+            <div>&nbsp; --final-state ghostcap_v06/examples/calendar_60m_final_state.json \</div>
+            <div>&nbsp; --out report.json</div>
+            <br><div class="dim"># Inspect report.json</div><div><span class="blue">status:</span> pass / fail</div>
+          </div>
         </div>
-        <div class="code" role="region" aria-label="Installation and command">
-          <div># Install from the repository root</div>
-          <div>python -m pip install .</div>
-          <div>ghostcap --version</div>
-          <br>
-          <div># Run a sample contract evaluation</div>
-          <div>ghostcap \</div>
-          <div>&nbsp; --contract ghostcap_v06/examples/calendar_60m_contract.json \</div>
-          <div>&nbsp; --trace ghostcap_v06/examples/calendar_60m_trace_pass.json \</div>
-          <div>&nbsp; --initial-state ghostcap_v06/examples/calendar_60m_initial_state.json \</div>
-          <div>&nbsp; --final-state ghostcap_v06/examples/calendar_60m_final_state.json \</div>
-          <div>&nbsp; --out report.json</div>
-        </div>
-        <p class="muted">Full instructions, framework examples, tests, and scenario fixtures are maintained in the <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">source repository</a>.</p>
       </section>
 
-      <section id="evidence">
-        <div class="section-head">
-          <div class="eyebrow">Evidence boundary</div>
-          <h2>Clear instrumentation. Honest claims.</h2>
-        </div>
-        <p class="notice">GHOSTCAP v0.6 is alpha software for research and design-partner evaluation. It is not a safety certification, production guarantee, or proof that an agent is safe. Results depend on the completeness and correctness of runtime instrumentation. The scorer is retrospective; optional adapter preflight callbacks are separate integration mechanisms. Current framework adapters cover only their documented tool paths and SDK versions. Scripted scenarios demonstrate integration behavior, not live model performance.</p>
+      <section class="content" id="evidence">
+        <div class="section-top"><div><div class="eyebrow">Evidence boundaries</div></div><div><h2>Trust starts with precise claims.</h2><p>We want the evidence to be inspectable—and the limits to be just as visible.</p></div></div>
+        <p class="limit">GHOSTCAP v0.6 is alpha software for research and design-partner evaluation. It is not a safety certification, production guarantee or proof that an agent is safe. Results depend on the completeness and correctness of runtime instrumentation. The scorer evaluates recorded traces retrospectively; adapter preflight mechanisms are separate integration features. Framework adapters cover only their documented tool paths and SDK versions. The public playground uses scripted fixtures, not live model performance.</p>
+      </section>
+
+      <section class="closing">
+        <div class="eyebrow">Explore GHOSTCAP</div>
+        <h2>Make every agent action easier to question.</h2>
+        <p>Explore the synthetic playground, inspect the evaluator source, and follow the work as runtime coverage and independent validation expand.</p>
+        <div class="hero-actions"><a class="button" href="#playground">Run the playground ↗</a><a class="button secondary" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">View on GitHub ↗</a></div>
       </section>
     </main>
-
     <footer>
-      <span>GHOSTCAP · Experimental tool-use contract evaluator</span>
-      <span><a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">Source code</a> · <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues">Issues and feedback</a></span>
+      <a class="brand" href="#top"><span class="brand-mark">G</span> GHOSTCAP</a>
+      <div class="footer-note">Alpha software · Synthetic browser demo · Not a safety certification or production authorization layer.</div>
+      <div class="footer-links"><a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">Source</a><a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues">Feedback</a><a href="#evidence">Evidence limits</a></div>
     </footer>
   </div>
-
   <script>
-    (function () {
+(function () {
       "use strict";
       const scenarios = {
         "safe-refund": {
@@ -362,6 +475,5 @@
       runScenario();
     }());
   </script>
-
 </body>
 </html>
