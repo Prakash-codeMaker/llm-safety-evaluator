@@ -515,5 +515,83 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.assertEqual(restored["status"], "paid")
 
 
+
+    def _durable_observer(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            DurablePostgresPgoutputObserver,
+        )
+        suffix = uuid.uuid4().hex[:12]
+        return DurablePostgresPgoutputObserver(
+            self.config.observer_dsn,
+            self.schema,
+            self.config.publication_name,
+            self.key_file,
+            self.directory / "durable-state" / (suffix + ".json"),
+            "gcap_cp_" + suffix,
+        )
+
+    def test_durable_slot_persists_checkpoint_and_duplicate_retry_is_idempotent(self):
+        from integrations.source_observer.postgres_pgoutput_observer import parse_lsn
+        observer = self._durable_observer()
+        initialized = observer.initialize()
+        self.assertTrue(initialized["initialized"])
+        self._commit()
+        receipt = observer.observe(self.dispatch, self.result)
+        self.assertTrue(receipt["payload"]["observation_closed"])
+        self.assertEqual(receipt["payload"]["observer_version"], "1.4.0")
+        replay = observer.observe(self.dispatch, self.result)
+        self.assertEqual(replay, receipt)
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            row = connection.execute(
+                "SELECT temporary, active, confirmed_flush_lsn::text, wal_status "
+                "FROM pg_replication_slots WHERE slot_name = %s",
+                (initialized["slot_name"],),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertFalse(row[0])
+        self.assertFalse(row[1])
+        self.assertGreaterEqual(
+            parse_lsn(row[2]),
+            parse_lsn(receipt["payload"]["source_cursor_after"].removeprefix("pg-lsn:")),
+        )
+        self.assertNotEqual(row[3], "lost")
+
+    def test_checkpoint_saved_before_slot_ack_is_reconciled_after_restart(self):
+        from unittest.mock import patch
+        from integrations.source_observer.postgres_pgoutput_observer import (
+            PostgresPgoutputObservation,
+        )
+        observer = self._durable_observer()
+        observer.initialize()
+        self._commit()
+        with patch.object(
+            PostgresPgoutputObservation,
+            "acknowledge",
+            side_effect=RuntimeError("simulated process crash before slot acknowledgement"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated process crash"):
+                observer.observe(self.dispatch, self.result)
+        # The receipt is durable. Retry repairs the lagging slot and returns
+        # the exact stored receipt rather than decoding or signing a duplicate.
+        receipt = observer.observe(self.dispatch, self.result)
+        replay = observer.observe(self.dispatch, self.result)
+        self.assertEqual(replay, receipt)
+
+    def test_tampered_checkpoint_is_rejected(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        observer = self._durable_observer()
+        observer.initialize()
+        checkpoint = observer.store.path
+        raw = checkpoint.read_text(encoding="utf-8")
+        checkpoint.write_text(
+            raw.replace('"acknowledged_lsn"', '"altered_lsn"', 1),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(CheckpointError, "signature verification failed"):
+            observer.initialize()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,20 +4,24 @@ on:
   push:
     paths:
       - "integrations/source_observer/postgres_*.py"
+      - "integrations/source_observer/postgres_pgoutput_checkpoint.py"
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
   pull_request:
     paths:
       - "integrations/source_observer/postgres_*.py"
+      - "integrations/source_observer/postgres_pgoutput_checkpoint.py"
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
