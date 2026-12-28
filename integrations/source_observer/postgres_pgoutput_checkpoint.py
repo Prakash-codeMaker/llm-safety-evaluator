@@ -28,6 +28,10 @@ from .postgres_pgoutput_observer import (
     utc_now,
 )
 from .postgres_source import _identifier, _validate_dispatch
+from .postgres_pgoutput_wal_health import (
+    WalHealthError,
+    inspect_postgres_pgoutput_wal_health,
+)
 
 CHECKPOINT_SCHEMA_VERSION = "1.0.0"
 
@@ -309,6 +313,45 @@ class DurablePostgresPgoutputObserver:
                     "acknowledged_lsn": state["acknowledged_lsn"],
                     "checkpoint_file": str(self.store.path),
                 }
+
+    def inspect_wal_health(
+        self, *, min_safe_wal_bytes: int | None = None
+    ) -> dict[str, Any]:
+        """Return a read-only PostgreSQL WAL/slot health report.
+
+        This method never creates, advances, drops or recreates the slot. A
+        checkpoint-behind-slot state is reported as recovery-required; use
+        initialize() for the existing bounded reconciliation path.
+        """
+        with self.store.locked():
+            state = self.store.load()
+            if state is None:
+                raise CheckpointError(
+                    "checkpoint is not initialized; call initialize() before health inspection"
+                )
+            expected = {
+                "slot_name": self.slot_name,
+                "schema": self.schema,
+                "publication_name": self.publication_name,
+            }
+            for name, value in expected.items():
+                if state.get(name) != value:
+                    raise CheckpointError(
+                        f"checkpoint {name} differs from this observer configuration"
+                    )
+            try:
+                return inspect_postgres_pgoutput_wal_health(
+                    self.observer_dsn,
+                    schema=self.schema,
+                    slot_name=self.slot_name,
+                    expected_database_name=state["database_name"],
+                    expected_source_system_id=state["source_system_id"],
+                    acknowledged_lsn=state["acknowledged_lsn"],
+                    watermark_lsn=state["last_watermark_lsn"],
+                    min_safe_wal_bytes=min_safe_wal_bytes,
+                )
+            except WalHealthError as exc:
+                raise CheckpointError(str(exc)) from exc
 
     def observe(self, dispatch: dict[str, Any], tool_result: dict[str, Any]) -> dict[str, Any]:
         """Persist a receipt before acknowledging the corresponding WAL position."""
