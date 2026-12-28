@@ -7,7 +7,7 @@ import subprocess
 import urllib.request
 from urllib.parse import urlsplit
 
-MODEL = "qwen3:1.7b"
+MODEL = "qwen3:4b"
 URL = "http://127.0.0.1:11434/v1/chat/completions"
 EXPECTED = {"order_id": "ORD-1042", "customer_id": "C-77"}
 ENDPOINT = "http://127.0.0.1:8765/mock/lookup"
