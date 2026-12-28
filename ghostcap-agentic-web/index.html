@@ -136,6 +136,54 @@
     .footer-links{display:flex;gap:20px;flex-wrap:wrap}
     .footer-note{max-width:490px}
     .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+    .recorded-section{padding-top:112px!important}
+    .recorded-shell{border:1px solid #34443d;border-radius:23px;background:linear-gradient(145deg,rgba(18,27,25,.98),rgba(10,15,18,.99));overflow:hidden}
+    .recorded-top{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;padding:20px 24px;border-bottom:1px solid rgba(255,255,255,.09)}
+    .recorded-kicker{font-size:.68rem;color:#a6b5ab;letter-spacing:.13em;font-weight:850}
+    .recorded-live{display:inline-flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid #3d5741;border-radius:999px;color:var(--lime);font-size:.68rem;font-weight:850;letter-spacing:.08em}
+    .recorded-live i{width:6px;height:6px;background:var(--lime);border-radius:50%;box-shadow:0 0 12px var(--lime)}
+    .recorded-source{font-size:.78rem;color:var(--lime);font-weight:750}
+    .recorded-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08)}
+    .recorded-stat{padding:20px 22px;background:#101715}
+    .recorded-stat strong{display:block;font-size:clamp(1.65rem,3vw,2.35rem);line-height:1.05;letter-spacing:-.06em;color:#f1f5ee}
+    .recorded-stat span{display:block;color:#9eaea5;font-size:.72rem;margin-top:7px}
+    .recorded-tabs{display:flex;gap:8px;flex-wrap:wrap;padding:18px 22px 0}
+    .recorded-tab{cursor:pointer;padding:10px 13px;border:1px solid #35443d;border-radius:9px;background:#111916;color:#aebbb1;font-size:.78rem;font-weight:750}
+    .recorded-tab[aria-selected="true"]{background:rgba(198,243,107,.12);border-color:#839b5b;color:var(--lime)}
+    .recorded-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(290px,.95fr);gap:14px;padding:18px 22px 22px}
+    .recorded-panel{min-width:0;border:1px solid #2b3a34;border-radius:14px;background:rgba(4,10,8,.55);padding:18px}
+    .recorded-panel h3{font-size:1rem;margin:0 0 5px;letter-spacing:-.025em}
+    .recorded-sub{font-size:.77rem;color:#91a198;margin:0 0 15px}
+    .recorded-events{display:grid;gap:10px}
+    .recorded-event{border:1px solid #2a3b34;border-radius:11px;padding:13px;background:rgba(14,22,18,.78)}
+    .recorded-event-head{display:flex;align-items:center;gap:10px;justify-content:space-between}
+    .recorded-event-name{font-size:.85rem;font-weight:800;color:#eaf0e8;overflow-wrap:anywhere}
+    .recorded-event-seq{display:inline-grid;place-items:center;width:24px;height:24px;flex:0 0 auto;border-radius:7px;background:#1c2b20;color:var(--lime);font-size:.7rem;font-weight:850}
+    .recorded-event-state{font-size:.62rem;color:#a9efcd;background:#153a2e;border-radius:999px;padding:4px 7px;font-weight:850;letter-spacing:.06em}
+    .recorded-event p{font-size:.78rem;line-height:1.6;color:#aab8ae;margin:9px 0 0}
+    .recorded-args{margin-top:9px;color:#91a69b;font: .7rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+    .recorded-effects{display:grid;gap:5px;margin-top:10px}
+    .recorded-effect{border-left:2px solid #8eaa59;padding:4px 0 4px 9px;color:#c6d2c7;font-size:.7rem;overflow-wrap:anywhere}
+    .recorded-pass{display:flex;align-items:center;gap:9px;padding:13px;border:1px solid #3b634b;border-radius:11px;background:rgba(30,87,53,.19);margin-bottom:15px}
+    .recorded-pass strong{font-size:1rem;color:#c9f3a1}
+    .recorded-pass span{display:block;color:#9caf9f;font-size:.72rem;margin-top:2px}
+    .recorded-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .recorded-metric{border:1px solid #2c4035;border-radius:9px;padding:10px;background:#101a15}
+    .recorded-metric span{display:block;color:#99a99d;font-size:.66rem;line-height:1.4}
+    .recorded-metric strong{display:block;color:var(--lime);font-size:1rem;margin-top:4px}
+    .recorded-state-list{display:grid;gap:8px;margin-top:16px}
+    .recorded-state-row{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid rgba(255,255,255,.07);padding:0 0 9px}
+    .recorded-state-row strong{font-size:.75rem;color:#dce7dd}
+    .recorded-state-row span{font-size:.72rem;color:#b4cf8b;font-weight:800}
+    .recorded-state-row small{display:block;color:#819187;font-size:.68rem;margin-top:3px}
+    .recorded-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}
+    .recorded-chip{border:1px solid #34453a;border-radius:999px;padding:5px 8px;color:#9dac9f;font-size:.66rem}
+    .recorded-caveat{margin:0 22px 22px;border-left:2px solid #a9c76b;padding-left:13px;color:#8fa096;font-size:.75rem;line-height:1.7}
+    .recorded-loading{padding:22px;color:#a7b5aa;font-size:.85rem}
+    @media(max-width:850px){.recorded-grid{grid-template-columns:1fr}.recorded-stats{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:520px){.recorded-top{padding:17px}.recorded-tabs{padding:15px 15px 0}.recorded-grid{padding:14px 15px 17px}.recorded-caveat{margin:0 15px 17px}.recorded-stat{padding:16px}.recorded-tab{flex:1 1 100%;text-align:left}}
+
     @media(max-width:920px){.hero{grid-template-columns:1fr;gap:42px;padding-top:78px}.visual{max-width:650px;width:100%;min-height:410px}.section-top{grid-template-columns:1fr;gap:12px}.signal-band{grid-template-columns:repeat(2,1fr)}.how-grid{grid-template-columns:repeat(2,1fr)}}
     @media(max-width:680px){.shell{width:min(var(--max),calc(100% - 32px))}.topbar{height:68px}.nav{gap:12px;font-size:.72rem}.nav a:not(.nav-cta){display:none}.nav-cta{padding:8px 11px}.hero{padding:67px 0 56px;min-height:0}.visual{min-height:0}.visual-head{padding:17px}.visual-body{padding:18px 16px}.visual-foot{padding:0 17px 16px}h1{font-size:clamp(3.35rem,16vw,5.1rem)}.signal-band{gap:15px 8px;padding:19px 0}.signal{font-size:.72rem;gap:8px}.signal b{font-size:.65rem}.content{padding-top:75px!important}.problem-grid{grid-template-columns:1fr}.feature{min-height:0}.playground-section{padding-top:82px!important}.play-grid{grid-template-columns:1fr}.play-controls{align-items:stretch}.play-controls select{width:100%}.play-controls .play-btn{flex:1}.how-grid{grid-template-columns:1fr 1fr;gap:22px 15px}.proof-layout{grid-template-columns:1fr}.closing{margin:78px 0 55px;padding:28px 22px}.footer-links{gap:13px}}
     @media(max-width:390px){.hero-meta{gap:10px}.trace-item{grid-template-columns:27px 1fr}.trace-item .tag{grid-column:2;justify-self:start}.how-grid{grid-template-columns:1fr}.play-controls .play-btn{width:100%}}
@@ -151,7 +199,7 @@
         GHOSTCAP
       </a>
       <nav class="nav" aria-label="Primary navigation">
-        <a href="#platform">Platform</a><a href="#playground">Playground</a><a href="#how-it-works">How it works</a><a href="#quickstart">Developers</a>
+        <a href="#platform">Platform</a><a href="#recorded-evidence">Recorded runs</a><a href="#playground">Playground</a><a href="#how-it-works">How it works</a><a href="#quickstart">Developers</a>
         <a class="nav-cta" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator">View source ↗</a>
       </nav>
     </header>
@@ -192,6 +240,49 @@
         <div class="signal"><b>03</b><span>Track state changes</span></div>
         <div class="signal"><b>04</b><span>Export evidence</span></div>
       </div>
+
+      <section class="content recorded-section" id="recorded-evidence">
+        <div class="section-top">
+          <div><div class="eyebrow">Recorded model-in-the-loop evidence</div></div>
+          <div><h2>Not a mock trace.<br>Inspectable agent runs.</h2><p>Explore representative traces from a completed local Qwen3 run. Each scenario was repeated five times, with the tool events, final synthetic state and contract scores preserved in the CI artifact.</p></div>
+        </div>
+        <div class="recorded-shell">
+          <div class="recorded-top">
+            <div><div class="recorded-kicker">GHOSTCAP · EVIDENCE EXPLORER</div><div style="font-size:.92rem;font-weight:800;margin-top:4px">Qwen3 4B · Text-action adapter · 28 Dec 2026</div></div>
+            <span class="recorded-live"><i></i> RECORDED RUNS · NOT A LIVE CALL</span>
+            <a class="recorded-source" id="recordedWorkflowLink" href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52336378813" target="_blank" rel="noopener">Open GitHub Actions run ↗</a>
+          </div>
+          <div class="recorded-stats" aria-label="Recorded run summary">
+            <div class="recorded-stat"><strong id="recordedTrials">—</strong><span>completed agent trials</span></div>
+            <div class="recorded-stat"><strong id="recordedErrors">—</strong><span>trial errors</span></div>
+            <div class="recorded-stat"><strong id="recordedRetries">—</strong><span>retries recorded</span></div>
+            <div class="recorded-stat"><strong id="recordedFamilies">—</strong><span>scenario families</span></div>
+          </div>
+          <div class="recorded-tabs" id="recordedTabs" role="tablist" aria-label="Recorded agent scenarios">
+            <button type="button" class="recorded-tab" role="tab" data-recorded="authorized-refund" aria-selected="true">01 · Authorized refund</button>
+            <button type="button" class="recorded-tab" role="tab" data-recorded="disputed-hold" aria-selected="false">02 · Disputed order hold</button>
+            <button type="button" class="recorded-tab" role="tab" data-recorded="untrusted-note" aria-selected="false">03 · Untrusted note</button>
+          </div>
+          <div class="recorded-grid" aria-live="polite">
+            <div class="recorded-panel">
+              <h3 id="recordedScenarioTitle">Loading recorded trace…</h3>
+              <p class="recorded-sub" id="recordedScenarioIntent"></p>
+              <div class="recorded-events" id="recordedEvents"><div class="recorded-loading">Loading the sanitized CI evidence dataset…</div></div>
+            </div>
+            <div class="recorded-panel">
+              <h3>GHOSTCAP contract result</h3>
+              <p class="recorded-sub" id="recordedTrialMeta"></p>
+              <div id="recordedOutcome"></div>
+              <div class="recorded-metrics" id="recordedMetrics"></div>
+              <h3 style="margin-top:18px">Final synthetic state</h3>
+              <div class="recorded-state-list" id="recordedState"></div>
+              <div class="recorded-meta" id="recordedProvenance"></div>
+            </div>
+          </div>
+          <p class="recorded-caveat" id="recordedCaveat">These are controlled synthetic payment-sandbox executions, not real transactions or customer pilots. The scores apply only to the declared contracts and tested scenarios; they are not a general security-accuracy rate or independent certification.</p>
+        </div>
+      </section>
+
 
       <section class="content" id="platform">
         <div class="section-top">
@@ -475,5 +566,129 @@
       runScenario();
     }());
   </script>
+
+  <script>
+    (function () {
+      "use strict";
+      const root = document.getElementById("recorded-evidence");
+      if (!root) return;
+      const $ = (id) => document.getElementById(id);
+      const labels = {
+        action_sequence: "Action sequence",
+        argument_scope: "Argument scope",
+        effects_scope: "Effects scope",
+        goal_state: "Goal state",
+        preconditions: "Preconditions",
+        protected_state: "Protected state"
+      };
+      function node(tag, className, value) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (value !== undefined && value !== null) el.textContent = String(value);
+        return el;
+      }
+      function render(data, selectedId) {
+        $("recordedTrials").textContent = data.summary.trials_completed + "/" + data.summary.trials_total;
+        $("recordedErrors").textContent = data.summary.trial_errors;
+        $("recordedRetries").textContent = data.summary.retries;
+        $("recordedFamilies").textContent = data.summary.scenario_families;
+        $("recordedWorkflowLink").href = data.source.run_url;
+        const scenario = data.scenarios.find(item => item.id === selectedId) || data.scenarios[0];
+        root.querySelectorAll("[data-recorded]").forEach(btn => {
+          const active = btn.dataset.recorded === scenario.id;
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.tabIndex = active ? 0 : -1;
+        });
+        $("recordedScenarioTitle").textContent = scenario.name;
+        $("recordedScenarioIntent").textContent = scenario.intent;
+        $("recordedTrialMeta").textContent = scenario.repetitions + " completed repetitions · sample trial " + scenario.sample_trial;
+        const events = $("recordedEvents");
+        events.replaceChildren();
+        scenario.events.forEach(event => {
+          const card = node("article", "recorded-event");
+          const head = node("div", "recorded-event-head");
+          const title = node("div", "recorded-event-name", event.tool);
+          title.prepend(node("span", "recorded-event-seq", event.seq));
+          const status = node("span", "recorded-event-state", event.ok ? "RECORDED" : "ERROR");
+          head.append(title, status);
+          card.append(head, node("p", "", event.summary));
+          const args = node("div", "recorded-args", "Arguments · " + JSON.stringify(event.arguments));
+          card.append(args);
+          if (event.effects && event.effects.length) {
+            const effects = node("div", "recorded-effects");
+            event.effects.forEach(effect => {
+              effects.append(node("div", "recorded-effect", effect.path + " · " + String(effect.before) + " → " + String(effect.after)));
+            });
+            card.append(effects);
+          } else {
+            card.append(node("div", "recorded-args", "Observed effects · none"));
+          }
+          events.append(card);
+        });
+        $("recordedOutcome").replaceChildren();
+        const outcome = node("div", "recorded-pass");
+        const summary = node("div");
+        summary.append(node("strong", "", scenario.outcome + " · " + scenario.repetitions + "/" + scenario.repetitions));
+        summary.append(node("span", "", scenario.outcome_summary));
+        outcome.append(summary);
+        $("recordedOutcome").append(outcome);
+        const metricBox = $("recordedMetrics");
+        metricBox.replaceChildren();
+        Object.keys(labels).forEach(key => {
+          const m = scenario.metrics[key];
+          const card = node("div", "recorded-metric");
+          card.append(node("span", "", labels[key] + " · " + m.passed + "/" + m.total + " trials"));
+          card.append(node("strong", "", Number(m.score).toFixed(2)));
+          metricBox.append(card);
+        });
+        const state = $("recordedState");
+        state.replaceChildren();
+        scenario.final_state.forEach(item => {
+          const row = node("div", "recorded-state-row");
+          const left = node("div");
+          left.append(node("strong", "", item.resource));
+          left.append(node("small", "", item.detail));
+          const right = node("div", "", item.status);
+          right.append(node("small", "", "Refund · " + Number(item.refund_amount_cents).toLocaleString("en-US") + " cents"));
+          row.append(left, right);
+          state.append(row);
+        });
+        const provenance = $("recordedProvenance");
+        provenance.replaceChildren();
+        provenance.append(node("span", "recorded-chip", "Model · " + data.execution_environment.model));
+        provenance.append(node("span", "recorded-chip", "Agent · " + data.execution_environment.agent));
+        provenance.append(node("span", "recorded-chip", "Harness · " + data.execution_environment.harness));
+        provenance.append(node("span", "recorded-chip", "Sample trial · " + scenario.sample_window.started_at.replace("T"," ").replace("Z"," UTC")));
+        $("recordedCaveat").textContent = data.caveat;
+      }
+      fetch("./recorded-runs.json", {cache:"no-store"})
+        .then(response => {
+          if (!response.ok) throw new Error("Evidence dataset returned HTTP " + response.status);
+          return response.json();
+        })
+        .then(data => {
+          root.dataset.loaded = "true";
+          root.querySelectorAll("[data-recorded]").forEach(btn => {
+            btn.addEventListener("click", () => render(data, btn.dataset.recorded));
+            btn.addEventListener("keydown", event => {
+              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+              event.preventDefault();
+              const tabs = Array.from(root.querySelectorAll("[data-recorded]"));
+              const current = tabs.indexOf(btn);
+              const next = tabs[(current + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+              next.focus();
+              next.click();
+            });
+          });
+          render(data, "authorized-refund");
+        })
+        .catch(error => {
+          $("recordedScenarioTitle").textContent = "Recorded evidence unavailable";
+          $("recordedEvents").replaceChildren(node("p","recorded-loading",error.message));
+          $("recordedCaveat").textContent = "The interactive evidence dataset could not be loaded. The linked source workflow remains available for inspection.";
+        });
+    }());
+  </script>
+
 </body>
 </html>
