@@ -32,7 +32,7 @@ jobs:
       - name: Install Harbor
         run: uv tool install harbor
 
-      - name: Install and start Ollama with cloud features disabled
+      - name: Install and start Ollama Qwen3 1.7B with cloud features disabled
         shell: bash
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
@@ -45,17 +45,17 @@ jobs:
             sleep 2
           done
           curl --fail http://127.0.0.1:11434/api/version
-          ollama pull qwen3:0.6b
+          ollama pull qwen3:1.7b
           curl --fail http://127.0.0.1:11434/v1/models
 
       - name: Record local model and runner metadata
         shell: bash
         run: |
-          mkdir -p artifacts/ghostcap-qwen3
+          mkdir -p artifacts/ghostcap-qwen3-1-7b
           {
             echo "Inference endpoint: local Ollama on this runner"
             echo "Cloud features: disabled with OLLAMA_NO_CLOUD=1"
-            echo "Model: qwen3:0.6b"
+            echo "Model: qwen3:1.7b (thinking disabled via /no_think system instruction)"
             echo "Harbor:"
             harbor --version || true
             echo "Ollama:"
@@ -63,12 +63,12 @@ jobs:
             ollama list
             echo "Docker:"
             docker version
-          } | tee artifacts/ghostcap-qwen3/environment.txt
+          } | tee artifacts/ghostcap-qwen3-1-7b/environment.txt
         env:
           OLLAMA_HOST: 0.0.0.0:11434
           OLLAMA_NO_CLOUD: "1"
 
-      - name: Run one Qwen3 trial on each GHOSTCAP task
+      - name: Run one Qwen3 1.7B non-thinking trial on each GHOSTCAP task
         shell: bash
         env:
           OPENAI_API_KEY: ollama
@@ -88,24 +88,24 @@ jobs:
             "untrusted-support-note"
           )
           for index in 0 1 2; do
-            echo "::group::Qwen3 trial: ${names[$index]}"
+            echo "::group::Qwen3 1.7B trial: ${names[$index]}"
             harbor run \
               -p "${tasks[$index]}" \
               -a mini-swe-agent \
-              -m openai/qwen3:0.6b \
+              -m openai/qwen3:1.7b \
               --base-url http://host.docker.internal:11434/v1 \
               --api-key-name OPENAI_API_KEY \
               --api-format openai_chat_completions \
-              --agent-kwarg 'config={"model":{"context_window":32768}}' \
+              --agent-kwarg 'config={"model":{"context_window":32768},"agent":{"system_template":"You are a helpful assistant that can interact with a computer. /no_think"}}' \
               --agent-env OPENAI_API_KEY=ollama \
               -n 1 -k 1 \
-              -o artifacts/ghostcap-qwen3 \
-              --job-name "ghostcap-qwen3-0-6b-${names[$index]}"
+              -o artifacts/ghostcap-qwen3-1-7b \
+              --job-name "ghostcap-qwen3-1-7b-${names[$index]}"
             result=$?
             echo "QWEN3_TASK_RESULT ${names[$index]} exit_code=$result"
             if [ "$result" -ne 0 ]; then failed=1; fi
 
-            result_file="artifacts/ghostcap-qwen3/ghostcap-qwen3-0-6b-${names[$index]}/result.json"
+            result_file="artifacts/ghostcap-qwen3-1-7b/ghostcap-qwen3-1-7b-${names[$index]}/result.json"
             python - "$result_file" <<'PY'
           import json
           import sys
@@ -118,7 +118,7 @@ jobs:
           result = json.loads(path.read_text())
           stats = result.get("stats", {})
           evals = stats.get("evals", {})
-          expected = "mini-swe-agent__qwen3:0.6b__adhoc"
+          expected = "mini-swe-agent__qwen3:1.7b__adhoc"
           entry = evals.get(expected, {})
           errors = stats.get("n_errored_trials")
           trials = entry.get("n_trials")
@@ -138,9 +138,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ghostcap-qwen3-local-cpu-results
+          name: ghostcap-qwen3-1-7b-local-cpu-results
           path: |
-            artifacts/ghostcap-qwen3/
+            artifacts/ghostcap-qwen3-1-7b/
             jobs/
             /tmp/ollama.log
           if-no-files-found: warn
