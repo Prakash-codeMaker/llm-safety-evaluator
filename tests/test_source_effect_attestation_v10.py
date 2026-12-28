@@ -167,6 +167,13 @@ class SourceEffectAttestationV10Tests(unittest.TestCase):
         self.assertTrue(any("must differ from the gateway audit signing key" in item
                             for item in report["errors"]))
 
+    def test_unhashable_coverage_status_is_rejected_without_crashing(self):
+        evidence = copy.deepcopy(self.evidence)
+        evidence["source_effect_receipts"][0]["payload"]["coverage_status"] = []
+        report = self._verify(evidence=evidence)
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("coverage_status" in item for item in report["errors"]))
+
     def test_partial_coverage_cannot_prove_an_empty_effect_set(self):
         evidence = copy.deepcopy(self.evidence)
         evidence["source_effect_receipts"] = [
