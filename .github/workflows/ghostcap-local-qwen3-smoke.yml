@@ -17,6 +17,7 @@ on:
       - "benchmarks/harbor/ghostcap-untrusted-support-note-003/instruction.md"
       - "tools/check_ghostcap_harbor_result.py"
       - "tools/test_ghostcap_qwen3_request_format.py"
+      - "tools/test_ghostcap_litellm_tool_call.py"
 
 permissions:
   contents: read
