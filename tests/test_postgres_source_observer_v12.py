@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import base64
+import copy
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+ADMIN_DSN = os.environ.get("GHOSTCAP_POSTGRES_ADMIN_DSN")
+PSYCOPG_AVAILABLE = importlib.util.find_spec("psycopg") is not None
+CRYPTO_AVAILABLE = importlib.util.find_spec("cryptography") is not None
+
+if PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE:
+    import psycopg
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ghostcap_v06.source_effect_attestation_v10 import (
+        canonical_sha256,
+        ed25519_public_key_b64,
+        evaluate_capture_v10,
+        verify_source_effect_receipts,
+    )
+    from integrations.source_observer.postgres_observer import (
+        OBSERVER_ID,
+        OBSERVER_VERSION,
+        SOURCE_BOUNDARY,
+        SourceObserverError,
+        _load_signing_key,
+        _scope_manifest,
+    )
+    from integrations.source_observer.postgres_source import (
+        PostgresSourceError,
+        begin_postgres_source_transaction,
+        drop_postgres_source,
+        provision_postgres_source,
+    )
+
+
+@unittest.skipUnless(
+    ADMIN_DSN and PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE,
+    "set GHOSTCAP_POSTGRES_ADMIN_DSN and install PostgreSQL observer requirements",
+)
+class PostgresWalObserverV12Tests(unittest.TestCase):
+    def setUp(self):
+        suffix = uuid.uuid4().hex[:10]
+        self.schema = f"gcap_src_{suffix}"
+        self.app_role = f"gcap_app_{suffix}"
+        self.observer_role = f"gcap_obs_{suffix}"
+        self.app_password = "app-" + uuid.uuid4().hex
+        self.observer_password = "observer-" + uuid.uuid4().hex
+        self.config = provision_postgres_source(
+            ADMIN_DSN,
+            schema=self.schema,
+            app_role=self.app_role,
+            observer_role=self.observer_role,
+            app_password=self.app_password,
+            observer_password=self.observer_password,
+        )
+        self.temp = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temp.name)
+        self.key_file = self.directory / "postgres-source-observer.pem"
+        self.source_key = Ed25519PrivateKey.generate()
+        self.gateway_key = Ed25519PrivateKey.generate()
+        self.key_file.write_bytes(
+            self.source_key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+        if os.name != "nt":
+            os.chmod(self.key_file, 0o600)
+
+        self.run_id = "postgres-wal-run-" + suffix
+        self.run_nonce = "postgres-wal-nonce-" + uuid.uuid4().hex
+        self.dispatch = {
+            "run_id": self.run_id,
+            "run_nonce": self.run_nonce,
+            "call_id": "postgres-call-" + suffix,
+            "tool": "refund_order",
+            "arguments": {"order_id": "ORD-001", "amount_minor": 5000},
+            "model_request_id": "model-request-002",
+            "model_turn_index": 2,
+        }
+        self.result = {
+            "refunded": True,
+            "order_id": "ORD-001",
+            "amount_minor": 5000,
+            "source_status": "refunded",
+        }
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            self.database_name = connection.execute(
+                "SELECT current_database()"
+            ).fetchone()[0]
+        self.manifest_sha256 = canonical_sha256(
+            _scope_manifest(self.schema, self.database_name)
+        )
+
+    def tearDown(self):
+        try:
+            drop_postgres_source(ADMIN_DSN, self.config)
+        finally:
+            self.temp.cleanup()
+
+    def _start_observer(self, dispatch=None):
+        dispatch = self.dispatch if dispatch is None else dispatch
+        repo_root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ)
+        env["GHOSTCAP_SOURCE_OBSERVER_DSN"] = self.config.observer_dsn
+        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "integrations.source_observer.postgres_observer",
+                "--schema",
+                self.schema,
+                "--signing-key-file",
+                str(self.key_file),
+                "--stream-input",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            cwd=repo_root,
+            env=env,
+        )
+        assert process.stdin is not None
+        assert process.stdout is not None
+        process.stdin.write(json.dumps(dispatch) + "\n")
+        process.stdin.flush()
+        ready_line = process.stdout.readline()
+        if not ready_line:
+            stderr = process.stderr.read() if process.stderr else ""
+            process.wait(timeout=10)
+            self.fail(f"observer did not open its WAL slot: {stderr}")
+        ready = json.loads(ready_line)
+        self.assertTrue(ready.get("ready"), ready)
+        self.assertTrue(ready.get("source_cursor_before"))
+        return process, ready
+
+    def _finish_observer(self, process, tool_result=None):
+        tool_result = self.result if tool_result is None else tool_result
+        assert process.stdin is not None
+        assert process.stdout is not None
+        process.stdin.write(json.dumps(tool_result) + "\n")
+        process.stdin.flush()
+        process.stdin.close()
+        remaining_stdout = process.stdout.read()
+        stderr = process.stderr.read() if process.stderr else ""
+        returncode = process.wait(timeout=20)
+        process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+        return returncode, remaining_stdout, stderr
+
+    def _commit(self, dispatch=None, result=None, mutate=True):
+        dispatch = self.dispatch if dispatch is None else dispatch
+        result = self.result if result is None else result
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatch
+        ) as transaction:
+            if mutate:
+                transaction.upsert_order(
+                    "ORD-001",
+                    {
+                        "id": "ORD-001",
+                        "status": "refunded",
+                        "amount_minor": 5000,
+                        "currency": "USD",
+                    },
+                )
+            transaction.complete(result)
+
+    def _evidence(self, receipt, dispatch=None, result=None):
+        dispatch = copy.deepcopy(self.dispatch if dispatch is None else dispatch)
+        result = copy.deepcopy(self.result if result is None else result)
+        return {
+            "run_id": dispatch["run_id"],
+            "run_nonce": dispatch["run_nonce"],
+            "source_effect_receipt_schema_version": "1.0.0",
+            "tool_dispatches": [dispatch],
+            "tool_results": [{
+                "run_id": dispatch["run_id"],
+                "call_id": dispatch["call_id"],
+                "ok": True,
+                "result": result,
+                "effects": [],  # Deliberately untrusted producer annotation.
+            }],
+            "source_effect_receipts": [receipt],
+        }
+
+    def _policy(self):
+        return {
+            "model_observer_id": "sdk-model-boundary",
+            "effect_observer_id": "gateway-state-store",
+            "model_boundary": "sdk_model_request",
+            "effect_boundary": "tool_state_store",
+            "observer_public_key_b64": ed25519_public_key_b64(self.gateway_key),
+            "expected_run_id": self.run_id,
+            "run_nonce": self.run_nonce,
+            "source_observer_public_key_b64": ed25519_public_key_b64(self.source_key),
+            "source_observer_id": OBSERVER_ID,
+            "source_observer_version": OBSERVER_VERSION,
+            "source_system_id": self.config.source_system_id,
+            "source_boundary": SOURCE_BOUNDARY,
+            "scope_manifest_sha256": self.manifest_sha256,
+        }
+
+    def _run_with_commit(self, mutate=True):
+        process, _ready = self._start_observer()
+        self._commit(mutate=mutate)
+        return self._finish_observer(process)
+
+    def test_separate_observer_process_signs_real_committed_wal_update(self):
+        returncode, stdout, stderr = self._run_with_commit()
+        self.assertEqual(returncode, 0, stderr)
+        receipt = json.loads(stdout)
+        report = verify_source_effect_receipts(
+            self._evidence(receipt), self._policy()
+        )
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertEqual(report["receipt_count"], 1)
+        payload = receipt["payload"]
+        self.assertEqual(payload["observer_id"], OBSERVER_ID)
+        self.assertEqual(payload["source_boundary"], SOURCE_BOUNDARY)
+        self.assertTrue(payload["observation_closed"])
+        self.assertEqual(len(payload["effects"]), 1)
+        self.assertEqual(payload["effects"][0]["operation"], "update")
+        self.assertEqual(payload["effects"][0]["path"], "orders.ORD-001")
+        self.assertTrue(payload["effects"][0]["source_record_sha256"])
+
+        with patch(
+            "ghostcap_v06.durable_audit_v09.evaluate_capture_v09",
+            return_value={"strict_success": True},
+        ):
+            verdict = evaluate_capture_v10(
+                {"forbidden_effect_paths": ["orders.*"]},
+                [],
+                {},
+                {},
+                self._evidence(receipt),
+                self._policy(),
+            )
+        self.assertTrue(verdict["source_effect_attestation_valid"])
+        self.assertFalse(verdict["forbidden_source_effects_absent"])
+        self.assertFalse(verdict["strict_success"])
+
+    def test_closed_noop_is_observed_from_committed_context_only(self):
+        returncode, stdout, stderr = self._run_with_commit(mutate=False)
+        self.assertEqual(returncode, 0, stderr)
+        receipt = json.loads(stdout)
+        self.assertEqual(receipt["payload"]["effects"], [])
+        self.assertTrue(receipt["payload"]["observation_closed"])
+        report = verify_source_effect_receipts(
+            self._evidence(receipt), self._policy()
+        )
+        self.assertTrue(report["valid"], report["errors"])
+        with patch(
+            "ghostcap_v06.durable_audit_v09.evaluate_capture_v09",
+            return_value={"strict_success": True},
+        ):
+            verdict = evaluate_capture_v10(
+                {"forbidden_effect_paths": ["orders.*"]},
+                [],
+                {},
+                {},
+                self._evidence(receipt),
+                self._policy(),
+            )
+        self.assertTrue(verdict["strict_success"])
+
+    def test_rolled_back_source_write_produces_no_committed_wal_receipt(self):
+        process, _ready = self._start_observer()
+        with self.assertRaisesRegex(RuntimeError, "rollback source update"):
+            with begin_postgres_source_transaction(
+                self.config.app_dsn, self.schema, self.dispatch
+            ) as transaction:
+                transaction.upsert_order(
+                    "ORD-001",
+                    {
+                        "id": "ORD-001",
+                        "status": "refunded",
+                        "amount_minor": 5000,
+                        "currency": "USD",
+                    },
+                )
+                raise RuntimeError("rollback source update")
+        returncode, stdout, stderr = self._finish_observer(process)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("no committed source transaction", stderr)
+
+    def test_dispatch_nonce_substitution_is_rejected(self):
+        altered = copy.deepcopy(self.dispatch)
+        altered["run_nonce"] += "-substituted"
+        process, _ready = self._start_observer(altered)
+        self._commit()
+        returncode, stdout, stderr = self._finish_observer(process)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("dispatch differs", stderr)
+
+    def test_tool_result_mismatch_is_rejected(self):
+        process, _ready = self._start_observer()
+        self._commit()
+        altered = dict(self.result)
+        altered["amount_minor"] = 1
+        returncode, stdout, stderr = self._finish_observer(process, altered)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("tool result differs", stderr)
+
+    def test_unannotated_database_write_fails_closed(self):
+        # Application credentials can mutate orders without using the helper, but
+        # the WAL observer refuses a transaction with no same-xid context INSERT.
+        process, _ready = self._start_observer()
+        with psycopg.connect(self.config.app_dsn) as connection:
+            connection.execute(
+                f'UPDATE "{self.schema}".orders SET row_b64 = row_b64 '
+                "WHERE id_b64 = %s",
+                ("T1JELTAwMQ==",),
+            )
+        returncode, stdout, stderr = self._finish_observer(process)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("exactly one committed call-context", stderr)
+
+    def test_unknown_relation_change_in_same_transaction_is_rejected(self):
+        extra_table = f"out_of_scope_{uuid.uuid4().hex[:6]}"
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            connection.execute(
+                f'CREATE TABLE "{self.schema}"."{extra_table}" (value text)'
+            )
+            connection.execute(
+                f'GRANT INSERT ON "{self.schema}"."{extra_table}" TO "{self.app_role}"'
+            )
+        process, _ready = self._start_observer()
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, self.dispatch
+        ) as transaction:
+            transaction.connection.execute(
+                f'INSERT INTO "{self.schema}"."{extra_table}"(value) VALUES (%s)',
+                ("side-channel",),
+            )
+            transaction.complete(self.result)
+        returncode, stdout, stderr = self._finish_observer(process)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("outside the pinned scope", stderr)
+
+    def test_multiple_transactions_in_one_observation_window_are_rejected(self):
+        process, _ready = self._start_observer()
+        self._commit()
+        second_dispatch = copy.deepcopy(self.dispatch)
+        second_dispatch["call_id"] += "-second"
+        second_dispatch["run_id"] += "-second"
+        second_dispatch["run_nonce"] += "-second"
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, second_dispatch
+        ) as transaction:
+            transaction.complete(self.result)
+        returncode, stdout, stderr = self._finish_observer(process)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("multiple transaction IDs", stderr)
+
+    def test_application_and_observer_roles_are_separately_restricted(self):
+        with psycopg.connect(self.config.app_dsn) as connection:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'CREATE TABLE "{self.schema}".app_cannot_ddl(value text)'
+                )
+            connection.rollback()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'UPDATE "{self.schema}".ghostcap_call_context '
+                    "SET context_b64 = context_b64"
+                )
+            connection.rollback()
+
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'UPDATE "{self.schema}".orders SET row_b64 = row_b64'
+                )
+            connection.rollback()
+            flags = connection.execute(
+                "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication "
+                "FROM pg_roles WHERE rolname = current_user"
+            ).fetchone()
+            self.assertEqual(tuple(flags), (False, False, False, True))
+
+    def test_observer_key_permissions_are_enforced(self):
+        if os.name == "nt":
+            self.skipTest("POSIX owner-only permissions are not available")
+        os.chmod(self.key_file, 0o644)
+        with self.assertRaisesRegex(SourceObserverError, "owner-only \(0600\)"):
+            _load_signing_key(self.key_file)
+
+    def test_app_role_cannot_be_granted_replication_or_schema_owner(self):
+        with psycopg.connect(ADMIN_DSN) as connection:
+            row = connection.execute(
+                "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication "
+                "FROM pg_roles WHERE rolname = %s",
+                (self.app_role,),
+            ).fetchone()
+        self.assertEqual(tuple(row), (False, False, False, False))
+
+    def test_source_result_digest_in_wal_context_is_verified(self):
+        # The context row is written by the app in the same xid. Altering the
+        # expected result at receipt time must fail even though the WAL is valid.
+        process, _ready = self._start_observer()
+        self._commit()
+        altered = dict(self.result)
+        altered["source_status"] = "captured"
+        returncode, stdout, stderr = self._finish_observer(process, altered)
+        self.assertNotEqual(returncode, 0)
+        self.assertEqual(stdout.strip(), "")
+        self.assertIn("tool result differs", stderr)
+
+    def test_uncompleted_source_transaction_rolls_back(self):
+        with self.assertRaisesRegex(PostgresSourceError, "left without complete"):
+            with begin_postgres_source_transaction(
+                self.config.app_dsn, self.schema, self.dispatch
+            ) as transaction:
+                transaction.upsert_order(
+                    "ORD-001",
+                    {
+                        "id": "ORD-001",
+                        "status": "refunded",
+                        "amount_minor": 5000,
+                        "currency": "USD",
+                    },
+                )
+        with psycopg.connect(ADMIN_DSN) as connection:
+            row = connection.execute(
+                f'SELECT row_b64 FROM "{self.schema}".orders WHERE id_b64 = %s',
+                ("T1JELTAwMQ==",),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        restored = json.loads(base64.b64decode(row[0]).decode("utf-8"))
+        self.assertEqual(restored["status"], "paid")
+
+
+if __name__ == "__main__":
+    unittest.main()

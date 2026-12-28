@@ -1,0 +1,79 @@
+name: PostgreSQL WAL source observer
+
+on:
+  push:
+    paths:
+      - "integrations/source_observer/postgres_*.py"
+      - "tests/test_postgres_source_observer_v12.py"
+      - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
+      - "requirements-postgres-source-observer.txt"
+      - ".github/workflows/postgres-wal-observer.yml"
+      - "ghostcap_v06/source_effect_attestation_v10.py"
+  pull_request:
+    paths:
+      - "integrations/source_observer/postgres_*.py"
+      - "tests/test_postgres_source_observer_v12.py"
+      - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
+      - "requirements-postgres-source-observer.txt"
+      - ".github/workflows/postgres-wal-observer.yml"
+      - "ghostcap_v06/source_effect_attestation_v10.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-wal:
+    name: PostgreSQL ${{ matrix.postgres }} logical decoding
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17", "18"]
+    env:
+      GHOSTCAP_POSTGRES_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5432/ghostcap_test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install optional PostgreSQL observer
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install -r requirements-openai-agents-reference.txt
+          python -m pip install -r requirements-postgres-source-observer.txt
+          python -m pip install pip-audit
+      - name: Audit optional observer dependencies
+        run: |
+          pip-audit -r requirements-openai-agents-reference.txt \
+            -r requirements-postgres-source-observer.txt --progress-spinner=off
+      - name: Start PostgreSQL with logical WAL enabled
+        run: |
+          docker run --detach --name ghostcap-postgres \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD=postgres \
+            --env POSTGRES_DB=ghostcap_test \
+            --publish 5432:5432 \
+            postgres:${{ matrix.postgres }} \
+            -c wal_level=logical \
+            -c max_replication_slots=10 \
+            -c max_wal_senders=10
+          for attempt in $(seq 1 60); do
+            if docker exec ghostcap-postgres \
+              pg_isready -U postgres -d ghostcap_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ghostcap-postgres
+          exit 1
+      - name: Run PostgreSQL WAL source-observer adversarial tests
+        run: python -m unittest tests.test_postgres_source_observer_v12 -v
+      - name: Stop PostgreSQL
+        if: always()
+        run: docker rm -f ghostcap-postgres || true
