@@ -52,6 +52,7 @@ if PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE:
 )
 class PostgresPgoutputObserverV13Tests(unittest.TestCase):
     def setUp(self):
+        self.created_slots = []
         suffix = uuid.uuid4().hex[:10]
         self.schema = f"gcap_src_{suffix}"
         self.app_role = f"gcap_app_{suffix}"
@@ -108,6 +109,22 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
     def tearDown(self):
         try:
+            if self.created_slots:
+                with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+                    for slot_name in self.created_slots:
+                        row = connection.execute(
+                            "SELECT active FROM pg_replication_slots WHERE slot_name = %s",
+                            (slot_name,),
+                        ).fetchone()
+                        if row is not None:
+                            if row[0]:
+                                raise RuntimeError(
+                                    f"test leaked active PostgreSQL logical slot: {slot_name}"
+                                )
+                            connection.execute(
+                                "SELECT pg_drop_replication_slot(%s)",
+                                (slot_name,),
+                            )
             evidence_database = getattr(self, "evidence_database", None)
             evidence_role = getattr(self, "evidence_role", None)
             if evidence_database or evidence_role:
@@ -578,13 +595,15 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             user=self.evidence_role,
             password=evidence_password,
         )
+        slot_name = "gcap_anc_" + suffix
+        self.created_slots.append(slot_name)
         return DurablePostgresPgoutputObserver(
             self.config.observer_dsn,
             self.schema,
             self.config.publication_name,
             self.key_file,
             self.directory / "anchored-state" / (suffix + ".json"),
-            "gcap_anc_" + suffix,
+            slot_name,
             evidence_dsn=self.evidence_dsn,
             evidence_schema=self.evidence_schema,
             allow_same_evidence_server_for_testing=True,
@@ -595,13 +614,15 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             DurablePostgresPgoutputObserver,
         )
         suffix = uuid.uuid4().hex[:12]
+        slot_name = "gcap_cp_" + suffix
+        self.created_slots.append(slot_name)
         return DurablePostgresPgoutputObserver(
             self.config.observer_dsn,
             self.schema,
             self.config.publication_name,
             self.key_file,
             self.directory / "durable-state" / (suffix + ".json"),
-            "gcap_cp_" + suffix,
+            slot_name,
         )
 
     def test_durable_slot_persists_checkpoint_and_duplicate_retry_is_idempotent(self):
