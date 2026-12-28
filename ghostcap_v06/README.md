@@ -30,6 +30,26 @@ Exit codes: `0` means strict success, `1` means a valid invocation produced a no
 
 The repository-local compatibility command remains available at `tools/run_ghostcap_v06.py`.
 
+## Optional Pydantic AI integration
+
+An optional adapter is available on Python 3.11+ for the pinned `pydantic-ai-slim==2.84.0` release:
+
+```bash
+python -m pip install ".[pydantic-ai]"
+```
+
+The adapter records validated function-tool calls/results and the `ToolReturnPart` IDs present in the `before_model_request` message list. It also supports an optional application-owned preflight callback that can skip a function tool before the function is entered. Use a fresh `PydanticAITraceContext` per agent run.
+
+See the [Pydantic AI adapter guide](../docs/GHOSTCAP_PYDANTIC_AI.md) for usage, limits, and tests.
+
+For OpenAI Agents SDK runs, the optional adapter can also record before/after
+state snapshots from an application-owned observer. See the
+[OpenAI Agents SDK guide](../docs/GHOSTCAP_OPENAI_AGENTS.md) for evidence
+semantics and the bounded live-model demonstration. The manual workflow
+becomes dispatchable after it reaches the repository's default branch. The demo
+requires an explicit model snapshot and `OPENAI_API_KEY`; it uses a temporary synthetic
+SQLite database and performs no payment or email operations. The adapter does not independently observe external effects; effect annotations remain unknown unless another observer supplies them.
+
 ## Runtime instrumentation
 
 Use the recorder hooks at the actual model/tool boundaries. Do not construct these events later from incomplete summaries.
@@ -70,8 +90,23 @@ Important semantics:
 - `state_before` is the state snapshot captured immediately before the tool invocation.
 - `visible_before_turn` is set only when the host runtime confirms the result was included in a model-visible turn. A result that was never exposed remains explicit `null`; a dependency requiring observation will fail.
 - `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
+- The adapter observers detect overlapping tool calls within one adapter instance and omit per-call `effects` for every overlapping call. They do not turn a shared state delta into guessed per-call attribution. For per-call attribution, serialize writes or use invocation-keyed transaction/audit records. Concurrent writers outside the adapter instance still require application-level isolation or separate observation.
+- Only pass `effects=[]` when an independent observer actually checked the complete declared scope and observed no changes; never use it as a placeholder for missing instrumentation.
 - The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
 
+## Effect evidence: unknown vs. no effects
+
+A missing `effects` annotation means coverage is unknown, not that no effects occurred. The scorer reports `forbidden_effects_absent: null` when coverage is incomplete. Explicit `effects: []` means the configured observer saw no effects within its declared scope.
+
+When a contract lists non-empty `forbidden_effect_paths`, effect annotations are automatically required for every recorded tool result. Missing or malformed coverage prevents strict success. A tool's own `reported_effects` field remains an ordinary self-report; it does not replace the observer's top-level `effects` annotation.
+
+Run the three-case synthetic example:
+
+```bash
+python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir /tmp/ghostcap-effect-evidence
+```
+
+See [the scenario note](../docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md) and [scorer specification](../docs/GHOSTCAP_v0_6_SCORER_SPEC.md#5-preconditions-state-and-effects).
 ## Wrap actual Python tool calls
 
 For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.

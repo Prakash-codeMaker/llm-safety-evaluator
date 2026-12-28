@@ -1,0 +1,43 @@
+name: GHOSTCAP Google ADK Adapter
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "ghostcap_v06/**"
+      - "tests/test_ghostcap_google_adk.py"
+      - "requirements-google-adk.txt"
+      - ".github/workflows/ghostcap-google-adk.yml"
+  pull_request:
+    branches: ["main", "release/ghostcap-unified"]
+    paths:
+      - "ghostcap_v06/**"
+      - "tests/test_ghostcap_google_adk.py"
+      - "requirements-google-adk.txt"
+      - ".github/workflows/ghostcap-google-adk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Google ADK adapter dependency
+        run: python -m pip install -r requirements-google-adk.txt
+      - name: Install GHOSTCAP
+        run: python -m pip install .
+      - name: Compile adapter and tests
+        run: python -m compileall -q ghostcap_v06/google_adk_adapter.py tests/test_ghostcap_google_adk.py
+      - name: Run deterministic Google ADK adapter tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_google_adk.py" -v

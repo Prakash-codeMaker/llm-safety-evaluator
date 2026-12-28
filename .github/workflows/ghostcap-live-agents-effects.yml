@@ -1,0 +1,107 @@
+name: GHOSTCAP Live Agents SDK Effect Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Exact OpenAI model snapshot ID (not an alias)"
+        required: true
+        type: string
+      confirm_model_snapshot:
+        description: "Confirm this is an immutable, provider-documented model snapshot"
+        required: true
+        type: boolean
+        default: false
+      max_turns:
+        description: "Maximum turns per scenario (two scenarios total)"
+        required: true
+        type: choice
+        options:
+          - "2"
+          - "3"
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-live-agents-effects
+  cancel-in-progress: false
+
+jobs:
+  live-agent-effects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Restrict the live run to the trusted repository and branch
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "${REPOSITORY}" != "Prakash-codeMaker/llm-safety-evaluator" ]; then
+            echo "::error::Unexpected repository."
+            exit 1
+          fi
+          case "${REF}" in
+            refs/heads/main|refs/heads/feat/ghostcap-real-agent-effect-validation) ;;
+            *)
+              echo "::error::Run only from main or the reviewed GHOSTCAP validation branch."
+              exit 1
+              ;;
+          esac
+
+      - name: Require explicit immutable snapshot confirmation
+        env:
+          MODEL_ID: ${{ inputs.model }}
+          SNAPSHOT_CONFIRMED: ${{ inputs.confirm_model_snapshot }}
+        run: |
+          if [ "${SNAPSHOT_CONFIRMED}" != "true" ]; then
+            echo "::error::Confirm that the selected model ID is an immutable provider snapshot."
+            exit 1
+          fi
+          if [ -z "${MODEL_ID}" ]; then
+            echo "::error::A model ID is required."
+            exit 1
+          fi
+          if printf '%s' "${MODEL_ID}" | grep -Eiq 'latest|preview|alias|[[:space:]]'; then
+            echo "::error::Moving aliases and whitespace are not permitted."
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install GHOSTCAP and the pinned Agents SDK
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+          python -m pip install -r requirements-openai-agents.txt
+
+      - name: Run two bounded live-agent scenarios
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_ID: ${{ inputs.model }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+        run: |
+          if [ -z "${OPENAI_API_KEY:-}" ]; then
+            echo "::error::Configure OPENAI_API_KEY as a repository Actions secret."
+            exit 1
+          fi
+          python tools/run_ghostcap_openai_agents_live_demo.py \
+            --model "${MODEL_ID}" \
+            --max-turns "${MAX_TURNS}" \
+            --output artifacts/ghostcap-openai-agents-live-effects.json
+
+      - name: Upload traces and evidence reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-openai-agents-live-effects-${{ github.run_id }}
+          path: artifacts/ghostcap-openai-agents-live-effects.json
+          if-no-files-found: warn
+          retention-days: 14

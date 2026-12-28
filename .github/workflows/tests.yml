@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "release/ghostcap-unified"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "fix/effect-evidence-unknown", "release/ghostcap-unified"]
 
 permissions:
   contents: read
@@ -25,6 +25,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
         run: python -m pip install -r requirements-test.txt
+      - name: Install optional OpenAI Agents SDK adapter dependency
+        run: python -m pip install -r requirements-openai-agents.txt
+      - name: Install optional Google ADK adapter dependency (Python 3.11+)
+        if: matrix.python-version != '3.10'
+        run: python -m pip install -r requirements-google-adk.txt
       - name: Install GHOSTCAP package
         run: python -m pip install .
       - name: Smoke-test installed GHOSTCAP command
@@ -33,6 +38,17 @@ jobs:
         run: python -m json.tool evaluation/sample_cases.json > /dev/null
       - name: Compile project source
         run: python -m compileall -q backend frontend evaluation ghostcap_v06 tests
+      - name: Validate bounded live Agents SDK demo CLI without provider calls
+        run: |
+          python -m py_compile tools/run_ghostcap_openai_agents_live_demo.py
+          python tools/run_ghostcap_openai_agents_live_demo.py --help > /dev/null
+      - name: Generate deterministic independent-effect evidence without provider calls
+        run: |
+          python -m py_compile tools/run_ghostcap_openai_agents_deterministic_effect_demo.py
+          python tools/run_ghostcap_openai_agents_deterministic_effect_demo.py \
+            --output-dir artifacts/ghostcap_openai_agents_deterministic
+      - name: Guard against vulnerable Pillow ImageMath use
+        run: python -m unittest discover -s tests -p "test_pillow_imagemath_advisory_guard.py" -v
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
       - name: Smoke-test GHOSTCAP v0.6 calendar contract
@@ -54,6 +70,9 @@ jobs:
           if [ -f artifacts/ghostcap_v06_order_refund_demo/summary.json ]; then
             cat artifacts/ghostcap_v06_order_refund_demo/summary.json >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f artifacts/ghostcap_openai_agents_deterministic/summary.json ]; then
+            cat artifacts/ghostcap_openai_agents_deterministic/summary.json >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload synthetic runtime traces and reports
         if: always() && matrix.python-version == '3.12'
         uses: actions/upload-artifact@v7
@@ -62,6 +81,7 @@ jobs:
           path: |
             artifacts/ghostcap_v06_runtime_demo/
             artifacts/ghostcap_v06_order_refund_demo/
+            artifacts/ghostcap_openai_agents_deterministic/
           if-no-files-found: warn
           retention-days: 30
 
@@ -77,4 +97,6 @@ jobs:
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
+        # Temporary, single-CVE exception documented in docs/DEPENDENCY_AUDIT_EXCEPTIONS.md.
+        # Keep all other findings blocking; remove this exception when Pillow ships a verified fix.
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
