@@ -128,6 +128,45 @@ class EffectAttestationRegressionTests(unittest.TestCase):
         self.assertFalse(report["effect_annotations_complete"])
         self.assertEqual(report["effect_attestations_unverified_call_ids"], ["execute-1"])
 
+
+    def test_empty_observer_claim_is_not_signed_without_state_snapshots(self):
+        runtime = InstrumentedToolExecutor(
+            {"read": lambda: {"ok": True}},
+            effect_observer=lambda *args: [],
+            effect_attestation_key=EFFECT_KEY,
+        )
+        runtime.begin_turn(1)
+        runtime.invoke("read-1", "read", {})
+        trace = runtime.to_trace()
+        self.assertEqual(trace[1]["effects"], [])
+        self.assertNotIn("effect_attestation", trace[1])
+        self.assertEqual(
+            runtime.instrumentation_errors[0]["error_type"],
+            "StateSnapshotsUnavailable",
+        )
+
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "no-snapshots-no-receipt",
+            "required_events": [{
+                "id": "read",
+                "tool": "read",
+                "arguments": {},
+                "result": {"ok": True},
+            }],
+            "dependencies": [],
+            "goal_state": {"done": True},
+            "protected_state": {},
+            "require_effect_annotations": True,
+        }
+        report = evaluate(
+            contract, trace, {}, {"done": True},
+            effect_attestation_key=EFFECT_KEY,
+        )
+        self.assertFalse(report["strict_success"])
+        self.assertFalse(report["effect_annotations_complete"])
+        self.assertEqual(report["effect_attestations_missing_call_ids"], ["read-1"])
+
     def test_wrong_key_does_not_validate_receipt(self):
         contract, initial, final, trace = run_effect_case(
             mutate_protected_record=False
