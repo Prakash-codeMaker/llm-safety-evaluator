@@ -245,7 +245,8 @@ class GoogleADKAdapter:
         if not isinstance(safe_args, dict):
             raise TypeError("argument_sanitizer must return a dictionary")
 
-        self._effect_observation.begin(call_id)
+        if self.state_snapshot is not None:
+            self._effect_observation.begin(call_id)
         state_before = self._snapshot(call_id, "before")
         try:
             self.recorder.record_tool_call(
