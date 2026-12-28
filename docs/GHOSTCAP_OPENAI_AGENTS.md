@@ -114,6 +114,8 @@ Semantics:
 - Snapshot/observer failures are retained as non-sensitive diagnostics and do
   not prevent an otherwise completed business tool from returning its result.
 
+The adapter also tracks overlapping local function-tool windows. If two or more calls overlap, the adapter omits per-call `effects` for every affected call instead of attributing a shared state delta to whichever callback finishes last. This is intentionally conservative: missing annotations remain unknown, not `[]`. For positive per-call attribution, serialize writes to the observed state or use an invocation-keyed transaction/audit log. The coordinator cannot detect writers outside this adapter instance, such as other processes, background jobs or uninstrumented code; those must be excluded by the observer's isolation strategy or treated as residual uncertainty.
+
 This observer is only as complete as the state source and fields it queries.
 For remote systems, use a source-of-truth query, transaction log, audit event
 or provider-confirmed operation record with a clearly stated observation
