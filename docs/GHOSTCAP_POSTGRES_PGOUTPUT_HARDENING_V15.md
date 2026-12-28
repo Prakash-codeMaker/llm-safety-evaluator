@@ -25,7 +25,7 @@ The first runtime slice is now implemented:
 - On restart, the observer validates the signed snapshot chain and reconciles a missing/stale local checkpoint from the external anchor. A valid older local checkpoint is not accepted as current. A previously anchored local state with a missing external anchor fails closed.
 - The evidence writer is checked at runtime: it must be a non-superuser, must not own the evidence tables or schema, and is limited to SELECT/INSERT on the receipt/snapshot tables plus SELECT/INSERT/UPDATE on the anchor head. The writer cannot UPDATE/DELETE/TRUNCATE archived receipts or checkpoint snapshots.
 - The latest archived receipt is cross-checked against the signed checkpoint and anchor head on recovery.
-- The anchored observer passed the PostgreSQL 16/17/18 CI matrix on commit `1d366fd9a26cc6fb1b1dd7f8ca669233f673e2d2`: each version passed 4 evidence helper tests, 10 WAL-health tests and 25 live PostgreSQL integration tests. The current fault-injection/runbook expansion is under a new matrix run and is not counted as passed until that run completes.
+- The expanded anchored observer/fault-injection branch passed the PostgreSQL 16/17/18 CI matrix on commit `3549f24b62e3493ef61383ecee03ad60b4fe0907` in [run #52368931716](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52368931716): each version passed 4 evidence helper tests, 10 WAL-health tests, 5 filesystem fault-injection tests and 28 live PostgreSQL integration tests (141 successful test executions total).
 
 The external store must be administered separately from the source/observer host. The code checks that the evidence and source DSNs resolve to different PostgreSQL server address/port pairs unless the explicit test-only override is enabled. This runtime check does not prove organizational independence: production operators must also use separate administrators, credentials, backups and retention controls. A same-server evidence database is used only in the integration tests and is not a production trust boundary.
 
@@ -128,7 +128,7 @@ A focused fault-injection slice has been added:
 - A dropped anchored slot test verifies the observer fails closed and does not silently recreate the slot.
 - Existing tests also cover remote-commit/local-checkpoint crash recovery, stale-but-valid local checkpoint rollback restoration, evidence-store outage, conflicting retries, archive immutability, and one-time bootstrap.
 
-The broader 14-boundary matrix above is not complete yet. Remaining work includes process-kill/restart coverage at every filesystem and initialization boundary, explicit concurrent observer/source-writer stress, actual WAL-retention exhaustion and primary-promotion exercises, and stronger backup/restore fault drills. The test suite must continue asserting that no unsigned receipt is emitted, no slot acknowledgement is ahead of durable evidence, retries are idempotent, and ambiguous states fail closed.
+The expanded PostgreSQL 16/17/18 matrix passed for the listed cases in workflow run #52368931716. The broader 14-boundary matrix above is still not complete. Remaining work includes process-kill/restart coverage at every filesystem and initialization boundary, explicit concurrent observer/source-writer stress, actual WAL-retention exhaustion and primary-promotion exercises, and stronger backup/restore fault drills. The test suite must continue asserting that no unsigned receipt is emitted, no slot acknowledgement is ahead of durable evidence, retries are idempotent, and ambiguous states fail closed.
 
 ### 5. Operational runbook and telemetry
 
@@ -166,7 +166,7 @@ Never automatically drop/recreate a persistent slot, skip an LSN range, or reset
 1. Read-only WAL health inspection and deterministic evaluator tests: implemented.
 2. External PostgreSQL anchor and append-only receipt archive adapter: implemented.
 3. Receipt/checkpoint/anchor atomic transaction and local rollback recovery: implemented and previously passed the PostgreSQL 16/17/18 single-primary integration matrix.
-4. Selected filesystem and live database fault-injection coverage: added; the current expanded matrix is pending. The complete process-kill and multi-boundary fault matrix is not yet complete.
+4. Selected filesystem and live database fault-injection coverage: added and passed in the PostgreSQL 16/17/18 matrix. The complete process-kill and multi-boundary fault matrix is not yet complete.
 5. PostgreSQL WAL-loss, failover, anchor outage and restore runbook: added. Deployment-specific dashboards, paging, recovery exercises and DBA approval remain outstanding.
 6. Independent security review, multi-primary/HA validation, backup independence assessment and organizational trust-boundary review: not yet complete.
 
