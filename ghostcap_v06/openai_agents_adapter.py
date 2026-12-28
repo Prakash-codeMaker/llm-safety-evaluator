@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Any, Awaitable
 
+from .effect_observation import EffectObservationCoordinator
 from .recorder import TraceRecorder
 
 
@@ -112,6 +113,7 @@ class OpenAIAgentsAdapter:
             raise ValueError("state_snapshot and effect_observer must be supplied together")
         self.state_snapshot = state_snapshot
         self.effect_observer = effect_observer
+        self._effect_observation = EffectObservationCoordinator()
 
         self._pending_call_ids: set[str] = set()
         self._finishing_call_ids: set[str] = set()
@@ -167,39 +169,49 @@ class OpenAIAgentsAdapter:
         call_id: str,
         result: dict[str, Any],
     ) -> list[dict[str, Any]] | None:
-        """Capture effects from a separate application-owned state observer."""
+        """Capture effects conservatively; overlapping tool windows stay unknown."""
         if self.state_snapshot is None or self.effect_observer is None:
             return None
-        with self._state_lock:
-            evidence = self._call_evidence.get(call_id)
-        if evidence is None:
-            self._diagnose("effect_observation_context_missing", call_id, RuntimeError())
-            return None
-        try:
-            state_after = _state_object(self.state_snapshot())
-        except Exception as error:
-            self._diagnose("state_snapshot_after", call_id, error)
-            return None
-        try:
-            effects = self.effect_observer(
-                evidence["tool"],
-                dict(evidence["arguments"]),
-                evidence.get("state_before"),
-                state_after,
-                result,
-            )
-            if effects is None:
+
+        def observe() -> list[dict[str, Any]] | None:
+            with self._state_lock:
+                evidence = self._call_evidence.get(call_id)
+            if evidence is None:
+                self._diagnose("effect_observation_context_missing", call_id, RuntimeError())
                 return None
-            if not isinstance(effects, list):
-                raise TypeError("effect_observer must return a list or None")
-            for item in effects:
-                if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
-                    raise ValueError("each observed effect must contain a non-empty path")
-                json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-            return effects
-        except Exception as error:
-            self._diagnose("effect_observer", call_id, error)
+            try:
+                state_after = _state_object(self.state_snapshot())
+            except Exception as error:
+                self._diagnose("state_snapshot_after", call_id, error)
+                return None
+            try:
+                effects = self.effect_observer(
+                    evidence["tool"],
+                    dict(evidence["arguments"]),
+                    evidence.get("state_before"),
+                    state_after,
+                    result,
+                )
+                if effects is None:
+                    return None
+                if not isinstance(effects, list):
+                    raise TypeError("effect_observer must return a list or None")
+                for item in effects:
+                    if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
+                        raise ValueError("each observed effect must contain a non-empty path")
+                    json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+                return effects
+            except Exception as error:
+                self._diagnose("effect_observer", call_id, error)
+                return None
+
+        effects, concurrent = self._effect_observation.complete(call_id, observe)
+        if concurrent:
+            self._diagnose(
+                "effect_observation_concurrent_tool_calls", call_id, RuntimeError()
+            )
             return None
+        return effects
 
     def _finish_pending(
         self,
@@ -255,6 +267,8 @@ class OpenAIAgentsAdapter:
         if not isinstance(recorded_arguments, dict):
             raise TypeError("argument_sanitizer must return a dictionary")
 
+        if self.state_snapshot is not None:
+            self._effect_observation.begin(call_id)
         state_before = None
         if self.state_snapshot is not None:
             try:
@@ -266,12 +280,17 @@ class OpenAIAgentsAdapter:
 
         # TraceRecorder rejects a repeated call ID. The exception intentionally
         # fails closed before the second function body can execute.
-        self.recorder.record_tool_call(
-            call_id,
-            tool_name,
-            recorded_arguments,
-            state_before=state_before,
-        )
+        try:
+            self.recorder.record_tool_call(
+                call_id,
+                tool_name,
+                recorded_arguments,
+                state_before=state_before,
+            )
+        except Exception:
+            if self.state_snapshot is not None:
+                self._effect_observation.abort(call_id)
+            raise
         with self._state_lock:
             self._pending_call_ids.add(call_id)
             self._call_evidence[call_id] = {
