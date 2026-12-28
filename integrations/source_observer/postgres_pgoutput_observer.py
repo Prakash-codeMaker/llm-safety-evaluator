@@ -34,7 +34,7 @@ from .vendor.pgoutput_core import (
 )
 
 OBSERVER_ID = "ghostcap.postgres-pgoutput-observer"
-OBSERVER_VERSION = "1.3.0"
+OBSERVER_VERSION = "1.4.0"
 SOURCE_BOUNDARY = "postgresql_pgoutput_logical_wal"
 
 
@@ -152,12 +152,30 @@ def _decode_context(row: TupleData | None, relation: Relation | None):
 class PostgresPgoutputObservation:
     """A temporary pgoutput slot bounded around one committed source-call XID."""
 
-    def __init__(self, observer_dsn: str, schema: str, publication_name: str):
+    def __init__(
+        self,
+        observer_dsn: str,
+        schema: str,
+        publication_name: str,
+        *,
+        persistent_slot_name: str | None = None,
+        create_persistent_slot: bool = False,
+        persistent_initial_lsn: str | None = None,
+    ):
         self.observer_dsn = observer_dsn
         self.schema = _identifier(schema, "schema")
         self.publication_name = _identifier(publication_name, "publication_name")
+        self.persistent_slot_name = (
+            _identifier(persistent_slot_name, "persistent_slot_name")
+            if persistent_slot_name is not None else None
+        )
+        self.persistent = self.persistent_slot_name is not None
+        self.create_persistent_slot = bool(create_persistent_slot)
+        self.persistent_initial_lsn = persistent_initial_lsn
+        if not self.persistent and (create_persistent_slot or persistent_initial_lsn):
+            raise ValueError("persistent slot options require persistent_slot_name")
         self.connection = None
-        self.slot_name = "gcap_" + uuid.uuid4().hex[:24]
+        self.slot_name = self.persistent_slot_name or ("gcap_" + uuid.uuid4().hex[:24])
         self.source_cursor_before: str | None = None
         self.observation_started_utc: str | None = None
         self.source_system_id: str | None = None
@@ -272,14 +290,69 @@ class PostgresPgoutputObservation:
             self.expected_inventory = self._verify_publication()
             if self.connection.execute("SHOW wal_level").fetchone()[0] != "logical":
                 raise SourceObserverError("PostgreSQL wal_level is not logical")
-            slot = self.connection.execute(
-                "SELECT slot_name, lsn::text FROM "
-                "pg_create_logical_replication_slot(%s, 'pgoutput', true, false)",
-                (self.slot_name,),
-            ).fetchone()
-            if slot is None or slot[0] != self.slot_name:
-                raise SourceObserverError("unable to create temporary pgoutput slot")
-            self.source_cursor_before = str(slot[1])
+            if self.persistent:
+                lock_acquired = self.connection.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                    (self.slot_name,),
+                ).fetchone()[0]
+                if not lock_acquired:
+                    raise SourceObserverError(
+                        "persistent pgoutput slot is already locked by another observer"
+                    )
+                slot_row = self.connection.execute(
+                    "SELECT plugin, slot_type, database, temporary, active, "
+                    "confirmed_flush_lsn::text, restart_lsn::text, wal_status "
+                    "FROM pg_replication_slots WHERE slot_name = %s",
+                    (self.slot_name,),
+                ).fetchone()
+                if slot_row is None:
+                    if not self.create_persistent_slot:
+                        raise SourceObserverError(
+                            "persistent logical slot is missing; refusing to recreate it"
+                        )
+                    slot = self.connection.execute(
+                        "SELECT slot_name, lsn::text FROM "
+                        "pg_create_logical_replication_slot(%s, 'pgoutput', false, false)",
+                        (self.slot_name,),
+                    ).fetchone()
+                    if slot is None or slot[0] != self.slot_name:
+                        raise SourceObserverError("unable to create persistent pgoutput slot")
+                    self.source_cursor_before = str(slot[1])
+                else:
+                    if self.create_persistent_slot:
+                        raise SourceObserverError(
+                            "persistent slot exists without a checkpoint; orphan slot needs explicit review"
+                        )
+                    (
+                        plugin, slot_type, slot_database, temporary, active,
+                        confirmed_lsn, restart_lsn, wal_status,
+                    ) = slot_row
+                    if (
+                        plugin != "pgoutput"
+                        or slot_type != "logical"
+                        or slot_database != self.database_name
+                        or temporary is not False
+                        or active
+                        or wal_status not in {"reserved", "extended"}
+                    ):
+                        raise SourceObserverError(
+                            "persistent slot identity, lifecycle, activity or WAL status is invalid"
+                        )
+                    cursor = confirmed_lsn or self.persistent_initial_lsn
+                    if not cursor:
+                        raise SourceObserverError(
+                            "persistent slot has no confirmed cursor and checkpoint initial LSN is missing"
+                        )
+                    self.source_cursor_before = str(cursor)
+            else:
+                slot = self.connection.execute(
+                    "SELECT slot_name, lsn::text FROM "
+                    "pg_create_logical_replication_slot(%s, 'pgoutput', true, false)",
+                    (self.slot_name,),
+                ).fetchone()
+                if slot is None or slot[0] != self.slot_name:
+                    raise SourceObserverError("unable to create temporary pgoutput slot")
+                self.source_cursor_before = str(slot[1])
             self.observation_started_utc = utc_now()
             return self
         except SourceObserverError:
@@ -298,9 +371,12 @@ class PostgresPgoutputObservation:
             "publication_names", self.publication_name,
         ]
         try:
+            function_name = (
+                "pg_logical_slot_peek_binary_changes"
+                if self.persistent else "pg_logical_slot_get_binary_changes"
+            )
             cursor = self.connection.execute(
-                "SELECT lsn::text, xid::text, data FROM "
-                "pg_logical_slot_get_binary_changes("
+                f"SELECT lsn::text, xid::text, data FROM {function_name}("
                 "%s, %s::pg_lsn, NULL::integer, VARIADIC %s::text[])",
                 (self.slot_name, watermark, options),
             )
@@ -308,6 +384,29 @@ class PostgresPgoutputObservation:
         except Exception as exc:
             raise SourceObserverError(
                 f"pgoutput binary WAL read failed: {type(exc).__name__}: {exc}"
+            ) from exc
+
+    def acknowledge(self, upto_lsn: str) -> str:
+        """Advance a persistent slot only after its signed checkpoint is durable."""
+        if not self.persistent or self.connection is None:
+            raise SourceObserverError("slot acknowledgement requires an open persistent slot")
+        target = parse_lsn(upto_lsn)
+        try:
+            row = self.connection.execute(
+                "SELECT end_lsn::text FROM pg_replication_slot_advance(%s, %s::pg_lsn)",
+                (self.slot_name, upto_lsn),
+            ).fetchone()
+            if row is None or row[0] is None:
+                raise SourceObserverError("PostgreSQL did not return a slot acknowledgement LSN")
+            acknowledged = str(row[0])
+            if parse_lsn(acknowledged) < target:
+                raise SourceObserverError("PostgreSQL slot acknowledgement stopped before target LSN")
+            return acknowledged
+        except SourceObserverError:
+            raise
+        except Exception as exc:
+            raise SourceObserverError(
+                f"persistent slot acknowledgement failed: {type(exc).__name__}: {exc}"
             ) from exc
 
     @staticmethod
