@@ -1,0 +1,2 @@
+# Optional PostgreSQL WAL observer adapter; not part of the GHOSTCAP core install.
+psycopg[binary]>=3.2,<4
