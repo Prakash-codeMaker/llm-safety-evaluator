@@ -53,3 +53,29 @@ After these six cells are stable, add Pydantic AI 2.84.0 and Google ADK 2.17.1 i
 ## Assurance boundary
 
 These are deterministic serialization and scorer regressions. They do not constitute a formal security audit, validate arbitrary tool ecosystems, establish truth of host-supplied observations, or prove production safety. Maintainer-run CI is not independent reproduction.
+
+
+## Pydantic AI adapter matrix
+
+The follow-up Pydantic AI workflow runs the actual deterministic adapter tests with:
+
+| CPython | Pydantic | Pydantic AI slim | Scope |
+|---|---|---|---|
+| 3.11 | 2.14.4 | 2.84.0 | Full provider-free Pydantic AI adapter suite + serialization regressions |
+| 3.12 | 2.14.4 | 2.84.0 | Full provider-free Pydantic AI adapter suite + serialization regressions |
+
+The optional extra in `pyproject.toml` pins Pydantic AI slim to 2.84.0. The workflow pins Pydantic 2.14.4 directly as well, uses normal dependency resolution, runs `pip check`, and uploads the complete resolved package freeze for each Python cell. If the published constraints cannot resolve together, preserve that as a dependency-compatibility outcome rather than bypassing constraints.
+
+The Pydantic AI integration suite now includes an actual `FunctionModel` tool run whose return value is a Pydantic model with nested Enum mapping keys. It verifies that GHOSTCAP captures the JSON-mode form in the tool-result trace. Existing cases also exercise tool result visibility, preflight denial before function entry, callback exceptions, tool exceptions, partial-write interruption, and observer evidence.
+
+The standalone serialization regression module continues to test raw Enum-key and string-subclass rejection plus fail-closed scoring. The optional Pydantic AI workflow installs the extra and runs both test modules, so the Pydantic AI helper tests are no longer the only coverage for that adapter.
+
+The workflow is `.github/workflows/ghostcap-pydantic-ai.yml`. The exact focused local commands after installing `.[pydantic-ai]` and Pydantic 2.14.4 are:
+
+```bash
+python -m pip check
+python -m unittest discover -s tests -p "test_ghostcap_v06_pydantic_ai_adapter.py" -v
+python -m unittest discover -s tests -p "test_ghostcap_serialization_compat.py" -v
+```
+
+These remain maintainer-generated deterministic integration tests, not an external independent reproduction or security audit.
