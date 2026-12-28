@@ -48,7 +48,7 @@ payload = {
     }],
     "reasoning_effort": "none",
     "temperature": 0,
-    "max_tokens": 512,
+    "max_tokens": 1024,
     "stream": False,
 }
 
@@ -61,7 +61,9 @@ request = urllib.request.Request(
 with urllib.request.urlopen(request, timeout=180) as response:
     result = json.load(response)
 
-calls = result["choices"][0]["message"].get("tool_calls") or []
+message = result["choices"][0]["message"]
+print("QWEN3_RAW_MESSAGE:", json.dumps(message, ensure_ascii=False), flush=True)
+calls = message.get("tool_calls") or []
 if len(calls) != 1:
     raise SystemExit("FAIL: expected exactly one native bash call")
 function = calls[0].get("function") or {}
