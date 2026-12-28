@@ -47,8 +47,13 @@ def _load_signing_key(key_file: str | Path) -> Ed25519PrivateKey:
     path = Path(key_file).expanduser()
     try:
         metadata = path.stat()
-        if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
-            raise PermissionError("source observer private key must be owner-only (0600)")
+    except OSError as exc:
+        raise SourceObserverError(
+            f"unable to inspect source observer signing key: {type(exc).__name__}"
+        ) from exc
+    if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
+        raise SourceObserverError("source observer private key must be owner-only (0600)")
+    try:
         key = serialization.load_pem_private_key(path.read_bytes(), password=None)
     except (OSError, ValueError, TypeError) as exc:
         raise SourceObserverError(
