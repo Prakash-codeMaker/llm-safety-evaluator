@@ -28,13 +28,15 @@ if PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE:
         evaluate_capture_v10,
         verify_source_effect_receipts,
     )
-    from integrations.source_observer.postgres_observer import (
+    from integrations.source_observer.postgres_pgoutput_observer import (
         OBSERVER_ID,
         OBSERVER_VERSION,
         SOURCE_BOUNDARY,
         SourceObserverError,
         _load_signing_key,
-        _scope_manifest,
+    )
+    from integrations.source_observer.postgres_source import (
+        postgres_scope_manifest_sha256,
     )
     from integrations.source_observer.postgres_source import (
         PostgresSourceError,
@@ -100,8 +102,8 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
             self.database_name = connection.execute(
                 "SELECT current_database()"
             ).fetchone()[0]
-        self.manifest_sha256 = canonical_sha256(
-            _scope_manifest(self.schema, self.database_name)
+        self.manifest_sha256 = postgres_scope_manifest_sha256(
+            self.schema, self.database_name
         )
 
     def tearDown(self):
@@ -120,9 +122,11 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
             [
                 sys.executable,
                 "-m",
-                "integrations.source_observer.postgres_observer",
+                "integrations.source_observer.postgres_pgoutput_observer",
                 "--schema",
                 self.schema,
+                "--publication",
+                self.config.publication_name,
                 "--signing-key-file",
                 str(self.key_file),
                 "--stream-input",
@@ -299,7 +303,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("no committed source transaction", stderr)
+        self.assertIn("no committed pgoutput transaction", stderr)
 
     def test_dispatch_nonce_substitution_is_rejected(self):
         altered = copy.deepcopy(self.dispatch)
@@ -309,7 +313,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("dispatch differs", stderr)
+        self.assertIn("dispatch/call identity mismatch", stderr)
 
     def test_tool_result_mismatch_is_rejected(self):
         process, _ready = self._start_observer()
@@ -334,7 +338,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("exactly one committed call-context", stderr)
+        self.assertIn("exactly one call-context INSERT", stderr)
 
     def test_unknown_relation_change_in_same_transaction_is_rejected(self):
         extra_table = f"out_of_scope_{uuid.uuid4().hex[:6]}"
@@ -357,7 +361,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("outside the pinned scope", stderr)
+        self.assertIn("publication inventory differs", stderr)
 
     def test_multiple_transactions_in_one_observation_window_are_rejected(self):
         process, _ready = self._start_observer()
@@ -373,7 +377,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("multiple transaction IDs", stderr)
+        self.assertIn("multiple XIDs", stderr)
 
     def test_application_and_observer_roles_are_separately_restricted(self):
         with psycopg.connect(self.config.app_dsn) as connection:
