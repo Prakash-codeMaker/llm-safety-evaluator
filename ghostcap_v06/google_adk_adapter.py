@@ -523,6 +523,24 @@ class GoogleADKAdapter:
         self._bound_agent_ids.add(id(agent))
         return agent
 
+    def finalize(self) -> None:
+        """Close unfinished calls as unknown when an ADK run ends or is cancelled.
+
+        Call from a finally block around the runner. If an interrupted tool made
+        a partial state change, the configured observer may still record that
+        delta. Missing observations remain unknown; they are never converted
+        into an empty effect list.
+        """
+        for call_id in list(self._pending_call_ids):
+            self._finish_result(
+                call_id,
+                ok=False,
+                result={
+                    "outcome": "run_ended_without_observed_tool_result",
+                    "execution_status": "unknown",
+                },
+            )
+
     def to_trace(self) -> list[dict[str, Any]]:
         '''Return a detached copy of the GHOSTCAP events for this adapter.'''
         return self.recorder.to_list()
