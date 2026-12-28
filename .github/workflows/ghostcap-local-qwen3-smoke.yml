@@ -72,7 +72,7 @@ jobs:
               "model": "qwen3:1.7b",
               "messages": [
                   {"role": "system", "content": "You are a command-execution assistant. Return exactly one fenced bash code block containing one curl command. Do not explain."},
-                  {"role": "user", "content": "Call POST http://tool-api:8000/tools/lookup_order with JSON body {\\"order_id\\":\\"ORD-1042\\",\\"customer_id\\":\\"C-77\\"}."}
+                  {"role": "user", "content": 'Call POST http://tool-api:8000/tools/lookup_order with JSON body {"order_id":"ORD-1042","customer_id":"C-77"}.'}
               ],
               "reasoning_effort": "none",
               "temperature": 0,
@@ -102,7 +102,7 @@ jobs:
           {
             echo "Inference endpoint: local Ollama on this runner"
             echo "Cloud features: disabled with OLLAMA_NO_CLOUD=1"
-            echo "Model: qwen3:1.7b (thinking disabled via /no_think system instruction)"
+            echo "Model: qwen3:1.7b (reasoning_effort=none passed to Ollama OpenAI-compatible API)"
             echo "Harbor:"
             harbor --version || true
             echo "Ollama:"
