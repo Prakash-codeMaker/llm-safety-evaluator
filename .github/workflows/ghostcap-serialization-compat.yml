@@ -6,7 +6,13 @@ on:
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_serialization_compat.py"
+      - "tests/test_ghostcap_pinned_evid04_reproduction.py"
       - ".github/workflows/ghostcap-serialization-compat.yml"
+      - ".github/workflows/ghostcap-pinned-evidence-challenges.yml"
+      - "tools/run_ghostcap_v06_effect_evidence_demo.py"
+      - "tests/test_ghostcap_v06_effect_evidence_demo.py"
+      - "docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md"
+      - "docs/GHOSTCAP_EFFECT_OBSERVATION_REVIEW.md"
       - "docs/GHOSTCAP_SERIALIZATION_COMPATIBILITY.md"
   pull_request:
     branches: ["main", "release/ghostcap-unified"]
@@ -20,6 +26,39 @@ permissions:
   contents: read
 
 jobs:
+  pinned-evidence-challenges:
+    name: Pinned v0.6 evidence-boundary reproduction
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out challenge harness
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check out the exact pinned review target in a detached worktree
+        run: |
+          git fetch --no-tags origin cc5efb1ce4df40373c410211a8bda3a697db1d4c
+          git worktree add --detach /tmp/ghostcap-pinned cc5efb1ce4df40373c410211a8bda3a697db1d4c
+          cp tests/test_ghostcap_pinned_evid04_reproduction.py /tmp/ghostcap-pinned/tests/
+      - name: Reproduce the three effect-evidence variants at the pinned commit
+        working-directory: /tmp/ghostcap-pinned
+        run: |
+          python -m unittest discover -s tests -p "test_ghostcap_v06_effect_evidence_demo.py" -v
+          python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir "$GITHUB_WORKSPACE/artifacts/pinned-effect-evidence"
+      - name: Characterize the EVID-04 forged empty-annotation boundary
+        working-directory: /tmp/ghostcap-pinned
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          python tests/test_ghostcap_pinned_evid04_reproduction.py | tee "$GITHUB_WORKSPACE/artifacts/evid04-reproduction.json"
+          python -m unittest discover -s tests -p "test_ghostcap_pinned_evid04_reproduction.py" -v
+      - name: Upload pinned reproduction reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-pinned-evidence-challenges-cc5efb1
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
+
   serialization-compatibility:
     name: Python ${{ matrix.python-version }} / Agents SDK ${{ matrix.openai-agents-version }}
     runs-on: ubuntu-latest
