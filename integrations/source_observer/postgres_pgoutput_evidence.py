@@ -479,9 +479,14 @@ class PostgresEvidenceStore:
                     raise EvidenceStoreError("receipt commit LSN must advance beyond anchored LSN")
                 if _lsn_number(watermark_lsn) < _lsn_number(head[5]):
                     raise EvidenceStoreError("receipt WAL watermark moved backwards")
+                try:
+                    checkpoint_commit_lsn = _lsn_number(payload.get("acknowledged_lsn"))
+                    checkpoint_watermark_lsn = _lsn_number(payload.get("last_watermark_lsn"))
+                except (TypeError, ValueError) as exc:
+                    raise EvidenceStoreError("checkpoint WAL cursors are invalid") from exc
                 if (
-                    payload.get("acknowledged_lsn") != commit_lsn
-                    or payload.get("last_watermark_lsn") != watermark_lsn
+                    checkpoint_commit_lsn != _lsn_number(commit_lsn)
+                    or checkpoint_watermark_lsn != _lsn_number(watermark_lsn)
                 ):
                     raise EvidenceStoreError("checkpoint WAL cursors differ from the receipt")
 
