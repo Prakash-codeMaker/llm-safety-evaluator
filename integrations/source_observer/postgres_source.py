@@ -251,9 +251,10 @@ def provision_postgres_source(
                 sql.SQL(
                     "INSERT INTO {}.ghostcap_source_meta(key, value) "
                     "VALUES ('schema_version', %s), "
-                    "('source_system_id', %s), ('publication_name', %s)"
+                    "('source_system_id', %s), ('publication_name', %s), "
+                    "('app_role', %s)"
                 ).format(sql.Identifier(schema)),
-                (SCHEMA_VERSION, source_id, publication_name),
+                (SCHEMA_VERSION, source_id, publication_name, app_role),
             )
             seed = {
                 "id": DEFAULT_ORDER_ID,
