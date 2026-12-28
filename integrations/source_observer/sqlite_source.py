@@ -59,7 +59,8 @@ def sqlite_scope_manifest() -> dict[str, Any]:
         },
         "audit_table": "ghostcap_source_effect_events",
         "transaction_table": "ghostcap_source_transactions",
-        "correlation": ["run_id", "call_id", "source_transaction_id"],
+        "correlation": ["run_id", "run_nonce", "call_id", "source_transaction_id"],
+        "trigger_names": sorted(_trigger_sql().keys()),
         "coverage_limit": "orders table in this SQLite database only",
     }
 
@@ -245,6 +246,32 @@ def _trigger_sql() -> dict[str, str]:
         CREATE TRIGGER ghostcap_orders_after_delete
         AFTER DELETE ON orders BEGIN {delete_values}; END
     """
+    sql["ghostcap_source_transactions_before_insert"] = """
+        CREATE TRIGGER ghostcap_source_transactions_before_insert
+        BEFORE INSERT ON ghostcap_source_transactions
+        WHEN NEW.transaction_id IS NOT ghostcap_current_transaction_id()
+          OR NEW.status != 'pending'
+        BEGIN SELECT RAISE(ABORT, 'source transaction must be opened by the active transaction context'); END
+    """
+    sql["ghostcap_source_transactions_before_update"] = """
+        CREATE TRIGGER ghostcap_source_transactions_before_update
+        BEFORE UPDATE ON ghostcap_source_transactions
+        WHEN OLD.status != 'pending'
+          OR NEW.status != 'committed'
+          OR NEW.transaction_id IS NOT ghostcap_current_transaction_id()
+        BEGIN SELECT RAISE(ABORT, 'source transaction may only be closed by its active context'); END
+    """
+    sql["ghostcap_source_events_before_insert"] = """
+        CREATE TRIGGER ghostcap_source_events_before_insert
+        BEFORE INSERT ON ghostcap_source_effect_events
+        WHEN ghostcap_current_transaction_id() IS NULL
+          OR NOT EXISTS (
+              SELECT 1 FROM ghostcap_source_transactions
+              WHERE transaction_id = ghostcap_current_transaction_id()
+                AND status = 'pending'
+          )
+        BEGIN SELECT RAISE(ABORT, 'source audit event requires an active source transaction'); END
+    """
     sql["ghostcap_source_events_no_update"] = """
         CREATE TRIGGER ghostcap_source_events_no_update
         BEFORE UPDATE ON ghostcap_source_effect_events
@@ -301,6 +328,7 @@ def initialize_source_database(database_path: str | Path) -> str:
             CREATE TABLE IF NOT EXISTS ghostcap_source_transactions (
                 transaction_id TEXT PRIMARY KEY,
                 run_id TEXT NOT NULL,
+                run_nonce TEXT NOT NULL,
                 call_id TEXT NOT NULL,
                 tool_name TEXT NOT NULL,
                 model_request_id TEXT NOT NULL,
@@ -386,11 +414,13 @@ class SQLiteSourceTransaction:
     def __init__(self, database_path: str | Path, dispatch: dict[str, Any]):
         if not isinstance(dispatch, dict):
             raise TypeError("dispatch must be an object")
-        required = ("run_id", "call_id", "tool", "arguments", "model_request_id", "model_turn_index")
+        required = ("run_id", "run_nonce", "call_id", "tool", "arguments", "model_request_id", "model_turn_index")
         if any(field not in dispatch for field in required):
             raise ValueError("dispatch is missing required source correlation fields")
         if not isinstance(dispatch["arguments"], dict):
             raise ValueError("dispatch.arguments must be an object")
+        if not isinstance(dispatch["run_nonce"], str) or len(dispatch["run_nonce"]) < 32:
+            raise ValueError("dispatch.run_nonce must contain at least 32 characters")
         self.database_path = Path(database_path).expanduser().resolve()
         self.dispatch = dispatch
         self.transaction_id = uuid.uuid4().hex
@@ -411,14 +441,15 @@ class SQLiteSourceTransaction:
         self.connection.execute(
             """
             INSERT INTO ghostcap_source_transactions (
-                transaction_id, run_id, call_id, tool_name, model_request_id,
+                transaction_id, run_id, run_nonce, call_id, tool_name, model_request_id,
                 model_turn_index, arguments_json, arguments_sha256, dispatch_sha256,
                 cursor_before, status, started_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
             """,
             (
                 self.transaction_id,
                 self.dispatch["run_id"],
+                self.dispatch["run_nonce"],
                 self.dispatch["call_id"],
                 self.dispatch["tool"],
                 self.dispatch["model_request_id"],
