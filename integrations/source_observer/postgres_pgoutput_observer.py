@@ -333,7 +333,7 @@ class PostgresPgoutputObservation:
                         or slot_database != self.database_name
                         or temporary is not False
                         or active
-                        or wal_status == "lost"
+                        or wal_status not in {"reserved", "extended"}
                     ):
                         raise SourceObserverError(
                             "persistent slot identity, lifecycle, activity or WAL status is invalid"

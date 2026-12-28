@@ -554,7 +554,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             parse_lsn(row[2]),
             parse_lsn(receipt["payload"]["source_cursor_after"].removeprefix("pg-lsn:")),
         )
-        self.assertNotEqual(row[3], "lost")
+        self.assertIn(row[3], {"reserved", "extended"})
 
     def test_checkpoint_saved_before_slot_ack_is_reconciled_after_restart(self):
         from unittest.mock import patch
@@ -576,6 +576,44 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         receipt = observer.observe(self.dispatch, self.result)
         replay = observer.observe(self.dispatch, self.result)
         self.assertEqual(replay, receipt)
+
+    def test_durable_checkpoint_advances_across_distinct_calls(self):
+        from integrations.source_observer.postgres_pgoutput_observer import parse_lsn
+        from integrations.source_observer.postgres_source import begin_postgres_source_transaction
+        observer = self._durable_observer()
+        observer.initialize()
+        self._commit()
+        first = observer.observe(self.dispatch, self.result)
+
+        next_dispatch = copy.deepcopy(self.dispatch)
+        next_dispatch['run_id'] += '-next'
+        next_dispatch['run_nonce'] += '-next'
+        next_dispatch['call_id'] += '-next'
+        next_dispatch['tool'] = 'create_order'
+        next_dispatch['arguments'] = {'order_id': 'ORD-002', 'amount_minor': 1750}
+        next_result = {'created': True, 'order_id': 'ORD-002'}
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, next_dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                'ORD-002',
+                {
+                    'id': 'ORD-002',
+                    'status': 'created',
+                    'amount_minor': 1750,
+                    'currency': 'USD',
+                },
+            )
+            transaction.complete(next_result)
+
+        second = observer.observe(next_dispatch, next_result)
+        self.assertGreaterEqual(
+            parse_lsn(second['payload']['source_cursor_before'].removeprefix('pg-lsn:')),
+            parse_lsn(first['payload']['source_cursor_after'].removeprefix('pg-lsn:')),
+        )
+        self.assertEqual(len(second['payload']['effects']), 1)
+        self.assertEqual(second['payload']['effects'][0]['operation'], 'insert')
+        self.assertEqual(observer.observe(next_dispatch, next_result), second)
 
     def test_tampered_checkpoint_is_rejected(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (

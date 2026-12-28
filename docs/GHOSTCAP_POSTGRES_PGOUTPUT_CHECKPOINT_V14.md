@@ -60,7 +60,7 @@ For a no-op tool call, the source transaction must still commit the matching cal
 - Reusing a call ID with a different dispatch or result is rejected.
 - A checkpoint from another database name, source identity, schema, publication, slot, observer version or signing key is rejected.
 - A missing slot with an existing checkpoint is rejected. An existing slot with no checkpoint is treated as an orphan and requires explicit administrator investigation; the observer does not guess an initial cursor.
-- The observer refuses a slot that is active elsewhere, uses a different output plugin/database, is temporary, or has wal_status equal to lost.
+- The observer refuses a slot that is active elsewhere, uses a different output plugin/database, is temporary, or reports an unreserved or lost WAL status.
 - PostgreSQL advisory locking serializes users of the same named slot. The checkpoint-file lock also serializes processes sharing that same local checkpoint path.
 - The checkpoint directory must be owner-owned and mode 0700; the checkpoint and lock files must be owner-owned and mode 0600 on POSIX systems.
 - Keep the checkpoint file and signing key on durable storage. Loss of the checkpoint file or key requires a controlled recovery; do not create a replacement slot under the same name and assume continuity.
@@ -87,6 +87,7 @@ References:
 
 The existing PostgreSQL 16/17/18 matrix continues to run all v1.3 binary WAL tests. New live-database tests cover:
 - persistent (non-temporary) slot creation and acknowledgement;
+- checkpoint progression across two distinct committed source calls;
 - exact receipt replay on a duplicate dispatch;
 - simulated observer crash after checkpoint fsync but before slot acknowledgement, followed by successful repair/retry; and
 - tampered checkpoint signature rejection.
