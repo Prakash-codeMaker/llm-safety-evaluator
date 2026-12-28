@@ -108,6 +108,23 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
     def tearDown(self):
         try:
+            evidence_schema = getattr(self, "evidence_schema", None)
+            evidence_role = getattr(self, "evidence_role", None)
+            if evidence_schema or evidence_role:
+                from psycopg import sql
+                with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+                    if evidence_schema:
+                        connection.execute(
+                            sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                                sql.Identifier(evidence_schema)
+                            )
+                        )
+                    if evidence_role:
+                        connection.execute(
+                            sql.SQL("DROP ROLE IF EXISTS {}").format(
+                                sql.Identifier(evidence_role)
+                            )
+                        )
             drop_postgres_source(ADMIN_DSN, self.config)
         finally:
             self.temp.cleanup()
@@ -516,6 +533,52 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
 
 
+    def _anchored_observer(self):
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        from integrations.source_observer.postgres_pgoutput_evidence import (
+            render_evidence_schema_sql,
+        )
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            DurablePostgresPgoutputObserver,
+        )
+
+        suffix = uuid.uuid4().hex[:10]
+        self.evidence_schema = "gcap_ev_" + suffix
+        self.evidence_role = "gcap_evw_" + suffix
+        evidence_password = "evidence-" + uuid.uuid4().hex
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            connection.execute(
+                sql.SQL(
+                    "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
+                    "NOCREATEROLE NOREPLICATION"
+                ).format(
+                    sql.Identifier(self.evidence_role),
+                    sql.Literal(evidence_password),
+                )
+            )
+            for statement in render_evidence_schema_sql(
+                self.evidence_schema, self.evidence_role
+            ).split(";"):
+                if statement.strip():
+                    connection.execute(statement)
+        self.evidence_dsn = make_conninfo(
+            self.config.observer_dsn,
+            user=self.evidence_role,
+            password=evidence_password,
+        )
+        return DurablePostgresPgoutputObserver(
+            self.config.observer_dsn,
+            self.schema,
+            self.config.publication_name,
+            self.key_file,
+            self.directory / "anchored-state" / (suffix + ".json"),
+            "gcap_anc_" + suffix,
+            evidence_dsn=self.evidence_dsn,
+            evidence_schema=self.evidence_schema,
+            allow_same_evidence_server_for_testing=True,
+        )
+
     def _durable_observer(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
             DurablePostgresPgoutputObserver,
@@ -614,6 +677,98 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.assertEqual(len(second['payload']['effects']), 1)
         self.assertEqual(second['payload']['effects'][0]['operation'], 'insert')
         self.assertEqual(observer.observe(next_dispatch, next_result), second)
+
+    def test_external_anchor_archives_receipt_and_repairs_valid_local_rollback(self):
+        from integrations.source_observer.postgres_pgoutput_evidence import (
+            checkpoint_payload_digest,
+        )
+        observer = self._anchored_observer()
+        initialized = observer.initialize()
+        self.assertTrue(initialized["initialized"])
+        initial_checkpoint = observer.store.path.read_text(encoding="utf-8")
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 0)
+
+        self._commit()
+        receipt = observer.observe(self.dispatch, self.result)
+        anchored_state = observer.store.load()
+        self.assertEqual(anchored_state["checkpoint_generation"], 1)
+        self.assertEqual(
+            anchored_state["checkpoint_digest"],
+            checkpoint_payload_digest(anchored_state),
+        )
+
+        with psycopg.connect(self.evidence_dsn) as connection:
+            archive = connection.execute(
+                f'SELECT call_id, dispatch_sha256, tool_result_sha256, receipt_sha256, '
+                f'checkpoint_generation, receipt_json '
+                f'FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()
+            head = connection.execute(
+                f'SELECT generation, checkpoint_digest, last_call_id '
+                f'FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+        self.assertEqual(archive[0], self.dispatch["call_id"])
+        self.assertEqual(archive[1], anchored_state["last_dispatch_sha256"])
+        self.assertEqual(archive[2], anchored_state["last_tool_result_sha256"])
+        self.assertEqual(archive[4], 1)
+        self.assertEqual(archive[5], receipt)
+        self.assertEqual(tuple(head), (
+            1, anchored_state["checkpoint_digest"], self.dispatch["call_id"]
+        ))
+
+        # Restore an older checkpoint with a valid Ed25519 signature. The
+        # external monotonic anchor must recover generation 1, not accept it.
+        observer.store.path.write_text(initial_checkpoint, encoding="utf-8")
+        recovered = observer.initialize()
+        self.assertEqual(recovered["acknowledged_lsn"], anchored_state["acknowledged_lsn"])
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
+        self.assertEqual(observer.observe(self.dispatch, self.result), receipt)
+
+    def test_external_anchor_recovers_after_remote_commit_before_local_checkpoint_write(self):
+        observer = self._anchored_observer()
+        observer.initialize()
+        self._commit()
+
+        with patch.object(
+            observer.store,
+            "save",
+            side_effect=RuntimeError("simulated crash after external anchor commit"),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "simulated crash after external anchor commit"
+            ):
+                observer.observe(self.dispatch, self.result)
+
+        # The remote transaction committed archive + snapshot + CAS head.
+        # Restart repairs the local file from the signed external snapshot,
+        # then advances the lagging PostgreSQL slot and returns the exact receipt.
+        recovered_receipt = observer.observe(self.dispatch, self.result)
+        self.assertEqual(recovered_receipt["payload"]["call_id"], self.dispatch["call_id"])
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
+        with psycopg.connect(self.evidence_dsn) as connection:
+            count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+    def test_external_archive_rejects_conflicting_retry_and_preserves_original_receipt(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        observer = self._anchored_observer()
+        observer.initialize()
+        self._commit()
+        receipt = observer.observe(self.dispatch, self.result)
+        altered_result = dict(self.result)
+        altered_result["source_status"] = "different"
+        with self.assertRaisesRegex(CheckpointError, "different dispatch/result data"):
+            observer.observe(self.dispatch, altered_result)
+        with psycopg.connect(self.evidence_dsn) as connection:
+            rows = connection.execute(
+                f'SELECT call_id, receipt_json FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0], (self.dispatch["call_id"], receipt))
 
     def test_tampered_checkpoint_is_rejected(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
