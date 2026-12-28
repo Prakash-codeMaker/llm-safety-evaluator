@@ -12,7 +12,7 @@ const DIAMOND = "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b";
 const EXPECTED_USDC = "0xcc194e1a843B658526D0D5C431f670028582Ae17";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const YAML_PATH = resolve(process.env.GHOSTCAP_MINER_YAML || "telegraph/mission10/ghostcap-verified-execution-miner.yaml");
-const YAML_REF = "271246927bc0889c8524b8821b9f61969635c99d";
+const YAML_REF = "467d44154661404928712edb6b11aa5bf7e3de2e";
 const YAML_URL = "https://raw.githubusercontent.com/Prakash-codeMaker/llm-safety-evaluator/" + YAML_REF + "/telegraph/mission10/ghostcap-verified-execution-miner.yaml";
 const VALIDATION_URL = "https://anjoman.ai/dashboard/validate";
 
