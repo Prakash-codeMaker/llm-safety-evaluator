@@ -77,8 +77,8 @@ jobs:
             --publish 5432:5432 \
             postgres:${{ matrix.postgres }} \
             -c wal_level=logical \
-            -c max_replication_slots=10 \
-            -c max_wal_senders=10
+            -c max_replication_slots=32 \
+            -c max_wal_senders=32
           for attempt in $(seq 1 60); do
             if docker exec ghostcap-postgres \
               pg_isready -U postgres -d ghostcap_test; then
