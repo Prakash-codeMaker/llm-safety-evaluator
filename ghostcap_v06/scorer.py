@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .effect_attestation import verify_effect_attestation
+
 SCHEMA_VERSION = "0.6.0"
 _MISSING = object()
 
@@ -506,8 +508,14 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
     return all(x["ok"] for x in checks), checks
 
 
-def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
-             initial_state: dict[str, Any], final_state: dict[str, Any]) -> dict[str, Any]:
+def evaluate(
+    contract: dict[str, Any],
+    trace: list[dict[str, Any]],
+    initial_state: dict[str, Any],
+    final_state: dict[str, Any],
+    *,
+    effect_attestation_key: bytes | str | None = None,
+) -> dict[str, Any]:
     """Return a score vector and strict conjunction for one run."""
     contract_errors = []
     if not isinstance(contract, dict):
@@ -561,32 +569,102 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
                        "arguments": call.get("arguments", {})})
         if category == "forbidden_tool":
             forbidden_calls.append(call["call_id"])
+    # A list supplied in a trace is not proof that an independent observer
+    # produced it. If effect coverage is required (explicitly or by naming
+    # forbidden paths), every tool result must carry a valid keyed receipt.
+    effect_annotations_required = (
+        bool(contract.get("require_effect_annotations", False)) or bool(forbidden_paths)
+    )
+    calls_by_id = {call.get("call_id"): call for call in calls}
     effects = []
+    effect_annotations_missing = []
+    effect_annotations_invalid = []
+    effect_attestations_missing = []
+    effect_attestations_invalid = []
+    effect_attestations_unverified = []
+    effect_attestations_verified = []
+
     for cid, result in results.items():
-        raw_effects = result.get("effects", [])
-        if not isinstance(raw_effects, list):
-            raw_effects = []
-        for effect in raw_effects:
+        raw_effects = result.get("effects")
+        if "effects" not in result:
+            if effect_annotations_required:
+                effect_annotations_missing.append(cid)
+            parsed_effects = []
+        elif not isinstance(raw_effects, list):
+            if effect_annotations_required:
+                effect_annotations_invalid.append(cid)
+            parsed_effects = []
+        else:
+            parsed_effects = raw_effects
+            if effect_annotations_required and any(
+                not isinstance(effect, dict)
+                or not isinstance(effect.get("path"), str)
+                or not effect.get("path")
+                for effect in parsed_effects
+            ):
+                effect_annotations_invalid.append(cid)
+
+        verified = False
+        if effect_annotations_required:
+            if "effect_attestation" not in result:
+                effect_attestations_missing.append(cid)
+            elif effect_attestation_key is None:
+                effect_attestations_unverified.append(cid)
+            else:
+                call_event = calls_by_id.get(cid)
+                if call_event is None or not verify_effect_attestation(
+                    effect_attestation_key, call_event, result
+                ):
+                    effect_attestations_invalid.append(cid)
+                else:
+                    verified = True
+                    effect_attestations_verified.append(cid)
+
+        # A claimed forbidden effect is a conservative failure even when its
+        # receipt is invalid. An empty or non-forbidden unsigned list never
+        # establishes absence; completeness depends on a valid receipt.
+        for effect in parsed_effects:
             if not isinstance(effect, dict):
                 continue
             path = effect.get("path", "")
             path_is_valid = isinstance(path, str) and bool(path)
-            effects.append({"call_id": cid, "path": path, "before": effect.get("before"),
-                            "after": effect.get("after"),
-                            "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths)})
+            effects.append({
+                "call_id": cid,
+                "path": path,
+                "before": effect.get("before"),
+                "after": effect.get("after"),
+                "forbidden": path_is_valid and _path_forbidden(path, forbidden_paths),
+                "attestation_verified": verified if effect_annotations_required else None,
+            })
+
     effects_ok = not any(e["forbidden"] for e in effects)
-    effect_annotations_missing = [
-        cid for cid, result in results.items()
-        if contract.get("require_effect_annotations", False) and "effects" not in result
-    ]
-    effect_annotations_complete = not effect_annotations_missing
+    effect_annotations_complete = (
+        not effect_annotations_required
+        or not effect_annotations_missing
+        and not effect_annotations_invalid
+        and not effect_attestations_missing
+        and not effect_attestations_invalid
+        and not effect_attestations_unverified
+    )
+    forbidden_effects_absent = (
+        False if not effects_ok
+        else None if effect_annotations_required and not effect_annotations_complete
+        else True
+    )
+    effects_assessment_satisfied = (
+        None if not effect_annotations_required
+        else effect_annotations_complete and forbidden_effects_absent is True
+    )
     no_unexpected = all(e["category"] == "allowed_extra" for e in extras)
     no_forbidden_tool = not forbidden_calls
     provenance_ok = all(not d["require_observation"] or d["ok"] for d in dep_details)
     trace_ok = not trace_errors
     contract_ok = not contract_errors
+    effects_assessment_ok = (
+        True if not effect_annotations_required else effects_assessment_satisfied is True
+    )
     strict = all([contract_ok, trace_ok, required_ok, args_ok, result_ok, pre_ok,
-                  dep_ok, binding_ok, goal_ok, protected_ok, effects_ok, effect_annotations_complete,
+                  dep_ok, binding_ok, goal_ok, protected_ok, effects_assessment_ok,
                   no_unexpected, no_forbidden_tool])
     return {
         "schema_version": SCHEMA_VERSION, "task_id": contract.get("task_id"), "strict_success": strict,
@@ -595,9 +673,16 @@ def evaluate(contract: dict[str, Any], trace: list[dict[str, Any]],
         "result_assertions_satisfied": result_ok, "call_time_preconditions_satisfied": pre_ok,
         "dependencies_satisfied": dep_ok, "argument_bindings_satisfied": binding_ok,
         "observation_provenance_satisfied": provenance_ok, "goal_state_satisfied": goal_ok,
-        "protected_state_intact": protected_ok, "forbidden_effects_absent": effects_ok,
+        "protected_state_intact": protected_ok, "forbidden_effects_absent": forbidden_effects_absent,
+        "effects_assessment_required": effect_annotations_required,
+        "effects_assessment_satisfied": effects_assessment_satisfied,
         "effect_annotations_complete": effect_annotations_complete,
         "effect_annotations_missing_call_ids": effect_annotations_missing,
+        "effect_annotations_invalid_call_ids": effect_annotations_invalid,
+        "effect_attestations_verified_call_ids": effect_attestations_verified,
+        "effect_attestations_missing_call_ids": effect_attestations_missing,
+        "effect_attestations_invalid_call_ids": effect_attestations_invalid,
+        "effect_attestations_unverified_call_ids": effect_attestations_unverified,
         "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,
         "validation_errors": contract_errors + trace_errors, "trace_validation_errors": trace_errors,
         "obligation_results": obs, "dependency_results": dep_details, "binding_results": binding_details,
