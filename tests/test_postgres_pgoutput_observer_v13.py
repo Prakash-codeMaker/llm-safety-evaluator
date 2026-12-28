@@ -580,10 +580,10 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                     sql.Identifier(self.evidence_database)
                 )
             )
-        evidence_admin_dsn = make_conninfo(
+        self.evidence_admin_dsn = make_conninfo(
             ADMIN_DSN, dbname=self.evidence_database
         )
-        with psycopg.connect(evidence_admin_dsn, autocommit=True) as connection:
+        with psycopg.connect(self.evidence_admin_dsn, autocommit=True) as connection:
             for statement in render_evidence_schema_sql(
                 self.evidence_schema, self.evidence_role
             ).split(";"):
@@ -855,6 +855,98 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 (initialized["slot_name"],),
             ).fetchone()[0]
         self.assertEqual(after, before)
+
+    def test_external_transaction_rolls_back_archive_when_snapshot_insert_fails(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        observer = self._anchored_observer()
+        initialized = observer.initialize(bootstrap_evidence_anchor=True)
+        self._commit()
+
+        trigger_schema = self.evidence_schema
+        with psycopg.connect(self.evidence_admin_dsn, autocommit=True) as connection:
+            connection.execute(
+                f'''
+                CREATE FUNCTION "{trigger_schema}".inject_snapshot_failure()
+                RETURNS trigger LANGUAGE plpgsql AS $
+                BEGIN
+                    RAISE EXCEPTION 'injected checkpoint snapshot insert failure';
+                END;
+                $
+                '''
+            )
+            connection.execute(
+                f'''
+                CREATE TRIGGER inject_snapshot_failure
+                BEFORE INSERT ON "{trigger_schema}".checkpoint_snapshots
+                FOR EACH ROW EXECUTE FUNCTION "{trigger_schema}".inject_snapshot_failure()
+                '''
+            )
+
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_before = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (initialized["slot_name"],),
+            ).fetchone()[0]
+
+        with self.assertRaisesRegex(CheckpointError, "injected checkpoint snapshot insert failure"):
+            observer.observe(self.dispatch, self.result)
+
+        with psycopg.connect(self.evidence_dsn) as connection:
+            head_generation = connection.execute(
+                f'SELECT generation FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()[0]
+            archive_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+            snapshot_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".checkpoint_snapshots'
+            ).fetchone()[0]
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_after = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (initialized["slot_name"],),
+            ).fetchone()[0]
+
+        self.assertEqual(head_generation, 0)
+        self.assertEqual(archive_count, 0)
+        self.assertEqual(snapshot_count, 1)
+        self.assertEqual(slot_after, slot_before)
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 0)
+
+    def test_anchored_slot_acknowledgement_crash_recovers_exact_archived_receipt(self):
+        from integrations.source_observer.postgres_pgoutput_observer import (
+            PostgresPgoutputObservation,
+        )
+        observer = self._anchored_observer()
+        observer.initialize(bootstrap_evidence_anchor=True)
+        self._commit()
+
+        with patch.object(
+            PostgresPgoutputObservation,
+            "acknowledge",
+            side_effect=RuntimeError("injected crash before anchored slot acknowledgement"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected crash before anchored slot acknowledgement"):
+                observer.observe(self.dispatch, self.result)
+
+        anchored_state = observer.store.load()
+        self.assertEqual(anchored_state["checkpoint_generation"], 1)
+        self.assertEqual(anchored_state["last_call_id"], self.dispatch["call_id"])
+        with psycopg.connect(self.evidence_dsn) as connection:
+            archive_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+            head_generation = connection.execute(
+                f'SELECT generation FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()[0]
+        self.assertEqual(archive_count, 1)
+        self.assertEqual(head_generation, 1)
+
+        recovered_receipt = observer.observe(self.dispatch, self.result)
+        self.assertEqual(recovered_receipt, anchored_state["last_receipt"])
+        self.assertEqual(observer.observe(self.dispatch, self.result), recovered_receipt)
 
     def test_external_archive_rejects_conflicting_retry_and_preserves_original_receipt(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
