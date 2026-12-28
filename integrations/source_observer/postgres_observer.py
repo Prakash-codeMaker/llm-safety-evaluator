@@ -123,11 +123,16 @@ def _decode_order_tuple(text: str) -> tuple[str, dict[str, Any]]:
 
 
 def _decode_context_tuple(text: str) -> tuple[str, dict[str, Any]]:
-    encoded = _parse_tuple(text)
-    call_id = _decode_b64_text(encoded["id_b64"], "call id")
+    values = {match.group("name"): match.group("value")
+              for match in _COLUMN_RE.finditer(text)}
+    if set(values) != {"call_id_b64", "context_b64"}:
+        raise SourceObserverError(
+            "WAL call context does not contain the exact correlation columns"
+        )
+    call_id = _decode_b64_text(values["call_id_b64"], "call id")
     try:
         context = json.loads(
-            base64.b64decode(encoded["row_b64"], validate=True).decode("utf-8")
+            base64.b64decode(values["context_b64"], validate=True).decode("utf-8")
         )
     except (binascii.Error, UnicodeDecodeError, ValueError, TypeError) as exc:
         raise SourceObserverError("WAL call context payload is invalid") from exc
@@ -372,7 +377,7 @@ class PostgresSourceObservation:
                 "WAL transaction must contain exactly one committed call-context INSERT"
             )
         call_id, context_lsn, context = context_records[0]
-        if _decode_b64_text(base64.b64encode(call_id.encode()).decode(), "call id") != dispatch["call_id"]:
+        if call_id != dispatch["call_id"]:
             raise SourceObserverError("WAL call context belongs to a different call")
         observed_dispatch = context.get("dispatch")
         if observed_dispatch != dispatch:
