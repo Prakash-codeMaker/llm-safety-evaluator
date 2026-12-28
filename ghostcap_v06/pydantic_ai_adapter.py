@@ -55,6 +55,23 @@ def _result_object(value: Any) -> dict[str, Any]:
     json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return result
 
+def _serialize_tool_result(value: Any) -> tuple[dict[str, Any], bool, Exception | None]:
+    """Return a trace-safe result and whether serialization was complete.
+
+    The wrapped business tool may have completed successfully even when its
+    return value cannot be represented as strict JSON. Keep that execution
+    fact separate from the capture status so the scorer fails closed.
+    """
+    try:
+        return _result_object(value), True, None
+    except (TypeError, ValueError) as error:
+        return {
+            "outcome": "result_not_serialized",
+            "result_type": type(value).__name__,
+            "execution_status": "succeeded",
+            "serialization_status": "failed",
+        }, False, error
+
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -303,18 +320,9 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
             )
             raise
 
-        result_capture_ok = True
-        try:
-            recorded_result = _result_object(result)
-        except (TypeError, ValueError) as error:
-            recorded_result = {
-                "outcome": "result_not_serialized",
-                "result_type": type(result).__name__,
-                "execution_status": "succeeded",
-                "serialization_status": "failed",
-            }
-            result_capture_ok = False
-            state._diagnostic("tool_result", call_id, error)
+        recorded_result, result_capture_ok, serialization_error = _serialize_tool_result(result)
+        if serialization_error is not None:
+            state._diagnostic("tool_result", call_id, serialization_error)
         state._record_tool_result(
             call_id, tool_def.name, dict(args), ok=result_capture_ok, result=recorded_result
         )
