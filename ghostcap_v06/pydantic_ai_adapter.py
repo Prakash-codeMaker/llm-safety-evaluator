@@ -153,13 +153,16 @@ class PydanticAITraceContext:
                 self._diagnostic("effect_observer", call_id, error)
             return effects
 
-        effects, concurrent = self._effect_observation.complete(call_id, observe_effects)
-        if concurrent:
-            with self._lock:
-                self._state_before.pop(call_id, None)
-            self._diagnostic(
-                "effect_observation_concurrent_tool_calls", call_id, RuntimeError()
-            )
+        if self.state_snapshot is not None and self.effect_observer is not None:
+            effects, concurrent = self._effect_observation.complete(call_id, observe_effects)
+            if concurrent:
+                with self._lock:
+                    self._state_before.pop(call_id, None)
+                self._diagnostic(
+                    "effect_observation_concurrent_tool_calls", call_id, RuntimeError()
+                )
+        else:
+            self._effect_observation.abort(call_id)
         try:
             self.recorder.record_tool_result(call_id, ok=ok, result=result, effects=effects)
             self._mark_result_pending(call_id)
@@ -258,7 +261,8 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         if not isinstance(call_id, str) or not call_id:
             raise ValueError("Pydantic AI ToolCallPart.tool_call_id is required")
 
-        state._effect_observation.begin(call_id)
+        if state.state_snapshot is not None:
+            state._effect_observation.begin(call_id)
         state_before = state._snapshot_before(call_id)
         try:
             state.recorder.record_tool_call(
@@ -267,7 +271,8 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         except Exception:
             with state._lock:
                 state._state_before.pop(call_id, None)
-            state._effect_observation.abort(call_id)
+            if state.state_snapshot is not None:
+                state._effect_observation.abort(call_id)
             raise
         try:
             result = await handler(args)
