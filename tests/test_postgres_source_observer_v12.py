@@ -158,7 +158,11 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         process.stdin.close()
         remaining_stdout = process.stdout.read()
         stderr = process.stderr.read() if process.stderr else ""
-        return process.wait(timeout=20), remaining_stdout, stderr
+        returncode = process.wait(timeout=20)
+        process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+        return returncode, remaining_stdout, stderr
 
     def _commit(self, dispatch=None, result=None, mutate=True):
         dispatch = self.dispatch if dispatch is None else dispatch
