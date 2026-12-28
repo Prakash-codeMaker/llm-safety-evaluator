@@ -689,6 +689,27 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.assertEqual(second['payload']['effects'][0]['operation'], 'insert')
         self.assertEqual(observer.observe(next_dispatch, next_result), second)
 
+    def test_external_anchor_requires_explicit_one_time_bootstrap(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        observer = self._anchored_observer()
+        with self.assertRaisesRegex(CheckpointError, "requires initialize"):
+            observer.initialize()
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            row = connection.execute(
+                "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()
+        self.assertIsNone(row)
+
+        initialized = observer.initialize(bootstrap_evidence_anchor=True)
+        self.assertTrue(initialized["initialized"])
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 0)
+        # Restart is ordinary recovery and must not need the bootstrap flag.
+        restarted = observer.initialize()
+        self.assertEqual(restarted["acknowledged_lsn"], initialized["acknowledged_lsn"])
+
     def test_external_anchor_archives_receipt_and_repairs_valid_local_rollback(self):
         from integrations.source_observer.postgres_pgoutput_evidence import (
             checkpoint_payload_digest,
@@ -770,6 +791,11 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 connection.execute(
                     f'UPDATE "{self.evidence_schema}".checkpoint_snapshots '
                     "SET signature_b64 = signature_b64"
+                )
+            connection.rollback()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'CREATE TABLE "{self.evidence_schema}".writer_cannot_create(value text)'
                 )
             connection.rollback()
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
