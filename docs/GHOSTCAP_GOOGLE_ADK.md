@@ -82,6 +82,8 @@ Both callbacks must be supplied together. The snapshot is captured before the to
 
 An explicit `effects: []` means no changes were observed within the observer's declared scope. Missing snapshots, observer errors or a `None` observer return leave effects unknown, never empty. Snapshot/effect instrumentation issues are retained in `adapter.omissions` and do not imply that no external effect occurred. Conclusions are limited to the actual state source, fields and observation window you configure.
 
+The adapter detects overlapping tool-callback windows within one adapter instance. If calls overlap, their per-call `effects` annotations are omitted for all affected calls rather than attributing a shared state delta to one invocation. Use serialized state writes or an invocation-keyed transaction/audit log when per-call attribution is required. The coordinator cannot detect external or uninstrumented concurrent writers; the configured observer must isolate or separately account for them.
+
 Presence in LlmRequest.contents proves inclusion at the ADK request-preparation boundary. It does not prove the exact bytes transmitted by a provider, model attention, reliance, or causal influence.
 
 ## Shared cross-framework scenarios
