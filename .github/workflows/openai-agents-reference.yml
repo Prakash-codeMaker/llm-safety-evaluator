@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - "integrations/openai_agents_sdk_reference/**"
+      - "integrations/source_observer/**"
+      - "tests/test_sqlite_source_observer_v11.py"
+      - "docs/GHOSTCAP_SQLITE_SOURCE_OBSERVER_V11.md"
       - "ghostcap_v06/capture_validation_v07.py"
       - "ghostcap_v06/signed_audit_v08.py"
       - "ghostcap_v06/durable_audit_v09.py"
@@ -30,6 +33,9 @@ on:
   pull_request:
     paths:
       - "integrations/openai_agents_sdk_reference/**"
+      - "integrations/source_observer/**"
+      - "tests/test_sqlite_source_observer_v11.py"
+      - "docs/GHOSTCAP_SQLITE_SOURCE_OBSERVER_V11.md"
       - "ghostcap_v06/capture_validation_v07.py"
       - "ghostcap_v06/signed_audit_v08.py"
       - "ghostcap_v06/durable_audit_v09.py"
@@ -90,6 +96,8 @@ jobs:
         run: python -m unittest tests.test_durable_audit_v09 -v
       - name: Run independent source-effect receipt adversarial tests
         run: python -m unittest tests.test_source_effect_attestation_v10 -v
+      - name: Run separate-process SQLite source-observer integration tests
+        run: python -m unittest tests.test_sqlite_source_observer_v11 -v
       - name: Run gateway authentication tests
         run: python -m unittest tests.test_reference_gateway_auth -v
       - name: Run four independent workflow-family integrations
