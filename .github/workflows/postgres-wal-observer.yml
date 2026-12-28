@@ -5,7 +5,7 @@ on:
     paths:
       - "integrations/source_observer/postgres_*.py"
       - "integrations/source_observer/vendor/**"
-      - "tests/test_postgres_source_observer_v12.py"
+      - "tests/test_postgres_pgoutput_observer_v13.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "requirements-postgres-source-observer.txt"
@@ -15,7 +15,7 @@ on:
     paths:
       - "integrations/source_observer/postgres_*.py"
       - "integrations/source_observer/vendor/**"
-      - "tests/test_postgres_source_observer_v12.py"
+      - "tests/test_postgres_pgoutput_observer_v13.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "requirements-postgres-source-observer.txt"
@@ -77,7 +77,7 @@ jobs:
           docker logs ghostcap-postgres
           exit 1
       - name: Run PostgreSQL WAL source-observer adversarial tests
-        run: python -m unittest tests.test_postgres_source_observer_v12 -v
+        run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
       - name: Stop PostgreSQL
         if: always()
         run: docker rm -f ghostcap-postgres || true
