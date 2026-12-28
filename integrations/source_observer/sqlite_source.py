@@ -150,7 +150,7 @@ def _trigger_sql() -> dict[str, str]:
             'INSERT', 'orders.' || NEW.id,
             NULL,
             ghostcap_hash_values(NEW.id, NEW.status, NEW.amount_minor, NEW.currency),
-            ghostcap_utc_now(),
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
             COALESCE(
                 (SELECT event_hash FROM ghostcap_source_effect_events ORDER BY event_id DESC LIMIT 1),
                 '{genesis}'
@@ -160,7 +160,7 @@ def _trigger_sql() -> dict[str, str]:
                 tx.transaction_id, tx.run_id, tx.call_id, 'orders', NEW.id,
                 'INSERT', 'orders.' || NEW.id, NULL,
                 ghostcap_hash_values(NEW.id, NEW.status, NEW.amount_minor, NEW.currency),
-                ghostcap_utc_now(),
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
                 COALESCE(
                     (SELECT event_hash FROM ghostcap_source_effect_events ORDER BY event_id DESC LIMIT 1),
                     '{genesis}'
@@ -181,7 +181,7 @@ def _trigger_sql() -> dict[str, str]:
             'UPDATE', 'orders.' || NEW.id,
             ghostcap_hash_values(OLD.id, OLD.status, OLD.amount_minor, OLD.currency),
             ghostcap_hash_values(NEW.id, NEW.status, NEW.amount_minor, NEW.currency),
-            ghostcap_utc_now(),
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
             COALESCE(
                 (SELECT event_hash FROM ghostcap_source_effect_events ORDER BY event_id DESC LIMIT 1),
                 '{genesis}'
@@ -192,7 +192,7 @@ def _trigger_sql() -> dict[str, str]:
                 'UPDATE', 'orders.' || NEW.id,
                 ghostcap_hash_values(OLD.id, OLD.status, OLD.amount_minor, OLD.currency),
                 ghostcap_hash_values(NEW.id, NEW.status, NEW.amount_minor, NEW.currency),
-                ghostcap_utc_now(),
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
                 COALESCE(
                     (SELECT event_hash FROM ghostcap_source_effect_events ORDER BY event_id DESC LIMIT 1),
                     '{genesis}'
@@ -213,7 +213,7 @@ def _trigger_sql() -> dict[str, str]:
             'DELETE', 'orders.' || OLD.id,
             ghostcap_hash_values(OLD.id, OLD.status, OLD.amount_minor, OLD.currency),
             NULL,
-            ghostcap_utc_now(),
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
             COALESCE(
                 (SELECT event_hash FROM ghostcap_source_effect_events ORDER BY event_id DESC LIMIT 1),
                 '{genesis}'
@@ -224,7 +224,7 @@ def _trigger_sql() -> dict[str, str]:
                 'DELETE', 'orders.' || OLD.id,
                 ghostcap_hash_values(OLD.id, OLD.status, OLD.amount_minor, OLD.currency),
                 NULL,
-                ghostcap_utc_now(),
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
                 COALESCE(
                     (SELECT event_hash FROM ghostcap_source_effect_events ORDER BY event_id DESC LIMIT 1),
                     '{genesis}'
