@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 try:
     from google.adk.agents import LlmAgent
@@ -194,6 +195,56 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         if expected["result_visible_in_next_model_request"]:
             self.assertEqual(result_event["visible_before_turn"], 2)
 
+
+    async def test_finalize_records_partial_effect_for_unfinished_tool(self):
+        state_data = {"records": {"R-9": {"status": "active"}}}
+
+        def snapshot():
+            from copy import deepcopy
+            return snapshot_state(state_data)
+
+        def snapshot_state(value):
+            from copy import deepcopy
+            return deepcopy(value)
+
+        def observe(tool_name, arguments, before, after, result):
+            old = before["records"]["R-9"]["status"]
+            new = after["records"]["R-9"]["status"]
+            if old == new:
+                return []
+            return [{"path": "records.R-9.status", "before": old, "after": new}]
+
+        adapter = GoogleADKAdapter(
+            state_snapshot=snapshot,
+            effect_observer=observe,
+        )
+        adapter.recorder.begin_turn(1)
+        tool = SimpleNamespace(name="write_record")
+        context = SimpleNamespace(function_call_id="adk-interrupted-9")
+        await adapter.before_tool_callback(
+            tool, {"record_id": "R-9"}, context
+        )
+
+        # Simulate a partial business commit followed by runner cancellation
+        # before ADK invokes its normal after-tool callback.
+        state_data["records"]["R-9"]["status"] = "partially_written"
+        adapter.finalize()
+        adapter.finalize()  # Finalization is safe to call more than once.
+
+        trace = adapter.to_trace()
+        self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
+        self.assertFalse(trace[1]["ok"])
+        self.assertEqual(
+            trace[1]["result"]["outcome"],
+            "run_ended_without_observed_tool_result",
+        )
+        self.assertEqual(trace[1]["result"]["execution_status"], "unknown")
+        self.assertEqual(trace[1]["effects"], [{
+            "path": "records.R-9.status",
+            "before": "active",
+            "after": "partially_written",
+        }])
+        self.assertEqual(adapter._pending_call_ids, set())
 
     async def test_independent_state_observer_records_real_tool_effects(self):
         from copy import deepcopy
