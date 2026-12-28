@@ -7,6 +7,9 @@ on:
       - "ghostcap_v06/capture_validation_v07.py"
       - "ghostcap_v06/signed_audit_v08.py"
       - "ghostcap_v06/durable_audit_v09.py"
+      - "ghostcap_v06/source_effect_attestation_v10.py"
+      - "tests/test_source_effect_attestation_v10.py"
+      - "docs/GHOSTCAP_SOURCE_EFFECT_ATTESTATION_V10.md"
       - "ghostcap_v06/__init__.py"
       - "tests/test_capture_validation_v07.py"
       - "docs/GHOSTCAP_CAPTURE_VALIDATION_V07.md"
@@ -30,6 +33,9 @@ on:
       - "ghostcap_v06/capture_validation_v07.py"
       - "ghostcap_v06/signed_audit_v08.py"
       - "ghostcap_v06/durable_audit_v09.py"
+      - "ghostcap_v06/source_effect_attestation_v10.py"
+      - "tests/test_source_effect_attestation_v10.py"
+      - "docs/GHOSTCAP_SOURCE_EFFECT_ATTESTATION_V10.md"
       - "ghostcap_v06/__init__.py"
       - "tests/test_capture_validation_v07.py"
       - "docs/GHOSTCAP_CAPTURE_VALIDATION_V07.md"
@@ -82,6 +88,8 @@ jobs:
         run: python -m unittest tests.test_signed_observer_audit_v08 -v
       - name: Run durable audit recovery and checkpoint tests
         run: python -m unittest tests.test_durable_audit_v09 -v
+      - name: Run independent source-effect receipt adversarial tests
+        run: python -m unittest tests.test_source_effect_attestation_v10 -v
       - name: Run gateway authentication tests
         run: python -m unittest tests.test_reference_gateway_auth -v
       - name: Run four independent workflow-family integrations
