@@ -323,7 +323,10 @@ class DurablePostgresPgoutputObserver:
         return current
 
     def _recover_anchored_state(
-        self, local_state: dict[str, Any] | None
+        self,
+        local_state: dict[str, Any] | None,
+        *,
+        allow_bootstrap: bool = False,
     ) -> dict[str, Any] | None:
         """Reconcile local state to the external monotonic anchor, never vice versa."""
         if self.evidence_store is None:
@@ -355,9 +358,14 @@ class DurablePostgresPgoutputObserver:
                 raise CheckpointError(
                     "external checkpoint anchor is missing while local state claims to be anchored"
                 )
-            # Explicit opt-in to external anchoring can migrate a legacy local
-            # checkpoint exactly once. A previously anchored state is never
-            # silently re-enrolled after loss of the external anchor.
+            if not allow_bootstrap:
+                raise CheckpointError(
+                    "legacy checkpoint has no external anchor; first-time migration "
+                    "requires initialize(bootstrap_evidence_anchor=True)"
+                )
+            # Explicit one-time opt-in can migrate a legacy v1.4 local
+            # checkpoint. A previously anchored state is never silently
+            # re-enrolled after loss of the external anchor.
             migrated = stamp_checkpoint(
                 local_state, generation=0, previous_checkpoint_digest=None
             )
@@ -523,10 +531,19 @@ class DurablePostgresPgoutputObserver:
             self.store.save(latest_payload)
         return latest_payload
 
-    def initialize(self) -> dict[str, Any]:
-        """Create or recover the persistent slot and its signed initial checkpoint."""
+    def initialize(
+        self, *, bootstrap_evidence_anchor: bool = False
+    ) -> dict[str, Any]:
+        """Create or recover the slot; require explicit opt-in for a new anchor."""
         with self.store.locked():
-            state = self._recover_anchored_state(self.store.load())
+            state = self._recover_anchored_state(
+                self.store.load(), allow_bootstrap=bootstrap_evidence_anchor
+            )
+            if state is None and self.evidence_store is not None and not bootstrap_evidence_anchor:
+                raise CheckpointError(
+                    "no local checkpoint or external anchor exists; first-time setup "
+                    "requires initialize(bootstrap_evidence_anchor=True)"
+                )
             with self._open(state) as observation:
                 if state is None:
                     state = self._initial_state(observation)
