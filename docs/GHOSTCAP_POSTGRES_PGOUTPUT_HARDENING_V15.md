@@ -19,9 +19,64 @@ The first runtime slice is now implemented:
 - The report checks source/database/slot identity, slot type/plugin/temporary/active state, `restart_lsn`, `confirmed_flush_lsn`, current WAL LSN, `wal_status`, and `safe_wal_size` when the column exists.
 - It fails closed on a missing/lost/mismatched slot, unexpected active consumer, invalid LSNs, or a slot cursor beyond the signed watermark. An on-disk checkpoint ahead of the slot is reported as a recoverable warning; the health command itself does not reconcile it.
 - `unreserved`, `safe_wal_size = 0`, and an operator-supplied low-water threshold are reported as critical conditions. Thresholds are explicit arguments, not guessed global defaults.
-- Deterministic unit tests cover the evaluator. Live PostgreSQL integration testing is still required.
+- Deterministic unit tests cover the evaluator.
+- The independent anchor/archive adapter is implemented in `postgres_pgoutput_evidence.py`. It uses a separate PostgreSQL DSN, an append-only receipt table, immutable signed checkpoint snapshots, and a generation/digest compare-and-swap anchor head.
+- In anchored mode, one remote database transaction writes the receipt, appends the signed checkpoint snapshot, and advances the anchor. The local checkpoint is written only after that transaction commits; the PostgreSQL logical slot is acknowledged only after the local checkpoint is durable.
+- On restart, the observer validates the signed snapshot chain and reconciles a missing/stale local checkpoint from the external anchor. A valid older local checkpoint is not accepted as current. A previously anchored local state with a missing external anchor fails closed.
+- The evidence writer is checked at runtime: it must be a non-superuser, must not own the evidence tables or schema, and is limited to SELECT/INSERT on the receipt/snapshot tables plus SELECT/INSERT/UPDATE on the anchor head. The writer cannot UPDATE/DELETE/TRUNCATE archived receipts or checkpoint snapshots.
+- The latest archived receipt is cross-checked against the signed checkpoint and anchor head on recovery.
+- Live PostgreSQL 16/17/18 integration tests and the full CI matrix are still required for the new anchored path.
 
-This slice does **not** yet implement the independent monotonic anchor, external receipt archive, crash-injection integration suite, or runbook. It does not make the local signed checkpoint rollback-resistant.
+The external store must be administered separately from the source/observer host. The code checks that the evidence and source DSNs resolve to different PostgreSQL server address/port pairs unless the explicit test-only override is enabled. This runtime check does not prove organizational independence: production operators must also use separate administrators, credentials, backups and retention controls. A same-server evidence database is used only in the integration tests and is not a production trust boundary.
+
+## External evidence-store setup
+
+Create the evidence database on a separately administered PostgreSQL server. Create a dedicated non-superuser login (the example name below is fixed by the supplied migration file):
+
+```sql
+CREATE ROLE ghostcap_evidence_writer
+  LOGIN PASSWORD '<store this outside the repository>'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+```
+
+Apply `integrations/source_observer/sql/001_pgoutput_evidence_store_v15.sql` as the evidence database administrator. The administrator, not the runtime writer, must own the schema and all evidence tables. The migration creates:
+
+- `checkpoint_anchor_heads`: one current head per source/slot, advanced with a generation + digest compare-and-swap;
+- `checkpoint_snapshots`: a signed, append-only snapshot for every generation; and
+- `receipt_archive`: an append-only receipt record keyed by source identity + call ID.
+
+Set `GHOSTCAP_PGOUTPUT_EVIDENCE_DSN` to the writer-role connection string. Pass it to the observer:
+
+```python
+import os
+
+observer = DurablePostgresPgoutputObserver(
+    observer_dsn=source.observer_dsn,
+    schema=source.schema,
+    publication_name=source.publication_name,
+    signing_key_file="./postgres-source-observer-ed25519.pem",
+    checkpoint_file="./private-state/postgres-observer.json",
+    slot_name="gcap_orders_observer",
+    evidence_dsn=os.environ["GHOSTCAP_PGOUTPUT_EVIDENCE_DSN"],
+    evidence_schema="ghostcap_evidence",
+)
+```
+
+The constructor defaults to rejecting an evidence DSN on the same PostgreSQL server as the source. The `allow_same_evidence_server_for_testing=True` override is only for local/CI integration tests; never enable it in a deployment. The migration can also be rendered for a custom schema/role by calling `render_evidence_schema_sql(schema, writer_role)` and applying the result as the external database administrator.
+
+## Anchored write and recovery ordering
+
+For each newly observed source call, the anchored path now performs:
+
+1. Decode and validate the committed pgoutput transaction and sign the receipt.
+2. Build checkpoint generation N+1, binding it to generation N's digest.
+3. In one evidence-database transaction: insert the immutable receipt record; insert the signed checkpoint snapshot; compare-and-swap the anchor head from the expected generation/digest to N+1; commit.
+4. Durably replace and fsync the local signed checkpoint.
+5. Advance the PostgreSQL logical slot no farther than the receipt's signed watermark.
+
+The slot is never advanced if the evidence transaction or local checkpoint write fails. If the process stops after step 3 but before step 4, restart verifies the external snapshot chain and restores the local checkpoint before reconciling the slot. If the slot is behind a checkpoint already committed to the anchor, the bounded existing recovery path advances it to the stored target. If the external anchor is unavailable or inconsistent, the observer fails closed.
+
+The external writer can update the single anchor-head row, but it cannot update/delete/truncate receipt or snapshot history. The observer verifies every successor snapshot from the locally trusted generation and fails if the head does not match the complete available chain. The external database administrator remains a trusted control plane; a compromised administrator, evidence host, signing key, or backup system is outside this protection boundary.
 
 ## v1.5 workstreams
 
@@ -40,23 +95,17 @@ PostgreSQL documents both `wal_status` and `safe_wal_size` in `pg_replication_sl
 
 ### 2. Independent monotonic checkpoint anchor
 
-Introduce an optional anchor interface with an explicit trust boundary. The anchor must persist at least:
+The optional PostgreSQL anchor is implemented in anchored mode. It persists stable source/database/slot/observer identity, a monotonic generation, predecessor/current checkpoint digests, acknowledged LSN, watermark, last call ID and receipt digest. The generation and digest update uses a transactional compare-and-swap.
 
-- stable source identity, database, slot and observer identity;
-- monotonically increasing checkpoint generation;
-- previous checkpoint digest and current checkpoint digest;
-- acknowledged LSN and last signed watermark;
-- last call ID and receipt digest.
+The evidence writer is separate from the checkpoint host and is prevented from mutating historical receipt/snapshot rows. Runtime validation rejects a same-server evidence DSN by default. Organizational independence still depends on separate administration, credentials, backup and retention controls outside this repository.
 
-The anchor update must be compare-and-swap (expected generation + expected previous digest), durable, and independently protected from the checkpoint directory and its administrator. Suitable implementations may include a separately administered append-only evidence service or a transactional store with distinct credentials and retention controls.
-
-Do not implement a local second file and call it independent rollback protection. Do not claim rollback resistance when the anchor is unavailable. In anchored mode, any generation decrease, digest mismatch, missing predecessor, or anchor/checkpoint disagreement must fail closed and require operator recovery. Define the crash ordering and reconciliation protocol before enabling writes.
+Do not use a local second file as rollback protection. If the external anchor is unavailable, missing after prior anchoring, or inconsistent with the signed snapshot chain, writes fail closed. A stale but valid local checkpoint is reconciled to the latest externally anchored signed snapshot; it is never allowed to reset the anchor.
 
 ### 3. Append-only receipt archive
 
-The checkpoint's `last_receipt` is a retry cache, not an evidence archive. Add an archive adapter that durably stores every receipt before replacing the checkpoint's last-receipt fields. Each archive record should be keyed by source identity + call ID and include the dispatch digest, tool-result digest, receipt digest, commit LSN and checkpoint generation.
+The checkpoint's `last_receipt` remains a retry cache, not the evidence archive. The external PostgreSQL adapter now stores each receipt keyed by source identity + call ID, including dispatch digest, tool-result digest, receipt digest, commit LSN, watermark and checkpoint generation. The archive is written atomically with the new signed checkpoint snapshot and anchor CAS.
 
-The adapter must enforce idempotent insert semantics: same key and same digest returns the existing record; same key with different digest is a hard conflict. Archive failure must prevent slot acknowledgement. Keep the local receipt in the signed checkpoint until archive success is confirmed.
+The observer returns the exact archived receipt on retry through checkpoint recovery. A duplicate call ID with different dispatch/result data is rejected before a new receipt is issued. The evidence writer cannot update/delete/truncate archive rows; the runtime also checks the latest archived row against the signed checkpoint during recovery.
 
 ### 4. Crash and fault-injection coverage
 
@@ -114,12 +163,11 @@ Never automatically drop/recreate a persistent slot, skip an LSN range, or reset
 - Security review verifies anchor credentials and administration are separate from checkpoint-host control.
 - No claim of production readiness, independent certification or HA support is made until those gates pass.
 
-## Implementation sequencing
+## Implementation sequencing and remaining work
 
-1. Add read-only, version-aware slot health inspection and unit tests.
-2. Add archive protocol and idempotency tests.
-3. Specify and review anchor protocol, including crash ordering, before implementing an anchor backend.
-4. Add fault-injection integration tests.
-5. Publish runbook and update the v1.4 limitations.
+1. Read-only WAL health inspection and deterministic evaluator tests: implemented.
+2. External PostgreSQL anchor and append-only receipt archive adapter: implemented.
+3. Receipt/checkpoint/anchor atomic transaction and local rollback recovery: implemented; live integration validation is pending on the current PR head.
+4. Full fault-injection matrix, live PostgreSQL matrix results for the anchored path, WAL failover/retention runbook, and independent security review: not yet complete.
 
-This document records the proposed v1.5 scope only. It does not imply these features are implemented or tested.
+The v1.5 branch contains the first two runtime slices. It is not production-ready and does not claim HA, organizational independence, independent certification, or end-to-end coverage beyond the pinned PostgreSQL fixture.
