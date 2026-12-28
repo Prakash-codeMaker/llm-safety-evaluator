@@ -142,7 +142,7 @@ A complete no-op may produce effects=[] only when the observer sees one committe
 
 ## Live PostgreSQL integration tests
 
-tests/test_postgres_source_observer_v12.py runs against real PostgreSQL instances in the CI matrix (16, 17 and 18). It covers:
+tests/test_postgres_pgoutput_observer_v13.py runs against real PostgreSQL instances in the CI matrix (16, 17 and 18). It covers:
 
 - separate-process receipt over a real committed pgoutput UPDATE;
 - INSERT and DELETE effects, including full old row images;
