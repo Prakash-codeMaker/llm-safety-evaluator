@@ -8,6 +8,7 @@ on:
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
       - "tests/test_postgres_pgoutput_evidence.py"
+      - "tests/test_postgres_pgoutput_checkpoint_faults.py"
       - "tests/test_postgres_pgoutput_wal_health.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
@@ -25,6 +26,7 @@ on:
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
       - "tests/test_postgres_pgoutput_evidence.py"
+      - "tests/test_postgres_pgoutput_checkpoint_faults.py"
       - "tests/test_postgres_pgoutput_wal_health.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
@@ -88,10 +90,11 @@ jobs:
           done
           docker logs ghostcap-postgres
           exit 1
-      - name: Run deterministic evidence and WAL-health unit tests
+      - name: Run deterministic evidence, WAL-health and checkpoint fault tests
         run: |
           python -m unittest tests.test_postgres_pgoutput_evidence -v
           python -m unittest tests.test_postgres_pgoutput_wal_health -v
+          python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
       - name: Stop PostgreSQL
