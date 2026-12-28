@@ -144,6 +144,57 @@ def _verify_event_chain(connection: sqlite3.Connection) -> tuple[list[sqlite3.Ro
         previous = digest
         expected_id += 1
     watermark = expected_id - 1
+
+    transactions = connection.execute(
+        """
+        SELECT transaction_id, run_id, call_id, cursor_before, cursor_after,
+               event_count, status, closed_at_utc
+        FROM ghostcap_source_transactions
+        """
+    ).fetchall()
+    transactions_by_id = {row["transaction_id"]: row for row in transactions}
+    events_by_transaction: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        tx_id = row["source_transaction_id"]
+        parent = transactions_by_id.get(tx_id)
+        if parent is None:
+            raise SourceObserverError(
+                f"source audit event {row['event_id']} has no source transaction record"
+            )
+        if (
+            parent["status"] != "committed"
+            or not parent["closed_at_utc"]
+            or parent["run_id"] != row["run_id"]
+            or parent["call_id"] != row["call_id"]
+        ):
+            raise SourceObserverError(
+                f"source audit event {row['event_id']} has incomplete transaction provenance"
+            )
+        events_by_transaction.setdefault(tx_id, []).append(row)
+
+    for tx_id, transaction in transactions_by_id.items():
+        if transaction["status"] != "committed" or not transaction["closed_at_utc"]:
+            raise SourceObserverError("source database contains an unclosed source transaction")
+        tx_events = events_by_transaction.get(tx_id, [])
+        if transaction["event_count"] != len(tx_events):
+            raise SourceObserverError(
+                f"source transaction {tx_id} has incomplete audit-event coverage"
+            )
+        before = transaction["cursor_before"]
+        after = transaction["cursor_after"]
+        if not isinstance(before, int) or not isinstance(after, int):
+            raise SourceObserverError("source transaction cursor metadata is incomplete")
+        if tx_events:
+            ids = [event["event_id"] for event in tx_events]
+            if ids != list(range(before + 1, after + 1)):
+                raise SourceObserverError(
+                    f"source transaction {tx_id} does not cover its cursor interval"
+                )
+        elif after != before:
+            raise SourceObserverError(
+                f"empty source transaction {tx_id} advanced its cursor"
+            )
+
     return rows, watermark, previous
 
 
