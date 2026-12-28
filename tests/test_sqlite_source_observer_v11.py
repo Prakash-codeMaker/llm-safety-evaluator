@@ -244,6 +244,39 @@ class SQLiteSourceObserverV11Tests(unittest.TestCase):
         child = self._run_observer_process()
         self.assertNotEqual(child.returncode, 0)
 
+    def test_observer_rejects_run_nonce_substitution(self):
+        self._commit()
+        altered = copy.deepcopy(self.dispatch)
+        altered["run_nonce"] = "a-different-verifier-nonce-0123456789abcdef"
+        with self.assertRaisesRegex(SourceObserverError, "nonce differs"):
+            issue_source_effect_receipt(
+                self.database, self.source_key, altered, self.result
+            )
+
+    def test_global_source_event_chain_covers_multiple_committed_calls(self):
+        self._commit()
+        second_dispatch = copy.deepcopy(self.dispatch)
+        second_dispatch["call_id"] = "sqlite-call-002"
+        second_dispatch["arguments"] = {"order_id": "ORD-001", "amount_minor": 4900}
+        second_result = {
+            "updated": True,
+            "order_id": "ORD-001",
+            "amount_minor": 4900,
+        }
+        with begin_source_transaction(self.database, second_dispatch) as transaction:
+            transaction.connection.execute(
+                "UPDATE orders SET amount_minor = ? WHERE id = ?",
+                (4900, "ORD-001"),
+            )
+            transaction.complete(second_result)
+        receipt = issue_source_effect_receipt(
+            self.database, self.source_key, second_dispatch, second_result
+        )
+        self.assertEqual(receipt["payload"]["source_cursor_before"], "sqlite-event:1")
+        self.assertEqual(receipt["payload"]["source_cursor_after"], "sqlite-event:2")
+        self.assertEqual(receipt["payload"]["source_watermark"], "sqlite-event:2")
+        self.assertEqual(receipt["payload"]["effects"][0]["source_sequence"], 2)
+
     def test_observer_rejects_tool_result_that_differs_from_committed_source_result(self):
         self._commit()
         altered = dict(self.result)
