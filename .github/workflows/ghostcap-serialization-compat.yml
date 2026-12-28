@@ -19,8 +19,12 @@ on:
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_serialization_compat.py"
+      - "tests/test_ghostcap_pinned_evid04_reproduction.py"
+      - "tests/test_ghostcap_v06_effect_evidence_demo.py"
       - ".github/workflows/ghostcap-serialization-compat.yml"
       - "docs/GHOSTCAP_SERIALIZATION_COMPATIBILITY.md"
+      - "docs/GHOSTCAP_EFFECT_EVIDENCE_SCENARIO.md"
+      - "docs/GHOSTCAP_EFFECT_OBSERVATION_REVIEW.md"
 
 permissions:
   contents: read
@@ -42,14 +46,15 @@ jobs:
       - name: Reproduce the three effect-evidence variants at the pinned commit
         working-directory: /tmp/ghostcap-pinned
         run: |
-          python -m unittest discover -s tests -p "test_ghostcap_v06_effect_evidence_demo.py" -v
-          python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir "$GITHUB_WORKSPACE/artifacts/pinned-effect-evidence"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          PYTHONPATH=. python -m unittest discover -s tests -p "test_ghostcap_v06_effect_evidence_demo.py" -v
+          PYTHONPATH=. python tools/run_ghostcap_v06_effect_evidence_demo.py --out-dir "$GITHUB_WORKSPACE/artifacts/pinned-effect-evidence"
       - name: Characterize the EVID-04 forged empty-annotation boundary
         working-directory: /tmp/ghostcap-pinned
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          python tests/test_ghostcap_pinned_evid04_reproduction.py | tee "$GITHUB_WORKSPACE/artifacts/evid04-reproduction.json"
-          python -m unittest discover -s tests -p "test_ghostcap_pinned_evid04_reproduction.py" -v
+          PYTHONPATH=. python tests/test_ghostcap_pinned_evid04_reproduction.py | tee "$GITHUB_WORKSPACE/artifacts/evid04-reproduction.json"
+          PYTHONPATH=. python -m unittest discover -s tests -p "test_ghostcap_pinned_evid04_reproduction.py" -v
       - name: Upload pinned reproduction reports
         if: always()
         uses: actions/upload-artifact@v7
