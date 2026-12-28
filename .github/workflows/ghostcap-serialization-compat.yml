@@ -9,7 +9,7 @@ on:
       - ".github/workflows/ghostcap-serialization-compat.yml"
       - "docs/GHOSTCAP_SERIALIZATION_COMPATIBILITY.md"
   pull_request:
-    branches: ["main"]
+    branches: ["main", "release/ghostcap-unified"]
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_serialization_compat.py"
