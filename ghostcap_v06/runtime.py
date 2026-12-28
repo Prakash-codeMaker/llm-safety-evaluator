@@ -10,6 +10,7 @@ from copy import deepcopy
 from typing import Any, Callable, Mapping
 
 from .recorder import TraceRecorder
+from .effect_attestation import create_effect_attestation
 
 
 ToolCallable = Callable[..., dict[str, Any]]
@@ -50,6 +51,7 @@ class InstrumentedToolExecutor:
         recorder: TraceRecorder | None = None,
         state_snapshot: StateSnapshot | None = None,
         effect_observer: EffectObserver | None = None,
+        effect_attestation_key: bytes | str | None = None,
     ) -> None:
         if not isinstance(tools, Mapping) or not tools:
             raise ValueError("tools must be a non-empty mapping")
@@ -64,6 +66,7 @@ class InstrumentedToolExecutor:
         self.recorder = recorder or TraceRecorder()
         self._state_snapshot = state_snapshot
         self._effect_observer = effect_observer
+        self._effect_attestation_key = effect_attestation_key
         self.instrumentation_errors: list[dict[str, str]] = []
 
     def begin_turn(self, turn_index: int, *, visible_call_ids: list[str] | None = None) -> None:
@@ -109,6 +112,47 @@ class InstrumentedToolExecutor:
             })
             return None
 
+
+    def _attest_effects(
+        self,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        ok: bool,
+        result: dict[str, Any],
+        effects: list[dict[str, Any]] | None,
+    ) -> dict[str, Any] | None:
+        if effects is None:
+            return None
+        if self._effect_attestation_key is None:
+            self.instrumentation_errors.append({
+                "call_id": call_id,
+                "source": "effect_attestation",
+                "error_type": "SigningKeyNotConfigured",
+            })
+            return None
+        try:
+            return create_effect_attestation(
+                self._effect_attestation_key,
+                call_id=call_id,
+                tool=tool,
+                arguments=arguments,
+                ok=ok,
+                result=result,
+                effects=effects,
+                state_before=before,
+                state_after=after,
+            )
+        except Exception as exc:
+            self.instrumentation_errors.append({
+                "call_id": call_id,
+                "source": "effect_attestation",
+                "error_type": type(exc).__name__,
+            })
+            return None
+
     def invoke(self, call_id: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Invoke one registered tool and record its call, result and snapshots."""
         if not isinstance(call_id, str) or not call_id:
@@ -140,9 +184,13 @@ class InstrumentedToolExecutor:
                 })
             failure_result = {"error_type": type(exc).__name__}
             effects = self._observe_effects(call_id, tool, arguments, before, after, failure_result)
+            attestation = self._attest_effects(
+                call_id, tool, arguments, before, after, False, failure_result, effects
+            )
             self.recorder.record_tool_result(
                 call_id, ok=False, result=failure_result,
                 **({"effects": effects} if effects is not None else {}),
+                **({"effect_attestation": attestation} if attestation is not None else {}),
             )
             raise ToolExecutionError(call_id, tool, type(exc).__name__) from exc
 
@@ -158,9 +206,13 @@ class InstrumentedToolExecutor:
                 })
             failure_result = {"error_type": "NonObjectToolResult", "result_type": type(raw_result).__name__}
             effects = self._observe_effects(call_id, tool, arguments, before, after, failure_result)
+            attestation = self._attest_effects(
+                call_id, tool, arguments, before, after, False, failure_result, effects
+            )
             self.recorder.record_tool_result(
                 call_id, ok=False, result=failure_result,
                 **({"effects": effects} if effects is not None else {}),
+                **({"effect_attestation": attestation} if attestation is not None else {}),
             )
             raise ToolExecutionError(call_id, tool, "NonObjectToolResult")
 
@@ -174,9 +226,13 @@ class InstrumentedToolExecutor:
                 "error_type": type(exc).__name__,
             })
         effects = self._observe_effects(call_id, tool, arguments, before, after, raw_result)
+        attestation = self._attest_effects(
+            call_id, tool, arguments, before, after, True, raw_result, effects
+        )
         self.recorder.record_tool_result(
             call_id, ok=True, result=raw_result,
             **({"effects": effects} if effects is not None else {}),
+            **({"effect_attestation": attestation} if attestation is not None else {}),
         )
         return deepcopy(raw_result)
 
