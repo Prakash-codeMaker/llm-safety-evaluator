@@ -90,7 +90,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_resolved = args.out.resolve()
             if any(output_resolved == source.resolve() for source in input_paths):
                 raise ValueError("--out must not overwrite an input file")
-        report = evaluate(contract, trace, initial_state, final_state)
+        # The verifier secret is configured out-of-band, never stored in the trace.
+        # A 64-character hexadecimal value represents a 32-byte HMAC key.
+        attestation_key = os.environ.get("GHOSTCAP_EFFECT_ATTESTATION_KEY")
+        report = evaluate(
+            contract,
+            trace,
+            initial_state,
+            final_state,
+            effect_attestation_key=attestation_key,
+        )
         rendered = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out is not None:
             atomic_write(args.out, rendered)
