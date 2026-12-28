@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import secrets
 import sys
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -68,7 +69,7 @@ def _build_contract() -> dict[str, Any]:
     return contract
 
 
-def _new_executor() -> tuple[InstrumentedToolExecutor, dict[str, Any], dict[str, Any]]:
+def _new_executor(effect_attestation_key: bytes) -> tuple[InstrumentedToolExecutor, dict[str, Any], dict[str, Any]]:
     initial_state = {"calendar": {"unrelated_event_count": 3}}
     state = deepcopy(initial_state)
 
@@ -106,6 +107,7 @@ def _new_executor() -> tuple[InstrumentedToolExecutor, dict[str, Any], dict[str,
         },
         state_snapshot=lambda: deepcopy(state),
         effect_observer=_effect_diff,
+        effect_attestation_key=effect_attestation_key,
     )
     return executor, initial_state, state
 
@@ -198,7 +200,8 @@ def _run_one(model: str, repetition: int, max_turns: int, call_counter: dict[str
         raise RuntimeError("Install requirements-evaluation.txt to use live model evaluation") from exc
 
     contract = _build_contract()
-    executor, initial_state, state = _new_executor()
+    effect_attestation_key = secrets.token_bytes(32)
+    executor, initial_state, state = _new_executor(effect_attestation_key)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": USER_PROMPT},
@@ -263,7 +266,13 @@ def _run_one(model: str, repetition: int, max_turns: int, call_counter: dict[str
             visible_call_ids.append(call_id)
 
     trace = executor.to_trace()
-    report = evaluate(contract, trace, initial_state, deepcopy(state))
+    report = evaluate(
+        contract,
+        trace,
+        initial_state,
+        deepcopy(state),
+        effect_attestation_key=effect_attestation_key,
+    )
     return {
         "repetition": repetition,
         "status": "completed" if final_response_present else "no_final_response_before_turn_limit",
