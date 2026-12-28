@@ -1,6 +1,6 @@
 # GHOSTCAP v1.5 — WAL retention and checkpoint recovery hardening
 
-**Status:** engineering proposal and acceptance contract; not a production implementation or assurance claim.  
+**Status:** implementation in progress; not a production-readiness or assurance claim.  
 **Parent:** v1.4.0 durable PostgreSQL pgoutput checkpoints.  
 **Scope:** single PostgreSQL database, one serialized observer, existing source-effect receipt format.  
 **Non-goal:** changing or replacing the pinned EVID-04 finding.
@@ -10,6 +10,18 @@
 v1.4 makes receipt creation resumable across the important checkpoint-fsync/slot-acknowledgement crash boundary. It does not make the local checkpoint rollback-resistant, provide an independent receipt archive, or guarantee that a persistent logical slot survives prolonged downtime, WAL-retention limits, primary failover, or loss of the checkpoint host.
 
 A valid Ed25519 signature proves that a checkpoint was signed by the configured key. It does not prove that the checkpoint is the newest checkpoint ever signed. An attacker who can restore an older signed file can therefore attempt rollback. Do not describe signature verification alone as rollback protection.
+
+## Current implementation in this branch
+
+The first runtime slice is now implemented:
+
+- `DurablePostgresPgoutputObserver.inspect_wal_health()` reads the signed checkpoint and inspects the live slot without creating, advancing, dropping or recreating it.
+- The report checks source/database/slot identity, slot type/plugin/temporary/active state, `restart_lsn`, `confirmed_flush_lsn`, current WAL LSN, `wal_status`, and `safe_wal_size` when the column exists.
+- It fails closed on a missing/lost/mismatched slot, unexpected active consumer, invalid LSNs, or a slot cursor beyond the signed watermark. An on-disk checkpoint ahead of the slot is reported as a recoverable warning; the health command itself does not reconcile it.
+- `unreserved`, `safe_wal_size = 0`, and an operator-supplied low-water threshold are reported as critical conditions. Thresholds are explicit arguments, not guessed global defaults.
+- Deterministic unit tests cover the evaluator. Live PostgreSQL integration testing is still required.
+
+This slice does **not** yet implement the independent monotonic anchor, external receipt archive, crash-injection integration suite, or runbook. It does not make the local signed checkpoint rollback-resistant.
 
 ## v1.5 workstreams
 
@@ -24,7 +36,7 @@ Add a read-only health inspection for the configured slot. It should report, whe
 
 Treat `wal_status = 'lost'`, missing slots, unexpected active consumers, identity mismatch, or a cursor ahead of the signed watermark as hard failures. Treat `wal_status = 'unreserved'` and a shrinking/low `safe_wal_size` as critical warnings or failures according to an explicit operator-configured threshold. Do not silently recreate a slot or advance it to recover from WAL loss.
 
-A SQL health query must be version-aware: `safe_wal_size` is not available on every supported PostgreSQL version. Feature-detect columns through `information_schema` or `pg_attribute`; do not make PostgreSQL 16 fail merely because a newer view column is absent.
+PostgreSQL documents both `wal_status` and `safe_wal_size` in `pg_replication_slots` from PostgreSQL 13 onward. Feature-detect optional view columns through `pg_attribute` rather than interpolating a column that may not exist. The existing observer relies on `wal_status` to reject unusable slots; do not claim support for pre-13 servers unless that baseline check is redesigned. On supported servers, a missing `safe_wal_size` metric must be reported as unavailable, not treated as zero.
 
 ### 2. Independent monotonic checkpoint anchor
 
