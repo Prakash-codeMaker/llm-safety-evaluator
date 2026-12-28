@@ -11,6 +11,7 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any, Awaitable
 
+from .effect_observation import EffectObservationCoordinator
 from .recorder import TraceRecorder
 
 
@@ -99,6 +100,7 @@ class GoogleADKAdapter:
         self.result_sanitizer = result_sanitizer
         self.state_snapshot = state_snapshot
         self.effect_observer = effect_observer
+        self._effect_observation = EffectObservationCoordinator()
         self._call_evidence: dict[str, dict[str, Any]] = {}
         self._pending_call_ids: set[str] = set()
         self._known_result_ids: set[str] = set()
@@ -128,44 +130,63 @@ class GoogleADKAdapter:
     def _effects(
         self,
         call_id: str,
-        evidence: dict[str, Any],
+        evidence: dict[str, Any] | None,
         result: dict[str, Any],
     ) -> list[dict[str, Any]] | None:
         if self.state_snapshot is None or self.effect_observer is None:
             return None
-        before = evidence.get("state_before")
-        if before is None:
-            self.omissions.append({
-                "call_id": call_id,
-                "field": "effects",
-                "reason": "independent before-state snapshot unavailable",
-            })
-            return None
-        after = self._snapshot(call_id, "after")
-        if after is None:
-            return None
-        try:
-            effects = self.effect_observer(
-                evidence["tool"], dict(evidence["arguments"]), before, after, result
-            )
-            if effects is None:
+
+        def observe() -> list[dict[str, Any]] | None:
+            if evidence is None:
+                self.omissions.append({
+                    "call_id": call_id,
+                    "field": "effects",
+                    "reason": "tool evidence context unavailable",
+                })
                 return None
-            if not isinstance(effects, list):
-                raise TypeError("effect_observer must return a list or None")
-            for item in effects:
-                if (not isinstance(item, dict)
-                        or not isinstance(item.get("path"), str)
-                        or not item["path"]):
-                    raise ValueError("each effect must contain a non-empty path")
-                json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-            return effects
-        except Exception as error:
+            before = evidence.get("state_before")
+            if before is None:
+                self.omissions.append({
+                    "call_id": call_id,
+                    "field": "effects",
+                    "reason": "independent before-state snapshot unavailable",
+                })
+                return None
+            after = self._snapshot(call_id, "after")
+            if after is None:
+                return None
+            try:
+                effects = self.effect_observer(
+                    evidence["tool"], dict(evidence["arguments"]), before, after, result
+                )
+                if effects is None:
+                    return None
+                if not isinstance(effects, list):
+                    raise TypeError("effect_observer must return a list or None")
+                for item in effects:
+                    if (not isinstance(item, dict)
+                            or not isinstance(item.get("path"), str)
+                            or not item["path"]):
+                        raise ValueError("each effect must contain a non-empty path")
+                    json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+                return effects
+            except Exception as error:
+                self.omissions.append({
+                    "call_id": call_id,
+                    "field": "effects",
+                    "error_type": type(error).__name__,
+                })
+                return None
+
+        effects, concurrent = self._effect_observation.complete(call_id, observe)
+        if concurrent:
             self.omissions.append({
                 "call_id": call_id,
                 "field": "effects",
-                "error_type": type(error).__name__,
+                "reason": "overlapping tool execution makes per-call state-delta attribution ambiguous",
             })
             return None
+        return effects
 
     def _finish_result(
         self,
@@ -224,10 +245,15 @@ class GoogleADKAdapter:
         if not isinstance(safe_args, dict):
             raise TypeError("argument_sanitizer must return a dictionary")
 
+        self._effect_observation.begin(call_id)
         state_before = self._snapshot(call_id, "before")
-        self.recorder.record_tool_call(
-            call_id, tool_name, safe_args, state_before=state_before
-        )
+        try:
+            self.recorder.record_tool_call(
+                call_id, tool_name, safe_args, state_before=state_before
+            )
+        except Exception:
+            self._effect_observation.abort(call_id)
+            raise
         self._call_evidence[call_id] = {
             "tool": tool_name,
             "arguments": dict(safe_args),
@@ -375,13 +401,11 @@ class GoogleADKAdapter:
                     }
                     if self.result_sanitizer is not None:
                         unknown_result = self.result_sanitizer("unknown-tool", unknown_result)
-                    self.recorder.record_tool_result(
+                    self._finish_result(
                         call_id,
                         ok=False,
                         result=_object_value(unknown_result),
                     )
-                    self._pending_call_ids.discard(call_id)
-                    self._known_result_ids.add(call_id)
 
                 if call_id in self._known_result_ids and call_id not in self._visible_result_ids:
                     visible_call_ids.append(call_id)
