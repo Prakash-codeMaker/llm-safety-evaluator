@@ -46,6 +46,7 @@ payload = {
         }
     ],
     "think": False,
+    "options": {"temperature": 0.7, "top_p": 0.8},
     "stream": False,
 }
 
