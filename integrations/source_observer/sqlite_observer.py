@@ -187,6 +187,8 @@ def issue_source_effect_receipt(
             raise SourceObserverError("no committed source transaction exists for this run/call")
         if transaction["status"] != "committed" or not transaction["closed_at_utc"]:
             raise SourceObserverError("source transaction is not committed and closed")
+        if transaction["run_nonce"] != run_nonce:
+            raise SourceObserverError("source transaction nonce differs from the verifier-issued dispatch nonce")
         if not transaction["tool_result_json"] or not transaction["tool_result_sha256"]:
             raise SourceObserverError("source transaction has no completed result")
         if transaction["tool_name"] != dispatch["tool"]:
@@ -241,6 +243,8 @@ def issue_source_effect_receipt(
             "source_transaction_id": row["source_transaction_id"],
             "before_sha256": row["before_sha256"],
             "after_sha256": row["after_sha256"],
+            "source_event_hash": row["event_hash"],
+            "previous_source_event_hash": row["previous_hash"],
         } for row in tx_events]
 
         payload = {
