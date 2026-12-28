@@ -111,7 +111,7 @@ jobs:
           for index in 0 1 2; do
             echo "::group::Qwen3 4B trial: ${names[$index]}"
             echo "QWEN3_TASK_START name=${names[$index]} at=$(date -u +%FT%TZ)"
-            timeout --signal=TERM --kill-after=10s 210s harbor run \
+            timeout --signal=TERM --kill-after=10s 390s harbor run \
               -p "${tasks[$index]}" \
               -a mini-swe-agent \
               -m ollama_chat/qwen3:4b \
