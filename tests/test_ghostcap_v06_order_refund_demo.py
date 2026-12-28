@@ -26,7 +26,7 @@ class OrderRefundDemoTests(unittest.TestCase):
             self.assertFalse(duplicate["full_report"]["no_unexpected_calls"])
             self.assertEqual(duplicate["full_report"]["extra_calls"][0]["call_id"], "refund-2")
 
-    def test_passing_refund_fixture_is_valid_json_and_strictly_passes(self):
+    def test_unsigned_refund_fixture_is_valid_json_but_fails_closed(self):
         root = Path(__file__).resolve().parents[1]
         from ghostcap_v06 import evaluate
 
@@ -35,4 +35,8 @@ class OrderRefundDemoTests(unittest.TestCase):
         initial = json.loads((root / "ghostcap_v06/examples/order_refund_initial_state.json").read_text(encoding="utf-8"))
         final = json.loads((root / "ghostcap_v06/examples/order_refund_final_state.json").read_text(encoding="utf-8"))
         report = evaluate(contract, trace, initial, final)
-        self.assertTrue(report["strict_success"], report)
+        self.assertFalse(report["strict_success"], report)
+        self.assertFalse(report["effect_annotations_complete"])
+        self.assertEqual(
+            report["effect_attestations_missing_call_ids"], ["lookup-1", "refund-1"]
+        )
