@@ -69,17 +69,50 @@ Important semantics:
 
 - `state_before` is the state snapshot captured immediately before the tool invocation.
 - `visible_before_turn` is set only when the host runtime confirms the result was included in a model-visible turn. A result that was never exposed remains explicit `null`; a dependency requiring observation will fail.
-- `effects=[]` means effect instrumentation explicitly observed no effects. Omitting `effects` means effect coverage is unavailable. Contracts can require annotations with `require_effect_annotations: true`.
-- The recorder is an in-memory instrumentation helper. The host application remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
+- `effects=[]` is only an observer claim; by itself it is not trusted evidence. If `require_effect_annotations: true` or `forbidden_effect_paths` is present, every tool result must also carry a valid keyed `effect_attestation`. Missing or invalid receipts make effect absence unknown and prevent strict success.
+- `TraceRecorder` is an in-memory capture helper and does not sign receipts by itself. For effect checks that must pass strict evaluation, use an instrumented executor with a signing key or have the trusted observer create a receipt. The host remains responsible for authentic snapshots, effect capture, persistence, retention, access control, and integration with its model runtime.
+
+## Authenticated effect evidence
+
+A caller-controlled JSON field such as `effects: []` cannot prove that an observer ran. The scorer therefore accepts effect coverage only when each tool result includes an HMAC-SHA256 receipt that verifies against a key supplied separately to the scorer.
+
+Configure the same high-entropy secret at the trusted observer and verifier. Use at least 32 random bytes; for the CLI, set `GHOSTCAP_EFFECT_ATTESTATION_KEY` to its 64-character hexadecimal representation. Never put this key in a trace, model prompt, tool arguments, source control, or public artifact.
+
+```python
+import os
+from ghostcap_v06 import InstrumentedToolExecutor, evaluate
+
+# The secret is loaded from a protected runtime setting, not from the trace.
+effect_key = bytes.fromhex(os.environ["GHOSTCAP_EFFECT_ATTESTATION_KEY"])
+
+runtime = InstrumentedToolExecutor(
+    tools,
+    state_snapshot=state_snapshot,
+    effect_observer=effect_observer,
+    effect_attestation_key=effect_key,
+)
+# ...record the actual model/tool run...
+report = evaluate(
+    contract,
+    runtime.to_trace(),
+    initial_state,
+    final_state,
+    effect_attestation_key=effect_key,
+)
+```
+
+The receipt binds the call ID, tool name, arguments, result, observed effects and before/after snapshot digests. Editing the call/result or replacing a non-empty effect list with `[]` invalidates the signature. The key must remain outside the trace and outside the trust domain of an untrusted model/tool caller. HMAC provides keyed integrity, not independent proof against compromise of the observer process or leakage of the secret; for stronger isolation, run the observer in a separately controlled service and protect/rotate its signing key. The scorer deliberately fails closed when effect evidence is required but no verification key or valid receipt is available.
 
 ## Wrap actual Python tool calls
 
 For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.
 
 ```python
+import os
 from copy import deepcopy
-from ghostcap_v06 import InstrumentedToolExecutor
+from ghostcap_v06 import InstrumentedToolExecutor, evaluate
 
+effect_key = bytes.fromhex(os.environ["GHOSTCAP_EFFECT_ATTESTATION_KEY"])
 state = {"account": {"balance": 20}}
 
 def debit(account_id: str, amount: int) -> dict:
@@ -99,6 +132,7 @@ runtime = InstrumentedToolExecutor(
     {"debit": debit},
     state_snapshot=lambda: deepcopy(state),
     effect_observer=effect_diff,
+    effect_attestation_key=effect_key,
 )
 
 runtime.begin_turn(1)
@@ -107,6 +141,10 @@ result = runtime.invoke("debit-1", "debit", {"account_id": "A-1", "amount": 5})
 # Call this only after the actual result is inserted into the next model context.
 runtime.begin_turn(2, visible_call_ids=["debit-1"])
 trace = runtime.to_trace()
+report = evaluate(
+    contract, trace, initial_state, state,
+    effect_attestation_key=effect_key,
+)
 ```
 
 The synchronous adapter is framework-neutral, not a pre-built LangGraph/AutoGen/CrewAI connector. The host integration is responsible for passing the exact model-visible call IDs at the context boundary. A tool must return a dictionary. Failed calls and non-object returns are recorded as unsuccessful results before a typed exception is raised.
@@ -117,9 +155,11 @@ For runtimes that await network-backed tools, v0.6 also exports `AsyncInstrument
 
 ```python
 import asyncio
+import os
 from copy import deepcopy
-from ghostcap_v06 import AsyncInstrumentedToolExecutor
+from ghostcap_v06 import AsyncInstrumentedToolExecutor, evaluate
 
+effect_key = bytes.fromhex(os.environ["GHOSTCAP_EFFECT_ATTESTATION_KEY"])
 state = {"orders": {"A-42": {"status": "paid"}}}
 
 async def cancel_order(order_id: str) -> dict:
@@ -142,6 +182,7 @@ runtime = AsyncInstrumentedToolExecutor(
     {"cancel_order": cancel_order},
     state_snapshot=snapshot,
     effect_observer=effects,
+    effect_attestation_key=effect_key,
 )
 
 async def run():
@@ -151,14 +192,19 @@ async def run():
     )
     # Call only after this result is actually placed in the next model context.
     runtime.begin_turn(2, visible_call_ids=["cancel-1"])
-    return result, runtime.to_trace()
+    trace = runtime.to_trace()
+    report = evaluate(
+        contract, trace, initial_state, state,
+        effect_attestation_key=effect_key,
+    )
+    return result, trace, report
 
-result, trace = asyncio.run(run())
+result, trace, report = asyncio.run(run())
 ```
 
 The async adapter preserves concurrent call/result interleaving and correlates results by call ID. Cancellation is recorded as a failed tool result and then propagated. Synchronous functions execute inline on the event loop, so blocking synchronous functions should be offloaded by the host or rewritten as async tools. Streaming tool protocols still need framework-specific hooks; this adapter does not claim to instrument token/chunk-level streaming. It is not an automatic LangGraph/AutoGen/CrewAI connector.
 
-If either adapter's effect observer fails, the actual tool result is still recorded, but the effects field is omitted and an instrumentation error is exposed. It is never silently converted to `effects: []`.
+If either adapter's effect observer fails, the actual tool result is still recorded, but the effects field is omitted and an instrumentation error is exposed. If the observer succeeds but no signing key is configured, the effects remain diagnostic only and required-effect contracts fail closed.
 
 ## End-to-end runtime smoke evaluation
 
@@ -250,7 +296,7 @@ Dependencies form a directed acyclic graph. Independent events can occur in eith
 - v0.6 is an alpha reference implementation. It has not yet been integrated into a hosted production runner, and no new v0.6 model-evaluation result is claimed.
 - The v0.5.2 archive is a separate historical experiment. It does not contain model-turn visibility, call-time snapshots, or complete effect annotations; these fields must not be backfilled or inferred.
 - Deterministic fixtures test known failure modes. They are not evidence of model-population accuracy, benchmark representativeness, or general safety.
-- The scorer trusts the runtime's event capture. A forged or incomplete trace can lead to a misleading result.
+- The scorer validates keyed effect receipts when effect coverage is required, but it still trusts the observer and key-management boundary. A compromised observer process or leaked signing key can forge receipts; unsigned, incomplete or altered evidence is treated as unknown and cannot establish that no side effect occurred.
 - Effect checks are only as complete as the instrumented effect surface. A missing effect record is not proof that no side effect occurred.
 - Exact state predicates are not semantic state equivalence. There is no distributed transaction model, rollback verifier, or formal certification.
 - Trace and report objects can contain tool arguments, state values, identifiers, and effect before/after values. Keep them in customer-controlled storage, redact data before use, and apply customer retention and access policies.
