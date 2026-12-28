@@ -4,16 +4,20 @@ on:
   push:
     paths:
       - "integrations/source_observer/postgres_*.py"
-      - "tests/test_postgres_source_observer_v12.py"
+      - "integrations/source_observer/vendor/**"
+      - "tests/test_postgres_pgoutput_observer_v13.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
   pull_request:
     paths:
       - "integrations/source_observer/postgres_*.py"
-      - "tests/test_postgres_source_observer_v12.py"
+      - "integrations/source_observer/vendor/**"
+      - "tests/test_postgres_pgoutput_observer_v13.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
@@ -24,7 +28,7 @@ permissions:
 
 jobs:
   postgres-wal:
-    name: PostgreSQL ${{ matrix.postgres }} logical decoding
+    name: PostgreSQL ${{ matrix.postgres }} pgoutput decoding
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -73,7 +77,7 @@ jobs:
           docker logs ghostcap-postgres
           exit 1
       - name: Run PostgreSQL WAL source-observer adversarial tests
-        run: python -m unittest tests.test_postgres_source_observer_v12 -v
+        run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
       - name: Stop PostgreSQL
         if: always()
         run: docker rm -f ghostcap-postgres || true

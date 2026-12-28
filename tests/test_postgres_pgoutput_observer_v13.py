@@ -28,13 +28,15 @@ if PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE:
         evaluate_capture_v10,
         verify_source_effect_receipts,
     )
-    from integrations.source_observer.postgres_observer import (
+    from integrations.source_observer.postgres_pgoutput_observer import (
         OBSERVER_ID,
         OBSERVER_VERSION,
         SOURCE_BOUNDARY,
         SourceObserverError,
         _load_signing_key,
-        _scope_manifest,
+    )
+    from integrations.source_observer.postgres_source import (
+        postgres_scope_manifest_sha256,
     )
     from integrations.source_observer.postgres_source import (
         PostgresSourceError,
@@ -48,7 +50,7 @@ if PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE:
     ADMIN_DSN and PSYCOPG_AVAILABLE and CRYPTO_AVAILABLE,
     "set GHOSTCAP_POSTGRES_ADMIN_DSN and install PostgreSQL observer requirements",
 )
-class PostgresWalObserverV12Tests(unittest.TestCase):
+class PostgresPgoutputObserverV13Tests(unittest.TestCase):
     def setUp(self):
         suffix = uuid.uuid4().hex[:10]
         self.schema = f"gcap_src_{suffix}"
@@ -100,8 +102,8 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
             self.database_name = connection.execute(
                 "SELECT current_database()"
             ).fetchone()[0]
-        self.manifest_sha256 = canonical_sha256(
-            _scope_manifest(self.schema, self.database_name)
+        self.manifest_sha256 = postgres_scope_manifest_sha256(
+            self.schema, self.database_name
         )
 
     def tearDown(self):
@@ -120,9 +122,11 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
             [
                 sys.executable,
                 "-m",
-                "integrations.source_observer.postgres_observer",
+                "integrations.source_observer.postgres_pgoutput_observer",
                 "--schema",
                 self.schema,
+                "--publication",
+                self.config.publication_name,
                 "--signing-key-file",
                 str(self.key_file),
                 "--stream-input",
@@ -256,6 +260,57 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         self.assertFalse(verdict["forbidden_source_effects_absent"])
         self.assertFalse(verdict["strict_success"])
 
+    def test_insert_is_decoded_from_pgoutput_row_image(self):
+        dispatch = copy.deepcopy(self.dispatch)
+        dispatch["call_id"] += "-insert"
+        dispatch["arguments"] = {"order_id": "ORD-002", "amount_minor": 1250}
+        result = {"created": True, "order_id": "ORD-002"}
+        process, _ready = self._start_observer(dispatch)
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                "ORD-002",
+                {
+                    "id": "ORD-002",
+                    "status": "created",
+                    "amount_minor": 1250,
+                    "currency": "USD",
+                },
+            )
+            transaction.complete(result)
+        returncode, stdout, stderr = self._finish_observer(process, result)
+        self.assertEqual(returncode, 0, stderr)
+        receipt = json.loads(stdout)
+        self.assertEqual(len(receipt["payload"]["effects"]), 1)
+        effect = receipt["payload"]["effects"][0]
+        self.assertEqual(effect["operation"], "insert")
+        self.assertEqual(effect["path"], "orders.ORD-002")
+        self.assertIsNone(effect["before_sha256"])
+        self.assertIsNotNone(effect["after_sha256"])
+
+    def test_delete_is_decoded_from_full_old_row_image(self):
+        dispatch = copy.deepcopy(self.dispatch)
+        dispatch["call_id"] += "-delete"
+        dispatch["tool"] = "delete_order"
+        dispatch["arguments"] = {"order_id": "ORD-001"}
+        result = {"deleted": True, "order_id": "ORD-001"}
+        process, _ready = self._start_observer(dispatch)
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatch
+        ) as transaction:
+            transaction.delete_order("ORD-001")
+            transaction.complete(result)
+        returncode, stdout, stderr = self._finish_observer(process, result)
+        self.assertEqual(returncode, 0, stderr)
+        receipt = json.loads(stdout)
+        self.assertEqual(len(receipt["payload"]["effects"]), 1)
+        effect = receipt["payload"]["effects"][0]
+        self.assertEqual(effect["operation"], "delete")
+        self.assertEqual(effect["path"], "orders.ORD-001")
+        self.assertIsNotNone(effect["before_sha256"])
+        self.assertIsNone(effect["after_sha256"])
+
     def test_closed_noop_is_observed_from_committed_context_only(self):
         returncode, stdout, stderr = self._run_with_commit(mutate=False)
         self.assertEqual(returncode, 0, stderr)
@@ -299,7 +354,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("no committed source transaction", stderr)
+        self.assertIn("no committed pgoutput transaction", stderr)
 
     def test_dispatch_nonce_substitution_is_rejected(self):
         altered = copy.deepcopy(self.dispatch)
@@ -309,7 +364,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("dispatch differs", stderr)
+        self.assertIn("dispatch/call identity mismatch", stderr)
 
     def test_tool_result_mismatch_is_rejected(self):
         process, _ready = self._start_observer()
@@ -334,10 +389,14 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("exactly one committed call-context", stderr)
+        self.assertIn("exactly one call-context INSERT", stderr)
 
     def test_unknown_relation_change_in_same_transaction_is_rejected(self):
         extra_table = f"out_of_scope_{uuid.uuid4().hex[:6]}"
+        # Open the observer first, then create a new table. The database-wide
+        # publication should include it; the post-window inventory check must
+        # reject the receipt even if the catalog changed while the slot was open.
+        process, _ready = self._start_observer()
         with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
             connection.execute(
                 f'CREATE TABLE "{self.schema}"."{extra_table}" (value text)'
@@ -345,7 +404,6 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
             connection.execute(
                 f'GRANT INSERT ON "{self.schema}"."{extra_table}" TO "{self.app_role}"'
             )
-        process, _ready = self._start_observer()
         with begin_postgres_source_transaction(
             self.config.app_dsn, self.schema, self.dispatch
         ) as transaction:
@@ -357,7 +415,11 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("outside the pinned scope", stderr)
+        self.assertTrue(
+            "publication inventory differs" in stderr
+            or "unapproved table" in stderr,
+            stderr,
+        )
 
     def test_multiple_transactions_in_one_observation_window_are_rejected(self):
         process, _ready = self._start_observer()
@@ -373,7 +435,7 @@ class PostgresWalObserverV12Tests(unittest.TestCase):
         returncode, stdout, stderr = self._finish_observer(process)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout.strip(), "")
-        self.assertIn("multiple transaction IDs", stderr)
+        self.assertIn("multiple XIDs", stderr)
 
     def test_application_and_observer_roles_are_separately_restricted(self):
         with psycopg.connect(self.config.app_dsn) as connection:
