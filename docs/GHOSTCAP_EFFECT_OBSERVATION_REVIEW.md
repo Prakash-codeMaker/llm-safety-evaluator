@@ -83,6 +83,10 @@ The current `TraceRecorder` is an in-memory per-run helper. It does not provide 
 
 Use an independently operated persistence/attestation layer if those properties are required.
 
+## Interrupted-run closure
+
+The Pydantic AI lifecycle now records tool outcomes when an execution is interrupted by a `BaseException` (including cancellation), then re-raises the original interruption. The Google ADK adapter now provides `finalize()`, which should be called in a runner `finally` block to close pending calls as unknown and attempt a final state observation. The OpenAI Agents adapter already provides `finalize()` for the same run-end boundary. These mechanisms improve trace closure; they do not guarantee a callback will run after process termination, machine failure, or forced kill.
+
 ## Release interpretation
 
 This remediation improves the correctness of per-call effect attribution for overlapping tool calls routed through one adapter instance. It does not convert GHOSTCAP into a universal side-effect monitor, independent observer, production enforcement boundary, tamper-proof ledger, or AI safety certification.
