@@ -78,6 +78,8 @@ adapter = GoogleADKAdapter(
 )
 ~~~
 
+Call `adapter.finalize()` in a `finally` block around the runner. It closes any invocation that did not reach ADK's normal after-tool/error callback as an unknown outcome and attempts the configured final state observation. It never substitutes an empty effect list when the final observation is missing.
+
 Both callbacks must be supplied together. The snapshot is captured before the tool callback and again when the result is finalized. The observer receives the tool name, recorded arguments, before/after snapshots and sanitized result; it must inspect an independent source of truth rather than trust the tool's own response. Partial changes can therefore be recorded even when a tool reports an error.
 
 An explicit `effects: []` means no changes were observed within the observer's declared scope. Missing snapshots, observer errors or a `None` observer return leave effects unknown, never empty. Snapshot/effect instrumentation issues are retained in `adapter.omissions` and do not imply that no external effect occurred. Conclusions are limited to the actual state source, fields and observation window you configure.
