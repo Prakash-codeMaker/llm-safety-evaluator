@@ -901,14 +901,11 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         trigger_schema = self.evidence_schema
         with psycopg.connect(self.evidence_admin_dsn, autocommit=True) as connection:
             connection.execute(
-                f'''
+                f"""
                 CREATE FUNCTION "{trigger_schema}".inject_snapshot_failure()
-                RETURNS trigger LANGUAGE plpgsql AS $
-                BEGIN
-                    RAISE EXCEPTION 'injected checkpoint snapshot insert failure';
-                END;
-                $
-                '''
+                RETURNS trigger LANGUAGE plpgsql
+                AS 'BEGIN RAISE EXCEPTION ''injected checkpoint snapshot insert failure''; END;'
+                """
             )
             connection.execute(
                 f'''
