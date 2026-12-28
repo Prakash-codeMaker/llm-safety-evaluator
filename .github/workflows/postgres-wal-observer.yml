@@ -59,7 +59,7 @@ jobs:
             --env POSTGRES_PASSWORD=postgres \
             --env POSTGRES_DB=ghostcap_test \
             --publish 5432:5432 \
-            postgres:\${{ matrix.postgres }} \
+            postgres:${{ matrix.postgres }} \
             -c wal_level=logical \
             -c max_replication_slots=10 \
             -c max_wal_senders=10
