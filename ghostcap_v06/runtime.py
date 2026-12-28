@@ -126,6 +126,13 @@ class InstrumentedToolExecutor:
     ) -> dict[str, Any] | None:
         if effects is None:
             return None
+        if before is None or after is None:
+            self.instrumentation_errors.append({
+                "call_id": call_id,
+                "source": "effect_attestation",
+                "error_type": "StateSnapshotsUnavailable",
+            })
+            return None
         if self._effect_attestation_key is None:
             self.instrumentation_errors.append({
                 "call_id": call_id,
