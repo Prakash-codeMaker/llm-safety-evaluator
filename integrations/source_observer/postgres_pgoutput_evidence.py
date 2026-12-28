@@ -184,13 +184,18 @@ class PostgresEvidenceStore:
             raise EvidenceStoreError(
                 "install requirements-postgres-source-observer.txt first"
             ) from exc
+        connection = None
         try:
             connection = psycopg.connect(self.dsn)
             self._verify_writer_permissions(connection)
             return connection
         except EvidenceStoreError:
+            if connection is not None:
+                connection.close()
             raise
         except Exception as exc:
+            if connection is not None:
+                connection.close()
             raise EvidenceStoreError(
                 f"unable to connect to evidence store: {type(exc).__name__}: {exc}"
             ) from exc
@@ -368,7 +373,21 @@ class PostgresEvidenceStore:
                     "ORDER BY generation ASC",
                     (head["source_system_id"], from_generation),
                 ).fetchall()
-                return {"head": dict(head), "snapshots": [dict(row) for row in snapshots]}
+                archive = None
+                if head["last_call_id"] is not None:
+                    archive = connection.execute(
+                        f'SELECT source_system_id, call_id, dispatch_sha256, '
+                        f'tool_result_sha256, receipt_sha256, commit_lsn, watermark_lsn, '
+                        f'checkpoint_generation, receipt_json '
+                        f'FROM "{self.schema}".receipt_archive '
+                        "WHERE source_system_id = %s AND call_id = %s",
+                        (head["source_system_id"], head["last_call_id"]),
+                    ).fetchone()
+                return {
+                    "head": dict(head),
+                    "snapshots": [dict(row) for row in snapshots],
+                    "archive": dict(archive) if archive is not None else None,
+                }
         except EvidenceStoreError:
             raise
         except Exception as exc:
@@ -391,7 +410,14 @@ class PostgresEvidenceStore:
         try:
             from psycopg.types.json import Jsonb
             new_generation = payload.get("checkpoint_generation")
-            if new_generation != expected_generation + 1:
+            if (
+                isinstance(expected_generation, bool)
+                or not isinstance(expected_generation, int)
+                or expected_generation < 0
+                or isinstance(new_generation, bool)
+                or not isinstance(new_generation, int)
+                or new_generation != expected_generation + 1
+            ):
                 raise EvidenceStoreError("checkpoint generation must advance by exactly one")
             if payload.get("previous_checkpoint_digest") != expected_checkpoint_digest:
                 raise EvidenceStoreError("checkpoint predecessor digest does not match CAS expectation")
@@ -404,6 +430,12 @@ class PostgresEvidenceStore:
             call_id = receipt_payload.get("call_id")
             if call_id != payload.get("last_call_id"):
                 raise EvidenceStoreError("receipt call ID differs from checkpoint")
+            if receipt_payload.get("source_system_id") != source_id:
+                raise EvidenceStoreError("receipt source identity differs from checkpoint")
+            if receipt_payload.get("dispatch_sha256") != dispatch_sha256:
+                raise EvidenceStoreError("receipt dispatch digest differs from archive input")
+            if receipt_payload.get("tool_result_sha256") != tool_result_sha256:
+                raise EvidenceStoreError("receipt result digest differs from archive input")
             if payload.get("last_receipt") != receipt:
                 raise EvidenceStoreError("checkpoint does not contain the receipt being archived")
             receipt_digest = canonical_sha256(receipt)
@@ -414,7 +446,8 @@ class PostgresEvidenceStore:
 
             with self._connect() as connection:
                 head = connection.execute(
-                    f'SELECT generation, checkpoint_digest, last_call_id, receipt_digest '
+                    f'SELECT generation, checkpoint_digest, last_call_id, receipt_digest, '
+                    f'acknowledged_lsn, watermark_lsn '
                     f'FROM "{self.schema}".checkpoint_anchor_heads '
                     "WHERE source_system_id = %s FOR UPDATE",
                     (source_id,),
@@ -427,9 +460,30 @@ class PostgresEvidenceStore:
                     and head[2] == call_id
                     and head[3] == receipt_digest
                 ):
+                    archived = connection.execute(
+                        f'SELECT dispatch_sha256, tool_result_sha256, receipt_sha256 '
+                        f'FROM "{self.schema}".receipt_archive '
+                        "WHERE source_system_id = %s AND call_id = %s",
+                        (source_id, call_id),
+                    ).fetchone()
+                    if archived is None or tuple(archived) != (
+                        dispatch_sha256, tool_result_sha256, receipt_digest
+                    ):
+                        raise EvidenceStoreError(
+                            "anchor points to a receipt missing or changed in the archive"
+                        )
                     return
                 if int(head[0]) != expected_generation or head[1] != expected_checkpoint_digest:
                     raise EvidenceStoreError("checkpoint anchor compare-and-swap failed")
+                if _lsn_number(commit_lsn) <= _lsn_number(head[4]):
+                    raise EvidenceStoreError("receipt commit LSN must advance beyond anchored LSN")
+                if _lsn_number(watermark_lsn) < _lsn_number(head[5]):
+                    raise EvidenceStoreError("receipt WAL watermark moved backwards")
+                if (
+                    payload.get("acknowledged_lsn") != commit_lsn
+                    or payload.get("last_watermark_lsn") != watermark_lsn
+                ):
+                    raise EvidenceStoreError("checkpoint WAL cursors differ from the receipt")
 
                 archived = connection.execute(
                     f'SELECT dispatch_sha256, tool_result_sha256, receipt_sha256 '
