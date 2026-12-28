@@ -37,9 +37,12 @@ Create the evidence database on a separately administered PostgreSQL server. Cre
 CREATE ROLE ghostcap_evidence_writer
   LOGIN PASSWORD '<store this outside the repository>'
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE DATABASE ghostcap_evidence_db;
+GRANT CONNECT ON DATABASE ghostcap_evidence_db
+  TO ghostcap_evidence_writer;
 ```
 
-Apply `integrations/source_observer/sql/001_pgoutput_evidence_store_v15.sql` as the evidence database administrator. The administrator, not the runtime writer, must own the schema and all evidence tables. The migration creates:
+Connect to `ghostcap_evidence_db` as its administrator, then apply `integrations/source_observer/sql/001_pgoutput_evidence_store_v15.sql` as the evidence database administrator. The administrator, not the runtime writer, must own the schema and all evidence tables. The migration creates:
 
 - `checkpoint_anchor_heads`: one current head per source/slot, advanced with a generation + digest compare-and-swap;
 - `checkpoint_snapshots`: a signed, append-only snapshot for every generation; and
@@ -60,7 +63,15 @@ observer = DurablePostgresPgoutputObserver(
     evidence_dsn=os.environ["GHOSTCAP_PGOUTPUT_EVIDENCE_DSN"],
     evidence_schema="ghostcap_evidence",
 )
+
+# First-time setup (or explicit one-time v1.4 migration) only:
+observer.initialize(bootstrap_evidence_anchor=True)
+
+# Normal restarts after the remote anchor exists:
+observer.initialize()
 ```
+
+The bootstrap flag is deliberately per-call. If both the local checkpoint and external anchor are absent, initialization fails closed unless first-time bootstrap is explicitly requested. If an anchor had existed but is now missing, the observer refuses to create a replacement history. A valid older signed local checkpoint is reconciled from the current external anchor, not accepted as the latest state.
 
 The constructor defaults to rejecting an evidence DSN on the same PostgreSQL server as the source. The `allow_same_evidence_server_for_testing=True` override is only for local/CI integration tests; never enable it in a deployment. The migration can also be rendered for a custom schema/role by calling `render_evidence_schema_sql(schema, writer_role)` and applying the result as the external database administrator.
 
