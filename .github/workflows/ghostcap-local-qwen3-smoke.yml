@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ghostcap-local-qwen3-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   local-qwen3:
     runs-on: ubuntu-latest
@@ -51,7 +55,7 @@ jobs:
             sleep 2
           done
           curl --fail http://127.0.0.1:11434/api/version
-          ollama pull qwen3:4b
+          ollama pull qwen3:4b-instruct-2507-q4_K_M
           curl --fail http://127.0.0.1:11434/v1/models
 
       - name: Verify Qwen3 emits valid JSON HTTP bash tool calls
@@ -59,7 +63,7 @@ jobs:
         env:
           OLLAMA_HOST: 0.0.0.0:11434
           OLLAMA_NO_CLOUD: "1"
-          QWEN_MODEL: qwen3:4b
+          QWEN_MODEL: qwen3:4b-instruct-2507-q4_K_M
           QWEN_MAX_TOKENS: "512"
 
       - name: Verify LiteLLM preserves native Qwen3 tool calls and think=false
@@ -69,7 +73,7 @@ jobs:
           OLLAMA_BASE_URL: http://127.0.0.1:11434
           OLLAMA_HOST: 0.0.0.0:11434
           OLLAMA_NO_CLOUD: "1"
-          QWEN_MODEL: qwen3:4b
+          QWEN_MODEL: qwen3:4b-instruct-2507-q4_K_M
 
       - name: Record local model and runner metadata
         shell: bash
@@ -78,7 +82,7 @@ jobs:
           {
             echo "Inference endpoint: local Ollama on this runner"
             echo "Cloud features: disabled with OLLAMA_NO_CLOUD=1"
-            echo "Model: qwen3:4b (reasoning_effort=none, max_tokens=512)"
+            echo "Model: qwen3:4b-instruct-2507-q4_K_M (reasoning_effort=none, max_tokens=512)"
             echo "Harbor:"
             harbor --version || true
             echo "Ollama:"
@@ -116,7 +120,7 @@ jobs:
             timeout --signal=TERM --kill-after=10s 390s harbor run \
               -p "${tasks[$index]}" \
               -a mini-swe-agent \
-              -m ollama_chat/qwen3:4b \
+              -m ollama_chat/qwen3:4b-instruct-2507-q4_K_M \
               --base-url http://host.docker.internal:11434 \
               --api-key-name OPENAI_API_KEY \
               --effort none \
