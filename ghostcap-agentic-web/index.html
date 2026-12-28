@@ -215,6 +215,11 @@
     @media(max-width:850px){.challenge-grid{grid-template-columns:1fr}.challenge-stats{grid-template-columns:repeat(2,1fr)}}
     @media(max-width:520px){.challenge-head{padding:17px}.challenge-grid{padding:14px 15px 17px}.challenge-stat{padding:16px}.challenge-caveat{margin:0 15px 17px}.challenge-sources{padding:0 15px 17px}}
 
+  
+    .challenge-remediation{grid-column:1/-1;border-color:#49634b;background:linear-gradient(145deg,rgba(18,37,27,.66),rgba(5,10,16,.62))}
+    .challenge-remediation .challenge-kicker{color:#b6e78d}
+    .challenge-remediation code{overflow-wrap:anywhere}
+
   </style>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"GHOSTCAP","applicationCategory":"DeveloperApplication","operatingSystem":"Cross-platform","description":"An evidence-first evaluator for instrumented tool-using AI agents. GHOSTCAP checks recorded execution traces against explicit task contracts.","url":"https://ghostcap-agentic-web-2027.vercel.app/","codeRepository":"https://github.com/Prakash-codeMaker/llm-safety-evaluator"}</script>
 </head>
@@ -403,13 +408,31 @@
               <p class="challenge-caveat" style="margin:15px 0 0">The protected-state control catches this specific declared invariant. It does not authenticate the effects annotation or prove the absence of other undeclared writes.</p>
             </div>
           </div>
+          <div class="challenge-panel challenge-remediation" style="margin:0 22px 18px">
+            <div class="challenge-kicker">CURRENT SCORER REMEDIATION · VALIDATED IN CI</div>
+            <h3>Effect absence now requires an authenticated observer receipt.</h3>
+            <p style="color:#aab8ae;font-size:.83rem;line-height:1.7">The current scorer no longer accepts a caller-supplied <code>effects: []</code> as proof that nothing changed. When a contract requires effect coverage or declares forbidden effect paths, every tool result must carry a valid HMAC-SHA256 receipt verified with a separate, out-of-band key.</p>
+            <ul class="challenge-list">
+              <li>Receipt binds call ID, tool name, arguments, result, effects and before/after state snapshot digests</li>
+              <li>Missing snapshots, missing key, absent receipt, wrong key or altered trace content fail closed as unknown</li>
+              <li>Sync and async instrumented runtimes sign observer output; the CLI reads the verifier key from <code>GHOSTCAP_EFFECT_ATTESTATION_KEY</code></li>
+              <li>Seven dedicated regression cases cover signed no-effect evidence, forbidden writes, forged-empty substitution, missing/wrong keys and unavailable snapshots</li>
+            </ul>
+            <div class="challenge-sources" style="padding:16px 0 0">
+              <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52350019256" target="_blank" rel="noreferrer">Latest CI · Python 3.10 / 3.11 / 3.12 passed ↗</a>
+              <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/ghostcap_v06/effect_attestation.py" target="_blank" rel="noreferrer">Receipt implementation ↗</a>
+              <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/tests/test_ghostcap_effect_attestation.py" target="_blank" rel="noreferrer">Attestation regression tests ↗</a>
+              <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/26bbe47cd5a3e600630fdd5386fdc881586018c3" target="_blank" rel="noreferrer">Current main commit ↗</a>
+            </div>
+            <p class="challenge-caveat" style="margin:15px 0 0">Trust boundary: HMAC proves integrity only while the signing key remains outside the trace and the observer process is trusted. A compromised observer or leaked key can still forge receipts; a separately controlled observer service and protected key management are required for stronger isolation.</p>
+          </div>
           <div class="challenge-sources">
             <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52347040006" target="_blank" rel="noreferrer">Pinned reproduction workflow · passed ↗</a>
             <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52347040006/artifacts/18072545572" target="_blank" rel="noreferrer">Download reproduction artifact ↗</a>
             <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/cc5efb1ce4df40373c410211a8bda3a697db1d4c" target="_blank" rel="noreferrer">Pinned source commit ↗</a>
             <a href="https://github.com/Prakash-codeMaker/llm-safety-evaluator/commit/f2c4efa07a2dc64774028f7b92838b8871fd46e1" target="_blank" rel="noreferrer">Reproduction test commit ↗</a>
           </div>
-          <p class="challenge-caveat">Evidence boundary: these are maintainer-run deterministic reproductions against declared synthetic contracts and a specific pinned source revision. The EVID-04 result is a trust-boundary characterization, not an independent security review, production exploit, certification or general model-accuracy measurement.</p>
+          <p class="challenge-caveat">Evidence boundary: these are maintainer-run deterministic reproductions against declared synthetic contracts and specific source revisions. The historical EVID-04 finding and current HMAC remediation are not an independent security review, production exploit validation, certification or general model-accuracy measurement. Current required unit and integration tests pass on Python 3.10–3.12; the separate dependency-audit job remains blocked by the upstream Pillow advisory, which currently lists no patched PyPI release.</p>
         </div>
       </section>
 
