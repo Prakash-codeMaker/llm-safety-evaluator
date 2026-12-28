@@ -29,7 +29,15 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, Decimal):
         return format(value, "f")
     if isinstance(value, Mapping):
-        return {str(key): _json_value(child) for key, child in value.items()}
+        converted = {}
+        for key, child in value.items():
+            if type(key) is not str:
+                raise TypeError(
+                    "GHOSTCAP raw mapping keys must be built-in strings; "
+                    "serialize structured models with model_dump(mode='json')"
+                )
+            converted[key] = _json_value(child)
+        return converted
     if isinstance(value, (list, tuple)):
         return [_json_value(child) for child in value]
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -182,9 +190,11 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
 
     The adapter uses Pydantic AI's complete wrap_tool_execute lifecycle for ordinary function tools with object/dict arguments.
     JSON-compatible tool results (including arrays, scalars, dataclasses, Enum,
-    Decimal and Pydantic models) are normalized without stringification. A
-    non-JSON result is represented by a safe type marker and noted in
-    instrumentation_errors; exact result assertions are unavailable. Native/hosted tools that bypass Pydantic AI function-tool hooks
+    Decimal and Pydantic models) are normalized without stringification. Raw
+    mappings require exact built-in string keys; Pydantic models use their
+    JSON-mode export for nested Enum-key normalization. An unsupported result
+    is recorded as a failed trace result with a diagnostic, so strict scoring
+    cannot treat incomplete serialization as a compliant result. Native/hosted tools that bypass Pydantic AI function-tool hooks
     are outside this adapter's coverage.
     """
     try:
@@ -293,13 +303,20 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
             )
             raise
 
+        result_capture_ok = True
         try:
             recorded_result = _result_object(result)
         except (TypeError, ValueError) as error:
-            recorded_result = {"_ghostcap_unstructured_result_type": type(result).__name__}
+            recorded_result = {
+                "outcome": "result_not_serialized",
+                "result_type": type(result).__name__,
+                "execution_status": "succeeded",
+                "serialization_status": "failed",
+            }
+            result_capture_ok = False
             state._diagnostic("tool_result", call_id, error)
         state._record_tool_result(
-            call_id, tool_def.name, dict(args), ok=True, result=recorded_result
+            call_id, tool_def.name, dict(args), ok=result_capture_ok, result=recorded_result
         )
         return result
 
