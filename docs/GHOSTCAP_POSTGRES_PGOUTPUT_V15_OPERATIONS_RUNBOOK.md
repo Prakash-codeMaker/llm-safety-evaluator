@@ -1,0 +1,261 @@
+# GHOSTCAP v1.5 — PostgreSQL pgoutput operations and recovery runbook
+
+**Status:** operational procedure for the v1.5 reference implementation. It is not a disaster-recovery certification or an HA guarantee.  
+**Applies to:** one PostgreSQL source database, one serialized observer, a local signed checkpoint, and (when enabled) a separately administered PostgreSQL evidence database.  
+**Evidence invariant:** never advance a logical slot past the highest WAL position covered by durable signed evidence. Never reset an evidence anchor to make a failed deployment appear healthy.
+
+## 1. Operating boundaries
+
+The v1.5 observer has two operating modes:
+
+- **Local-checkpoint mode:** the checkpoint is signed and atomically replaced on one host. It is crash-resumable for the tested checkpoint/slot boundary, but it is not rollback-resistant. A valid old signed file can still be replayed.
+- **Anchored mode:** the observer stores each receipt, a signed checkpoint snapshot, and a monotonic anchor-head update in one transaction on an external PostgreSQL evidence database. It then fsyncs the local checkpoint and acknowledges the source logical slot.
+
+Anchored mode requires all of the following:
+
+1. The evidence PostgreSQL server is separate from the source PostgreSQL server.
+2. Evidence database administration, credentials, backups, and retention are controlled separately from the source/observer host.
+3. The runtime evidence role is a non-superuser, does not own the evidence schema/tables, and has only the grants from `001_pgoutput_evidence_store_v15.sql`.
+4. The signing key is available, owner-only, backed up through an approved key-management process, and not stored in the repository.
+5. There is only one active observer for a given checkpoint/slot. The local lock serializes processes sharing the same checkpoint path; it is not a distributed lock across different hosts.
+
+The DSN address/port comparison is a guardrail, not proof of independent control. A proxy, pooler, DNS alias, shared administrator, shared backup account, or shared host can undermine the intended separation. Production owners must review the actual infrastructure and trust boundaries.
+
+**Not supported as an automatic recovery promise:** transparent primary failover, logical-slot synchronization across replicas, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, or multi-observer active/active operation. PostgreSQL 16/17/18 CI success covers the tested single-primary integration fixtures only.
+
+## 2. Provisioning and controlled startup
+
+### Evidence database
+
+Provision the evidence database on a separately administered PostgreSQL server. Create a dedicated writer login, grant it CONNECT to the evidence database, then apply:
+
+`integrations/source_observer/sql/001_pgoutput_evidence_store_v15.sql`
+
+as the evidence database administrator. The administrator must remain the owner of the schema and every evidence table. The application writer must not receive schema CREATE, table UPDATE/DELETE/TRUNCATE on snapshots or receipts, or ownership.
+
+Keep the evidence DSN in a secret manager or protected environment variable:
+
+```text
+GHOSTCAP_PGOUTPUT_EVIDENCE_DSN=<writer-role connection string>
+```
+
+Do not commit connection strings, passwords, private signing keys, or backup credentials.
+
+### First-time initialization
+
+Run the observer initialization before accepting source-effect operations:
+
+```python
+observer.initialize(bootstrap_evidence_anchor=True)
+```
+
+The explicit flag is required only for first-time provisioning or the approved one-time migration of an existing v1.4 local checkpoint into a new external anchor. Confirm that the evidence anchor has generation zero and that the source logical slot matches the returned slot name.
+
+### Normal restart
+
+After the anchor exists, restart with:
+
+```python
+observer.initialize()
+```
+
+Do not keep passing the bootstrap flag as a general recovery shortcut. If the external anchor has disappeared after it was established, initialization must fail closed. Do not create a replacement anchor or reset its generation.
+
+### Startup checklist
+
+- Confirm source database, schema, publication, source identity and slot name against the deployment record.
+- Confirm the evidence DSN reaches the separately administered evidence server.
+- Confirm the evidence writer grants and non-ownership using the deployment migration and runtime permission checks.
+- Confirm the signing key is the expected key and has not been regenerated.
+- Confirm one observer process owns the checkpoint path and slot.
+- Run `observer.initialize()` for normal recovery.
+- Run `observer.inspect_wal_health(min_safe_wal_bytes=<operator-set threshold>)` and retain the full report.
+- Do not enable source-effect traffic until initialization and the agreed health policy pass.
+
+## 3. Routine monitoring
+
+Run a read-only health inspection on a regular operator-defined cadence and before/after deployments or planned database maintenance:
+
+```python
+report = observer.inspect_wal_health(
+    min_safe_wal_bytes=YOUR_APPROVED_LOW_WATER_BYTES
+)
+```
+
+The threshold is an operator policy, not a universal number. Choose it using write volume, catch-up capacity, WAL storage capacity, backup/replication behavior, and the organization's incident response objectives.
+
+Track and alert on:
+
+| Signal | Interpretation / response |
+|---|---|
+| `status = failed` | Stop new source-effect operations and investigate the named identity, slot, WAL or cursor failure. |
+| `status = critical` | Treat as an urgent WAL-retention incident; involve the DBA and resolve the underlying cause without dropping or skipping the slot. |
+| `status = warning` | Review the warning and recovery requirement; do not ignore a growing checkpoint/slot gap. |
+| `wal_status` | `lost` is an evidence gap; `unreserved` is critical; `extended` is reported as a warning by the evaluator. |
+| `safe_wal_size_bytes` | Remaining WAL headroom reported by PostgreSQL when that column is supported. A missing metric is not zero. |
+| `retained_wal_bytes` | Current WAL LSN minus the slot restart LSN; use it as a trend, not as a host disk-space measurement. |
+| Checkpoint generation/digest | Compare with the external anchor head and latest signed snapshot. A mismatch is a stop condition. |
+| Latest receipt/archive | Compare source identity, call ID, receipt digest, dispatch/result digests, commit LSN, watermark and generation. |
+| Observer last-success time | Alert when it exceeds the locally approved service objective. |
+
+The health method is read-only. It does not create, drop, recreate, or advance a slot. Its WAL-retention report is not a substitute for host-level disk, archive, replica, or backup monitoring.
+
+### Evidence database read-only checks
+
+Run the following as the evidence database administrator or an authorized read-only auditor, substituting the actual schema and source identity:
+
+```sql
+SELECT source_system_id, database_name, slot_name, generation,
+       checkpoint_digest, acknowledged_lsn, watermark_lsn,
+       last_call_id, receipt_digest, updated_utc
+FROM ghostcap_evidence.checkpoint_anchor_heads;
+
+SELECT source_system_id, generation, previous_checkpoint_digest,
+       checkpoint_digest
+FROM ghostcap_evidence.checkpoint_snapshots
+ORDER BY source_system_id, generation;
+
+SELECT source_system_id, call_id, dispatch_sha256,
+       tool_result_sha256, receipt_sha256, commit_lsn,
+       watermark_lsn, checkpoint_generation
+FROM ghostcap_evidence.receipt_archive
+ORDER BY source_system_id, checkpoint_generation;
+```
+
+For the source database, inspect the slot without changing it:
+
+```sql
+SELECT slot_name, plugin, slot_type, database, temporary, active,
+       restart_lsn, confirmed_flush_lsn, wal_status, safe_wal_size
+FROM pg_catalog.pg_replication_slots
+WHERE slot_name = '<configured_slot_name>';
+```
+
+On PostgreSQL versions that do not expose `safe_wal_size`, omit that column from the manual query. Never update PostgreSQL catalog tables directly.
+
+## 4. Incident response — universal first actions
+
+For any unexpected status, anchor mismatch, slot change, failover, or evidence database outage:
+
+1. Stop admitting new source-effect operations through this observer. Do not assume a committed source write has a signed receipt until the observe call returns successfully.
+2. Preserve the source database, evidence database, local checkpoint, signing key, logs, deployment configuration and relevant backups. Make forensic copies without overwriting the originals.
+3. Record UTC time, current primary identity, PostgreSQL version, database/source identity, slot name, checkpoint generation/digest, anchor generation/digest, latest call ID and current WAL/slot LSNs.
+4. Capture the read-only WAL-health report and the evidence-store rows before attempting recovery.
+5. Do not drop/recreate the slot, advance an LSN manually, reset the anchor, generate a replacement signing key, or edit checkpoint JSON to bypass a failed check.
+6. Assign one incident owner and one DBA/evidence-store owner. Keep the observer stopped until the relevant procedure below has been approved.
+
+A failed observer call after the source transaction committed means the business/source transaction may already exist while its receipt is not yet durable. Preserve the exact original dispatch and tool-result payload if available. Do not invent a replacement call ID or alter the result to force an observation.
+
+## 5. Incident procedures
+
+### A. Low WAL headroom or `wal_status = unreserved`
+
+1. Treat the report as critical and notify the source DBA immediately.
+2. Check `restart_lsn`, `confirmed_flush_lsn`, current WAL LSN, `safe_wal_size`, `max_slot_wal_keep_size`, source write rate, disk headroom, replica/archive health, and observer progress.
+3. Determine whether the observer is healthy and can catch up. If it is healthy, prioritize restoring its ability to process the existing slot safely. Do not create a second consumer for the same slot.
+4. If storage exhaustion is imminent, the DBA must decide how to protect database availability while preserving evidence. Pausing the observer does not release retained WAL and can make the retention gap larger.
+5. Do not drop the slot or move its cursor to free disk. That would discard the evidence stream.
+6. Re-run the health check after the DBA-approved remediation and retain both before/after reports.
+
+### B. `wal_status = lost`, missing slot, or slot identity mismatch
+
+Treat this as a possible permanent gap in the logical evidence stream.
+
+1. Stop the observer and source-effect operations that depend on its receipts.
+2. Preserve the external anchor, all checkpoint snapshots, the full receipt archive, source logs and backups.
+3. Compare the latest anchor and snapshot chain with the local checkpoint. Record the highest acknowledged LSN and signed watermark. Do not lower either value.
+4. Ask the DBA to determine whether the slot is truly lost, was removed, belongs to another database/primary, or is merely being inspected on the wrong server.
+5. Do not silently recreate a slot with the same name. A newly created slot starts at a new position and cannot prove the missing WAL interval.
+6. The current implementation does not provide an automatic continuity-preserving rebaseline after slot loss. Resumption requires a separately reviewed evidence-gap procedure and a new, explicitly identified lineage or migration design. Keep the prior anchor and receipts immutable.
+
+### C. Primary restart, promotion, failover, or restore
+
+1. Keep the observer paused while the DBA establishes which server is authoritative.
+2. Confirm the new primary's database identity, source metadata, publication definition, logical slot identity/state, WAL retention and replication-slot synchronization. Do not infer slot continuity solely from matching hostnames or database names.
+3. Compare the new primary's slot cursor with the externally anchored acknowledged LSN and signed watermark.
+4. If the slot is missing, lost, behind in an unexplained way, ahead of the signed watermark, or attached to a different source identity, stop. Treat it using procedure B or E as appropriate.
+5. Resume only after a reviewed failover procedure demonstrates that the exact source lineage and required WAL interval remain available.
+6. The v1.5 integration matrix tests a single primary; it does not certify transparent failover or logical-slot HA.
+
+### D. Evidence database unavailable or anchor transaction fails
+
+1. Stop new source-effect operations that require receipts. The observer must fail before advancing the logical slot when the external evidence transaction cannot complete.
+2. Preserve the exact dispatch and tool result for any source transaction that already committed but has not yet received a returned receipt.
+3. Restore the evidence database through its approved availability/backup process. Do not initialize a replacement evidence database from only the local checkpoint.
+4. Verify that the anchor head, signed snapshot history and receipt archive are mutually consistent before restarting.
+5. Retry the exact same call ID, dispatch and tool result only after the evidence store is healthy. The transaction protocol is designed to recover the case where the remote commit succeeded but the process did not write the local checkpoint.
+6. If the evidence database was restored to an older point than the source/checkpoint state, stop for a coordinated recovery review. Do not reset the source checkpoint or anchor to the older point.
+
+### E. Anchor/checkpoint/archive mismatch or broken snapshot chain
+
+1. Stop the observer and preserve copies of all artifacts.
+2. Record the first generation and digest that disagree, plus the associated call ID and archive row.
+3. Verify that the expected signing key is in use and that the evidence database was not restored to a different recovery point.
+4. Do not delete an archive row, edit a snapshot, change an anchor-head digest, or rerun bootstrap.
+5. Require an independent reviewer to reconcile the source WAL, signed snapshot chain, archive and database restore history. Any approved correction must be additive and preserve the original records.
+
+### F. Local checkpoint missing, stale, corrupt, or rolled back
+
+**Anchored mode:**
+
+1. Confirm the external evidence database is available and points to the expected source/slot.
+2. Restore the expected signing key.
+3. Preserve the current local file before any recovery attempt.
+4. Run normal `observer.initialize()` without the bootstrap flag. The observer verifies the external chain and can restore a missing or stale local checkpoint from the latest anchored signed snapshot.
+5. If the checkpoint signature, predecessor chain, archive or anchor head does not verify, stop and use procedure E.
+
+A stale but valid checkpoint is not permission to roll the anchor backward. A corrupt or arbitrary checkpoint must not be hand-edited.
+
+**Local-checkpoint-only mode:** there is no external source of freshness. Restoring a backup may restore an older validly signed state. Treat the recovery as a potential evidence gap and do not claim rollback resistance.
+
+### G. Signing key missing, changed, or suspected compromised
+
+1. Stop the observer. Do not generate a new key and reuse the old checkpoint/anchor lineage.
+2. Preserve the old key file, public-key identity, checkpoint, external snapshots and archive under incident controls.
+3. Restore the exact expected key from the approved key backup if its integrity can be established.
+4. If the key is compromised or permanently lost, the existing signature chain cannot be safely continued by simply swapping keys. Require an independently reviewed key-rotation and evidence-lineage migration plan.
+5. Preserve old signatures and receipts; do not re-sign old data and present it as original evidence.
+
+### H. Evidence archive or anchor backup restore
+
+1. Restore the evidence database using the approved recovery point and preserve the restore metadata.
+2. Check that every generation from the trusted starting point to the anchor head exists in order, each predecessor digest matches, and every snapshot signature verifies.
+3. Check that the head's latest call ID and receipt digest correspond to the receipt archive row and checkpoint payload.
+4. Compare the evidence acknowledged LSN/watermark with the source slot and local checkpoint.
+5. If the evidence restore is behind the source/anchor, do not accept new writes or reset the anchor. Coordinate a source/evidence restore-point reconciliation with the DBA and evidence owner.
+
+## 6. Recovery completion checklist
+
+Before returning to service, record affirmative answers for all applicable items:
+
+- [ ] Correct source database, source identity, schema, publication and slot confirmed.
+- [ ] Evidence database is available and under its separate administration boundary.
+- [ ] Expected signing key restored and verified.
+- [ ] Snapshot generations are contiguous and signatures/digests/predecessors verify.
+- [ ] Anchor head matches the latest snapshot and latest receipt archive row.
+- [ ] Local checkpoint matches the trusted snapshot or has been restored by normal anchored initialization.
+- [ ] Slot exists, is logical/pgoutput, is inactive when inspected, is not lost, and its cursor does not exceed the signed watermark.
+- [ ] WAL headroom and host disk/archive/replica status meet the operator's approved thresholds.
+- [ ] The exact pending dispatch/result is available for any already-committed but not-yet-observed source transaction.
+- [ ] A second operator reviewed the recovery record and approved resumption.
+
+Keep the incident timeline, SQL results, health reports, selected backup identifiers, generation/digest values, and operator approvals with the evidence record.
+
+## 7. Explicit prohibited shortcuts
+
+Never use these actions as generic recovery:
+
+- `pg_drop_replication_slot` followed by recreation under the same evidence lineage;
+- manually changing `confirmed_flush_lsn`, setting a slot cursor, skipping WAL, or editing PostgreSQL system catalogs;
+- deleting or rewriting receipt archive/snapshot history;
+- lowering checkpoint generation, digest, acknowledged LSN or watermark;
+- rerunning `initialize(bootstrap_evidence_anchor=True)` to override a missing established anchor;
+- swapping the signing key without a reviewed lineage migration;
+- describing a lost WAL interval as successfully observed;
+- resuming source-effect traffic while the anchor/archive integrity is uncertain.
+
+## 8. Version and assurance statement
+
+The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary integration scenarios. It does not prove production HA, organizational separation, backup independence, host-level durability under every storage failure, or independent security certification.
+
+Operators must validate this runbook against their actual PostgreSQL topology, WAL settings, backup/restore design, secret management, data-retention rules and incident-response policy before production use.
