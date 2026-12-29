@@ -105,7 +105,7 @@ jobs:
           done
           docker logs ghostcap-postgres
           exit 1
-      - name: Start separately administered evidence PostgreSQL
+      - name: Start separate evidence PostgreSQL instance
         run: |
           docker run --detach --name ghostcap-postgres-evidence \
             --network ghostcap-ha \
