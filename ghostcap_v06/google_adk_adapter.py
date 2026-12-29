@@ -326,15 +326,18 @@ class GoogleADKAdapter:
         if not isinstance(tool_name, str) or not tool_name:
             tool_name = type(tool).__name__
 
-        result = (
-            tool_response
-            if self.result_sanitizer is None
-            else self.result_sanitizer(tool_name, tool_response)
-        )
         result_capture_ok = True
         try:
+            result = (
+                tool_response
+                if self.result_sanitizer is None
+                else self.result_sanitizer(tool_name, tool_response)
+            )
             result_object = _object_value(result)
-        except (TypeError, ValueError):
+        except Exception as error:
+            # The business tool has completed, but a sanitizer/serializer
+            # failure is an instrumentation failure, not a tool execution error.
+            # Preserve execution success while failing closed on result capture.
             result_capture_ok = False
             result_object = {
                 "outcome": "result_not_serialized",
@@ -345,7 +348,8 @@ class GoogleADKAdapter:
             self.omissions.append({
                 "call_id": call_id,
                 "field": "tool.result",
-                "reason": "Tool completed, but its result was not serializable",
+                "reason": "Tool completed, but result sanitization or serialization failed",
+                "error_type": type(error).__name__,
             })
 
         self._finish_result(call_id, ok=result_capture_ok, result=result_object)
