@@ -1314,6 +1314,18 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         # rotates both the leader identity and bearer token. The observer role
         # has SELECT-only access to this table and cannot perform this update.
         with psycopg.connect(self.evidence_admin_dsn) as connection:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                connection.execute(
+                    f'UPDATE "{self.evidence_schema}".leadership_authorizations '
+                    "SET leadership_epoch = 2, leader_id = %s, token_sha256 = %s "
+                    "WHERE source_system_id = %s",
+                    (
+                        "primary-b",
+                        hashlib.sha256(token_a.encode("utf-8")).hexdigest(),
+                        source_system_id,
+                    ),
+                )
+            connection.rollback()
             updated = connection.execute(
                 f'UPDATE "{self.evidence_schema}".leadership_authorizations '
                 "SET leadership_epoch = 2, leader_id = %s, token_sha256 = %s, "
@@ -1416,6 +1428,54 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             ],
         )
         self.assertEqual(leader_b.store.load()["checkpoint_generation"], 2)
+
+        # An epoch with an expired lease is rejected before local checkpoint
+        # recovery or slot access, even when its token and ID match the row.
+        token_c = uuid.uuid4().hex + uuid.uuid4().hex
+        with psycopg.connect(self.evidence_admin_dsn) as connection:
+            connection.execute(
+                f'UPDATE "{self.evidence_schema}".leadership_authorizations '
+                "SET leadership_epoch = 3, leader_id = %s, token_sha256 = %s, "
+                "expires_at = clock_timestamp() - interval '1 second', "
+                "updated_utc = clock_timestamp()::text "
+                "WHERE source_system_id = %s AND leadership_epoch = 2",
+                (
+                    "primary-c",
+                    hashlib.sha256(token_c.encode("utf-8")).hexdigest(),
+                    source_system_id,
+                ),
+            )
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_before_expired_attempt = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (leader_b.slot_name,),
+            ).fetchone()[0]
+        leader_c = DurablePostgresPgoutputObserver(
+            self.config.observer_dsn,
+            self.schema,
+            self.config.publication_name,
+            self.key_file,
+            leader_b.store.path,
+            leader_b.slot_name,
+            evidence_dsn=leader_b.evidence_store.dsn,
+            evidence_schema=leader_b.evidence_store.schema,
+            allow_same_evidence_server_for_testing=True,
+            leadership_epoch=3,
+            leader_id="primary-c",
+            leadership_token=token_c,
+        )
+        with self.assertRaisesRegex(
+            CheckpointError, "leadership authorization is stale"
+        ):
+            leader_c.initialize()
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_after_expired_attempt = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (leader_b.slot_name,),
+            ).fetchone()[0]
+        self.assertEqual(slot_after_expired_attempt, slot_before_expired_attempt)
 
     def test_anchor_failure_prevents_postgres_slot_acknowledgement(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
