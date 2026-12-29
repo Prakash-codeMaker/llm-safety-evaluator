@@ -221,6 +221,7 @@ jobs:
         env:
           GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
           GHOSTCAP_V10_VERTICAL_SLICE_REPORT: artifacts/ghostcap-capture-to-wal-v10.json
+          GHOSTCAP_OPENAI_AGENTS_POSTGRES_V10_REPORT: artifacts/ghostcap-openai-agents-postgres-v10.json
         run: |
           python -m unittest \
             tests.test_ghostcap_postgres_capture_to_wal_v10 \
@@ -234,6 +235,14 @@ jobs:
         with:
           name: ghostcap-capture-to-wal-v10
           path: artifacts/ghostcap-capture-to-wal-v10.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload actual OpenAI Agents SDK capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-openai-agents-postgres-v10-pg${{ matrix.postgres }}
+          path: artifacts/ghostcap-openai-agents-postgres-v10.json
           if-no-files-found: ignore
           retention-days: 30
       - name: Run real evidence pg_dump/pg_restore recovery drill
