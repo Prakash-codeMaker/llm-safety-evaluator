@@ -744,7 +744,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
 
 
-    def _anchored_observer(self):
+    def _anchored_observer(self, *, failover_slot: bool = False):
         from psycopg import sql
         from psycopg.conninfo import make_conninfo
         from integrations.source_observer.postgres_pgoutput_evidence import (
@@ -801,6 +801,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             evidence_dsn=self.evidence_dsn,
             evidence_schema=self.evidence_schema,
             allow_same_evidence_server_for_testing=True,
+            failover_slot=failover_slot,
         )
 
     def _durable_observer(self):
@@ -1457,6 +1458,274 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 ).fetchone()[0],
                 1,
             )
+
+
+    @unittest.skipUnless(
+        os.environ.get("GHOSTCAP_RUN_PRIMARY_PROMOTION_DRILL") == "1",
+        "run only against the disposable primary/standby PostgreSQL CI pair",
+    )
+    def test_primary_promotion_preserves_or_rejects_logical_slot_continuity(self):
+        global ADMIN_DSN
+        import time
+        from psycopg.conninfo import make_conninfo
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+            DurablePostgresPgoutputObserver,
+        )
+        from integrations.source_observer.postgres_pgoutput_observer import (
+            SourceObserverError,
+        )
+
+        standby_dsn = os.environ["GHOSTCAP_POSTGRES_STANDBY_DSN"]
+        primary_container = os.environ.get(
+            "GHOSTCAP_POSTGRES_PRIMARY_CONTAINER", "ghostcap-postgres"
+        )
+        standby_container = os.environ.get(
+            "GHOSTCAP_POSTGRES_STANDBY_CONTAINER", "ghostcap-postgres-standby"
+        )
+        standby_admin_dsn = make_conninfo(
+            ADMIN_DSN, host="127.0.0.1", port=5434
+        )
+        with psycopg.connect(ADMIN_DSN) as connection:
+            server_version_num = int(
+                connection.execute("SHOW server_version_num").fetchone()[0]
+            )
+            primary_system_id = connection.execute(
+                "SELECT system_identifier::text FROM pg_control_system()"
+            ).fetchone()[0]
+        failover_slots_supported = server_version_num >= 170000
+
+        observer = self._anchored_observer(
+            failover_slot=failover_slots_supported
+        )
+        observer.initialize(bootstrap_evidence_anchor=True)
+        self._commit()
+        first_receipt = observer.observe(self.dispatch, self.result)
+        checkpoint_before = observer.store.load()
+        self.assertEqual(checkpoint_before["checkpoint_generation"], 1)
+        self.assertEqual(
+            checkpoint_before["slot_failover_enabled"],
+            failover_slots_supported,
+        )
+
+        deadline = time.monotonic() + 90
+        last_standby_state = None
+        while time.monotonic() < deadline:
+            with psycopg.connect(ADMIN_DSN) as primary:
+                primary_wal = primary.execute(
+                    "SELECT pg_current_wal_lsn()::text"
+                ).fetchone()[0]
+            with psycopg.connect(standby_dsn) as standby:
+                in_recovery, replay_lsn = standby.execute(
+                    "SELECT pg_is_in_recovery(), pg_last_wal_replay_lsn()::text"
+                ).fetchone()
+                if not in_recovery:
+                    self.fail("standby left recovery before the promotion drill")
+                if failover_slots_supported:
+                    standby.execute("SELECT pg_sync_replication_slots()")
+                    synced_slot = standby.execute(
+                        "SELECT failover, synced, confirmed_flush_lsn::text, "
+                        "restart_lsn::text, wal_status "
+                        "FROM pg_replication_slots WHERE slot_name = %s",
+                        (observer.slot_name,),
+                    ).fetchone()
+                else:
+                    synced_slot = None
+                last_standby_state = {
+                    "replay_lsn": replay_lsn,
+                    "primary_wal_lsn": primary_wal,
+                    "slot": synced_slot,
+                }
+            if replay_lsn is not None and (
+                int(replay_lsn.split("/")[0], 16) << 32
+                | int(replay_lsn.split("/")[1], 16)
+            ) >= (
+                int(primary_wal.split("/")[0], 16) << 32
+                | int(primary_wal.split("/")[1], 16)
+            ):
+                if not failover_slots_supported or (
+                    synced_slot is not None
+                    and synced_slot[0] is True
+                    and synced_slot[1] is True
+                    and synced_slot[4] in {"reserved", "extended"}
+                ):
+                    break
+            time.sleep(1)
+        else:
+            self.fail(
+                "standby did not reach the primary WAL and logical-slot sync point: "
+                + repr(last_standby_state)
+            )
+
+        # The primary is killed rather than cleanly shut down. The physical
+        # standby must already have replayed the receipt and, on PG17+, synced
+        # the failover-enabled logical slot before this point.
+        killed = subprocess.run(
+            ["docker", "kill", primary_container],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(killed.returncode, 0, killed.stderr)
+        promoted = subprocess.run(
+            [
+                "docker", "exec", "--user", "postgres", standby_container,
+                "bash", "-lc", 'pg_ctl -D "$PGDATA" promote -w -t 60',
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=75,
+        )
+        self.assertEqual(promoted.returncode, 0, promoted.stderr)
+
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            try:
+                with psycopg.connect(standby_admin_dsn) as connection:
+                    is_recovery = connection.execute(
+                        "SELECT pg_is_in_recovery()"
+                    ).fetchone()[0]
+                if not is_recovery:
+                    break
+            except Exception:
+                pass
+            time.sleep(1)
+        else:
+            self.fail("promoted standby did not become writable")
+
+        # From this point onward, fixture cleanup must target the promoted node.
+        ADMIN_DSN = standby_admin_dsn
+        with psycopg.connect(ADMIN_DSN) as connection:
+            promoted_system_id = connection.execute(
+                "SELECT system_identifier::text FROM pg_control_system()"
+            ).fetchone()[0]
+            self.assertEqual(promoted_system_id, primary_system_id)
+            promoted_slot = connection.execute(
+                "SELECT plugin, slot_type, database, temporary, active, "
+                "confirmed_flush_lsn::text, restart_lsn::text, wal_status "
+                "FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()
+
+        promoted_observer_dsn = make_conninfo(
+            self.config.observer_dsn, host="127.0.0.1", port=5434
+        )
+        promoted_app_dsn = make_conninfo(
+            self.config.app_dsn, host="127.0.0.1", port=5434
+        )
+        promoted_evidence_dsn = make_conninfo(
+            self.evidence_dsn, host="127.0.0.1", port=5434
+        )
+        promoted_observer = DurablePostgresPgoutputObserver(
+            promoted_observer_dsn,
+            self.schema,
+            self.config.publication_name,
+            self.key_file,
+            observer.store.path,
+            observer.slot_name,
+            evidence_dsn=promoted_evidence_dsn,
+            evidence_schema=self.evidence_schema,
+            allow_same_evidence_server_for_testing=True,
+            failover_slot=failover_slots_supported,
+        )
+
+        if not failover_slots_supported:
+            # PostgreSQL 16 has no built-in logical failover-slot sync. The
+            # correct result is a hard stop, not silent slot recreation.
+            checkpoint_before_recovery = observer.store.load()
+            with self.assertRaises((CheckpointError, SourceObserverError)):
+                promoted_observer.initialize()
+            self.assertEqual(observer.store.load(), checkpoint_before_recovery)
+            with psycopg.connect(ADMIN_DSN) as connection:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s",
+                        (observer.slot_name,),
+                    ).fetchone()
+                )
+            return
+
+        self.assertIsNotNone(
+            promoted_slot,
+            "PostgreSQL 17+ promotion must retain its synchronized logical slot",
+        )
+        self.assertEqual(promoted_slot[0], "pgoutput")
+        self.assertEqual(promoted_slot[1], "logical")
+        self.assertEqual(promoted_slot[2], self.database_name)
+        self.assertFalse(promoted_slot[3])
+        self.assertFalse(promoted_slot[4])
+        self.assertIn(promoted_slot[7], {"reserved", "extended"})
+
+        recovered = promoted_observer.initialize()
+        recovered_state = promoted_observer.store.load()
+        self.assertEqual(
+            recovered_state["checkpoint_digest"],
+            checkpoint_before["checkpoint_digest"],
+        )
+        self.assertEqual(
+            recovered_state["last_receipt"], first_receipt
+        )
+        self.assertEqual(
+            recovered_state["acknowledged_lsn"],
+            checkpoint_before["acknowledged_lsn"],
+        )
+        self.assertEqual(
+            recovered["acknowledged_lsn"],
+            checkpoint_before["acknowledged_lsn"],
+        )
+        self.assertEqual(
+            promoted_observer.observe(self.dispatch, self.result),
+            first_receipt,
+        )
+
+        # Prove that the promoted primary can continue with a fresh committed
+        # source transaction and a new signed receipt/archive generation.
+        next_dispatch = copy.deepcopy(self.dispatch)
+        next_dispatch["call_id"] += "-after-promotion"
+        next_dispatch["model_request_id"] += "-after-promotion"
+        next_dispatch["model_turn_index"] += 1
+        next_result = {
+            "refunded": True,
+            "order_id": "ORD-001",
+            "amount_minor": 5000,
+            "source_status": "refunded-after-promotion",
+        }
+        with begin_postgres_source_transaction(
+            promoted_app_dsn, self.schema, next_dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                "ORD-001",
+                {
+                    "id": "ORD-001",
+                    "status": "refunded-after-promotion",
+                    "amount_minor": 5000,
+                    "currency": "USD",
+                },
+            )
+            transaction.complete(next_result)
+        second_receipt = promoted_observer.observe(
+            next_dispatch, next_result
+        )
+        final_state = promoted_observer.store.load()
+        self.assertEqual(final_state["checkpoint_generation"], 2)
+        self.assertEqual(
+            final_state["last_call_id"], next_dispatch["call_id"]
+        )
+        self.assertEqual(final_state["last_receipt"], second_receipt)
+        with psycopg.connect(promoted_evidence_dsn) as connection:
+            anchor = connection.execute(
+                f'SELECT generation, checkpoint_digest, last_call_id '
+                f'FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+            archive_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+        self.assertEqual(
+            tuple(anchor),
+            (2, final_state["checkpoint_digest"], next_dispatch["call_id"]),
+        )
+        self.assertEqual(archive_count, 2)
 
 
     def test_tampered_checkpoint_is_rejected(self):
