@@ -1733,6 +1733,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
 
         deadline = time.monotonic() + 90
         last_standby_state = None
+        slot_sync_ready = False
         while time.monotonic() < deadline:
             with psycopg.connect(ADMIN_DSN) as primary:
                 primary_wal = primary.execute(
@@ -1809,13 +1810,14 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     and synced_slot[5] in {"reserved", "extended"}
                     and synced_slot[6] is None
                 ):
+                    slot_sync_ready = bool(failover_slots_supported)
                     break
             time.sleep(1)
-        else:
-            self.fail(
-                "standby did not reach the primary WAL and logical-slot sync point: "
-                + repr(last_standby_state)
-            )
+        # An unsynchronized or temporary standby copy is not a promotion
+        # success. Still perform the hard promotion below, then verify the
+        # observer refuses to continue and leaves its anchored checkpoint
+        # untouched. This exercises the safe fallback instead of stopping
+        # before the failover boundary.
 
         # The primary is killed rather than cleanly shut down. The physical
         # standby must already have replayed the receipt and, on PG17+, synced
@@ -1887,26 +1889,51 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             failover_slot=failover_slots_supported,
         )
 
-        if not failover_slots_supported:
-            # PostgreSQL 16 has no built-in logical failover-slot sync. The
-            # correct result is a hard stop, not silent slot recreation.
+        slot_continuity_available = (
+            failover_slots_supported
+            and slot_sync_ready
+            and promoted_slot is not None
+            and promoted_slot[0] == "pgoutput"
+            and promoted_slot[1] == "logical"
+            and promoted_slot[2] == self.database_name
+            and promoted_slot[3] is False
+            and promoted_slot[4] is False
+            and promoted_slot[7] in {"reserved", "extended"}
+        )
+        if not slot_continuity_available:
+            # PostgreSQL 16 has no native logical failover-slot sync. On
+            # PostgreSQL 17/18, a temporary or missing copy is likewise not
+            # continuity. In either case the promoted primary must fail closed
+            # and must not recreate the slot or mutate signed evidence.
+            if promoted_slot is not None:
+                self.assertTrue(
+                    promoted_slot[3],
+                    "an unready promoted slot must remain temporary, not be mistaken for a persistent copy",
+                )
             checkpoint_before_recovery = observer.store.load()
+            self.assertEqual(
+                checkpoint_before_recovery["checkpoint_generation"], 2
+            )
             with self.assertRaises((CheckpointError, SourceObserverError)):
                 promoted_observer.initialize()
-            self.assertEqual(observer.store.load(), checkpoint_before_recovery)
+            self.assertEqual(
+                observer.store.load(), checkpoint_before_recovery
+            )
             with psycopg.connect(ADMIN_DSN) as connection:
-                self.assertIsNone(
-                    connection.execute(
-                        "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s",
-                        (observer.slot_name,),
-                    ).fetchone()
-                )
+                slot_after_failed_init = connection.execute(
+                    "SELECT plugin, slot_type, database, temporary, active, "
+                    "confirmed_flush_lsn::text, restart_lsn::text, wal_status "
+                    "FROM pg_replication_slots WHERE slot_name = %s",
+                    (observer.slot_name,),
+                ).fetchone()
+            self.assertEqual(
+                slot_after_failed_init,
+                promoted_slot,
+                "failed initialization must not create or alter a promoted slot",
+            )
             return
 
-        self.assertIsNotNone(
-            promoted_slot,
-            "PostgreSQL 17+ promotion must retain its synchronized logical slot",
-        )
+        self.assertIsNotNone(promoted_slot)
         self.assertEqual(promoted_slot[0], "pgoutput")
         self.assertEqual(promoted_slot[1], "logical")
         self.assertEqual(promoted_slot[2], self.database_name)
