@@ -41,7 +41,7 @@ _ALLOWED_PATHS = {"/v1/responses", "/v1/chat/completions"}
 _MAX_BODY_BYTES = 8 * 1024 * 1024
 _REQUEST_HEADER_ALLOWLIST = {
     "accept", "content-type", "user-agent", "openai-beta",
-    "openai-organization", "openai-project",
+    "idempotency-key",
 }
 _RESPONSE_HEADER_ALLOWLIST = {
     "content-type", "date", "retry-after", "x-request-id",
@@ -299,7 +299,7 @@ class ProviderAPIProxy:
             "Accept-Encoding": "identity",
             "Connection": "close",
         }
-        for name in ("User-Agent", "OpenAI-Beta", "OpenAI-Organization", "OpenAI-Project"):
+        for name in ("User-Agent", "OpenAI-Beta", "Idempotency-Key"):
             value = client_headers.get(name)
             if value:
                 headers[name] = value
