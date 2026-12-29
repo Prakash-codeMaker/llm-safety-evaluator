@@ -68,14 +68,14 @@ class DependencyAuditTests(unittest.TestCase):
             (case_dir / "evidence").mkdir(parents=True)
             (case_dir / "task_prompt.md").write_text("do task", encoding="utf-8")
             (case_dir / "evidence" / "trace.json").write_text(
-                "hidden-model hidden-harness SAMPLE-001", encoding="utf-8"
+                "hidden-model Claude Code claude-code Claude SAMPLE-001", encoding="utf-8"
             )
             (case_dir / "gold_labels.json").write_text("{}", encoding="utf-8")
             manifest = sample / "review_sample_manifest.json"
             manifest.write_text(json.dumps({
                 "sample_model_alias": "hidden-model",
                 "cases": [{"case_id": "SAMPLE-001",
-                           "identity": {"task_id": "task", "harness": "hidden-harness"}}],
+                           "identity": {"task_id": "task", "harness": "claudecode"}}],
             }), encoding="utf-8")
             output = root / "out"
             output.mkdir()
@@ -90,7 +90,9 @@ class DependencyAuditTests(unittest.TestCase):
             self.assertFalse((output / "review_packet" / "MODERATOR_KEY.csv").exists())
             transformed = (output / "review_packet" / "B001" / "evidence" / "trace.json").read_text(encoding="utf-8")
             self.assertNotIn("hidden-model", transformed)
-            self.assertNotIn("hidden-harness", transformed)
+            self.assertNotIn("Claude Code", transformed)
+            self.assertNotIn("claude-code", transformed)
+            self.assertNotIn("Claude", transformed)
             self.assertIn("B001", transformed)
 
 
