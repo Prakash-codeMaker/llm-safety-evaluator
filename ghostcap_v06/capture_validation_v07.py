@@ -6,9 +6,11 @@ observation. It does not change or retune the v0.6 scorer.
 """
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import json
+import math
 from typing import Any
 
 from .scorer import evaluate as evaluate_trace
@@ -99,12 +101,56 @@ def _trace_index(trace: Any) -> tuple[dict[str, dict[str, Any]], dict[str, dict[
     return calls, results, errors
 
 
+def _is_strict_json_value(value: Any) -> bool:
+    """Return true only for JSON values (no tuples, sets, or non-string keys)."""
+    if value is None or type(value) in (str, int, bool):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if isinstance(value, list):
+        return all(_is_strict_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(key, str) and _is_strict_json_value(item)
+            for key, item in value.items()
+        )
+    return False
+
+
 def _decode_model_output(value: Any) -> Any:
+    """Decode JSON or safe Python-literal output used by SDK FunctionTool results.
+
+    Some Agents SDK tool paths serialize a Python dictionary with str(value)
+    rather than JSON. ast.literal_eval parses only Python literals; it does not
+    execute calls, names, attributes, comprehensions, or other expressions.
+    The parsed value is accepted only when it belongs to the strict JSON data
+    model, keeping equality deterministic and rejecting Python-only values.
+    """
     if isinstance(value, str):
         try:
             return json.loads(value)
         except json.JSONDecodeError:
+            pass
+        # Avoid unbounded parser work on an unexpectedly large value.
+        if len(value) > 1_000_000:
             return value
+        try:
+            parsed = ast.literal_eval(value)
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            return value
+        if _is_strict_json_value(parsed):
+            try:
+                json.dumps(
+                    parsed,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError, UnicodeError):
+                return value
+            return parsed
+        return value
     return value
 
 
