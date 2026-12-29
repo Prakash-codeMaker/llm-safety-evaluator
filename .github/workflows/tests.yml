@@ -153,7 +153,7 @@ jobs:
 
       - name: Generate Ollama Codex profile and tool-capable model catalog
         run: |
-          ollama launch codex --config
+          ollama launch codex --config --model qwen2.5-coder:7b
           profile="$HOME/.codex/ollama-launch.config.toml"
           test -s "$profile"
           catalog="$(sed -n 's/^model_catalog_json = "\(.*\)"/\1/p' "$profile")"
