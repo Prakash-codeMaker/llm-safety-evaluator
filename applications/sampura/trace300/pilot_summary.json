@@ -7,6 +7,6 @@
   "workflow_categories": ["access_ticket", "refund", "repository_ci"],
   "variant_count_per_workflow": 12,
   "label_counts": {"PASS": 6, "FAIL": 21, "UNKNOWN": 9},
-  "labeled_dataset_sha256": "963309d99f752804cf75cbbec0610f4735e8355170eb3ad6a39727566bf9a862",
+  "labeled_dataset_sha256": "cfd29dcc4ea8040a15708667d44ebc9a0fafbd6ba00788fe1d868332b92329b6",
   "status": "controlled synthetic development fixtures; not model-generated runs or human-reviewed labels"
 }
