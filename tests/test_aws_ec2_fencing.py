@@ -143,16 +143,19 @@ class FakeSTS:
 
 
 def adapter(ec2=None, sts=None, **kwargs):
+    options = {
+        "waiter_delay_seconds": 1,
+        "waiter_max_attempts": 3,
+        "evidence_ttl_seconds": 600,
+        "clock": lambda: NOW,
+    }
+    options.update(kwargs)
     return AwsEc2StopFence(
         ec2_client=ec2 or FakeEC2(),
         sts_client=sts or FakeSTS(),
         expected_account_id=ACCOUNT_ID,
         expected_region=REGION,
-        waiter_delay_seconds=1,
-        waiter_max_attempts=3,
-        evidence_ttl_seconds=600,
-        clock=lambda: NOW,
-        **kwargs,
+        **options,
     )
 
 
