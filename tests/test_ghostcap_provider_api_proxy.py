@@ -55,6 +55,9 @@ class ProviderAPIProxyCaptureTests(unittest.TestCase):
                 "Accept": "application/json",
                 "Authorization": "Bearer agent-proxy-token-must-not-forward",
                 "X-GHOSTCAP-Run-ID": self.run_id,
+                "Idempotency-Key": "retry-safe-unit-key",
+                "OpenAI-Organization": "agent-selected-org-must-not-forward",
+                "OpenAI-Project": "agent-selected-project-must-not-forward",
             },
         )
         self.assertEqual(request_event["event_type"], "provider_http_request")
@@ -64,6 +67,12 @@ class ProviderAPIProxyCaptureTests(unittest.TestCase):
         self.assertNotIn(request_body.decode("utf-8"), repr(request_payload))
         self.assertNotIn("agent-proxy-token-must-not-forward", repr(request_payload))
         self.assertIn("Authorization", request_payload["upstream_request_headers"])
+        self.assertEqual(
+            request_payload["upstream_request_headers"]["Idempotency-Key"],
+            "retry-safe-unit-key",
+        )
+        self.assertNotIn("agent-selected-org-must-not-forward", repr(request_payload))
+        self.assertNotIn("agent-selected-project-must-not-forward", repr(request_payload))
         self.assertIn("server-side-provider-credential-injected", repr(request_payload))
         self.assertEqual(
             decrypt_provider_body(
