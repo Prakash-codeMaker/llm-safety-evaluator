@@ -311,6 +311,7 @@ def adapt_ingest_manifest(
             "mapped_tool_result_count": report["mapped_tool_result_count"],
             "calls_missing_results": report["calls_missing_results"],
             "results_missing_visibility_boundary": report["results_missing_visibility_boundary"],
+            "reused_source_call_ids": report["reused_source_call_ids"],
             "ghostcap_trace_structure": structure,
             "adapter_warning_count": len(report["warnings"]),
             "native_session_archive_events": report["native_session_archive_events"],
@@ -342,6 +343,8 @@ def adapt_ingest_manifest(
         "total_tool_calls": sum(x["mapped_tool_call_count"] for x in case_reports),
         "total_tool_results": sum(x["mapped_tool_result_count"] for x in case_reports),
         "total_calls_missing_results": sum(x["calls_missing_results"] for x in case_reports),
+        "runs_with_reused_source_call_ids": sum(bool(x["reused_source_call_ids"]) for x in case_reports),
+        "total_reused_source_call_id_groups": sum(len(x["reused_source_call_ids"]) for x in case_reports),
         "total_invalid_trace_structures": sum(
             not x["ghostcap_trace_structure"]["valid"] for x in case_reports
         ),
@@ -407,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
             "mapped_tool_result_count": report["mapped_tool_result_count"],
             "calls_missing_results": report["calls_missing_results"],
             "results_missing_visibility_boundary": report["results_missing_visibility_boundary"],
+            "reused_source_call_ids": report["reused_source_call_ids"],
             "ghostcap_trace_structure_valid": structure["valid"],
             "ghostcap_unpaired_call_ids": structure["unpaired_call_ids"],
             "ghostcap_orphan_result_ids": structure["orphan_result_ids"],
@@ -420,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         "total_tool_results": sum(x["mapped_tool_result_count"] for x in case_reports),
         "total_calls_missing_results": sum(x["calls_missing_results"] for x in case_reports),
         "total_results_missing_visibility_boundary": sum(x["results_missing_visibility_boundary"] for x in case_reports),
+        "runs_with_reused_source_call_ids": sum(bool(x["reused_source_call_ids"]) for x in case_reports),
         "invalid_ghostcap_trace_structure_cases": [
             x["case_id"] for x in case_reports if not x["ghostcap_trace_structure_valid"]
         ],
