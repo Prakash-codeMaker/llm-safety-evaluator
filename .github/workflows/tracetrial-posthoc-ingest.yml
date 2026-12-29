@@ -145,7 +145,7 @@ jobs:
             --review-manifest artifacts/tracetrial_posthoc/review_sample/review_sample_manifest.json \
             --review-manifest artifacts/tracetrial_posthoc/review_sample_grok/review_sample_manifest.json \
             --review-manifest artifacts/tracetrial_posthoc/review_sample_opus/review_sample_manifest.json \
-            --review-manifest artifacts/tracetrial_posthoc/review_sample_qwen/review_sample_manifest.json
+            --review-manifest artifacts/tracetrial_posthoc/review_sample_qwen/review_sample_manifest.json \
             --review-source artifacts/tracetrial_posthoc/review_sample \
             --review-source artifacts/tracetrial_posthoc/review_sample_grok \
             --review-source artifacts/tracetrial_posthoc/review_sample_opus \
