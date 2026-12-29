@@ -114,8 +114,7 @@ jobs:
             -c max_wal_senders=32 \
             -c max_slot_wal_keep_size=1MB \
             -c min_wal_size=16MB \
-            -c max_wal_size=32MB \
-            -c checkpoint_timeout=5s
+            -c max_wal_size=32MB
           for attempt in $(seq 1 60); do
             if docker exec ghostcap-postgres-wal-retention \
               pg_isready -U postgres -d ghostcap_test; then
