@@ -1504,6 +1504,94 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     "logical failover slot advancement must wait for the physical standby",
                 )
 
+        # Create the failover-enabled logical slot before taking the
+        # physical standby's base backup. The backup must include the catalog
+        # state retained by the slot; creating the slot after cloning can leave
+        # the standby's initial catalog_xmin newer than the publisher's.
+        observer = self._anchored_observer(
+            failover_slot=failover_slots_supported
+        )
+        observer.initialize(bootstrap_evidence_anchor=True)
+
+        def run_docker(arguments, *, timeout=120):
+            completed = subprocess.run(
+                ["docker", *arguments],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                f"docker {' '.join(arguments)} failed:\\n"
+                f"stdout={completed.stdout}\\nstderr={completed.stderr}",
+            )
+            return completed.stdout.strip()
+
+        server_major = server_version_num // 10000
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            connection.execute(
+                "CREATE ROLE ghostcap_repl WITH LOGIN REPLICATION"
+            )
+        run_docker([
+            "exec", primary_container, "bash", "-lc",
+            'echo "host replication ghostcap_repl 0.0.0.0/0 trust" '
+            '>> "$PGDATA/pg_hba.conf"; '
+            'psql -U postgres -d postgres -c "SELECT pg_reload_conf()"',
+        ])
+        run_docker([
+            "run", "--detach", "--name", standby_container,
+            "--network", "ghostcap-ha", "--publish", "5434:5432",
+            "--entrypoint", "bash", f"postgres:{server_major}",
+            "-lc", "sleep infinity",
+        ])
+        run_docker([
+            "exec", "--user", "postgres", standby_container, "bash", "-lc",
+            'pg_basebackup --dbname="host=ghostcap-primary port=5432 '
+            'user=ghostcap_repl dbname=postgres" --pgdata="$PGDATA" '
+            "--format=plain --wal-method=stream --progress "
+            "--write-recovery-conf --create-slot --slot=ghostcap_physical",
+        ], timeout=240)
+        run_docker([
+            "exec", "--user", "postgres", standby_container, "bash", "-lc",
+            'chmod 700 "$PGDATA"',
+        ])
+        standby_options = (
+            "-p 5432 -c listen_addresses=0.0.0.0 -c wal_level=logical "
+            "-c max_replication_slots=32 -c max_wal_senders=32 "
+            "-c hot_standby_feedback=on"
+        )
+        if failover_slots_supported:
+            standby_options += " -c sync_replication_slots=on"
+        run_docker([
+            "exec", "--user", "postgres", standby_container,
+            f"/usr/lib/postgresql/{server_major}/bin/pg_ctl",
+            "-D", "/var/lib/postgresql/data",
+            "-l", "/tmp/ghostcap-standby.log",
+            "-o", standby_options,
+            "start", "-w", "-t", "90",
+        ], timeout=120)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            try:
+                with psycopg.connect(standby_dsn, connect_timeout=2) as standby:
+                    if standby.execute(
+                        "SELECT pg_is_in_recovery()"
+                    ).fetchone()[0]:
+                        break
+            except Exception:
+                pass
+            time.sleep(1)
+        else:
+            self.fail(
+                "physical standby did not start; server log: "
+                + run_docker([
+                    "exec", standby_container, "bash", "-lc",
+                    "cat /tmp/ghostcap-standby.log || true",
+                ])
+            )
+
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             with psycopg.connect(ADMIN_DSN) as connection:
@@ -1518,10 +1606,8 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         else:
             self.fail("physical standby did not reach streaming state")
 
-        observer = self._anchored_observer(
-            failover_slot=failover_slots_supported
-        )
-        observer.initialize(bootstrap_evidence_anchor=True)
+        # Only after the physical slot is streaming may the logical consumer
+        # advance. synchronized_standby_slots gates that acknowledgement.
         self._commit()
         first_receipt = observer.observe(self.dispatch, self.result)
         checkpoint_before = observer.store.load()
