@@ -140,7 +140,7 @@ jobs:
             SYNC_REPLICATION_SLOTS="-c sync_replication_slots=on"
           fi
           if ! docker exec --user postgres ghostcap-postgres-standby bash -lc \
-            "pg_ctl -D \"\$PGDATA\" -l /tmp/ghostcap-standby.log -o \"-p 5432 -c listen_addresses=* -c wal_level=logical -c max_replication_slots=32 -c max_wal_senders=32 -c hot_standby_feedback=on $SYNC_REPLICATION_SLOTS\" start -w -t 90"; then
+            "pg_ctl -D \"\$PGDATA\" -l /tmp/ghostcap-standby.log -o \"-p 5432 -c listen_addresses=0.0.0.0 -c wal_level=logical -c max_replication_slots=32 -c max_wal_senders=32 -c hot_standby_feedback=on $SYNC_REPLICATION_SLOTS\" start -w -t 90"; then
             docker exec ghostcap-postgres-standby bash -lc \
               'cat /tmp/ghostcap-standby.log || true; ps aux; ls -ld "$PGDATA"'
             exit 1
