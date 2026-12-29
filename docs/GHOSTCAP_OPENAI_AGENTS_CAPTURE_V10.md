@@ -45,7 +45,15 @@ PostgreSQL service. The test then calls the real, unpatched
 snapshots, signed gateway chain, durable checkpoint and PostgreSQL receipt.
 
 The PostgreSQL 16/17/18 workflow runs this test alongside the existing
-capture-to-WAL full-chain test. The expected success criteria are:
+capture-to-WAL full-chain test. Each matrix job writes a machine-readable
+`ghostcap-openai-agents-postgres-v10.json` report and uploads it under a
+PostgreSQL-version-specific artifact name. The report records the two actual
+SDK model-boundary invocations, follow-up tool-result visibility, six signed
+gateway events, restart recovery, source receipt/archive generation and final
+strict verdict. It explicitly labels the model mode as `ScriptedModel`; it
+does not claim a provider API request or live inference.
+
+The expected success criteria are:
 
 - two actual SDK model invocations: initial function call and follow-up request;
 - the follow-up SDK request contains the matching \`function_call_output\`;
