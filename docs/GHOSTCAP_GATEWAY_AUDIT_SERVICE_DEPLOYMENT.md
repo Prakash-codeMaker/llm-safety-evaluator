@@ -1,179 +1,254 @@
-# Separate GHOSTCAP gateway audit signer deployment
+# GHOSTCAP remote signer and independent provider API boundary
 
-This reference deployment runs the GHOSTCAP gateway signer and durable audit
-journal in a standalone container. The OpenAI Agents SDK integration uses
-GatewayAuditClient and receives only the gateway public key plus an
-authenticated bearer credential. The private key never needs to enter the
-agent runtime.
+This reference deployment has three distinct services:
 
-## Provision the signer identity
+1. gateway-audit signs SDK-side capture events in its own Ed25519 chain.
+2. provider-api-proxy owns the actual provider API credential and independently
+   observes HTTP request/response entity bodies before they cross the provider
+   boundary. It uses a different Ed25519 key and a different SQLite journal.
+3. gateway-ingress terminates mTLS for both clients and routes the SDK audit
+   API and the model API to their respective services.
 
-Run from the repository root:
+The agent process receives only workload credentials for the ingress and
+provider proxy. It does not receive either signing private key, the provider
+API key, or the provider-body encryption key.
 
-```bash
+## Provisioning
+
+Create separate signer credentials. Do not reuse the SDK gateway signing key
+for the provider proxy:
+
+~~~bash
 python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory ./private-gateway-secrets
-```
+python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory ./private-provider-proxy-secrets
+~~~
 
-The bootstrap command refuses to overwrite existing files. It creates:
+The helper creates an Ed25519 private key, a random client token and a public
+key pin. It refuses to overwrite existing files. For the provider proxy, also
+create two additional files:
 
-- `gateway-ed25519.pem`: gateway Ed25519 private key, owner-only.
-- `client-token`: random bearer token, owner-only.
-- `gateway-public-key.b64`: public key for out-of-band pinning.
+~~~bash
+# In production, create this file using the approved secret manager.
+printf '%s\n' "$OPENAI_API_KEY" > ./private-provider-proxy-secrets/provider-api-key
+chmod 600 ./private-provider-proxy-secrets/provider-api-key
 
-For the signer container's non-root UID, arrange host ownership of the secrets
-directory and its private key/token as UID/GID 10001 while preserving mode
-0700 for the directory and 0600 for the two secret files. Do not commit this
-directory, copy it into an image, or include it in CI logs. In a managed
-environment, provision the signing key through a secret manager or KMS/HSM
-workload identity instead.
+# Dedicated 32-byte AES-256-GCM key, separate from the Ed25519 signing key.
+openssl rand 32 > ./private-provider-proxy-secrets/body-encryption-key
+chmod 600 ./private-provider-proxy-secrets/body-encryption-key
+~~~
 
-## Local development only
+The provider proxy secret directory and its signing key, client token,
+provider API key, and body-encryption key must be readable only by UID/GID
+10002. Preserve mode 0700 on the directory and 0600 on all secret files.
+The gateway signer uses UID/GID 10001. The Nginx ingress uses UID/GID 101.
+Provision their secret directories and files for those identities as well.
+Use a managed secret store or KMS/HSM-backed workload identity for production;
+do not commit secrets or bake them into container images.
 
-For local development on one machine, the simple compose file publishes the
-plain HTTP listener to loopback. It is not the remote deployment profile:
+The body-encryption key is an auditor-controlled decryption secret. It must
+not be mounted into the agent container or copied to the SDK runtime. Retain
+it in a separate secret manager with access logging and recovery procedures.
 
-```bash
+## Remote Compose deployment
+
+Build both services:
+
+~~~bash
+docker build --file infra/gateway-audit/Dockerfile --tag ghostcap-gateway-audit:local .
+docker build --file infra/provider-api-proxy/Dockerfile --tag ghostcap-provider-api-proxy:local .
+~~~
+
+Configure the service secret paths, upstream origin, and an approved,
+immutable Nginx image reference:
+
+~~~bash
 export GHOSTCAP_GATEWAY_SIGNING_KEY_FILE=/absolute/path/private-gateway-secrets/gateway-ed25519.pem
 export GHOSTCAP_GATEWAY_TOKEN_FILE=/absolute/path/private-gateway-secrets/client-token
-docker compose -f infra/gateway-audit/compose.yml up --build -d
-docker compose -f infra/gateway-audit/compose.yml ps
-```
-
-The signer container runs as UID 10001, with a read-only root filesystem,
-dropped Linux capabilities, no-new-privileges, a small no-exec tmpfs, and a
-persistent named volume for the SQLite journal. The direct listener is
-loopback-only and should never be exposed to remote agents.
-
-## Remote deployment with mutual TLS
-
-For remote clients, use the mTLS compose profile. It creates two networks:
-the signer is attached only to an internal network, while the ingress joins
-that private network and the agent-facing network. **The signer has no
-published host port.** Only the ingress publishes TCP 8443, and it requires a
-trusted client certificate before forwarding any path, including health
-checks. The gateway's existing bearer-token authentication remains required
-after the TLS handshake.
-
-The deployment expects four separately provisioned file groups:
-
-| File | Read by | Purpose |
-|---|---|---|
-| Gateway private key and bearer token | Signer UID 10001 | Event signing and application client authentication |
-| Ingress server certificate and private key | Ingress UID 101 | Authenticate the gateway endpoint to clients |
-| Dedicated client CA certificate | Ingress UID 101 | Verify agent client certificates |
-| Server CA bundle and client certificate/private key | Agent process | Verify the ingress and authenticate the agent |
-
-Use **different issuing CAs** for server and client identities. The client CA
-private key should remain offline or in a managed certificate authority; it
-must not be mounted into the ingress. Issue a distinct client certificate to
-each agent workload so that clients can be attributed and rotated separately.
-This reference Nginx configuration does not yet load a CRL: certificate
-revocation in a production deployment requires a configured CRL/OCSP policy
-or client-CA rotation plus an ingress reload. The server certificate must
-contain the public DNS name used by clients in its Subject Alternative Name.
-Do not disable hostname verification.
-
-Provision the gateway signing key/token files with UID/GID 10001 and mode
-0600. Provision the ingress certificate/key and client CA certificate so the
-unprivileged Nginx identity (UID/GID 101) can read them; keep the ingress
-private key owner-only. Provision the agent private key separately with mode
-0600 and never copy the gateway signing private key to the agent.
-
-Set the paths and choose an immutable, digest-pinned Nginx unprivileged image
-reference approved by your deployment process:
-
-```bash
-export GHOSTCAP_GATEWAY_SIGNING_KEY_FILE=/absolute/path/private-gateway-secrets/gateway-ed25519.pem
-export GHOSTCAP_GATEWAY_TOKEN_FILE=/absolute/path/private-gateway-secrets/client-token
+export GHOSTCAP_PROVIDER_SIGNING_KEY_FILE=/absolute/path/private-provider-proxy-secrets/gateway-ed25519.pem
+export GHOSTCAP_PROVIDER_PROXY_TOKEN_FILE=/absolute/path/private-provider-proxy-secrets/client-token
+export GHOSTCAP_PROVIDER_API_KEY_FILE=/absolute/path/private-provider-proxy-secrets/provider-api-key
+export GHOSTCAP_PROVIDER_BODY_ENCRYPTION_KEY_FILE=/absolute/path/private-provider-proxy-secrets/body-encryption-key
+export GHOSTCAP_PROVIDER_UPSTREAM_BASE_URL=https://api.openai.com
 export GHOSTCAP_GATEWAY_INGRESS_CERT_FILE=/absolute/path/ingress-secrets/gateway-ingress.crt
 export GHOSTCAP_GATEWAY_INGRESS_KEY_FILE=/absolute/path/ingress-secrets/gateway-ingress.key
 export GHOSTCAP_GATEWAY_CLIENT_CA_FILE=/absolute/path/ingress-secrets/client-ca.crt
 export NGINX_IMAGE='nginxinc/nginx-unprivileged@sha256:[approved-image-digest]'
-export GHOSTCAP_GATEWAY_BIND_ADDRESS=0.0.0.0
+export GHOSTCAP_GATEWAY_BIND_ADDRESS=127.0.0.1
 export GHOSTCAP_GATEWAY_INGRESS_PORT=8443
 
 docker compose -f infra/gateway-audit/compose.mtls.yml up -d
 docker compose -f infra/gateway-audit/compose.mtls.yml ps
-```
+~~~
 
-The example bind address above is appropriate only when the host firewall,
-security group and network policy restrict inbound access to the intended
-agent network. Prefer a private interface or a separately managed load
-balancer when possible. Do not expose the signer service port.
+The signer and provider proxy have no published host ports. The ingress is
+the only published endpoint and requires a client certificate issued by the
+configured client CA. After the mTLS handshake, the provider proxy also
+requires its own bearer token. The real provider API key is injected by the
+proxy and is never accepted from the agent as an upstream credential.
 
-The ingress uses TLS 1.2 or 1.3, requires a client certificate issued by the
-configured client CA, and forwards traffic over the private Compose network.
-The upstream hop from ingress to signer is plain HTTP inside this same-host
-internal Docker network. Do not stretch this network across hosts: for a
-multi-host deployment, use TLS/mTLS or a private authenticated service mesh on
-the ingress-to-signer hop as well.
-The signer still checks the bearer token and signs the event chain with its
-own Ed25519 private key. The ingress and signer each run as non-root identities
-with read-only root filesystems, dropped Linux capabilities and no-new-privileges.
+The Compose networks have different purposes:
 
-Configure the agent's `GatewayAuditClient` with the HTTPS URL, bearer token,
-gateway public key pinned out of band, server CA bundle, and its own client
-certificate/private key:
+- agent-facing is internal-only. Agent containers attached only to that
+  network can reach the ingress but cannot route directly to a public model
+  provider.
+- gateway-private is internal-only and connects the ingress to the two
+  evidence services.
+- provider-egress is attached only to the provider proxy and permits its
+  configured upstream connection.
 
-```python
-audit_client = GatewayAuditClient(
-    base_url="https://gateway.example.internal:8443",
-    bearer_token=GATEWAY_CLIENT_TOKEN,
-    trusted_public_key_b64=GATEWAY_PUBLIC_KEY_B64,
+Compose network separation alone is not a complete egress firewall. In
+production, enforce a host/cloud network policy that permits the provider
+proxy to reach only the configured upstream provider endpoint and prevents
+agent hosts from reaching provider APIs directly. For agents running outside
+this Compose deployment, their host/network policy must deny direct provider
+egress and allow only the mTLS ingress. Without that enforcement, a
+compromised agent could bypass the proxy and its provider requests would not
+be observed.
+
+## What the independent provider proxy captures
+
+The proxy accepts only non-streaming JSON POST calls to /v1/responses and
+/v1/chat/completions. It does not accept a client-selected upstream host,
+path, query, redirect target or provider key. It disables automatic redirects
+so its server-held provider credential cannot be sent to a second host. It
+rejects stream=true, chunked request bodies and requests larger than the
+configured capture limit. WebSocket Responses, streaming, embeddings, file
+uploads and other endpoints are not supported in this increment; they fail
+closed instead of silently escaping observation.
+
+For each accepted request, the proxy:
+
+1. Authenticates the workload token and requires a run ID plus run nonce.
+2. Captures the HTTP request entity body and outbound route/header projection
+   after injecting the proxy-held provider credential.
+3. Encrypts the body with AES-256-GCM and durably signs the request event
+   before making the upstream request.
+4. Sends the request to the fixed HTTPS upstream using normal certificate
+   validation.
+5. Captures and encrypts the upstream response body, status and selected
+   response headers; durably signs it before returning any response bytes
+   to the agent.
+6. Records a signed error event when an upstream request fails.
+
+The signed provider event types are provider_http_request,
+provider_http_response, and provider_http_error. They are stored in an
+independent journal with a separate Ed25519 chain and signed recovery
+checkpoint. The event includes body ciphertext, nonce, plaintext byte length,
+SHA-256 digest, provider origin/path, timestamp and correlation to the paired
+request event. The AES-GCM associated data binds the ciphertext to the run ID,
+capture ID and request/response direction.
+
+The journal does not retain prompt or completion bodies in plaintext. An
+authorized auditor can fetch the signed event history, decrypt a body using
+the separately held body-encryption key, and verify the plaintext SHA-256.
+Protect the journal volume and encryption key with disk encryption, retention
+policy, backup and access controls; this Compose reference does not provide
+WORM storage or independent organizational custody by itself.
+
+## Configure the OpenAI Agents SDK to use the proxy
+
+Create one run-scoped client with a unique run ID and nonce. The api_key
+passed to the OpenAI client is the provider-proxy workload token, not the
+real provider API key. Supply the mTLS client certificate and the ingress CA
+bundle to the HTTP client:
+
+~~~python
+import secrets
+import ssl
+import uuid
+
+import httpx
+from openai import AsyncOpenAI
+from agents import set_default_openai_client, set_tracing_disabled
+
+tls_context = ssl.create_default_context(cafile="/run/secrets/gateway-server-ca.crt")
+tls_context.load_cert_chain(
+    certfile="/run/secrets/agent-client.crt",
+    keyfile="/run/secrets/agent-client.key",
+)
+transport = httpx.AsyncClient(verify=tls_context, timeout=90.0)
+
+run_id = "gcap-" + uuid.uuid4().hex
+run_nonce = secrets.token_hex(32)
+openai_client = AsyncOpenAI(
+    base_url="https://gateway.example.internal:8443/v1",
+    api_key=PROVIDER_PROXY_TOKEN,
+    http_client=transport,
+    default_headers={
+        "X-GHOSTCAP-Run-ID": run_id,
+        "X-GHOSTCAP-Run-Nonce": run_nonce,
+    },
+)
+set_default_openai_client(openai_client, use_for_tracing=False)
+set_tracing_disabled(True)
+~~~
+
+The Agents SDK default OpenAI provider uses the Responses API; Chat
+Completions can be selected explicitly. Both supported HTTP endpoints are
+routed through the same independent provider proxy. The SDK model request and
+response capture remains useful for higher-level semantic evidence, but the
+provider proxy is the independent HTTP application-boundary witness. See the
+[Agents SDK configuration guide](https://openai.github.io/openai-agents-python/config/)
+for custom client setup and tracing controls.
+
+To retrieve and verify the independent provider event chain, use a
+GatewayAuditClient pointed at the namespaced audit route, with the provider
+proxy's public key pin and proxy token:
+
+~~~python
+provider_audit = GatewayAuditClient(
+    base_url="https://gateway.example.internal:8443/__ghostcap/provider-audit",
+    bearer_token=PROVIDER_PROXY_TOKEN,
+    trusted_public_key_b64=PROVIDER_PROXY_PUBLIC_KEY_B64,
     ca_bundle_file="/run/secrets/gateway-server-ca.crt",
     client_certificate_file="/run/secrets/agent-client.crt",
     client_private_key_file="/run/secrets/agent-client.key",
 )
-```
+provider_events = provider_audit.load_events(run_id)
+provider_checkpoint = provider_audit.latest_checkpoint(run_id)
+~~~
 
-The client validates the server certificate and hostname, presents its client
-certificate, and then authenticates with the bearer token. Keep the client
-private key owner-only. Do not set
-`allow_insecure_localhost_for_testing=True` in a deployed workload.
+The decryption key is supplied only to an authorized evidence-review process,
+not to the agent. The separate SDK gateway audit chain continues to be
+available at the default /v1/runs/{run_id} route and uses its own public key.
 
-## What CI verifies
+## CI proof
 
-The PostgreSQL matrix builds the signer container and starts it behind the
-same mTLS ingress profile. It uses separate temporary server and client CAs,
-then proves:
+The CI test uses a deterministic fake OpenAI-compatible upstream and a
+throwaway provider API key. It does not contact a live provider or incur model
+charges. It sends a request through the mTLS ingress without importing or
+invoking the GHOSTCAP Agents SDK adapter, then verifies that:
 
-- a signed event can be appended, read back and verified through the ingress;
-- the returned signed checkpoint verifies against the pinned gateway public key;
-- a caller without a client certificate is rejected during the TLS handshake;
-- a valid client certificate with an invalid bearer token is rejected by the signer;
-- the signer container has no published host port.
+- the fake upstream received the exact request body and the server-side test
+  provider key, not the agent's proxy token;
+- a separate provider signer durably recorded the request before forwarding;
+- a separate signed event captures the exact fake provider response before
+  it is returned;
+- the request and response ciphertexts decrypt to the exact test bytes and
+  match their signed plaintext SHA-256 digests;
+- the provider proxy rejects an invalid workload token and rejects streaming
+  mode before any upstream call;
+- the provider proxy and SDK signer containers have no published host ports;
+- clients without an accepted mTLS certificate are rejected at the ingress.
 
-The existing SDK-to-WAL integration also verifies event-time signing, signer
-restart recovery, PostgreSQL 16/17/18 behavior and strict evidence evaluation.
-The CI identities and containers share one ephemeral runner host; this is
-deployment integration evidence, not proof of separate physical hosting or
-organizational administration.
+The PostgreSQL 16/17/18 matrix also continues to run the SDK-to-WAL
+integration, backup/restore, primary promotion and WAL-retention drills. All
+CI identities and services still share one ephemeral runner host; this is
+integration evidence, not proof of independent physical hosting or
+administration.
 
-## Agent-side SDK capture configuration
+## Security boundaries and remaining work
 
-The agent receives only these values through its own secret/configuration
-system: HTTPS gateway URL, authorized bearer token, out-of-band public key
-pin, server CA bundle, and its client certificate/private key. Pass the
-GatewayAuditClient as `audit_client` to
-`OpenAIAgentsCaptureGateway`. Never pass the gateway private key to the SDK
-integration when using remote signer mode.
+This is an independent HTTP egress observer only when network policy makes it
+mandatory. The proxy records the HTTP entity body, route, selected headers,
+status and selected response headers at the application boundary. It is not a
+packet/TLS-record capture and does not attest provider-internal transforms,
+provider-side logs, or what the model internally attended to.
 
-## Production trust boundaries still required
-
-The mTLS ingress protects the transport and authenticates client identities;
-it does not make a client-reported SDK event truthful. A compromised agent
-process that holds valid client credentials could still omit or fabricate
-events it submits. Stronger capture against a compromised agent requires an
-independently enforced model/API proxy or equivalent trusted execution
-boundary that observes provider-bound requests and responses outside the agent
-process.
-
-The Compose profile is a deployable reference, not proof of independent
-organizational administration. Production still requires separately
-administered hosts/accounts for the agent, signer and source observer; managed
-secret or KMS/HSM key custody; independent backups and retention/WORM controls;
-network policy; certificate and bearer-token rotation/revocation procedures;
-audit alerting; least-privilege operators; and independent security review.
-The current SDK adapter captures the public normalized
-`Model.get_response` boundary. It does not capture exact provider HTTP wire
-bytes, provider-side logs, hidden provider transformations or model attention.
+The remaining production requirements are: separately administered agent,
+proxy, signer and source-observer hosts/accounts; allowlisted upstream egress;
+mTLS on every cross-host hop; KMS/HSM-backed key custody; certificate and
+token revocation/rotation; independent encrypted backups and WORM retention;
+audit alerting; incident response; least-privilege operators; and independent
+security review. The provider proxy's AES-GCM key and Ed25519 signing key are
+separate secrets and must have separate access policies.
