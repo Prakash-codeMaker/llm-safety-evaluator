@@ -13,6 +13,7 @@ on:
       - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "tools/ci/test_gateway_mtls_ingress.sh"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
@@ -38,6 +39,7 @@ on:
       - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "tools/ci/test_gateway_mtls_ingress.sh"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
   pull_request:
     paths:
@@ -52,6 +54,7 @@ on:
       - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "tools/ci/test_gateway_mtls_ingress.sh"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
@@ -142,6 +145,11 @@ jobs:
       - name: Remove gateway signer smoke-test container
         if: always()
         run: docker rm -f ghostcap-gateway-container-test || true
+      - name: Verify remote gateway mTLS ingress and two-factor authentication
+        env:
+          GHOSTCAP_GATEWAY_IMAGE: ghostcap-gateway-audit:ci
+          NGINX_IMAGE: nginxinc/nginx-unprivileged:stable-alpine
+        run: bash tools/ci/test_gateway_mtls_ingress.sh
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
