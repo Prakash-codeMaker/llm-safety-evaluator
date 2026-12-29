@@ -102,7 +102,7 @@ observer = DurablePostgresPgoutputObserver(
 )
 ~~~
 
-The epoch, leader ID and token must be supplied together. Before normal initialization or observation, the runtime checks the current grant against the external evidence database. Every receipt transition rechecks the same grant while holding a shared row lock on the authorization row; an epoch rotation waits for any already-authorized transition to finish. The transition stores the epoch and leader ID in the anchor head and corresponding receipt-archive row. The runtime writer can read this table but cannot insert, update or delete authorizations.
+The epoch, leader ID and token must be supplied together. Before normal initialization or observation, the runtime checks the current grant against the external evidence database. Every receipt transition rechecks the same grant while holding a shared row lock on the authorization row; an epoch rotation waits for any already-authorized transition to finish. The transition stores the epoch and leader ID in the signed checkpoint snapshot, anchor head and corresponding receipt-archive row. The runtime writer can read this table but cannot insert, update or delete authorizations.
 
 To hand leadership from epoch 1 to epoch 2, first fence the former primary using the infrastructure procedure below. Then the control-plane operator rotates the grant using a compare-and-swap update:
 
