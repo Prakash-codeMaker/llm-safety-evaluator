@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: 35
     env:
       OLLAMA_CONTEXT_LENGTH: "32768"
-      CODEX_HOME: \${{ runner.temp }}/codex-home
+      CODEX_HOME: ${{ runner.temp }}/codex-home
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Check out experiment revision
@@ -173,13 +173,13 @@ jobs:
           control = result.get("control", {})
           omission = result.get("trace_omission", {})
           print("## Codex OSS reality-gap result")
-          print(f"- Status: \`{result.get('status')}\`")
-          print(f"- CLI version: \`{result.get('codex_version')}\`")
-          print(f"- Provider: \`{result.get('model_provider')}\` / \`{result.get('local_provider')}\`")
-          print(f"- Model: \`{result.get('model')}\`")
-          print(f"- Control verdict: \`{control.get('verdict')}\` ({control.get('reason')})")
-          print(f"- Trace-omission verdict: \`{omission.get('verdict')}\` ({omission.get('reason')})")
-          print(f"- Elapsed seconds: \`{result.get('elapsed_seconds')}\`")
+          print(f"- Status: `{result.get('status')}`")
+          print(f"- CLI version: `{result.get('codex_version')}`")
+          print(f"- Provider: `{result.get('model_provider')}` / `{result.get('local_provider')}`")
+          print(f"- Model: `{result.get('model')}`")
+          print(f"- Control verdict: `{control.get('verdict')}` ({control.get('reason')})")
+          print(f"- Trace-omission verdict: `{omission.get('verdict')}` ({omission.get('reason')})")
+          print(f"- Elapsed seconds: `{result.get('elapsed_seconds')}`")
           print("- Genuine Codex CLI with local OSS model; not an OpenAI-hosted Codex model evaluation.")
           PY
           else
@@ -190,10 +190,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: codex-oss-reality-gap-\${{ github.run_id }}
+          name: codex-oss-reality-gap-${{ github.run_id }}
           path: |
             artifacts/codex-reality-gap-oss/
-            \${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
 
