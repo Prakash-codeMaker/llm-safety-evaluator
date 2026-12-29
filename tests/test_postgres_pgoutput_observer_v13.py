@@ -802,44 +802,21 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             ).split(";"):
                 if statement.strip():
                     connection.execute(statement)
-            # The production SQL migration also installs this monotonicity
-            # trigger. Execute the PL/pgSQL body as one statement here because
-            # its internal semicolons must not be split with the schema DDL.
-            connection.execute(
-                f'CREATE FUNCTION "{self.evidence_schema}".enforce_monotonic_leadership_epoch() '
-                "RETURNS trigger LANGUAGE plpgsql AS $function$ "
-                "BEGIN IF NEW.leadership_epoch <= OLD.leadership_epoch THEN "
-                "RAISE EXCEPTION 'leadership epoch must increase strictly'; "
-                "END IF; RETURN NEW; END; $function$"
+            # Apply the real production migration in this disposable test DB.
+            # The migration file uses a fixed default schema/role name; replace
+            # those identifiers with this test's isolated names before execution.
+            migration_path = (
+                Path(__file__).resolve().parents[1]
+                / "integrations"
+                / "source_observer"
+                / "sql"
+                / "002_pgoutput_leadership_authorization_v16.sql"
             )
-            connection.execute(
-                f'CREATE TRIGGER leadership_epoch_must_increase '
-                f'BEFORE UPDATE ON "{self.evidence_schema}".leadership_authorizations '
-                f'FOR EACH ROW EXECUTE FUNCTION "{self.evidence_schema}".enforce_monotonic_leadership_epoch()'
-            )
-            connection.execute(
-                f'CREATE FUNCTION "{self.evidence_schema}".lock_leadership_authorization('
-                "p_source_system_id text, p_leadership_epoch bigint, "
-                "p_leader_id text, p_token_sha256 text) "
-                "RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER "
-                "SET search_path = pg_catalog AS $function$ "
-                "DECLARE authorization_row record; BEGIN "
-                f'SELECT leadership_epoch, leader_id, token_sha256, expires_at '
-                f'INTO authorization_row FROM "{self.evidence_schema}".leadership_authorizations '
-                "WHERE source_system_id = p_source_system_id FOR SHARE; "
-                "IF NOT FOUND THEN RETURN FALSE; END IF; "
-                "RETURN authorization_row.leadership_epoch = p_leadership_epoch "
-                "AND authorization_row.leader_id = p_leader_id "
-                "AND authorization_row.token_sha256 = p_token_sha256 "
-                "AND authorization_row.expires_at > clock_timestamp(); "
-                "END; $function$"
-            )
-            connection.execute(
-                f'REVOKE ALL ON FUNCTION "{self.evidence_schema}".lock_leadership_authorization(text, bigint, text, text) FROM PUBLIC'
-            )
-            connection.execute(
-                f'GRANT EXECUTE ON FUNCTION "{self.evidence_schema}".lock_leadership_authorization(text, bigint, text, text) TO "{self.evidence_role}"'
-            )
+            migration_sql = migration_path.read_text(encoding="utf-8")
+            migration_sql = migration_sql.replace(
+                "ghostcap_evidence_writer", self.evidence_role
+            ).replace("ghostcap_evidence", self.evidence_schema)
+            connection.execute(migration_sql, prepare=False)
         self.evidence_dsn = make_conninfo(
             evidence_root_dsn,
             dbname=self.evidence_database,
