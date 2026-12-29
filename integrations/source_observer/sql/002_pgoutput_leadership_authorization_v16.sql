@@ -39,6 +39,8 @@ FOR EACH ROW
 EXECUTE FUNCTION ghostcap_evidence.enforce_monotonic_leadership_epoch();
 
 GRANT USAGE ON SCHEMA ghostcap_evidence TO ghostcap_evidence_writer;
+REVOKE ALL ON ghostcap_evidence.leadership_authorizations FROM PUBLIC;
+REVOKE ALL ON ghostcap_evidence.leadership_authorizations FROM ghostcap_evidence_writer;
 GRANT SELECT ON ghostcap_evidence.leadership_authorizations TO ghostcap_evidence_writer;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE
     ON ghostcap_evidence.leadership_authorizations
