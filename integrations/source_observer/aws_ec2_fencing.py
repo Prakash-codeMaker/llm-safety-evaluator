@@ -67,6 +67,7 @@ class AwsEc2StopFence:
         waiter_delay_seconds: int = 5,
         waiter_max_attempts: int = 120,
         evidence_ttl_seconds: int = 1800,
+        require_drill_tags: bool = False,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         if not isinstance(expected_account_id, str) or not _ACCOUNT_ID_RE.fullmatch(
@@ -87,6 +88,8 @@ class AwsEc2StopFence:
             evidence_ttl_seconds, int
         ) or evidence_ttl_seconds < 1:
             raise ValueError("evidence_ttl_seconds_must_be_positive")
+        if not isinstance(require_drill_tags, bool):
+            raise ValueError("require_drill_tags_must_be_boolean")
         if ec2_client is None or sts_client is None:
             raise ValueError("ec2_and_sts_clients_required")
         client_region = getattr(getattr(ec2_client, "meta", None), "region_name", None)
@@ -100,6 +103,7 @@ class AwsEc2StopFence:
         self.waiter_delay_seconds = waiter_delay_seconds
         self.waiter_max_attempts = waiter_max_attempts
         self.evidence_ttl = timedelta(seconds=evidence_ttl_seconds)
+        self.require_drill_tags = require_drill_tags
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     @classmethod
@@ -179,8 +183,23 @@ class AwsEc2StopFence:
             "GhostcapSourceSystemId": plan.source_system_id,
             "GhostcapLeaderId": plan.former_leader_id,
         }
+        if self.require_drill_tags:
+            expected_tags.update({
+                "GhostcapDrillAllowed": "true",
+                "GhostcapEnvironment": "test",
+            })
+            if "aws:autoscaling:groupName" in tags:
+                raise AwsEc2FencingError("autoscaling_managed_drill_target_not_supported")
         if any(tags.get(key) != value for key, value in expected_tags.items()):
             raise AwsEc2FencingError("former_primary_ghostcap_tags_mismatch")
+        if self.require_drill_tags:
+            stop_protection = self.ec2.describe_instance_attribute(
+                InstanceId=instance_id, Attribute="disableApiStop"
+            )
+            _request_id(stop_protection, "describe_instance_attribute")
+            disabled = (stop_protection.get("DisableApiStop") or {}).get("Value")
+            if disabled is not False:
+                raise AwsEc2FencingError("drill_api_stop_protection_enabled_or_unknown")
         if instance.get("RootDeviceType") != "ebs":
             raise AwsEc2FencingError("instance_store_root_cannot_be_stopped")
         if instance.get("InstanceLifecycle") == "spot":
@@ -230,6 +249,7 @@ class AwsEc2StopFence:
             "state": state,
             "root_device_type": instance.get("RootDeviceType"),
             "volume_ids": volume_ids,
+            "drill_mode": self.require_drill_tags,
             "describe_request_id": describe_request_id,
             "volumes_request_id": volumes_request_id,
         }
@@ -248,6 +268,7 @@ class AwsEc2StopFence:
             "state": "stopped",
             "root_device_type": snapshot["root_device_type"],
             "volume_ids": snapshot["volume_ids"],
+            "drill_mode": snapshot["drill_mode"],
         })
 
     def fence(
