@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -45,6 +45,12 @@ _RESPONSE_HEADER_ALLOWLIST = {
     "content-type", "date", "retry-after", "x-request-id",
     "openai-processing-ms", "openai-version", "openai-organization",
 }
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward the proxy-held provider credential to a redirected host.
+        return None
 
 
 class ProviderAPIProxyError(RuntimeError):
@@ -116,10 +122,10 @@ class ProviderAPIProxy:
         with self._run_locks_guard:
             lock = self._run_locks.get(run_id)
             if lock is None:
+                if len(self._run_locks) >= 10000:
+                    raise ProviderAPIProxyError("active run-lock capacity reached; restart or scale the proxy")
                 lock = threading.RLock()
                 self._run_locks[run_id] = lock
-            if len(self._run_locks) >= 10000 and run_id not in self._run_locks:
-                raise ProviderAPIProxyError("active run-lock capacity reached; restart or scale the proxy")
             return lock
 
     def _append_event(self, event_type: str, run_id: str, run_nonce: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -236,7 +242,8 @@ class ProviderAPIProxy:
             headers=headers,
         )
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
+            opener = build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=self.timeout_seconds) as response:
                 response_body = response.read(self.max_body_bytes + 1)
                 if len(response_body) > self.max_body_bytes:
                     raise ProviderAPIProxyError("provider response exceeded the configured capture limit")
