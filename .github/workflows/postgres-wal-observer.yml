@@ -85,7 +85,7 @@ jobs:
             -c max_wal_senders=32
           for attempt in $(seq 1 60); do
             if docker exec ghostcap-postgres \
-              pg_isready -U postgres -d ghostcap_test; then
+              pg_isready -h 127.0.0.1 -U postgres -d ghostcap_test; then
               exit 0
             fi
             sleep 1
@@ -117,7 +117,7 @@ jobs:
             -c max_wal_size=32MB
           for attempt in $(seq 1 60); do
             if docker exec ghostcap-postgres-wal-retention \
-              pg_isready -U postgres -d ghostcap_test; then
+              pg_isready -h 127.0.0.1 -U postgres -d ghostcap_test; then
               exit 0
             fi
             sleep 1
@@ -132,6 +132,9 @@ jobs:
           python -m unittest \
             tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_actual_wal_retention_exhaustion_marks_slot_lost_and_fails_closed \
             -v
+      - name: Dump low-retention PostgreSQL logs on failure
+        if: failure()
+        run: docker logs ghostcap-postgres-wal-retention || true
       - name: Stop PostgreSQL
         if: always()
         run: docker rm -f ghostcap-postgres ghostcap-postgres-wal-retention || true
