@@ -125,7 +125,15 @@ jobs:
           node-version: "22"
 
       - name: Install official Codex CLI
-        run: npm install --global @openai/codex
+        run: npm install --global @openai/codex@0.180.0
+
+      - name: Verify supported Codex exec flags
+        run: |
+          codex --version
+          codex exec --help | tee "$RUNNER_TEMP/codex-exec-help.txt"
+          for option in --json --sandbox --oss --local-provider; do
+            grep -q -- "$option" "$RUNNER_TEMP/codex-exec-help.txt"
+          done
 
       - name: Install and start Ollama
         run: |
