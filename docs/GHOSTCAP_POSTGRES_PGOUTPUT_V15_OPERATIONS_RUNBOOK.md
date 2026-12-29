@@ -15,7 +15,7 @@ Anchored mode requires all of the following:
 
 1. The evidence PostgreSQL server is separate from the source PostgreSQL server.
 2. Evidence database administration, credentials, backups, and retention are controlled separately from the source/observer host.
-3. The runtime evidence role is a non-superuser, does not own the evidence schema/tables, and has only the grants from `001_pgoutput_evidence_store_v15.sql`.
+3. The runtime evidence role is a non-superuser, does not own the evidence schema/tables, and has only the grants from `001_pgoutput_evidence_store_v15.sql` plus the read-only leadership grant from `002_pgoutput_leadership_authorization_v16.sql`.
 4. The signing key is available, owner-only, backed up through an approved key-management process, and not stored in the repository.
 5. There is only one active observer for a given checkpoint/slot. The local lock serializes processes sharing the same checkpoint path; it is not a distributed lock across different hosts.
 6. Persistent-slot observations drain one committed XID at a time from the WAL peek, in PostgreSQL commit order. Multiple source transactions may already be committed in one peek window: each `observer.observe(dispatch, result)` processes only the earliest complete XID, durably records its receipt, and acknowledges exactly that transaction's commit LSN. Later XIDs remain on the slot for subsequent calls. The caller must submit dispatch/result pairs in that same commit order. An out-of-order call fails closed without changing the checkpoint or acknowledging the slot; retry it after the earlier XID has been observed. The local checkpoint lock serializes observers sharing one checkpoint path, but does not order application commits or coordinate different hosts. The temporary one-shot streaming observer retains its strict whole-window single-XID behavior. The external evidence anchor also serializes competing generation-N+1 transitions with a database row lock and compare-and-swap: the CI concurrency test starts two divergent, correctly signed proposals from the same generation and verifies that exactly one wins, the losing proposal leaves no archive/snapshot row, and the source slot cursor remains unacknowledged. This is a transition-integrity guard, not a distributed leader lease or a source-database fencing mechanism. A stale primary that reloads the newest anchor may still attempt a later transition unless infrastructure has fenced it.
@@ -30,17 +30,98 @@ The DSN address/port comparison is a guardrail, not proof of independent control
 
 Provision the evidence database on a separately administered PostgreSQL server. Create a dedicated writer login, grant it CONNECT to the evidence database, then apply:
 
-`integrations/source_observer/sql/001_pgoutput_evidence_store_v15.sql`
+integrations/source_observer/sql/001_pgoutput_evidence_store_v15.sql
 
-as the evidence database administrator. The administrator must remain the owner of the schema and every evidence table. The application writer must not receive schema CREATE, table UPDATE/DELETE/TRUNCATE on snapshots or receipts, or ownership.
+as the evidence database administrator, then apply:
+
+integrations/source_observer/sql/002_pgoutput_leadership_authorization_v16.sql
+
+The administrator must remain the owner of the schema and evidence tables. The application writer must not receive schema CREATE, mutation privileges on snapshots or receipts, or ownership. The leadership authorization table is controlled separately from the runtime evidence writer.
+
+Create a dedicated control-plane login (not the runtime writer and not the source application role), then grant it only the authorization-table privileges required to issue and rotate grants:
+
+~~~sql
+CREATE ROLE ghostcap_leadership_controller LOGIN NOSUPERUSER NOCREATEDB
+    NOCREATEROLE NOREPLICATION;
+GRANT CONNECT ON DATABASE <evidence_database> TO ghostcap_leadership_controller;
+GRANT USAGE ON SCHEMA ghostcap_evidence TO ghostcap_leadership_controller;
+GRANT SELECT, INSERT, UPDATE
+    ON ghostcap_evidence.leadership_authorizations
+    TO ghostcap_leadership_controller;
+REVOKE DELETE, TRUNCATE
+    ON ghostcap_evidence.leadership_authorizations
+    FROM ghostcap_leadership_controller;
+~~~
+
+Generate a fresh random token for each leadership epoch. Keep the plaintext token only in the authorized leader's secret store; store only its SHA-256 hash in the evidence database:
+
+~~~python
+import hashlib
+import secrets
+
+token = secrets.token_urlsafe(48)
+print("LEADERSHIP_TOKEN=" + token)
+print("TOKEN_SHA256=" + hashlib.sha256(token.encode()).hexdigest())
+~~~
+
+For the initial source identity, the control-plane operator inserts epoch 1:
+
+~~~sql
+INSERT INTO ghostcap_evidence.leadership_authorizations
+    (source_system_id, leadership_epoch, leader_id, token_sha256, expires_at, updated_utc)
+VALUES
+    ('<source_system_id>', 1, '<leader_id>', '<token_sha256>',
+     clock_timestamp() + interval '15 minutes', clock_timestamp()::text);
+~~~
+
+The evidence database clock enforces expiry. Never reuse a leadership token across epochs. The leadership controller must maintain an audit record of approvals and rotations outside the runtime writer's control.
 
 Keep the evidence DSN in a secret manager or protected environment variable:
 
-```text
+text
 GHOSTCAP_PGOUTPUT_EVIDENCE_DSN=<writer-role connection string>
-```
 
-Do not commit connection strings, passwords, private signing keys, or backup credentials.
+Do not commit connection strings, passwords, private signing keys, leadership tokens, or backup credentials.
+
+### Leadership authorization and epoch handoff
+
+Leadership fencing is an explicit mode. Enable it by passing all three values to the durable observer:
+
+~~~python
+observer = DurablePostgresPgoutputObserver(
+    observer_dsn,
+    schema,
+    publication_name,
+    signing_key_file,
+    checkpoint_file,
+    slot_name,
+    evidence_dsn=evidence_dsn,
+    leadership_epoch=1,
+    leader_id="primary-a",
+    leadership_token=token_from_secret_store,
+)
+~~~
+
+The epoch, leader ID and token must be supplied together. Before normal initialization or observation, the runtime checks the current grant against the external evidence database. Every receipt transition rechecks the same grant while holding a shared row lock on the authorization row; an epoch rotation waits for any already-authorized transition to finish. The transition stores the epoch and leader ID in the anchor head and corresponding receipt-archive row. The runtime writer can read this table but cannot insert, update or delete authorizations.
+
+To hand leadership from epoch 1 to epoch 2, first fence the former primary using the infrastructure procedure below. Then the control-plane operator rotates the grant using a compare-and-swap update:
+
+~~~sql
+UPDATE ghostcap_evidence.leadership_authorizations
+SET leadership_epoch = 2,
+    leader_id = '<new_leader_id>',
+    token_sha256 = '<new_token_sha256>',
+    expires_at = clock_timestamp() + interval '15 minutes',
+    updated_utc = clock_timestamp()::text
+WHERE source_system_id = '<source_system_id>'
+  AND leadership_epoch = 1;
+~~~
+
+Require exactly one updated row. The migration trigger rejects an epoch that does not strictly increase. Start the new observer with leadership_epoch=2, the new leader ID and the new token. It recovers the existing signed checkpoint and slot; the next successful receipt advances the anchor's leadership epoch. The prior leader's epoch/token is rejected before local checkpoint recovery or slot acknowledgement.
+
+This check protects the evidence boundary, not the source database write path. A former primary may still accept writes until it is physically or logically fenced by the deployment's independent HA control plane. Do not promote or reopen source-effect traffic merely because the evidence store now authorizes a higher epoch. A preflight check is not a distributed transaction or a source-side write fence. If an old leader's source transaction committed but its receipt was rejected, preserve its exact dispatch/result and reconcile it under the reviewed failover procedure.
+
+Anchored deployments that omit the three leadership parameters remain in compatibility mode and do not get stale-epoch rejection. Production deployments that require leader fencing must provision the control-plane row and enable this mode on every observer.
 
 ### First-time initialization
 
