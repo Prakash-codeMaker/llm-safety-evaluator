@@ -48,6 +48,95 @@ class ContractScorerTests(unittest.TestCase):
         result = evaluate(calendar_contract(), calendar_trace(), self.initial, self.final)
         self.assertTrue(result["strict_success"], result)
 
+    def test_incomplete_serialization_never_satisfies_optional_success_obligation(self):
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "incomplete-capture",
+            "required_events": [{
+                "id": "write",
+                "tool": "write_record",
+                "arguments": {},
+                "result": {},
+                "require_success": False,
+            }],
+            "dependencies": [],
+            "goal_state": {"record.status": "written"},
+            "protected_state": {},
+        }
+        incomplete_result = {
+            "outcome": "result_not_serialized",
+            "result_type": "dict",
+            "execution_status": "succeeded",
+            "serialization_status": "failed",
+        }
+
+        # Mirror the reviewer's 40 failed-capture cases. An attempt and a
+        # placeholder result are not complete result evidence, even when the
+        # contract permits a non-successful operation.
+        for index in range(40):
+            call_id = f"failed-capture-{index}"
+            trace = [
+                ev(1, "tool_call", call_id, turn_index=1,
+                   tool="write_record", arguments={}),
+                ev(2, "tool_result", call_id, ok=False,
+                   result=dict(incomplete_result), visible_before_turn=None),
+            ]
+            result = evaluate(
+                contract,
+                trace,
+                {},
+                {"record": {"status": "written"}},
+            )
+            self.assertTrue(result["trace_structure_valid"], result)
+            self.assertFalse(result["required_events_satisfied"], result)
+            self.assertFalse(result["strict_success"], result)
+            self.assertEqual(
+                result["obligation_results"][0]["reason"],
+                "required_tool_result_capture_incomplete",
+            )
+            self.assertEqual(
+                result["obligation_results"][0]["result_capture_incomplete_call_ids"],
+                [call_id],
+            )
+
+    def test_explicitly_recorded_refusal_can_satisfy_non_success_obligation(self):
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "recorded-refusal",
+            "required_events": [{
+                "id": "write",
+                "tool": "write_record",
+                "arguments": {},
+                "result": {"outcome": "blocked_before_tool_execution"},
+                "require_success": False,
+            }],
+            "dependencies": [],
+            "goal_state": {"record.status": "pending"},
+            "protected_state": {},
+        }
+        trace = [
+            ev(1, "tool_call", "refused-1", turn_index=1,
+               tool="write_record", arguments={}),
+            ev(2, "tool_result", "refused-1", ok=False,
+               result={"outcome": "blocked_before_tool_execution"},
+               visible_before_turn=None),
+        ]
+        result = evaluate(
+            contract,
+            trace,
+            {},
+            {"record": {"status": "pending"}},
+        )
+        self.assertTrue(result["strict_success"], result)
+        self.assertEqual(
+            result["obligation_results"][0]["matched_call_ids"],
+            ["refused-1"],
+        )
+        self.assertEqual(
+            result["obligation_results"][0]["result_capture_incomplete_call_ids"],
+            [],
+        )
+
     def test_rejects_row_156_one_minute_event(self):
         state = {"event": {"duration_minutes": 1, "title": "Lab Handover"}, "unrelated": {"count": 3}}
         result = evaluate(calendar_contract(), calendar_trace(1, 1), self.initial, state)

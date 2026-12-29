@@ -325,5 +325,42 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[1]["effects"], [])
         self.assertEqual(state_data["records"]["untrusted-8"]["status"], "active")
 
+    async def test_result_sanitizer_failure_preserves_execution_and_run_continues(self):
+        side_effects: list[str] = []
+
+        def broken_sanitizer(tool_name, value):
+            raise ValueError("synthetic sanitizer failure after completed write")
+
+        adapter = GoogleADKAdapter(result_sanitizer=broken_sanitizer)
+        model = await self._run(
+            adapter=adapter,
+            record_id="R-10",
+            side_effects=side_effects,
+        )
+
+        self.assertEqual(side_effects, ["R-10"])
+        self.assertEqual(len(model.requests), 2)
+        trace = adapter.to_trace()
+        self.assertEqual(
+            [event["kind"] for event in trace],
+            ["tool_call", "tool_result"],
+        )
+        tool_result = trace[1]
+        self.assertFalse(tool_result["ok"])
+        self.assertEqual(
+            tool_result["result"],
+            {
+                "outcome": "result_not_serialized",
+                "result_type": "dict",
+                "execution_status": "succeeded",
+                "serialization_status": "failed",
+            },
+        )
+        self.assertEqual(tool_result["visible_before_turn"], 2)
+        self.assertEqual(adapter._pending_call_ids, set())
+        self.assertEqual(len(adapter.omissions), 1)
+        self.assertEqual(adapter.omissions[0]["field"], "tool.result")
+        self.assertEqual(adapter.omissions[0]["error_type"], "ValueError")
+
 if __name__ == "__main__":
     unittest.main()

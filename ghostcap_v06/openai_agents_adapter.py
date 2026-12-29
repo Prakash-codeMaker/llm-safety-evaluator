@@ -37,7 +37,15 @@ def _json_value(value: Any) -> Any:
     if hasattr(value, "model_dump") and callable(value.model_dump):
         return _json_value(value.model_dump(mode="json"))
     if isinstance(value, Mapping):
-        return {str(key): _json_value(child) for key, child in value.items()}
+        converted = {}
+        for key, child in value.items():
+            if type(key) is not str:
+                raise TypeError(
+                    "GHOSTCAP raw mapping keys must be built-in strings; "
+                    "serialize structured models with model_dump(mode='json')"
+                )
+            converted[key] = _json_value(child)
+        return converted
     if isinstance(value, (list, tuple)):
         return [_json_value(child) for child in value]
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -354,6 +362,7 @@ class OpenAIAgentsAdapter:
         if not isinstance(tool_name, str) or not tool_name:
             tool_name = "unknown-tool"
 
+        result_capture_ok = True
         try:
             sanitized_result = (
                 result
@@ -362,15 +371,18 @@ class OpenAIAgentsAdapter:
             )
             result_object = _result_object(sanitized_result)
         except Exception as error:
-            # This hook runs after the tool has returned. Tracing must not
-            # replace a completed business result with a logging exception.
+            # The business tool has completed, but its result is not usable
+            # evidence. Preserve that distinction and fail closed in scoring.
             self._diagnose("tool_result_sanitizer", call_id, error)
+            result_capture_ok = False
             result_object = {
                 "outcome": "result_not_serialized",
                 "result_type": type(result).__name__,
+                "execution_status": "succeeded",
+                "serialization_status": "failed",
             }
 
-        self._finish_pending(call_id, ok=True, result=result_object)
+        self._finish_pending(call_id, ok=result_capture_ok, result=result_object)
 
     async def _on_llm_start(self, input_items: list[Any]) -> None:
         visible_call_ids: list[str] = []

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import unittest
+from enum import Enum
+
+from pydantic import BaseModel
 
 try:
     from pydantic_ai import Agent
@@ -16,6 +19,15 @@ from ghostcap_v06.pydantic_ai_adapter import (
     PydanticAITraceContext,
     create_pydantic_ai_hooks,
 )
+
+
+class Permission(Enum):
+    READ = "read"
+    WRITE = "write"
+
+
+class PermissionPayload(BaseModel):
+    permissions: dict[Permission, dict[Permission, str]]
 
 
 def _scripted_model(tool_name: str, arguments: dict, call_id: str = "call-1"):
@@ -58,6 +70,33 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertEqual(trace[1]["result"], {"account_id": "A-17", "status": "active"})
         self.assertEqual(trace[1]["visible_before_turn"], 2)
         self.assertNotIn("effects", trace[1])
+        self.assertEqual(state.instrumentation_errors, [])
+
+    def test_pydantic_model_result_uses_json_mode_for_nested_enum_keys(self):
+        state = PydanticAITraceContext(trusted_context={"task_id": "enum-json-mode"})
+        payload = PermissionPayload(
+            permissions={Permission.READ: {Permission.WRITE: "allowed"}}
+        )
+        agent = Agent(
+            _scripted_model("read_permissions", {}),
+            deps_type=PydanticAITraceContext,
+            capabilities=[create_pydantic_ai_hooks()],
+        )
+
+        @agent.tool_plain
+        def read_permissions() -> PermissionPayload:
+            return payload
+
+        result = agent.run_sync("Read permissions", deps=state)
+        self.assertEqual(result.output, "finished")
+
+        trace = state.recorder.to_list()
+        self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
+        self.assertTrue(trace[1]["ok"])
+        self.assertEqual(
+            trace[1]["result"],
+            {"permissions": {"read": {"write": "allowed"}}},
+        )
         self.assertEqual(state.instrumentation_errors, [])
 
     def test_json_array_result_is_preserved_without_stringification(self):

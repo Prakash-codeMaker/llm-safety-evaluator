@@ -1,18 +1,20 @@
-name: GHOSTCAP Pydantic AI Adapter
+name: GHOSTCAP Pydantic AI compatibility
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "working-group/**"]
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_v06_pydantic_ai_adapter.py"
+      - "tests/test_ghostcap_serialization_compat.py"
       - "pyproject.toml"
       - ".github/workflows/ghostcap-pydantic-ai.yml"
   pull_request:
-    branches: ["main", "fix/effect-evidence-unknown", "release/ghostcap-unified"]
+    branches: ["main", "release/ghostcap-unified"]
     paths:
       - "ghostcap_v06/**"
       - "tests/test_ghostcap_v06_pydantic_ai_adapter.py"
+      - "tests/test_ghostcap_serialization_compat.py"
       - "pyproject.toml"
       - ".github/workflows/ghostcap-pydantic-ai.yml"
 
@@ -21,7 +23,7 @@ permissions:
 
 jobs:
   adapter-tests:
-    if: github.head_ref == 'feat/pydantic-ai-adapter' || github.head_ref == 'release/ghostcap-unified' || github.ref == 'refs/heads/main'
+    if: github.head_ref == 'feat/pydantic-ai-adapter' || github.head_ref == 'release/ghostcap-unified' || startsWith(github.head_ref, 'working-group/') || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -34,9 +36,31 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install GHOSTCAP with pinned optional adapter
-        run: python -m pip install ".[pydantic-ai]"
-      - name: Compile adapter and tests
-        run: python -m compileall -q ghostcap_v06 tests/test_ghostcap_v06_pydantic_ai_adapter.py
-      - name: Run deterministic adapter tests
+      - name: Install exact Pydantic and Pydantic AI versions
+        run: python -m pip install -e ".[pydantic-ai]" "pydantic==2.14.4"
+      - name: Verify resolved dependency contract
+        run: |
+          python -m pip check
+          python -VV
+          python -m pip --version
+          python -m pip freeze --all | sort > pydantic-ai-environment.txt
+          {
+            echo "### Resolved environment"
+            echo '~~~text'
+            cat pydantic-ai-environment.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile Pydantic AI adapter and tests
+        run: python -m compileall -q ghostcap_v06 tests/test_ghostcap_v06_pydantic_ai_adapter.py tests/test_ghostcap_serialization_compat.py
+      - name: Run deterministic Pydantic AI adapter tests
         run: python -m unittest discover -s tests -p "test_ghostcap_v06_pydantic_ai_adapter.py" -v
+      - name: Run serialization contract regressions with optional adapter installed
+        run: python -m unittest discover -s tests -p "test_ghostcap_serialization_compat.py" -v
+      - name: Upload resolved environment
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pydantic-ai-env-py${{ matrix.python-version }}
+          path: pydantic-ai-environment.txt
+          if-no-files-found: ignore
+          retention-days: 30

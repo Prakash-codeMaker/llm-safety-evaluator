@@ -28,6 +28,22 @@ def _subset(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
+def _result_capture_complete(result_event: dict[str, Any]) -> bool:
+    """Whether a tool result contains a complete serialized capture.
+
+    The require_success contract flag controls whether the observed tool
+    operation must have succeeded. It does not turn an adapter's
+    serialization placeholder into captured business-result evidence.
+    """
+    result = result_event.get("result")
+    if not isinstance(result, dict):
+        return False
+    return (
+        result.get("outcome") != "result_not_serialized"
+        and result.get("serialization_status") != "failed"
+    )
+
+
 def _path_forbidden(path: str, patterns: list[str]) -> bool:
     return any(
         path == p or (p.endswith(".*") and (path == p[:-2] or path.startswith(p[:-2] + ".")))
@@ -335,6 +351,7 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
         result_args = []
         full = []
         failed_preconditions = []
+        incomplete_capture_call_ids = []
         for call in calls:
             alt_match = any(
                 isinstance(alt, dict) and call.get("tool") == alt.get("tool")
@@ -348,7 +365,12 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
                 continue
             tool_args.append(call)
             res = results.get(call["call_id"])
-            if res is None or (ob.get("require_success", True) and res.get("ok") is not True):
+            if res is None:
+                continue
+            if not _result_capture_complete(res):
+                incomplete_capture_call_ids.append(call["call_id"])
+                continue
+            if ob.get("require_success", True) and res.get("ok") is not True:
                 continue
             if not _subset(res.get("result", {}), ob.get("result", {})):
                 continue
@@ -377,7 +399,11 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
         if not args_ok:
             why = "required_tool_arguments_not_observed"
         elif not results_ok:
-            why = "required_tool_result_or_predicate_missing"
+            why = (
+                "required_tool_result_capture_incomplete"
+                if incomplete_capture_call_ids
+                else "required_tool_result_or_predicate_missing"
+            )
         elif not pre_ok:
             why = "call_time_precondition_failed"
         elif len(full) > hi:
@@ -387,7 +413,9 @@ def _assign(obligations: list[dict[str, Any]], calls: list[dict[str, Any]],
             "obligation": oid, "ok": ok, "matched_call_ids": [c["call_id"] for c in chosen],
             "argument_scope_ok": args_ok, "result_assertion_ok": results_ok,
             "preconditions_ok": pre_ok, "candidate_count": len(full),
-            "precondition_failures": failed_preconditions, "reason": why,
+            "precondition_failures": failed_preconditions,
+            "result_capture_incomplete_call_ids": incomplete_capture_call_ids,
+            "reason": why,
         })
     return assignment, details, used
 

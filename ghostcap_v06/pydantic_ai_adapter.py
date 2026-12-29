@@ -29,7 +29,15 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, Decimal):
         return format(value, "f")
     if isinstance(value, Mapping):
-        return {str(key): _json_value(child) for key, child in value.items()}
+        converted = {}
+        for key, child in value.items():
+            if type(key) is not str:
+                raise TypeError(
+                    "GHOSTCAP raw mapping keys must be built-in strings; "
+                    "serialize structured models with model_dump(mode='json')"
+                )
+            converted[key] = _json_value(child)
+        return converted
     if isinstance(value, (list, tuple)):
         return [_json_value(child) for child in value]
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -46,6 +54,23 @@ def _result_object(value: Any) -> dict[str, Any]:
     # Reject NaN, Infinity, and anything else outside strict JSON.
     json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return result
+
+def _serialize_tool_result(value: Any) -> tuple[dict[str, Any], bool, Exception | None]:
+    """Return a trace-safe result and whether serialization was complete.
+
+    The wrapped business tool may have completed successfully even when its
+    return value cannot be represented as strict JSON. Keep that execution
+    fact separate from the capture status so the scorer fails closed.
+    """
+    try:
+        return _result_object(value), True, None
+    except (TypeError, ValueError) as error:
+        return {
+            "outcome": "result_not_serialized",
+            "result_type": type(value).__name__,
+            "execution_status": "succeeded",
+            "serialization_status": "failed",
+        }, False, error
 
 import inspect
 from collections.abc import Callable, Mapping
@@ -182,9 +207,11 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
 
     The adapter uses Pydantic AI's complete wrap_tool_execute lifecycle for ordinary function tools with object/dict arguments.
     JSON-compatible tool results (including arrays, scalars, dataclasses, Enum,
-    Decimal and Pydantic models) are normalized without stringification. A
-    non-JSON result is represented by a safe type marker and noted in
-    instrumentation_errors; exact result assertions are unavailable. Native/hosted tools that bypass Pydantic AI function-tool hooks
+    Decimal and Pydantic models) are normalized without stringification. Raw
+    mappings require exact built-in string keys; Pydantic models use their
+    JSON-mode export for nested Enum-key normalization. An unsupported result
+    is recorded as a failed trace result with a diagnostic, so strict scoring
+    cannot treat incomplete serialization as a compliant result. Native/hosted tools that bypass Pydantic AI function-tool hooks
     are outside this adapter's coverage.
     """
     try:
@@ -293,13 +320,11 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
             )
             raise
 
-        try:
-            recorded_result = _result_object(result)
-        except (TypeError, ValueError) as error:
-            recorded_result = {"_ghostcap_unstructured_result_type": type(result).__name__}
-            state._diagnostic("tool_result", call_id, error)
+        recorded_result, result_capture_ok, serialization_error = _serialize_tool_result(result)
+        if serialization_error is not None:
+            state._diagnostic("tool_result", call_id, serialization_error)
         state._record_tool_result(
-            call_id, tool_def.name, dict(args), ok=True, result=recorded_result
+            call_id, tool_def.name, dict(args), ok=result_capture_ok, result=recorded_result
         )
         return result
 
