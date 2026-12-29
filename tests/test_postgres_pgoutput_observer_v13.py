@@ -764,10 +764,6 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         from integrations.source_observer.postgres_pgoutput_evidence import (
             render_evidence_schema_sql,
         )
-        from integrations.source_observer.postgres_pgoutput_checkpoint import (
-            DurablePostgresPgoutputObserver,
-        )
-
         suffix = uuid.uuid4().hex[:10]
         self.evidence_schema = "gcap_ev_" + suffix
         self.evidence_role = "gcap_evw_" + suffix
