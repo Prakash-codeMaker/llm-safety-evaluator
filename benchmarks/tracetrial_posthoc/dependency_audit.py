@@ -238,8 +238,19 @@ def write_review_packet(entries: list[tuple[str, dict[str, Any], Path]], output_
         case.get("identity", {}).get("harness", "") for _, case, _ in entries
         if case.get("identity", {}).get("harness")
     })
-    masks = {value: f"MODEL_{index:02d}" for index, value in enumerate(model_values, 1)}
-    masks.update({value: f"HARNESS_{index:02d}" for index, value in enumerate(harness_values, 1)})
+    model_masks = {value: f"MODEL_{index:02d}" for index, value in enumerate(model_values, 1)}
+    harness_masks = {value: f"HARNESS_{index:02d}" for index, value in enumerate(harness_values, 1)}
+    masks = dict(model_masks)
+    masks.update(harness_masks)
+    harness_aliases = {
+        "claudecode": ["claude code", "claude-code", "claude_code", "claude"],
+        "codex": ["codex"],
+        "deepseek": ["deepseek"],
+        "openclaw": ["openclaw"],
+    }
+    for harness, token in harness_masks.items():
+        for alias in harness_aliases.get(harness.lower(), []):
+            masks[alias] = token
     inventory = []
     for index, (alias, case, source_dir) in enumerate(entries, 1):
         blind_id = f"B{index:03d}"
