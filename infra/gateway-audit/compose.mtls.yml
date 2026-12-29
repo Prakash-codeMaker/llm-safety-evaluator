@@ -1,0 +1,77 @@
+services:
+  gateway-audit:
+    image: ${GHOSTCAP_GATEWAY_IMAGE:-ghostcap-gateway-audit:local}
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    expose:
+      - "8765"
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8765"
+      - --journal-path
+      - /var/lib/ghostcap/gateway-audit.sqlite3
+      - --signing-key-file
+      - /run/secrets/gateway-ed25519.pem
+      - --bearer-token-file
+      - /run/secrets/client-token
+    volumes:
+      - gateway-audit-data:/var/lib/ghostcap
+      - ${GHOSTCAP_GATEWAY_SIGNING_KEY_FILE:?Set GHOSTCAP_GATEWAY_SIGNING_KEY_FILE}:/run/secrets/gateway-ed25519.pem:ro
+      - ${GHOSTCAP_GATEWAY_TOKEN_FILE:?Set GHOSTCAP_GATEWAY_TOKEN_FILE}:/run/secrets/client-token:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 5s
+    networks:
+      - gateway-private
+
+  gateway-ingress:
+    image: ${NGINX_IMAGE:?Set NGINX_IMAGE to a pinned nginx-unprivileged image}
+    init: true
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+    depends_on:
+      gateway-audit:
+        condition: service_healthy
+    ports:
+      - "${GHOSTCAP_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GHOSTCAP_GATEWAY_INGRESS_PORT:-8443}:8443"
+    volumes:
+      - ./infra/gateway-audit/nginx-mtls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${GHOSTCAP_GATEWAY_INGRESS_CERT_FILE:?Set GHOSTCAP_GATEWAY_INGRESS_CERT_FILE}:/run/secrets/gateway-ingress.crt:ro
+      - ${GHOSTCAP_GATEWAY_INGRESS_KEY_FILE:?Set GHOSTCAP_GATEWAY_INGRESS_KEY_FILE}:/run/secrets/gateway-ingress.key:ro
+      - ${GHOSTCAP_GATEWAY_CLIENT_CA_FILE:?Set GHOSTCAP_GATEWAY_CLIENT_CA_FILE}:/run/secrets/gateway-client-ca.crt:ro
+    networks:
+      - gateway-private
+      - agent-facing
+
+networks:
+  gateway-private:
+    internal: true
+  agent-facing:
+
+volumes:
+  gateway-audit-data:
