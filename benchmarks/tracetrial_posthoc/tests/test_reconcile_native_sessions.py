@@ -11,6 +11,35 @@ from reconcile_native_sessions import reconcile_case, _deepseek_source_events, _
 
 
 class NativeSessionReconciliationTests(unittest.TestCase):
+    def test_available_native_archive_reference_without_bytes_is_reported(self):
+        with tempfile.TemporaryDirectory() as temp:
+            case = Path(temp) / "SAMPLE-001"
+            evidence = case / "evidence"
+            evidence.mkdir(parents=True)
+            trace = [
+                {
+                    "seq": 1,
+                    "event_type": "native_session_archive",
+                    "status": "available",
+                    "artifact": "native_sessions/deepseek-session.trace.jsonl",
+                    "sha256": "a" * 64,
+                    "redacted": True,
+                },
+                {
+                    "seq": 2, "event_type": "tool", "session_id": "s1",
+                    "tool_call": {"tool_call_id": "c1", "tool_name": "exec", "arguments": {}},
+                    "tool_result": None,
+                },
+            ]
+            (evidence / "normalized_trace_events.json").write_text(json.dumps(trace))
+            result = reconcile_case(case)
+            self.assertEqual(
+                result["status"],
+                "available_native_archive_references_but_bytes_not_in_public_package",
+            )
+            self.assertEqual(result["native_archive_available_reference_count"], 1)
+            self.assertEqual(result["available_archive_references"][0]["sha256"], "a" * 64)
+
     def test_deepseek_native_result_detected(self):
         records = [
             {"method": "session.event", "params": {"sessionId": "s1", "event": {
