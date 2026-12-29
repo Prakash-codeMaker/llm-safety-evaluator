@@ -110,7 +110,10 @@ class GatewayAuditCollector:
             or sequence < 1
         ):
             raise GatewayAuditServiceError("sequence must be a positive integer")
-        if event_type not in {"model_request", "model_response", "tool_dispatch", "tool_result"}:
+        if event_type not in {
+            "model_request", "model_response", "tool_dispatch", "tool_result",
+            "provider_http_request", "provider_http_response", "provider_http_error",
+        }:
             raise GatewayAuditServiceError("event_type is unsupported")
         if not isinstance(payload, dict):
             raise GatewayAuditServiceError("event payload must be an object")
