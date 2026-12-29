@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import ssl
 import unittest
 
 from cryptography.hazmat.primitives import serialization
@@ -61,13 +62,14 @@ class GatewayAuditClientTlsTests(unittest.TestCase):
                 client_private_key_file="/tmp/client.key",
             )
 
-    def test_ca_bundle_can_be_pinned_for_https(self):
+    def test_https_uses_certificate_validating_ssl_context(self):
         client = GatewayAuditClient(
             base_url="https://gateway.example.com",
             bearer_token=self.token,
             trusted_public_key_b64=self.public_key_b64,
         )
-        self.assertIsNotNone(client._ssl_context)
+        self.assertEqual(client._ssl_context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(client._ssl_context.check_hostname)
 
 
 if __name__ == "__main__":
