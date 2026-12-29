@@ -113,6 +113,51 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
             _copy_file(run_dir=run_dir, value=artifacts.get(field),
                        destination=case_dir / "evidence" / filename, label=field,
                        copied=copied, missing=missing, packet_root=review_root)
+        trace_events_value = artifacts.get("trace_events")
+        if isinstance(trace_events_value, str):
+            trace_events_file = run_dir.joinpath(*safe_relative(
+                trace_events_value, "artifacts.trace_events"
+            ).parts)
+            try:
+                trace_events_file = trace_events_file.resolve(strict=True)
+                trace_events_file.relative_to(run_dir.resolve(strict=True))
+                trace_payload = read_json(trace_events_file)
+            except (OSError, ValueError, AuditError):
+                trace_payload = []
+            if isinstance(trace_payload, list):
+                for archive_index, source_event in enumerate(trace_payload):
+                    if (
+                        not isinstance(source_event, dict)
+                        or source_event.get("event_type") != "native_session_archive"
+                        or not isinstance(source_event.get("artifact"), str)
+                    ):
+                        continue
+                    artifact_name = Path(source_event["artifact"]).name
+                    destination = (
+                        case_dir / "evidence" / "native_session_archives"
+                        / f"{archive_index:04d}-{artifact_name}"
+                    )
+                    copied_before = len(copied)
+                    _copy_file(
+                        run_dir=run_dir,
+                        value=source_event.get("artifact"),
+                        destination=destination,
+                        label=f"native_session_archive[{archive_index}]",
+                        copied=copied,
+                        missing=missing,
+                        packet_root=review_root,
+                    )
+                    if len(copied) > copied_before:
+                        actual_hash = copied[-1]["sha256"]
+                        expected_hash = source_event.get("sha256")
+                        if isinstance(expected_hash, str) and actual_hash != expected_hash:
+                            raise AuditError(
+                                f"native session archive hash mismatch for {task}/{harness}"
+                            )
+                        copied[-1]["published_event_sha256"] = expected_hash
+                        copied[-1]["event_status"] = source_event.get("status")
+                        copied[-1]["redacted"] = source_event.get("redacted")
+
         simulator = artifacts.get("business_simulator_evidence")
         if isinstance(simulator, dict):
             for key, value in sorted(simulator.items()):
