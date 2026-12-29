@@ -259,19 +259,11 @@ class PostgresEvidenceStore:
         epoch, leader, token_hash = self._leadership_values(
             leadership_epoch, leader_id, leadership_token
         )
-        row = connection.execute(
-            f'SELECT leadership_epoch, leader_id, token_sha256, '
-            f'(expires_at > clock_timestamp()) AS active '
-            f'FROM "{self.schema}".leadership_authorizations '
-            "WHERE source_system_id = %s FOR SHARE",
-            (source_system_id,),
+        authorized = connection.execute(
+            f'SELECT "{self.schema}".lock_leadership_authorization(%s, %s, %s, %s)',
+            (source_system_id, epoch, leader, token_hash),
         ).fetchone()
-        if row is None or (
-            int(row[0]) != epoch
-            or row[1] != leader
-            or not hmac.compare_digest(str(row[2]), str(token_hash))
-            or not row[3]
-        ):
+        if authorized is None or not authorized[0]:
             raise EvidenceStoreError(
                 "leadership authorization is stale, expired or does not match this leader"
             )
