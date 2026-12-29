@@ -1,6 +1,8 @@
 name: Codex OSS reality-gap pilot
 
 on:
+  push:
+    branches: [research/codex-reality-gap-v0-1-main]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
@@ -10,7 +12,8 @@ permissions:
 
 jobs:
   codex-oss-reality-gap:
-    if: github.head_ref == 'research/codex-reality-gap-v0-1-main'
+    # Only this branch is allowed to start a local model run.
+    if: github.ref == 'refs/heads/research/codex-reality-gap-v0-1-main' || github.head_ref == 'research/codex-reality-gap-v0-1-main'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -18,7 +21,7 @@ jobs:
       CODEX_HOME: ${{ runner.temp }}/codex-home
       PYTHONUNBUFFERED: "1"
     steps:
-      - name: Check out experiment branch
+      - name: Check out experiment revision
         uses: actions/checkout@v4
 
       - name: Set up Node.js
