@@ -1750,12 +1750,10 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         with psycopg.connect(ADMIN_DSN, autocommit=True) as primary:
             primary.execute("CHECKPOINT")
 
-        # The primary slot now includes the post-snapshot transaction and
-        # checkpoint. Release the temporary standby catalog pin only after
-        # that evidence-backed advancement has completed.
-        if standby_pin is not None:
-            standby_pin.close()
-
+        # Keep the temporary standby logical slot alive while the
+        # slotsync worker attempts to persist the primary failover slot. Its
+        # catalog_xmin is the protection that makes the old catalog rows
+        # available during this synchronization window.
         deadline = time.monotonic() + 90
         last_standby_state = None
         slot_sync_ready = False
@@ -1838,6 +1836,13 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     slot_sync_ready = bool(failover_slots_supported)
                     break
             time.sleep(1)
+        # Release the test-only temporary catalog pin after the slotsync
+        # worker has either established a persistent failover slot or exhausted
+        # the bounded readiness window. If the slot is still temporary, the
+        # promotion below must remain fail-closed.
+        if standby_pin is not None:
+            standby_pin.close()
+
         # An unsynchronized or temporary standby copy is not a promotion
         # success. Still perform the hard promotion below, then verify the
         # observer refuses to continue and leaves its anchored checkpoint
