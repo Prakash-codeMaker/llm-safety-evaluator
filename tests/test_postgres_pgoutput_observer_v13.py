@@ -563,6 +563,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
                 (observer.slot_name,),
             ).fetchone()[0]
+        with psycopg.connect(self.evidence_dsn) as connection:
             archived_after_a = connection.execute(
                 f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
             ).fetchone()[0]
