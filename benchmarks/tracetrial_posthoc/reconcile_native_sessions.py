@@ -146,13 +146,46 @@ def reconcile_case(case_dir: Path) -> dict[str, Any]:
     normalized_calls, normalized_results, missing = _normalized_events(trace)
     archives = sorted((evidence_dir / "native_session_archives").glob("*"))
     archives = [p for p in archives if p.is_file()]
+    archive_events = [
+        event for event in trace
+        if isinstance(event, dict) and event.get("event_type") == "native_session_archive"
+    ]
+    available_archive_references = [
+        {
+            "source_seq": event.get("seq"),
+            "path": event.get("artifact"),
+            "sha256": event.get("sha256"),
+            "redacted": event.get("redacted"),
+        }
+        for event in archive_events
+        if event.get("status") == "available" and isinstance(event.get("artifact"), str)
+    ]
+    unavailable_archive_events = [
+        {
+            "source_seq": event.get("seq"),
+            "reason": event.get("reason"),
+            "status": event.get("status"),
+        }
+        for event in archive_events
+        if event.get("status") != "available" or not isinstance(event.get("artifact"), str)
+    ]
     if not archives:
+        status = (
+            "available_native_archive_references_but_bytes_not_in_public_package"
+            if available_archive_references
+            else "native_session_archive_unavailable"
+        )
         return {
             "case_id": case_dir.name,
-            "status": "native_session_archive_unavailable_or_not_exported",
+            "status": status,
             "normalized_tool_call_count": len(normalized_calls),
             "normalized_tool_result_count": len(normalized_results),
             "normalized_missing_result_count": len(missing),
+            "native_archive_event_count": len(archive_events),
+            "native_archive_available_reference_count": len(available_archive_references),
+            "native_archive_unavailable_event_count": len(unavailable_archive_events),
+            "available_archive_references": available_archive_references,
+            "unavailable_archive_events": unavailable_archive_events,
             "missing_results": missing,
         }
 
@@ -300,7 +333,27 @@ def main() -> int:
                 x.get("classification_counts", {}).get("normalized_call_not_found_in_raw_archive", 0) for x in cases
             ),
             "cases_without_exported_native_archive": sum(
-                x.get("status") == "native_session_archive_unavailable_or_not_exported" for x in cases
+                x.get("status") in {
+                    "native_session_archive_unavailable",
+                    "available_native_archive_references_but_bytes_not_in_public_package",
+                } for x in cases
+            ),
+            "cases_with_available_references_but_no_archive_bytes": sum(
+                x.get("status") == "available_native_archive_references_but_bytes_not_in_public_package"
+                for x in cases
+            ),
+            "native_archive_events_without_exported_bytes": sum(
+                x.get("native_archive_event_count", 0) for x in cases
+                if x.get("status") in {
+                    "native_session_archive_unavailable",
+                    "available_native_archive_references_but_bytes_not_in_public_package",
+                }
+            ),
+            "available_archive_references_without_exported_bytes": sum(
+                x.get("native_archive_available_reference_count", 0) for x in cases
+            ),
+            "explicitly_unavailable_native_archive_events": sum(
+                x.get("native_archive_unavailable_event_count", 0) for x in cases
             ),
         },
         "limitations": [
