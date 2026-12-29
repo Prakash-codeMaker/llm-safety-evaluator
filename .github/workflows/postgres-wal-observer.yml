@@ -144,6 +144,11 @@ jobs:
       - name: Remove gateway signer smoke-test container
         if: always()
         run: docker rm -f ghostcap-gateway-container-test || true
+      - name: Verify remote gateway mTLS ingress and two-factor authentication
+        env:
+          GHOSTCAP_GATEWAY_IMAGE: ghostcap-gateway-audit:ci
+          NGINX_IMAGE: nginxinc/nginx-unprivileged:stable-alpine
+        run: bash tools/ci/test_gateway_mtls_ingress.sh
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
