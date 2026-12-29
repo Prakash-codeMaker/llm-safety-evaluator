@@ -227,11 +227,15 @@ class DurablePostgresPgoutputObserver:
         evidence_dsn: str | None = None,
         evidence_schema: str = "ghostcap_evidence",
         allow_same_evidence_server_for_testing: bool = False,
+        failover_slot: bool = False,
     ):
         self.observer_dsn = observer_dsn
         self.schema = _identifier(schema, "schema")
         self.publication_name = _identifier(publication_name, "publication_name")
         self.slot_name = _identifier(slot_name, "slot_name")
+        if not isinstance(failover_slot, bool):
+            raise ValueError("failover_slot must be a boolean")
+        self.failover_slot = failover_slot
         self.signing_key = _load_signing_key(signing_key_file)
         self.store = SignedCheckpointStore(checkpoint_file, self.signing_key)
         self.evidence_store = (
@@ -251,6 +255,7 @@ class DurablePostgresPgoutputObserver:
             persistent_slot_name=self.slot_name,
             create_persistent_slot=state is None,
             persistent_initial_lsn=(state or {}).get("initial_lsn"),
+            failover_slot=self.failover_slot,
         )
 
     def _initial_state(self, observation: PostgresPgoutputObservation) -> dict[str, Any]:
@@ -272,6 +277,7 @@ class DurablePostgresPgoutputObserver:
             "last_dispatch_sha256": None,
             "last_tool_result_sha256": None,
             "last_receipt": None,
+            "slot_failover_enabled": observation.failover_slot,
             "updated_utc": utc_now(),
         }
 
@@ -286,9 +292,11 @@ class DurablePostgresPgoutputObserver:
             "database_name": observation.database_name,
             "schema": self.schema,
             "publication_name": self.publication_name,
+            "slot_failover_enabled": observation.failover_slot,
         }
         for name, value in expected.items():
-            if state.get(name) != value:
+            actual = state.get(name, False) if name == "slot_failover_enabled" else state.get(name)
+            if actual != value:
                 raise CheckpointError(f"checkpoint {name} differs from the live source")
         for name in ("initial_lsn", "acknowledged_lsn", "last_watermark_lsn"):
             try:
