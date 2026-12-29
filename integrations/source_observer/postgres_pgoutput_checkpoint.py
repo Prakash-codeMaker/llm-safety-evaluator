@@ -484,6 +484,11 @@ class DurablePostgresPgoutputObserver:
                 legacy_baseline.pop("checkpoint_generation", None)
                 legacy_baseline.pop("previous_checkpoint_digest", None)
                 legacy_baseline.pop("checkpoint_digest", None)
+                # Leadership provenance was added after the v1.4 local
+                # checkpoint format; it is supplied by the active grant when
+                # the one-time generation-zero migration is stamped.
+                legacy_baseline.pop("leadership_epoch", None)
+                legacy_baseline.pop("leader_id", None)
                 if legacy_baseline != local_state:
                     raise CheckpointError(
                         "legacy local checkpoint does not match the anchored generation-zero state"
