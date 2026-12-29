@@ -66,9 +66,12 @@ The deployment expects four separately provisioned file groups:
 Use **different issuing CAs** for server and client identities. The client CA
 private key should remain offline or in a managed certificate authority; it
 must not be mounted into the ingress. Issue a distinct client certificate to
-each agent workload so that identities can be rotated and revoked separately.
-The server certificate must contain the public DNS name used by clients in its
-Subject Alternative Name. Do not disable hostname verification.
+each agent workload so that clients can be attributed and rotated separately.
+This reference Nginx configuration does not yet load a CRL: certificate
+revocation in a production deployment requires a configured CRL/OCSP policy
+or client-CA rotation plus an ingress reload. The server certificate must
+contain the public DNS name used by clients in its Subject Alternative Name.
+Do not disable hostname verification.
 
 Provision the gateway signing key/token files with UID/GID 10001 and mode
 0600. Provision the ingress certificate/key and client CA certificate so the
@@ -100,6 +103,10 @@ balancer when possible. Do not expose the signer service port.
 
 The ingress uses TLS 1.2 or 1.3, requires a client certificate issued by the
 configured client CA, and forwards traffic over the private Compose network.
+The upstream hop from ingress to signer is plain HTTP inside this same-host
+internal Docker network. Do not stretch this network across hosts: for a
+multi-host deployment, use TLS/mTLS or a private authenticated service mesh on
+the ingress-to-signer hop as well.
 The signer still checks the bearer token and signs the event chain with its
 own Ed25519 private key. The ingress and signer each run as non-root identities
 with read-only root filesystems, dropped Linux capabilities and no-new-privileges.
