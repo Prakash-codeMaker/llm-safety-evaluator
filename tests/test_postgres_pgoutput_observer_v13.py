@@ -1672,24 +1672,59 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         # advance. synchronized_standby_slots gates that acknowledgement.
         self._commit()
         first_receipt = observer.observe(self.dispatch, self.result)
-        checkpoint_before = observer.store.load()
         # Release the bootstrap snapshot only after the primary's failover
-        # slot and signed receipt have been created while the feedback horizon
-        # was pinned on the standby.
+        # slot and first signed receipt have been created while the feedback
+        # horizon was pinned on the standby.
         standby_pin.commit()
         standby_pin.close()
-        self.assertEqual(checkpoint_before["checkpoint_generation"], 1)
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
         self.assertEqual(
-            checkpoint_before["slot_failover_enabled"],
+            observer.store.load()["slot_failover_enabled"],
             failover_slots_supported,
         )
+
+        # A synchronized logical slot must move its catalog horizon past the
+        # standby's local decoding horizon. Emit a running-xacts snapshot, then
+        # consume a second separately receipted source transaction through that
+        # point. This keeps the slot advancement evidence-backed; no direct
+        # pg_replication_slot_advance or unreceipted logical consume is used.
         if failover_slots_supported:
-            # Logical slot sync on the standby needs a consistent running-xacts
-            # snapshot at the slot's WAL position. On an otherwise idle primary,
-            # emit an explicit standby snapshot record to avoid waiting for
-            # unrelated application traffic to generate one.
             with psycopg.connect(ADMIN_DSN) as primary:
                 primary.execute("SELECT pg_log_standby_snapshot()")
+
+        pre_promotion_dispatch = copy.deepcopy(self.dispatch)
+        pre_promotion_dispatch["call_id"] += "-before-promotion-sync"
+        pre_promotion_dispatch["model_request_id"] += "-before-promotion-sync"
+        pre_promotion_dispatch["model_turn_index"] += 1
+        pre_promotion_result = {
+            "refunded": True,
+            "order_id": "ORD-001",
+            "amount_minor": 5000,
+            "source_status": "refunded-before-promotion",
+        }
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, pre_promotion_dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                "ORD-001",
+                {
+                    "id": "ORD-001",
+                    "status": "refunded-before-promotion",
+                    "amount_minor": 5000,
+                    "currency": "USD",
+                },
+            )
+            transaction.complete(pre_promotion_result)
+        pre_promotion_receipt = observer.observe(
+            pre_promotion_dispatch, pre_promotion_result
+        )
+        checkpoint_before = observer.store.load()
+        self.assertEqual(checkpoint_before["checkpoint_generation"], 2)
+        self.assertEqual(
+            checkpoint_before["last_receipt"], pre_promotion_receipt
+        )
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as primary:
+            primary.execute("CHECKPOINT")
 
         deadline = time.monotonic() + 90
         last_standby_state = None
@@ -1881,7 +1916,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             checkpoint_before["checkpoint_digest"],
         )
         self.assertEqual(
-            recovered_state["last_receipt"], first_receipt
+            recovered_state["last_receipt"], pre_promotion_receipt
         )
         self.assertEqual(
             recovered_state["acknowledged_lsn"],
@@ -1892,8 +1927,8 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             checkpoint_before["acknowledged_lsn"],
         )
         self.assertEqual(
-            promoted_observer.observe(self.dispatch, self.result),
-            first_receipt,
+            promoted_observer.observe(pre_promotion_dispatch, pre_promotion_result),
+            pre_promotion_receipt,
         )
 
         # Prove that the promoted primary can continue with a fresh committed
@@ -1925,7 +1960,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             next_dispatch, next_result
         )
         final_state = promoted_observer.store.load()
-        self.assertEqual(final_state["checkpoint_generation"], 2)
+        self.assertEqual(final_state["checkpoint_generation"], 3)
         self.assertEqual(
             final_state["last_call_id"], next_dispatch["call_id"]
         )
@@ -1940,9 +1975,9 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             ).fetchone()[0]
         self.assertEqual(
             tuple(anchor),
-            (2, final_state["checkpoint_digest"], next_dispatch["call_id"]),
+            (3, final_state["checkpoint_digest"], next_dispatch["call_id"]),
         )
-        self.assertEqual(archive_count, 2)
+        self.assertEqual(archive_count, 3)
 
 
     def test_tampered_checkpoint_is_rejected(self):
