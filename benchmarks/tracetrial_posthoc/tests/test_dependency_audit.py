@@ -79,9 +79,10 @@ class DependencyAuditTests(unittest.TestCase):
             }), encoding="utf-8")
             output = root / "out"
             output.mkdir()
-            entries = write_review_template([manifest], output / "review.csv", source_dirs=[sample])
+            entries = write_review_template([manifest], output / "blind_review_template_80.csv", source_dirs=[sample])
             write_review_packet(entries, output / "review_packet")
             self.assertTrue((output / "review_packet" / "B001" / "task_prompt.md").exists())
+            self.assertTrue((output / "review_packet" / "blind_review_template_80.csv").exists())
             self.assertFalse((output / "review_packet" / "SAMPLE-001").exists())
             self.assertFalse((output / "review_packet" / "B001" / "gold_labels.json").exists())
             instructions = (output / "review_packet" / "REVIEWER_INSTRUCTIONS.md").read_text(encoding="utf-8")
