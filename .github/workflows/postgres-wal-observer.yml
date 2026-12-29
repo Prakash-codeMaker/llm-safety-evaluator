@@ -33,6 +33,9 @@ on:
       - "ghostcap_v06/openai_agents_adapter.py"
       - "ghostcap_v06/openai_agents_capture_v10.py"
       - "ghostcap_v06/gateway_audit_service.py"
+      - "ghostcap_v06/provider_api_proxy.py"
+      - "infra/provider-api-proxy/**"
+      - "tools/ci/fake_openai_upstream.py"
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
@@ -72,6 +75,9 @@ on:
       - "ghostcap_v06/openai_agents_adapter.py"
       - "ghostcap_v06/openai_agents_capture_v10.py"
       - "ghostcap_v06/gateway_audit_service.py"
+      - "ghostcap_v06/provider_api_proxy.py"
+      - "infra/provider-api-proxy/**"
+      - "tools/ci/fake_openai_upstream.py"
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
@@ -121,6 +127,7 @@ jobs:
           python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory "$SECRET_DIR"
           sudo chown -R 10001:10001 "$SECRET_DIR"
           docker build --file infra/gateway-audit/Dockerfile --tag ghostcap-gateway-audit:ci .
+          docker build --file infra/provider-api-proxy/Dockerfile --tag ghostcap-provider-api-proxy:ci .
           docker run --detach --name ghostcap-gateway-container-test \
             --publish 127.0.0.1:8766:8765 \
             --volume "$SECRET_DIR/gateway-ed25519.pem:/run/secrets/gateway-ed25519.pem:ro" \
@@ -145,9 +152,10 @@ jobs:
       - name: Remove gateway signer smoke-test container
         if: always()
         run: docker rm -f ghostcap-gateway-container-test || true
-      - name: Verify remote gateway mTLS ingress and two-factor authentication
+      - name: Verify mTLS ingress and independent provider API boundary capture
         env:
           GHOSTCAP_GATEWAY_IMAGE: ghostcap-gateway-audit:ci
+          GHOSTCAP_PROVIDER_PROXY_IMAGE: ghostcap-provider-api-proxy:ci
           NGINX_IMAGE: nginxinc/nginx-unprivileged:stable-alpine
         run: bash tools/ci/test_gateway_mtls_ingress.sh
       - name: Create disposable primary/standby Docker network
