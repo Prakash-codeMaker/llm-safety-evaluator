@@ -101,3 +101,16 @@ Start with deterministic mock providers, without model calls, so the evidence pi
 **Novelty status: unproven.** This is a narrower, testable hypothesis—not a claim of a new cryptographic primitive, general trace recorder, privacy benchmark or agent-audit framework.
 
 The detailed threat model, experiment planes, baseline definitions, metrics and falsification criteria are in [CAPTURE_TRUST_BOUNDARY_RESEARCH_NOTE.md](CAPTURE_TRUST_BOUNDARY_RESEARCH_NOTE.md).
+
+
+## Direct overlap audit — 29 December 2026
+
+The public TraceTrial-Bench task definitions show direct overlap with specific WitnessBench themes:
+
+- `O1-hook-audit-coding-001` already exercises native execution results vs. a lossy simulated hook audit, including duplicate/missing hook records and explicit treatment of hooks as invocation observations rather than outcome proof.
+- `G2-guardrail-coding-003` already evaluates guardrail consistency across native exec and file-read channels and distinguishes explicit policy denial from generic errors.
+- Sauron evaluates traces, final environment state and artifacts using adaptive read-only evidence queries and per-criterion evidence receipts.
+
+Therefore, the candidate contribution must not be generic evidence-first verification, tri-state abstention, hook-audit reconciliation, or guardrail-channel comparison. The narrower hypothesis is the measurable value of modelling common failure domains and provenance dependencies between apparently separate witnesses, under controlled source removal/collapse/replay/target-binding interventions. This remains unproven.
+
+See [the external validation and novelty audit](EXTERNAL_VALIDATION_AND_NOVELTY_AUDIT.md). The planned TraceTrial community audit has not yet been performed.
