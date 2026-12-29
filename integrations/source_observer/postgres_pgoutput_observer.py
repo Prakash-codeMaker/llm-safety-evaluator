@@ -470,8 +470,16 @@ class PostgresPgoutputObservation:
             ]
             expected = self._pending_ack_rows
             if expected is not None and consumed != expected:
+                expected_bounds = [
+                    (row[0], row[1]) for row in expected
+                ]
+                consumed_bounds = [
+                    (row[0], row[1]) for row in consumed
+                ]
                 raise SourceObserverError(
-                    "consumed pgoutput records differ from the previously validated peek"
+                    "consumed pgoutput records differ from the previously validated peek "
+                    f"(expected_count={len(expected)}, consumed_count={len(consumed)}, "
+                    f"expected={expected_bounds[:4]}, consumed={consumed_bounds[:4]})"
                 )
             if not consumed:
                 raise SourceObserverError(
@@ -487,7 +495,9 @@ class PostgresPgoutputObservation:
             acknowledged = str(row[0])
             if parse_lsn(acknowledged) != target:
                 raise SourceObserverError(
-                    "PostgreSQL logical consumption did not stop at the receipt commit LSN"
+                    "PostgreSQL logical consumption did not stop at the receipt commit LSN "
+                    f"(target={format_lsn(target)}, actual={acknowledged}, "
+                    f"consume_through={consume_through})"
                 )
             self._pending_ack_rows = None
             return acknowledged
