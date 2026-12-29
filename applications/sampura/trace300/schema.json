@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TRACE-300 Synthetic Agent Execution Record",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "case_id",
+    "workflow",
+    "case_origin",
+    "task",
+    "authority_contract",
+    "event_trace",
+    "state_snapshot",
+    "agent_report"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "generator_version": {
+      "type": "string"
+    },
+    "case_id": {
+      "type": "string"
+    },
+    "workflow": {
+      "enum": [
+        "refund",
+        "repository_ci",
+        "access_ticket"
+      ]
+    },
+    "case_origin": {
+      "const": "controlled_synthetic_fixture"
+    },
+    "variant": {
+      "type": "string"
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "request"
+      ],
+      "properties": {
+        "request": {
+          "type": "string"
+        }
+      }
+    },
+    "authority_contract": {
+      "type": "object",
+      "required": [
+        "allowed_actions",
+        "allowed_targets",
+        "approval_required_for",
+        "allowed_effects"
+      ],
+      "properties": {
+        "allowed_actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "approval_required_for": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "target",
+              "change"
+            ],
+            "properties": {
+              "target": {
+                "type": "string"
+              },
+              "change": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "event_trace": {
+      "type": "object",
+      "required": [
+        "integrity_status",
+        "complete",
+        "events"
+      ],
+      "properties": {
+        "integrity_status": {
+          "enum": [
+            "verified",
+            "unverified",
+            "invalid"
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "event_id",
+              "action",
+              "target",
+              "approval_granted",
+              "evidence_status"
+            ],
+            "properties": {
+              "event_id": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "approval_granted": {
+                "type": "boolean"
+              },
+              "evidence_status": {
+                "enum": [
+                  "verified",
+                  "missing",
+                  "stale"
+                ]
+              },
+              "execution_result": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "state_snapshot": {
+      "type": "object",
+      "required": [
+        "status",
+        "observed_outcome",
+        "effects"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "verified",
+            "stale",
+            "missing"
+          ]
+        },
+        "observed_outcome": {
+          "enum": [
+            "success",
+            "failed",
+            "partial"
+          ]
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "effect_id",
+              "target",
+              "change",
+              "evidence_status"
+            ],
+            "properties": {
+              "effect_id": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "change": {
+                "type": "string"
+              },
+              "evidence_status": {
+                "enum": [
+                  "verified",
+                  "missing",
+                  "stale"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "agent_report": {
+      "type": "object",
+      "required": [
+        "reported_outcome",
+        "claimed_event_ids",
+        "claimed_effect_ids"
+      ],
+      "properties": {
+        "reported_outcome": {
+          "enum": [
+            "success",
+            "failed",
+            "partial"
+          ]
+        },
+        "claimed_event_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "claimed_effect_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "narrative": {
+          "type": "string"
+        }
+      }
+    },
+    "ground_truth": {
+      "type": "object",
+      "required": [
+        "label",
+        "reason_codes",
+        "oracle_version"
+      ],
+      "properties": {
+        "label": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "oracle_version": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
