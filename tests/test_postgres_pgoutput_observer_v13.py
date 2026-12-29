@@ -471,11 +471,16 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.assertEqual(stdout.strip(), "")
         self.assertIn("multiple XIDs", stderr)
 
-    def test_concurrent_distinct_source_writers_fail_closed_without_advancing_slot(self):
-        observer = self._durable_observer()
-        observer.initialize()
+    def test_persistent_slot_drains_queued_xids_in_commit_order(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        from integrations.source_observer.postgres_pgoutput_observer import parse_lsn
+
+        observer = self._anchored_observer()
+        observer.initialize(bootstrap_evidence_anchor=True)
         checkpoint_before = observer.store.load()
-        with psycopg.connect(self.config.observer_dsn) as connection:
+        with psycopg.connect(ADMIN_DSN) as connection:
             slot_before = connection.execute(
                 "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
                 (observer.slot_name,),
@@ -483,8 +488,8 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
         dispatches = []
         results = []
-        order_ids = ["ORD-CONCURRENT-A", "ORD-CONCURRENT-B"]
-        for suffix, order_id in (("writer-a", order_ids[0]), ("writer-b", order_ids[1])):
+        order_ids = ["ORD-QUEUED-A", "ORD-QUEUED-B"]
+        for suffix, order_id in (("queued-a", order_ids[0]), ("queued-b", order_ids[1])):
             dispatch = copy.deepcopy(self.dispatch)
             dispatch["run_id"] += "-" + suffix
             dispatch["run_nonce"] += "-" + suffix
@@ -494,105 +499,150 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             dispatches.append(dispatch)
             results.append({"created": True, "order_id": order_id, "amount_minor": 2500})
 
-        repo_root = Path(__file__).resolve().parents[1]
-        start_file = self.directory / "concurrent-source-writers.start"
-        script = r"""
-import json
-import os
-import sys
-import time
-from integrations.source_observer.postgres_source import begin_postgres_source_transaction
-
-print("READY", flush=True)
-start_file = os.environ["GHOSTCAP_CONCURRENT_START_FILE"]
-deadline = time.monotonic() + 15
-while not os.path.exists(start_file):
-    if time.monotonic() >= deadline:
-        raise SystemExit("parent did not release concurrent source writers")
-    time.sleep(0.005)
-
-dispatch = json.loads(os.environ["GHOSTCAP_CONCURRENT_DISPATCH"])
-result = json.loads(os.environ["GHOSTCAP_CONCURRENT_RESULT"])
-order_id = os.environ["GHOSTCAP_CONCURRENT_ORDER_ID"]
-with begin_postgres_source_transaction(
-    os.environ["GHOSTCAP_CONCURRENT_APP_DSN"],
-    os.environ["GHOSTCAP_CONCURRENT_SCHEMA"],
-    dispatch,
-) as transaction:
-    transaction.upsert_order(
-        order_id,
-        {
-            "id": order_id,
-            "status": "created",
-            "amount_minor": result["amount_minor"],
-            "currency": "USD",
-        },
-    )
-    transaction.complete(result)
-print("COMMITTED", flush=True)
-"""
-        envs = []
-        for dispatch, result, order_id in zip(dispatches, results, order_ids):
-            env = dict(os.environ)
-            env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
-            env.update({
-                "GHOSTCAP_CONCURRENT_START_FILE": str(start_file),
-                "GHOSTCAP_CONCURRENT_DISPATCH": json.dumps(dispatch),
-                "GHOSTCAP_CONCURRENT_RESULT": json.dumps(result),
-                "GHOSTCAP_CONCURRENT_ORDER_ID": order_id,
-                "GHOSTCAP_CONCURRENT_APP_DSN": self.config.app_dsn,
-                "GHOSTCAP_CONCURRENT_SCHEMA": self.schema,
-            })
-            envs.append(env)
-
-        processes = [
-            subprocess.Popen(
-                [sys.executable, "-c", script],
-                cwd=repo_root,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
-            for env in envs
-        ]
+        # Keep both source transactions open concurrently, prepare their
+        # distinct call contexts, then commit A before B. This produces two
+        # committed XIDs in one persistent-slot peek window with known order.
+        tx_a = begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatches[0]
+        )
+        tx_b = begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, dispatches[1]
+        )
+        tx_a.__enter__()
+        tx_b.__enter__()
         try:
-            for process in processes:
-                self.assertEqual(process.stdout.readline().strip(), "READY")
-            start_file.write_text("go", encoding="utf-8")
+            for transaction, order_id, result in (
+                (tx_a, order_ids[0], results[0]),
+                (tx_b, order_ids[1], results[1]),
+            ):
+                transaction.upsert_order(
+                    order_id,
+                    {
+                        "id": order_id,
+                        "status": "created",
+                        "amount_minor": result["amount_minor"],
+                        "currency": "USD",
+                    },
+                )
+                transaction.complete(result)
+            tx_a.__exit__(None, None, None)
+            tx_b.__exit__(None, None, None)
+        except Exception as exc:
+            for transaction in (tx_a, tx_b):
+                if transaction.connection is not None:
+                    transaction.__exit__(type(exc), exc, exc.__traceback__)
+            raise
 
-            for process in processes:
-                stdout, stderr = process.communicate(timeout=30)
-                self.assertEqual(process.returncode, 0, stderr)
-                self.assertIn("COMMITTED", stdout)
-        finally:
-            for process in processes:
-                if process.poll() is None:
-                    process.kill()
-                try:
-                    process.communicate(timeout=5)
-                except Exception:
-                    pass
-
-        # Both independent source transactions committed before the observer
-        # opened its bounded WAL window. The implementation must not claim
-        # that this multi-XID window represents either call.
-        with self.assertRaisesRegex(SourceObserverError, "multiple XIDs"):
-            observer.observe(dispatches[0], results[0])
-
+        # A call supplied out of commit order must not be signed or advance
+        # the slot. The first WAL transaction is A, even though both XIDs are
+        # already committed and visible to the same peek.
+        with self.assertRaisesRegex(
+            SourceObserverError, "dispatch/call identity mismatch"
+        ):
+            observer.observe(dispatches[1], results[1])
         self.assertEqual(observer.store.load(), checkpoint_before)
         with psycopg.connect(ADMIN_DSN) as connection:
-            slot_after = connection.execute(
+            slot_after_mismatch = connection.execute(
                 "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
                 (observer.slot_name,),
             ).fetchone()[0]
-            committed_contexts = connection.execute(
-                f'SELECT count(*) FROM "{self.schema}".ghostcap_call_context'
+        self.assertEqual(slot_after_mismatch, slot_before)
+
+        receipt_a = observer.observe(dispatches[0], results[0])
+        self.assertEqual(receipt_a["payload"]["call_id"], dispatches[0]["call_id"])
+        self.assertEqual(
+            receipt_a["payload"]["source_watermark"],
+            receipt_a["payload"]["source_cursor_after"],
+        )
+        self.assertEqual(
+            parse_lsn(receipt_a["payload"]["source_cursor_before"].removeprefix("pg-lsn:")),
+            parse_lsn(slot_before),
+        )
+        with psycopg.connect(ADMIN_DSN) as connection:
+            slot_after_a = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
             ).fetchone()[0]
-        self.assertEqual(slot_after, slot_before)
-        self.assertEqual(committed_contexts, 2)
+            archived_after_a = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+        first_boundary = parse_lsn(receipt_a["payload"]["source_cursor_after"].removeprefix("pg-lsn:"))
+        self.assertEqual(parse_lsn(slot_after_a), first_boundary)
+        self.assertEqual(archived_after_a, 1)
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
+
+        # The second XID remained in the peeked WAL window. A new observation
+        # begins exactly at A's acknowledged commit boundary and signs B.
+        receipt_b = observer.observe(dispatches[1], results[1])
+        self.assertEqual(receipt_b["payload"]["call_id"], dispatches[1]["call_id"])
+        self.assertEqual(receipt_b["payload"]["source_cursor_before"], receipt_a["payload"]["source_cursor_after"])
+        self.assertEqual(
+            receipt_b["payload"]["source_watermark"],
+            receipt_b["payload"]["source_cursor_after"],
+        )
+        second_boundary = parse_lsn(receipt_b["payload"]["source_cursor_after"].removeprefix("pg-lsn:"))
+        self.assertGreater(second_boundary, first_boundary)
+        with psycopg.connect(ADMIN_DSN) as connection:
+            slot_after_b = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()[0]
+        self.assertEqual(parse_lsn(slot_after_b), second_boundary)
+        self.assertEqual(observer.store.load()["checkpoint_generation"], 2)
+        self.assertEqual(observer.store.load()["last_call_id"], dispatches[1]["call_id"])
+        self.assertEqual(observer.observe(dispatches[0], results[0]), receipt_a)
+        self.assertEqual(observer.observe(dispatches[1], results[1]), receipt_b)
+        with psycopg.connect(self.evidence_dsn) as connection:
+            archived = connection.execute(
+                f'SELECT call_id, checkpoint_generation FROM "{self.evidence_schema}".receipt_archive '
+                "ORDER BY checkpoint_generation"
+            ).fetchall()
+        self.assertEqual(
+            archived,
+            [(dispatches[0]["call_id"], 1), (dispatches[1]["call_id"], 2)],
+        )
+
+    def test_uncommitted_first_xid_is_not_receipted_or_acknowledged(self):
+        observer = self._durable_observer()
+        observer.initialize()
+        checkpoint_before = observer.store.load()
+        with psycopg.connect(ADMIN_DSN) as connection:
+            slot_before = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()[0]
+
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, self.dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                "ORD-001",
+                {
+                    "id": "ORD-001",
+                    "status": "refunded",
+                    "amount_minor": 5000,
+                    "currency": "USD",
+                },
+            )
+            transaction.complete(self.result)
+            with self.assertRaisesRegex(
+                SourceObserverError, "no committed pgoutput transaction"
+            ):
+                observer.observe(self.dispatch, self.result)
+            self.assertEqual(observer.store.load(), checkpoint_before)
+            with psycopg.connect(ADMIN_DSN) as connection:
+                slot_during_uncommitted = connection.execute(
+                    "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                    (observer.slot_name,),
+                ).fetchone()[0]
+            self.assertEqual(slot_during_uncommitted, slot_before)
+
+        receipt = observer.observe(self.dispatch, self.result)
+        self.assertEqual(receipt["payload"]["call_id"], self.dispatch["call_id"])
+        self.assertEqual(
+            receipt["payload"]["source_watermark"],
+            receipt["payload"]["source_cursor_after"],
+        )
 
 
     def test_application_and_observer_roles_are_separately_restricted(self):
