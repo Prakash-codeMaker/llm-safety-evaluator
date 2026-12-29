@@ -20,8 +20,8 @@ services:
       - "127.0.0.1:8765:8765"
     volumes:
       - gateway-audit-data:/var/lib/ghostcap
-      - \${GHOSTCAP_GATEWAY_SIGNING_KEY_FILE:?Set GHOSTCAP_GATEWAY_SIGNING_KEY_FILE}:/run/secrets/gateway-ed25519.pem:ro
-      - \${GHOSTCAP_GATEWAY_TOKEN_FILE:?Set GHOSTCAP_GATEWAY_TOKEN_FILE}:/run/secrets/client-token:ro
+      - ${GHOSTCAP_GATEWAY_SIGNING_KEY_FILE:?Set GHOSTCAP_GATEWAY_SIGNING_KEY_FILE}:/run/secrets/gateway-ed25519.pem:ro
+      - ${GHOSTCAP_GATEWAY_TOKEN_FILE:?Set GHOSTCAP_GATEWAY_TOKEN_FILE}:/run/secrets/client-token:ro
     healthcheck:
       test:
         - CMD
