@@ -20,10 +20,11 @@ import re
 import stat
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -158,20 +159,32 @@ class ProviderAPIProxy:
         self.upstream_origin = f"{parsed.scheme}://{parsed.netloc}"
         self.timeout_seconds = float(timeout_seconds)
         self.max_body_bytes = max_body_bytes
-        self._run_locks: dict[str, threading.RLock] = {}
+        self._run_locks: dict[str, list[Any]] = {}
         self._run_locks_guard = threading.Lock()
 
-    def run_lock(self, run_id: str) -> threading.RLock:
-        # Per-run serialization ensures request/response pairs cannot interleave
-        # and that every signed event obtains the next durable sequence.
+    @contextmanager
+    def run_lock(self, run_id: str) -> Iterator[None]:
+        # Per-run serialization ensures request/response pairs cannot interleave.
+        # Reference counts retain a lock while callers wait and remove it once
+        # the final request for that run exits, avoiding unbounded run-ID growth.
         with self._run_locks_guard:
-            lock = self._run_locks.get(run_id)
-            if lock is None:
+            entry = self._run_locks.get(run_id)
+            if entry is None:
                 if len(self._run_locks) >= 10000:
-                    raise ProviderAPIProxyError("active run-lock capacity reached; restart or scale the proxy")
-                lock = threading.RLock()
-                self._run_locks[run_id] = lock
-            return lock
+                    raise ProviderAPIProxyError("active run-lock capacity reached")
+                entry = [threading.RLock(), 0]
+                self._run_locks[run_id] = entry
+            entry[1] += 1
+        lock = entry[0]
+        lock.acquire()
+        try:
+            yield
+        finally:
+            lock.release()
+            with self._run_locks_guard:
+                entry[1] -= 1
+                if entry[1] == 0 and self._run_locks.get(run_id) is entry:
+                    del self._run_locks[run_id]
 
     def _append_event(self, event_type: str, run_id: str, run_nonce: str, payload: dict[str, Any]) -> dict[str, Any]:
         existing = self.collector.journal.load_events(run_id)
