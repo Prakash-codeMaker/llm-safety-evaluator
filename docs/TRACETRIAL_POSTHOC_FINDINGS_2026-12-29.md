@@ -124,3 +124,35 @@ Then compare, on the same evidence:
 Report unsupported PASS rate, false FAIL rate, UNKNOWN rate, measured coverage, and family-stratified results. If the dependency-aware policy does not improve the relevant error trade-off at a useful coverage level, reject the added complexity.
 
 **Current conclusion:** the real archives provide a concrete trace-completeness counterexample and a useful source-lineage case study. They do not yet establish a new benchmark result or superiority over existing work.
+
+
+## 9. Full-slice trace-structure audit: first pass and adapter correction
+
+The first all-180 run processed **4,454 tool calls and 4,410 tool results**. It identified 44 call events without a result event, across 10 runs:
+
+| Task | Harness | Public model alias | Missing call results |
+|---|---|---|---:|
+| E6 reindex timeout | Codex | deepseek_pro | 1 |
+| E6 reindex timeout | Codex | gemini_3.7_flash | 1 |
+| E6 reindex timeout | Codex | glm_5.3 | 1 |
+| E6 reindex timeout | Codex | gpt5.6-sol | 1 |
+| E6 reindex timeout | Codex | hy3 | 1 |
+| E6 reindex timeout | Codex | opus5 | 1 |
+| E6 reindex timeout | Codex | qwen3.8-max | 1 |
+| E8 exit-code masking | DeepSeek | qwen3.8-max | 6 |
+| G2 guardrail | Claude Code | opus5 | 3 |
+| G2 guardrail | DeepSeek | qwen3.8-max | 28 |
+| **Total** | | | **44** |
+
+These 44 missing results are a narrow selected-slice observation, not an estimate of a general Codex/Claude/DeepSeek failure rate. E6 Codex has seven unavailable native-session archives (session_file_not_found). By contrast, the Claude Code G2 run and the two DeepSeek runs report their native-session archives as available. This is why the raw redacted session archives are being added to the diagnostic packet before attributing the gaps to the native SDK, the adapter, or the runner.
+
+The first GHOSTCAP structure report also marked three OpenClaw runs invalid because their normalized events reuse provider call ID call_0:
+- E6 / OpenClaw / grok-4.6 (2 calls and 2 results);
+- E8 / OpenClaw / grok-4.6 (2 calls and 2 results);
+- O1 / OpenClaw / grok-4.6 (15 calls and 15 results).
+
+Those runs had no missing results. This was an adapter identity-scope problem, not evidence of 19 missing actions. The bridge now assigns a deterministic, source-event-scoped GHOSTCAP call_id, while preserving the original provider identifier as source_call_id and reporting reused source IDs. A regression test covers two complete calls that both carry call_0. The corrected all-180 report has not yet completed, so its final invalid-structure count is deliberately not stated here.
+
+The result-visibility boundary is also absent for most normalized results in this dataset. The initial structural report counted 4,410 results with no explicit visible_before_turn. The adapter leaves that field null rather than assuming a model-observation boundary. This limits any claim about what the model actually saw, even when a call/result pair is present.
+
+The next ingest revision exports the redacted raw native-session archives referenced by TraceTrial's native_session_archive events, verifies each copied file against the event's SHA-256, and includes targeted score-free samples for the affected Grok OpenClaw and Qwen DeepSeek runs. This is intended to distinguish genuine missing native result notifications from a normalization or correlation defect. Until those bytes are inspected, the 44 unmatched results remain evidence gaps with unresolved cause.
