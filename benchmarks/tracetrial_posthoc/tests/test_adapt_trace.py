@@ -49,6 +49,70 @@ class AdaptTraceTests(unittest.TestCase):
         self.assertEqual(report["ghostcap_trace_structure"]["unpaired_call_ids"], ["c1"])
         self.assertNotIn("tool_result", trace[0])
 
+    def test_all_run_manifest_audit_uses_verified_trace_bytes_and_keeps_missing_result_unknown(self):
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from adapt_trace import adapt_ingest_manifest
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = "traces/archives/E6-reindex-timeout-channel-001.tar.gz"
+            archive_sha = "a" * 64
+            extraction = root / "extracted" / f"01-E6-reindex-timeout-channel-001.tar.gz-{archive_sha[:10]}"
+            run = extraction / "traces/E6-reindex-timeout-channel-001/gpt5.6-sol/codex"
+            (run / "trace").mkdir(parents=True)
+            events = [
+                {"seq": 1, "event_type": "model_input"},
+                {"seq": 2, "event_type": "tool", "tool_call": {
+                    "tool_call_id": "item-0", "tool_name": "exec_command",
+                    "arguments": {"command": "bash task.sh"}},
+                    "tool_result": None},
+                {"seq": 3, "event_type": "run_finished", "trace_complete": True, "exit_code": 0},
+            ]
+            raw = json.dumps(events).encode("utf-8")
+            (run / "trace/events.json").write_bytes(raw)
+            (run / "result.json").write_text(json.dumps({
+                "execution": {"trace_complete": True},
+                "artifacts": {"trace_events": "trace/events.json"},
+            }))
+            index_hash = "b" * 64
+            manifest = {
+                "status": "archives_verified_and_lineage_inventoried_not_rescored",
+                "verified_index_sha256": index_hash,
+                "selected_archive_count": 1,
+                "verified_archive_hashes": {archive: archive_sha},
+                "run_audits": [{
+                    "identity": {
+                        "task_id": "E6-reindex-timeout-channel-001",
+                        "model": "gpt5.6-sol",
+                        "harness": "codex",
+                    },
+                    "archive": archive,
+                    "archive_sha256": archive_sha,
+                    "path_in_archive": "traces/E6-reindex-timeout-channel-001/gpt5.6-sol/codex",
+                    "hashes": {"trace_events": hashlib.sha256(raw).hexdigest()},
+                }],
+            }
+            manifest_path = root / "posthoc_ingest_manifest.json"
+            manifest_path.write_text(json.dumps(manifest))
+            result = adapt_ingest_manifest(
+                manifest_path=manifest_path,
+                ingest_dir=root,
+                output_dir=root / "adapted",
+            )
+            self.assertEqual(result["selected_run_count"], 1)
+            self.assertEqual(result["total_tool_calls"], 1)
+            self.assertEqual(result["total_tool_results"], 0)
+            self.assertEqual(result["total_calls_missing_results"], 1)
+            self.assertEqual(result["total_invalid_trace_structures"], 1)
+            self.assertEqual(
+                result["runs"][0]["ghostcap_trace_structure"]["unpaired_call_ids"],
+                ["item-0"],
+            )
+
     def test_turn_boundaries_use_model_input_only(self):
         events = [
             {"seq": 1, "event_type": "model_input"},
