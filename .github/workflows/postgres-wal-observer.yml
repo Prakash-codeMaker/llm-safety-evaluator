@@ -134,6 +134,8 @@ jobs:
             --entrypoint bash postgres:${{ matrix.postgres }} -lc "sleep infinity"
           docker exec --user postgres ghostcap-postgres-standby bash -lc \
             'pg_basebackup --dbname="host=ghostcap-primary port=5432 user=ghostcap_repl dbname=postgres" --pgdata="$PGDATA" --format=plain --wal-method=stream --progress --write-recovery-conf --create-slot --slot=ghostcap_physical'
+          docker exec --user postgres ghostcap-postgres-standby bash -lc \
+            'chmod 700 "$PGDATA"'
           if [ "$POSTGRES_MAJOR" = "16" ]; then
             SYNC_REPLICATION_SLOTS=""
           else
