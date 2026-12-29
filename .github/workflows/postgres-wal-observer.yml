@@ -120,41 +120,6 @@ jobs:
           python -m unittest \
             tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_restored_external_evidence_backup_recovers_checkpoint_and_receipt \
             -v
-      - name: Provision physical standby for promotion drill
-        env:
-          POSTGRES_MAJOR: ${{ matrix.postgres }}
-        run: |
-          docker exec ghostcap-postgres psql -U postgres -d postgres -c \
-            "CREATE ROLE ghostcap_repl WITH LOGIN REPLICATION"
-          docker exec ghostcap-postgres bash -lc \
-            'echo "host replication ghostcap_repl 0.0.0.0/0 trust" >> "$PGDATA/pg_hba.conf"; psql -U postgres -d postgres -c "SELECT pg_reload_conf()"'
-          docker run --detach --name ghostcap-postgres-standby \
-            --network ghostcap-ha \
-            --publish 5434:5432 \
-            --entrypoint bash postgres:${{ matrix.postgres }} -lc "sleep infinity"
-          docker exec --user postgres ghostcap-postgres-standby bash -lc \
-            'pg_basebackup --dbname="host=ghostcap-primary port=5432 user=ghostcap_repl dbname=postgres" --pgdata="$PGDATA" --format=plain --wal-method=stream --progress --write-recovery-conf --create-slot --slot=ghostcap_physical'
-          docker exec --user postgres ghostcap-postgres-standby bash -lc \
-            'chmod 700 "$PGDATA"'
-          if [ "$POSTGRES_MAJOR" = "16" ]; then
-            SYNC_REPLICATION_SLOTS=""
-          else
-            SYNC_REPLICATION_SLOTS="-c sync_replication_slots=on"
-          fi
-          if ! docker exec --user postgres ghostcap-postgres-standby bash -lc \
-            "/usr/lib/postgresql/$POSTGRES_MAJOR/bin/pg_ctl -D \"\$PGDATA\" -l /tmp/ghostcap-standby.log -o \"-p 5432 -c listen_addresses=0.0.0.0 -c wal_level=logical -c max_replication_slots=32 -c max_wal_senders=32 -c hot_standby_feedback=on $SYNC_REPLICATION_SLOTS\" start -w -t 90"; then
-            docker exec ghostcap-postgres-standby bash -lc \
-              'cat /tmp/ghostcap-standby.log || true; ps aux; ls -ld "$PGDATA"'
-            exit 1
-          fi
-          for attempt in $(seq 1 90); do
-            if docker exec ghostcap-postgres-standby pg_isready -h 127.0.0.1 -U postgres -d ghostcap_test; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs ghostcap-postgres-standby
-          exit 1
       - name: Run real primary-promotion and logical-slot continuity drill
         env:
           GHOSTCAP_RUN_PRIMARY_PROMOTION_DRILL: "1"
@@ -165,6 +130,12 @@ jobs:
           python -m unittest \
             tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_primary_promotion_preserves_or_rejects_logical_slot_continuity \
             -v
+      - name: Dump primary/standby failover diagnostics on failure
+        if: failure()
+        run: |
+          docker logs ghostcap-postgres || true
+          docker exec ghostcap-postgres-standby bash -lc \
+            'cat /tmp/ghostcap-standby.log || true; ps aux; ls -ld "$PGDATA"' || true
       - name: Stop primary/standby before isolated retention drill
         run: |
           docker rm -f ghostcap-postgres ghostcap-postgres-standby || true
