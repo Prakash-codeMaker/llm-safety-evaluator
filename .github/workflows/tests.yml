@@ -149,17 +149,17 @@ jobs:
           curl --fail --silent http://127.0.0.1:11434/api/version
 
       - name: Pull local coding model
-        run: ollama pull qwen2.5-coder:7b
+        run: ollama pull qwen3.5:4b
 
       - name: Generate Ollama Codex profile and tool-capable model catalog
         run: |
-          ollama launch codex --config --model qwen2.5-coder:7b
+          ollama launch codex --config --model qwen3.5:4b --yes
           profile="$HOME/.codex/ollama-launch.config.toml"
           test -s "$profile"
           catalog="$(sed -n 's/^model_catalog_json = "\(.*\)"/\1/p' "$profile")"
           test -n "$catalog"
           test -s "$catalog"
-          grep -Fq 'qwen2.5-coder:7b' "$catalog"
+          grep -Fq 'qwen3.5:4b' "$catalog"
 
       - name: Verify Codex CLI profile and local model preflight
         run: >-
@@ -167,7 +167,7 @@ jobs:
           --preflight
           --profile ollama-launch
           --local-provider ollama
-          --model qwen2.5-coder:7b
+          --model qwen3.5:4b
 
       - name: Execute one bounded Codex CLI task
         run: >-
@@ -175,7 +175,7 @@ jobs:
           --run-live
           --profile ollama-launch
           --local-provider ollama
-          --model qwen2.5-coder:7b
+          --model qwen3.5:4b
           --timeout 900
           --output artifacts/codex-reality-gap-oss
 
