@@ -1545,10 +1545,13 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 if not in_recovery:
                     self.fail("standby left recovery before the promotion drill")
                 if failover_slots_supported:
-                    standby.execute("SELECT pg_sync_replication_slots()")
+                    # Let the configured standby slotsync worker do its
+                    # periodic synchronization. Readiness follows the server's
+                    # failover criteria: synced, persistent, and not invalidated.
                     synced_slot = standby.execute(
-                        "SELECT failover, synced, confirmed_flush_lsn::text, "
-                        "restart_lsn::text, wal_status "
+                        "SELECT failover, synced, temporary, "
+                        "confirmed_flush_lsn::text, restart_lsn::text, "
+                        "wal_status, invalidation_reason "
                         "FROM pg_replication_slots WHERE slot_name = %s",
                         (observer.slot_name,),
                     ).fetchone()
@@ -1570,7 +1573,9 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     synced_slot is not None
                     and synced_slot[0] is True
                     and synced_slot[1] is True
-                    and synced_slot[4] in {"reserved", "extended"}
+                    and synced_slot[2] is False
+                    and synced_slot[5] in {"reserved", "extended"}
+                    and synced_slot[6] is None
                 ):
                     break
             time.sleep(1)
