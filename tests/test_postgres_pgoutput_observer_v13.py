@@ -1670,13 +1670,16 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 else:
                     synced_slot = None
                     standby_settings = None
-                with psycopg.connect(ADMIN_DSN) as primary:
-                    primary_slot = primary.execute(
-                        "SELECT failover, active, confirmed_flush_lsn::text, "
-                        "restart_lsn::text, xmin::text, catalog_xmin::text, "
-                        "wal_status FROM pg_replication_slots WHERE slot_name = %s",
-                        (observer.slot_name,),
-                    ).fetchone()
+                if failover_slots_supported:
+                    with psycopg.connect(ADMIN_DSN) as primary:
+                        primary_slot = primary.execute(
+                            "SELECT failover, active, confirmed_flush_lsn::text, "
+                            "restart_lsn::text, xmin::text, catalog_xmin::text, "
+                            "wal_status FROM pg_replication_slots WHERE slot_name = %s",
+                            (observer.slot_name,),
+                        ).fetchone()
+                else:
+                    primary_slot = None
                 last_standby_state = {
                     "replay_lsn": replay_lsn,
                     "primary_wal_lsn": primary_wal,
