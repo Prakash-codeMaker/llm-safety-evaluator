@@ -15,6 +15,9 @@ on:
       - "docs/GHOSTCAP_HA_RECOVERY_CONTROLLER_V16.md"
       - "integrations/source_observer/aws_ec2_fencing.py"
       - "tests/test_aws_ec2_fencing.py"
+      - "tests/test_aws_ec2_fencing_moto.py"
+      - "requirements-aws-ha-adapter-test.txt"
+      - "docs/GHOSTCAP_MOTO_AWS_EC2_TESTS_V18.md"
       - "docs/GHOSTCAP_AWS_EC2_FENCING_V17.md"
       - "docs/GHOSTCAP_AWS_EC2_LIVE_FENCE_DRILL_V18.md"
       - "tests/test_aws_ec2_live_fence_drill.py"
@@ -88,12 +91,14 @@ jobs:
           python -m pip install -r requirements-openai-agents-reference.txt
           python -m pip install -r requirements-postgres-source-observer.txt
           python -m pip install -r requirements-aws-ha-adapter.txt
+          python -m pip install -r requirements-aws-ha-adapter-test.txt
           python -m pip install pip-audit
       - name: Audit optional observer dependencies
         run: |
           pip-audit -r requirements-openai-agents-reference.txt \
             -r requirements-postgres-source-observer.txt \
-            -r requirements-aws-ha-adapter.txt --progress-spinner=off
+            -r requirements-aws-ha-adapter.txt \
+            -r requirements-aws-ha-adapter-test.txt --progress-spinner=off
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
@@ -155,6 +160,8 @@ jobs:
         run: python -m unittest tests.test_ghostcap_ha_recovery_controller -v
       - name: Run deterministic AWS EC2 fencing adapter tests
         run: python -m unittest tests.test_aws_ec2_fencing -v
+      - name: Run Moto-backed AWS EC2 Boto3 integration tests
+        run: python -m unittest tests.test_aws_ec2_fencing_moto -v
       - name: Run guarded AWS EC2 live-drill harness tests
         run: python -m unittest tests.test_aws_ec2_live_fence_drill -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
