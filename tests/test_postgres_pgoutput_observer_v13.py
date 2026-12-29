@@ -125,6 +125,15 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                                 "SELECT pg_drop_replication_slot(%s)",
                                 (slot_name,),
                             )
+            wal_burn_database = getattr(self, "wal_burn_database", None)
+            if wal_burn_database:
+                from psycopg import sql
+                with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+                    connection.execute(
+                        sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                            sql.Identifier(wal_burn_database)
+                        )
+                    )
             evidence_database = getattr(self, "evidence_database", None)
             evidence_role = getattr(self, "evidence_role", None)
             if evidence_database or evidence_role:
@@ -1224,6 +1233,89 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             ).fetchall()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0], (self.dispatch["call_id"], receipt))
+
+    @unittest.skipUnless(
+        os.environ.get("GHOSTCAP_RUN_WAL_RETENTION_DRILL") == "1",
+        "run only against the isolated low-retention PostgreSQL CI instance",
+    )
+    def test_actual_wal_retention_exhaustion_marks_slot_lost_and_fails_closed(self):
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        from integrations.source_observer.postgres_pgoutput_observer import (
+            SourceObserverError,
+            parse_lsn,
+        )
+
+        observer = self._durable_observer()
+        observer.initialize()
+        checkpoint_before = observer.store.load()
+        slot_name = observer.slot_name
+
+        # Burn WAL in a second database on the same PostgreSQL cluster. This
+        # creates real cluster WAL while leaving the observer's published
+        # source schema and slot database identity untouched.
+        self.wal_burn_database = "gcap_walburn_" + uuid.uuid4().hex[:10]
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            connection.execute(
+                sql.SQL("CREATE DATABASE {}").format(
+                    sql.Identifier(self.wal_burn_database)
+                )
+            )
+        burn_dsn = make_conninfo(ADMIN_DSN, dbname=self.wal_burn_database)
+        with psycopg.connect(burn_dsn, autocommit=True) as connection:
+            connection.execute(
+                "CREATE TABLE public.wal_burn (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, payload bytea NOT NULL)"
+            )
+            for _ in range(160):
+                connection.execute(
+                    "INSERT INTO public.wal_burn(payload) VALUES (%s)",
+                    (os.urandom(512 * 1024),),
+                )
+
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            generated_bytes = connection.execute(
+                "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), %s::pg_lsn)::bigint",
+                (checkpoint_before["initial_lsn"],),
+            ).fetchone()[0]
+            self.assertGreater(generated_bytes, 32 * 1024 * 1024)
+            # PostgreSQL evaluates max_slot_wal_keep_size at checkpoint.
+            connection.execute("CHECKPOINT")
+            slot = connection.execute(
+                "SELECT wal_status, restart_lsn::text, confirmed_flush_lsn::text "
+                "FROM pg_replication_slots WHERE slot_name = %s",
+                (slot_name,),
+            ).fetchone()
+
+        self.assertIsNotNone(slot, "PostgreSQL should retain the lost slot's catalog row")
+        self.assertEqual(slot[0], "lost")
+        self.assertEqual(slot[2], checkpoint_before["acknowledged_lsn"])
+
+        # The production health path must expose WAL loss as a hard failure,
+        # not as a low-headroom warning or a missing-slot condition.
+        report = observer.inspect_wal_health()
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("wal_status_lost", report["issues"])
+        self.assertFalse(report["ok"])
+
+        # Normal initialization must stop. It must not recreate the slot,
+        # reset the checkpoint, or move the lost slot's cursor.
+        with self.assertRaisesRegex(
+            (CheckpointError, SourceObserverError),
+            "slot identity|WAL status|wal_status|lost",
+        ):
+            observer.initialize()
+        self.assertEqual(observer.store.load(), checkpoint_before)
+        with psycopg.connect(ADMIN_DSN) as connection:
+            after = connection.execute(
+                "SELECT wal_status, restart_lsn::text, confirmed_flush_lsn::text "
+                "FROM pg_replication_slots WHERE slot_name = %s",
+                (slot_name,),
+            ).fetchone()
+        self.assertEqual(after, slot)
+        self.assertEqual(parse_lsn(after[2]), parse_lsn(checkpoint_before["acknowledged_lsn"]))
 
     def test_tampered_checkpoint_is_rejected(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
