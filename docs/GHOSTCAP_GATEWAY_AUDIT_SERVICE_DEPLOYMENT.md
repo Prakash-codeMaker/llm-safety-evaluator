@@ -157,8 +157,7 @@ import secrets
 import ssl
 import uuid
 
-import httpx
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpx2Client
 from agents import set_default_openai_client, set_tracing_disabled
 
 tls_context = ssl.create_default_context(cafile="/run/secrets/gateway-server-ca.crt")
@@ -166,7 +165,7 @@ tls_context.load_cert_chain(
     certfile="/run/secrets/agent-client.crt",
     keyfile="/run/secrets/agent-client.key",
 )
-transport = httpx.AsyncClient(verify=tls_context, timeout=90.0)
+transport = DefaultAsyncHttpx2Client(verify=tls_context, timeout=90.0)
 
 run_id = "gcap-" + uuid.uuid4().hex
 run_nonce = secrets.token_hex(32)
@@ -187,9 +186,13 @@ The Agents SDK default OpenAI provider uses the Responses API; Chat
 Completions can be selected explicitly. Both supported HTTP endpoints are
 routed through the same independent provider proxy. The SDK model request and
 response capture remains useful for higher-level semantic evidence, but the
-provider proxy is the independent HTTP application-boundary witness. See the
+provider proxy is the independent HTTP application-boundary witness. The
+repository pins OpenAI Agents SDK 0.30.0, whose OpenAI client uses the HTTPX2
+transport family; the example therefore uses DefaultAsyncHttpx2Client rather
+than a legacy httpx.AsyncClient. See the
 [Agents SDK configuration guide](https://openai.github.io/openai-agents-python/config/)
-for custom client setup and tracing controls.
+and [OpenAI HTTPX2 migration guide](https://github.com/openai/openai-python/blob/main/httpx2.md)
+for the current client setup and tracing controls.
 
 To retrieve and verify the independent provider event chain, use a
 GatewayAuditClient pointed at the namespaced audit route, with the provider
