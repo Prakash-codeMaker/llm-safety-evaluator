@@ -70,3 +70,10 @@ The first free public archive ingest and score-free sample review are complete. 
 A conservative `adapt_trace.py` adapter now maps normalized TraceTrial tool events to GHOSTCAP v0.6 trace structure. Missing results and unrecorded visibility boundaries remain missing. It does not infer task contracts or produce task scores. The all-180-run structure audit is wired into the free public GitHub Actions ingest workflow; its report is separate from the 20-run score-free review packet.
 
 The current scientific result remains descriptive: one observed archive case demonstrates that `trace_complete=true` can coexist with an unpaired tool call. This does not establish a timeout, task failure, general Codex defect rate, GHOSTCAP accuracy, or superiority over TraceTrial.
+
+
+## Raw native-session evidence and provider ID reuse
+
+The score-free sample exporter now copies any redacted native-session archive referenced by a normalized trace event. It verifies the copied bytes against the SHA-256 recorded in that event and preserves the event's status and redaction metadata. Unavailable archives remain explicitly unavailable; the exporter does not reconstruct them from normalized summaries.
+
+The GHOSTCAP adapter scopes a provider call ID to its source event before passing the trace to the run-wide GHOSTCAP structural validator. This is necessary when a source adapter reuses turn-local IDs such as call_0 across separate events. The original provider ID is preserved as source_call_id in both mapped events and its reuse is reported separately. A missing result remains missing; mismatched call/result source IDs remain an unpaired call and orphan result.
