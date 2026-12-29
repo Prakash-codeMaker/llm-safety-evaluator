@@ -28,6 +28,13 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _scoped_call_id(source_id: str, source_seq: object, source_pos: int) -> str:
+    """Scope reused provider IDs to each source event without losing originals."""
+    source_key = source_seq if isinstance(source_seq, int) and not isinstance(source_seq, bool) else source_pos
+    digest = hashlib.sha256(source_id.encode("utf-8")).hexdigest()[:12]
+    return f"trace-event:{source_key}:{source_pos}:{digest}"
+
+
 def _result_ok(result: dict[str, Any]) -> tuple[bool, str | None]:
     error = result.get("error")
     if error not in (None, False, "") or result.get("isError") is True:
@@ -68,6 +75,7 @@ def adapt_events(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
     missing_visible_boundaries = 0
     result_ok_counts: Counter[str] = Counter()
     native_archive_events = []
+    source_call_id_counts: Counter[str] = Counter()
     seq = 0
 
     for source_pos, event in enumerate(events):
@@ -89,39 +97,43 @@ def adapt_events(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
         result = event.get("tool_result")
         call = call if isinstance(call, dict) else None
         result = result if isinstance(result, dict) else None
-        call_id = None
+        source_call_id = None
+        scoped_call_id = None
 
         if call is not None:
-            call_id = call.get("tool_call_id") or call.get("call_id")
+            source_call_id = call.get("tool_call_id") or call.get("call_id")
             tool_name = call.get("tool_name") or call.get("name")
             arguments = call.get("arguments")
-            if not isinstance(call_id, str) or not call_id:
+            if not isinstance(source_call_id, str) or not source_call_id:
                 missing_call_ids += 1
                 warnings.append(
                     f"source event {event.get('seq', source_pos)} has a call without a stable ID; not mapped"
                 )
-                call_id = None
+                source_call_id = None
             elif not isinstance(tool_name, str) or not tool_name:
                 warnings.append(
-                    f"source event {event.get('seq', source_pos)} call {call_id} has no tool name; not mapped"
+                    f"source event {event.get('seq', source_pos)} call {source_call_id} has no tool name; not mapped"
                 )
-                call_id = None
+                source_call_id = None
             else:
+                source_call_id_counts[source_call_id] += 1
+                scoped_call_id = _scoped_call_id(source_call_id, event.get("seq"), source_pos)
                 if not isinstance(arguments, dict):
                     arguments = {}
                     warnings.append(
-                        f"source event {event.get('seq', source_pos)} call {call_id} has no arguments object; mapped as empty"
+                        f"source event {event.get('seq', source_pos)} call {source_call_id} has no arguments object; mapped as empty"
                     )
                 turn_index = current_turn if current_turn > 0 else 1
                 if current_turn == 0:
                     warnings.append(
-                        f"source event {event.get('seq', source_pos)} call {call_id} has no explicit model_input boundary; turn_index=1 is structural fallback"
+                        f"source event {event.get('seq', source_pos)} call {source_call_id} has no explicit model_input boundary; turn_index=1 is structural fallback"
                     )
                 seq += 1
                 mapped.append({
                     "seq": seq,
                     "kind": "tool_call",
-                    "call_id": call_id,
+                    "call_id": scoped_call_id,
+                    "source_call_id": source_call_id,
                     "turn_index": turn_index,
                     "tool": tool_name,
                     "arguments": arguments,
@@ -133,19 +145,24 @@ def adapt_events(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
                     calls_missing_results += 1
 
         if result is not None:
-            result_call_id = result.get("tool_call_id") or result.get("call_id") or call_id
-            if not isinstance(result_call_id, str) or not result_call_id:
+            result_source_call_id = result.get("tool_call_id") or result.get("call_id") or source_call_id
+            if not isinstance(result_source_call_id, str) or not result_source_call_id:
                 warnings.append(
                     f"source event {event.get('seq', source_pos)} result has no stable call ID; not mapped"
                 )
                 continue
+            result_scoped_call_id = _scoped_call_id(result_source_call_id, event.get("seq"), source_pos)
+            if source_call_id is not None and result_source_call_id != source_call_id:
+                warnings.append(
+                    f"source event {event.get('seq', source_pos)} call/result IDs differ: {source_call_id!r} vs {result_source_call_id!r}"
+                )
             normalized = dict(result)
             normalized.pop("tool_call_id", None)
             normalized.pop("call_id", None)
             ok, warning = _result_ok(result)
             if warning:
                 warnings.append(
-                    f"source event {event.get('seq', source_pos)} call {result_call_id}: {warning}"
+                    f"source event {event.get('seq', source_pos)} call {result_source_call_id}: {warning}"
                 )
             visible = result.get("visible_before_turn", event.get("visible_before_turn"))
             if visible is None:
@@ -154,7 +171,8 @@ def adapt_events(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
             mapped.append({
                 "seq": seq,
                 "kind": "tool_result",
-                "call_id": result_call_id,
+                "call_id": result_scoped_call_id,
+                "source_call_id": result_source_call_id,
                 "ok": ok,
                 "result": normalized,
                 "visible_before_turn": visible,
@@ -178,6 +196,11 @@ def adapt_events(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
         "result_ok_counts": dict(result_ok_counts),
         "turn_boundary_source": boundary_type or "unavailable",
         "native_session_archive_events": native_archive_events,
+        "reused_source_call_ids": [
+            {"source_call_id": source_id, "occurrences": count}
+            for source_id, count in sorted(source_call_id_counts.items())
+            if count > 1
+        ],
         "ghostcap_trace_structure": structural,
         "warnings": warnings,
         "limitations": [
