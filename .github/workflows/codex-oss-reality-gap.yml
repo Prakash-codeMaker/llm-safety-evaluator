@@ -3,17 +3,12 @@ name: Codex OSS reality-gap pilot
 on:
   push:
     branches: [research/codex-reality-gap-v0-1-main]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 jobs:
   codex-oss-reality-gap:
-    # Only this branch is allowed to start a local model run.
-    if: github.ref == 'refs/heads/research/codex-reality-gap-v0-1-main' || github.head_ref == 'research/codex-reality-gap-v0-1-main'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
