@@ -60,7 +60,7 @@ services:
     ports:
       - "${GHOSTCAP_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GHOSTCAP_GATEWAY_INGRESS_PORT:-8443}:8443"
     volumes:
-      - ./infra/gateway-audit/nginx-mtls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx-mtls.conf:/etc/nginx/conf.d/default.conf:ro
       - ${GHOSTCAP_GATEWAY_INGRESS_CERT_FILE:?Set GHOSTCAP_GATEWAY_INGRESS_CERT_FILE}:/run/secrets/gateway-ingress.crt:ro
       - ${GHOSTCAP_GATEWAY_INGRESS_KEY_FILE:?Set GHOSTCAP_GATEWAY_INGRESS_KEY_FILE}:/run/secrets/gateway-ingress.key:ro
       - ${GHOSTCAP_GATEWAY_CLIENT_CA_FILE:?Set GHOSTCAP_GATEWAY_CLIENT_CA_FILE}:/run/secrets/gateway-client-ca.crt:ro
