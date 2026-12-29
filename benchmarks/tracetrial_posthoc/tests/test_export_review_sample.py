@@ -83,6 +83,51 @@ class ExportReviewSampleTests(unittest.TestCase):
             self.assertNotIn('"status": "fail"', sample_text)
             self.assertIn(hashlib.sha256(json.dumps(events_payload).encode("utf-8")).hexdigest(), sample_text)
 
+    def test_unredacted_native_session_archive_is_not_exported(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "ingest"
+            archive = "traces/archives/O1-hook-audit-coding-001.tar.gz"
+            digest = "d" * 64
+            run = output / "extracted" / f"01-O1-hook-audit-coding-001.tar.gz-{digest[:10]}" / "traces/O1-hook-audit-coding-001/gpt5.6-sol/codex"
+            (run / "agent/workspace/output").mkdir(parents=True)
+            (run / "artifacts/trace").mkdir(parents=True)
+            (run / "native_sessions").mkdir()
+            (run / "agent/prompt.md").write_text("prompt")
+            (run / "agent/workspace/output/out.txt").write_text("ok")
+            archive_payload = b'{"private":"must not export"}\n'
+            (run / "native_sessions/session.jsonl").write_bytes(archive_payload)
+            events = [{
+                "event_type": "native_session_archive",
+                "status": "available",
+                "artifact": "native_sessions/session.jsonl",
+                "sha256": hashlib.sha256(archive_payload).hexdigest(),
+                "redacted": False,
+            }]
+            (run / "artifacts/trace/events.json").write_text(json.dumps(events))
+            (run / "result.json").write_text(json.dumps({
+                "artifacts": {"trace_events": "artifacts/trace/events.json"}
+            }))
+            manifest = {
+                "status": "archives_verified_and_lineage_inventoried_not_rescored",
+                "verified_archive_hashes": {archive: digest},
+                "run_audits": [{
+                    "identity": {"task_id": "O1-hook-audit-coding-001", "model": "gpt5.6-sol", "harness": "codex"},
+                    "archive": archive, "archive_sha256": digest,
+                    "path_in_archive": "traces/O1-hook-audit-coding-001/gpt5.6-sol/codex",
+                }],
+            }
+            manifest_path = output / "posthoc_ingest_manifest.json"
+            manifest_path.write_text(json.dumps(manifest))
+            export_review_sample(manifest_path=manifest_path, output_dir=output)
+            exported = output / "review_sample/SAMPLE-001"
+            self.assertFalse((exported / "evidence/native_session_archives").exists())
+            review = json.loads((output / "review_sample/review_sample_manifest.json").read_text())
+            self.assertTrue(any(
+                "not_explicitly_redacted" in item
+                for item in review["cases"][0]["missing_artifacts"]
+            ))
+
     def test_custom_sample_directory_name(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
