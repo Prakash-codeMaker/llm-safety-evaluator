@@ -27,6 +27,9 @@ BEGIN
     IF NEW.leadership_epoch <= OLD.leadership_epoch THEN
         RAISE EXCEPTION 'leadership epoch must increase strictly';
     END IF;
+    IF NEW.token_sha256 = OLD.token_sha256 THEN
+        RAISE EXCEPTION 'leadership token must rotate with each epoch';
+    END IF;
     RETURN NEW;
 END;
 $$;
