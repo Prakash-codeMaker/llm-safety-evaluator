@@ -14,7 +14,7 @@ This controller turns failover into an ordered protocol. It requires independent
 
 1. **Record recovery intent.** A stable request ID is the idempotency key for the complete attempt.
 2. **Fence the former primary.** Each configured control is applied to the exact former target. Examples of control categories include compute power isolation, storage/write-path isolation, and network isolation. The deployment chooses the controls that cover every path capable of producing a protected write.
-3. **Verify every fence against live provider state.** Cached operation responses or a successful API submission are not sufficient. Each adapter must query the provider and return a fresh, scope-bound proof. All proofs must be unexpired.
+3. **Verify every fence against live provider state.** Cached operation responses or a successful API submission are not sufficient. Each adapter must query the provider and return a fresh, scope-bound proof. All proofs must be unexpired. The controller re-queries every fence after PostgreSQL promotion and again immediately before opening the write gate; an expired or no-longer-enforced fence blocks the next step.
 4. **Promote the candidate with writes still blocked.** The PostgreSQL adapter must prove the exact candidate is primary and that application write traffic remains held closed.
 5. **Issue the next GHOSTCAP leadership epoch.** The grant issuer receives digests of the fencing and promotion evidence. The controller verifies source ID, leader ID, exact successor epoch, active status, expiry and token hash. The bearer token is not stored in the audit event; delivery belongs in a secret manager.
 6. **Open and verify the write gate.** Only the exact candidate target and authorized epoch may be opened.
@@ -50,6 +50,7 @@ These tests use fake adapters. They verify sequencing, mismatch rejection, expir
 - Enumerate all old-primary write paths: compute, storage, database credentials, network routes, proxies, scheduled workers and any external writer.
 - Use a promotion adapter that cannot expose writes as a side effect of promotion. Verify the write gate is closed before requesting the GHOSTCAP grant.
 - Back the audit sink with an independently administered, durable, append-only or tamper-evident ledger. Retain provider operation IDs and proof digests; never store bearer tokens or private credentials.
+- Ensure fences remain continuously enforced for the entire new leadership epoch; the controller re-verifies before grant issuance and before opening writes, but polling cannot replace a provider-enforced, non-revocable isolation guarantee.
 - Make provider operations idempotent under the stable recovery request ID. Reconcile uncertain responses by querying live provider state before retrying.
 - Deliver the new bearer token through a secret manager. The `credential_reference` returned by the issuer is a pointer, not the token.
 - Exercise partition, delayed API response, stale provider cache, partial fence, promotion timeout, grant timeout, gate timeout, and controller process-death cases against the real deployment.
