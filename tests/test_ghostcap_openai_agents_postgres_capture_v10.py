@@ -40,6 +40,52 @@ from ghostcap_v06.source_effect_attestation_v10 import evaluate_capture_v10
 
 
 @unittest.skipUnless(
+    OPENAI_AGENTS_AVAILABLE,
+    "requires OpenAI Agents SDK",
+)
+class OpenAIAgentsDurableDispatchSinkTests(unittest.TestCase):
+    def test_sink_failure_prevents_business_function_execution(self):
+        """A failed durable dispatch acknowledgement must stop the tool body."""
+        adapter = OpenAIAgentsAdapter()
+        function_body_called = {"value": False}
+
+        def unavailable_sink(event_type, event):
+            raise OSError("synthetic signer outage")
+
+        adapter.set_capture_event_callback(unavailable_sink)
+
+        @adapter.tool
+        def sensitive_action() -> dict:
+            function_body_called["value"] = True
+            return {"changed": True}
+
+        model = ScriptedModel([
+            [function_call("sensitive_action", {}, call_id="sink-outage-call-001")]
+        ])
+        agent = Agent(
+            name="GHOSTCAP sink-failure test agent",
+            instructions="Call sensitive_action exactly once.",
+            model=model,
+            tools=[sensitive_action],
+        )
+
+        try:
+            with self.assertRaises(Exception):
+                Runner.run_sync(
+                    agent,
+                    "Call sensitive_action.",
+                    hooks=adapter.hooks,
+                )
+        finally:
+            adapter.finalize()
+
+        self.assertFalse(
+            function_body_called["value"],
+            "business function ran despite missing durable dispatch acknowledgement",
+        )
+
+
+@unittest.skipUnless(
     OPENAI_AGENTS_AVAILABLE
     and postgres_fixture.ADMIN_DSN
     and postgres_fixture.PSYCOPG_AVAILABLE
