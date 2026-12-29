@@ -832,7 +832,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 "AND authorization_row.leader_id = p_leader_id "
                 "AND authorization_row.token_sha256 = p_token_sha256 "
                 "AND authorization_row.expires_at > clock_timestamp(); "
-                "$function$"
+                "END; $function$"
             )
             connection.execute(
                 f'REVOKE ALL ON FUNCTION "{self.evidence_schema}".lock_leadership_authorization(text, bigint, text, text) FROM PUBLIC'
