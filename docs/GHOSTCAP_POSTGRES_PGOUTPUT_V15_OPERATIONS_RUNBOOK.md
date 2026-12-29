@@ -18,10 +18,11 @@ Anchored mode requires all of the following:
 3. The runtime evidence role is a non-superuser, does not own the evidence schema/tables, and has only the grants from `001_pgoutput_evidence_store_v15.sql`.
 4. The signing key is available, owner-only, backed up through an approved key-management process, and not stored in the repository.
 5. There is only one active observer for a given checkpoint/slot. The local lock serializes processes sharing the same checkpoint path; it is not a distributed lock across different hosts.
+6. Source-effect transactions must be serialized end-to-end: do not commit the next distinct call until `observer.observe()` for the previous call returns successfully. The observer accepts exactly one committed XID per WAL observation window. If multiple source transactions are committed before that window is observed, it fails closed rather than issuing per-call receipts. The checkpoint lock does not serialize independent application/source-writer transactions.
 
 The DSN address/port comparison is a guardrail, not proof of independent control. A proxy, pooler, DNS alias, shared administrator, shared backup account, or shared host can undermine the intended separation. Production owners must review the actual infrastructure and trust boundaries.
 
-**Not supported as an automatic recovery promise:** transparent primary failover, logical-slot synchronization across replicas, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, or multi-observer active/active operation. PostgreSQL 16/17/18 CI success covers the tested single-primary integration fixtures only.
+**Not supported as an automatic recovery promise:** transparent primary failover, logical-slot synchronization across replicas, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, multi-observer active/active operation, or automatic splitting/draining of multiple distinct source XIDs into separate receipts. PostgreSQL 16/17/18 CI success covers the tested single-primary integration fixtures only.
 
 ## 2. Provisioning and controlled startup
 
@@ -223,6 +224,17 @@ A stale but valid checkpoint is not permission to roll the anchor backward. A co
 3. Check that the head's latest call ID and receipt digest correspond to the receipt archive row and checkpoint payload.
 4. Compare the evidence acknowledged LSN/watermark with the source slot and local checkpoint.
 5. If the evidence restore is behind the source/anchor, do not accept new writes or reset the anchor. Coordinate a source/evidence restore-point reconciliation with the DBA and evidence owner.
+
+### I. Multiple distinct source transactions overlap one observation window
+
+The implementation reads a persistent slot without consuming the stream, then requires the returned window to contain exactly one complete XID. A window containing multiple XIDs is rejected before a receipt is committed, the local checkpoint is changed, or the slot is acknowledged. The concurrent source-writer integration test verifies this fail-closed behavior and checks that both the checkpoint and slot cursor remain unchanged.
+
+1. Stop admitting new source-effect transactions until the already committed calls have been reconciled.
+2. Preserve the exact original dispatch and tool-result payload for every committed source transaction, along with commit order and application logs.
+3. Record the current checkpoint generation/digest, acknowledged LSN, signed watermark and slot cursor. Confirm that the rejected observation did not change the checkpoint or advance the slot.
+4. Do not treat either committed call as observed and do not retry an arbitrary later call while an earlier XID remains in the slot window.
+5. Do not manually advance the slot, skip an LSN range, drop/recreate the slot, or rewrite evidence. The current implementation does not automatically split a multi-XID window or issue separate receipts from it.
+6. Resume only after source-write admission is serialized so one transaction commits, is observed, and is acknowledged before the next transaction commits, or after a separately reviewed implementation/recovery design provides ordered per-XID draining.
 
 ## 6. Recovery completion checklist
 
