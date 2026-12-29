@@ -77,14 +77,20 @@ openssl x509 -req -sha256 -days 1 \
   -CA "$INGRESS_DIR/client-ca.crt" -CAkey "$CA_DIR/client-ca.key" -CAcreateserial \
   -extfile "$CA_DIR/client.ext" -out "$AGENT_DIR/agent-client.crt"
 
+# The host-side agent test needs only its bearer token and the public key pin.
+# Copy those non-signing materials out before locking the signer directory to
+# UID 10001; never copy the gateway private signing key.
+cp "$GATEWAY_DIR/client-token" "$AGENT_DIR/gateway-client-token"
+cp "$GATEWAY_DIR/gateway-public-key.b64" "$AGENT_DIR/gateway-public-key.b64"
+
 # Set file modes while the files are still owned by the CI user, then
 # transfer each secret directory to the identity that consumes it.
 chmod 700 "$GATEWAY_DIR" "$INGRESS_DIR" "$AGENT_DIR"
 chmod 600 "$GATEWAY_DIR/gateway-ed25519.pem" "$GATEWAY_DIR/client-token"
 chmod 600 "$INGRESS_DIR/gateway-ingress.key"
 chmod 644 "$INGRESS_DIR/gateway-ingress.crt" "$INGRESS_DIR/client-ca.crt"
-chmod 600 "$AGENT_DIR/agent-client.key"
-chmod 644 "$AGENT_DIR/agent-client.crt" "$AGENT_DIR/server-ca.crt"
+chmod 600 "$AGENT_DIR/agent-client.key" "$AGENT_DIR/gateway-client-token"
+chmod 644 "$AGENT_DIR/agent-client.crt" "$AGENT_DIR/server-ca.crt" "$AGENT_DIR/gateway-public-key.b64"
 if command -v sudo >/dev/null 2>&1; then
     sudo chown -R 10001:10001 "$GATEWAY_DIR"
     sudo chown -R 101:101 "$INGRESS_DIR"
@@ -100,9 +106,9 @@ export GHOSTCAP_MTLS_SERVER_CA="$AGENT_DIR/server-ca.crt"
 export GHOSTCAP_MTLS_CLIENT_CERT="$AGENT_DIR/agent-client.crt"
 export GHOSTCAP_MTLS_CLIENT_KEY="$AGENT_DIR/agent-client.key"
 export GHOSTCAP_MTLS_GATEWAY_PUBLIC_KEY
-GHOSTCAP_MTLS_GATEWAY_PUBLIC_KEY="$(tr -d '\r\n' < "$GATEWAY_DIR/gateway-public-key.b64")"
+GHOSTCAP_MTLS_GATEWAY_PUBLIC_KEY="$(tr -d '\r\n' < "$AGENT_DIR/gateway-public-key.b64")"
 export GHOSTCAP_MTLS_TOKEN
-GHOSTCAP_MTLS_TOKEN="$(tr -d '\r\n' < "$GATEWAY_DIR/client-token")"
+GHOSTCAP_MTLS_TOKEN="$(tr -d '\r\n' < "$AGENT_DIR/gateway-client-token")"
 
 python - <<'PY'
 import os
