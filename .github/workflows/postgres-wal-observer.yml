@@ -10,6 +10,9 @@ on:
       - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
       - "tests/test_postgres_pgoutput_evidence.py"
@@ -31,6 +34,9 @@ on:
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
   pull_request:
     paths:
       - "integrations/source_observer/postgres_*.py"
@@ -41,6 +47,9 @@ on:
       - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
       - "tests/test_postgres_pgoutput_evidence.py"
@@ -60,6 +69,9 @@ on:
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
   workflow_dispatch:
 
 permissions:
@@ -95,6 +107,37 @@ jobs:
         run: |
           pip-audit -r requirements-openai-agents-reference.txt \
             -r requirements-postgres-source-observer.txt --progress-spinner=off
+      - name: Build and smoke-test standalone gateway signer container
+        run: |
+          SECRET_DIR="$RUNNER_TEMP/ghostcap-gateway-secrets"
+          mkdir -p "$SECRET_DIR"
+          python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory "$SECRET_DIR"
+          sudo chown -R 10001:10001 "$SECRET_DIR"
+          docker build --file infra/gateway-audit/Dockerfile --tag ghostcap-gateway-audit:ci .
+          docker run --detach --name ghostcap-gateway-container-test \
+            --publish 127.0.0.1:8766:8765 \
+            --volume "$SECRET_DIR/gateway-ed25519.pem:/run/secrets/gateway-ed25519.pem:ro" \
+            --volume "$SECRET_DIR/client-token:/run/secrets/client-token:ro" \
+            ghostcap-gateway-audit:ci
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          url = "http://127.0.0.1:8766/healthz"
+          for _ in range(60):
+              try:
+                  with urllib.request.urlopen(url, timeout=1) as response:
+                      if response.status == 200:
+                          print("GHOSTCAP_GATEWAY_CONTAINER_HEALTHY")
+                          break
+              except Exception:
+                  time.sleep(1)
+          else:
+              raise SystemExit("gateway audit container did not become healthy")
+          PY
+      - name: Remove gateway signer smoke-test container
+        if: always()
+        run: docker rm -f ghostcap-gateway-container-test || true
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
