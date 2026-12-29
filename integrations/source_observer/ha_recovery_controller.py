@@ -23,13 +23,21 @@ _REQUEST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 class RecoveryBlocked(RuntimeError):
     """A recovery stopped before completing its guarded promotion sequence."""
 
-    def __init__(self, phase: str, reason_code: str, audit_recorded: bool):
+    def __init__(
+        self,
+        phase: str,
+        reason_code: str,
+        audit_recorded: bool,
+        write_gate_close_confirmed: bool | None = None,
+    ):
         self.phase = phase
         self.reason_code = reason_code
         self.audit_recorded = audit_recorded
+        self.write_gate_close_confirmed = write_gate_close_confirmed
         super().__init__(
             f"GHOSTCAP recovery blocked during {phase} "
-            f"({reason_code}; audit_recorded={audit_recorded})"
+            f"({reason_code}; audit_recorded={audit_recorded}; "
+            f"write_gate_close_confirmed={write_gate_close_confirmed})"
         )
 
 
@@ -255,6 +263,20 @@ class WriteTrafficGate(Protocol):
     ) -> bool:
         """Re-query live routing/authorization state and verify the exact target."""
 
+    def close_writes(
+        self,
+        plan: RecoveryPlan,
+        grant: LeadershipGrant,
+        *,
+        idempotency_key: str,
+    ) -> WriteGateEvidence:
+        """Fail closed after an uncertain or partially completed gate-open action."""
+
+    def verify_writes_closed(
+        self, plan: RecoveryPlan, grant: LeadershipGrant, evidence: WriteGateEvidence
+    ) -> bool:
+        """Re-query live state and prove the candidate write path is closed."""
+
 
 class RecoveryAuditSink(Protocol):
     """Durable append-only ledger.
@@ -399,6 +421,8 @@ class FencingRecoveryController:
         )
         if not expected:
             raise ValueError("leadership_grant_scope_mismatch")
+        if isinstance(grant.epoch, bool) or not isinstance(grant.epoch, int):
+            raise ValueError("invalid_leadership_grant_epoch")
         _require_text(grant.grant_id, "grant_id")
         _require_sha256(grant.token_sha256, "grant_token_sha256")
         _require_text(grant.credential_reference, "credential_reference")
@@ -407,7 +431,9 @@ class FencingRecoveryController:
 
     @staticmethod
     def _validate_write_gate_evidence(
-        plan: RecoveryPlan, evidence: WriteGateEvidence
+        plan: RecoveryPlan,
+        evidence: WriteGateEvidence,
+        expected_state: str = "open",
     ) -> None:
         if not isinstance(evidence, WriteGateEvidence):
             raise ValueError("invalid_write_gate_evidence_type")
@@ -417,10 +443,12 @@ class FencingRecoveryController:
             and evidence.target_id == plan.candidate_primary_target
             and evidence.leader_id == plan.candidate_leader_id
             and evidence.epoch == plan.next_epoch
-            and evidence.state == "open"
+            and evidence.state == expected_state
         )
         if not expected:
             raise ValueError("write_gate_evidence_scope_mismatch")
+        if isinstance(evidence.epoch, bool) or not isinstance(evidence.epoch, int):
+            raise ValueError("invalid_write_gate_evidence_epoch")
         _require_text(evidence.provider, "write_gate_provider")
         _require_text(evidence.operation_id, "write_gate_operation_id")
         _require_sha256(evidence.proof_sha256, "write_gate_proof_sha256")
@@ -460,6 +488,8 @@ class FencingRecoveryController:
             raise RecoveryBlocked("audit_start", type(exc).__name__, False) from exc
 
         phase = "fencing"
+        grant: LeadershipGrant | None = None
+        write_gate_open_attempted = False
         try:
             fence_digests: list[tuple[str, str]] = []
             fence_evidence_by_control: dict[str, FencingEvidence] = {}
@@ -618,6 +648,7 @@ class FencingRecoveryController:
                     "grant_id": grant.grant_id,
                 },
             )
+            write_gate_open_attempted = True
             gate_evidence = write_gate.open_writes(
                 plan, grant, idempotency_key=f"{plan.request_id}:write-gate"
             )
@@ -658,8 +689,34 @@ class FencingRecoveryController:
                 write_gate_sha256=gate_evidence.proof_sha256,
             )
         except Exception as exc:
+            write_gate_close_confirmed: bool | None = None
+            if write_gate_open_attempted and grant is not None:
+                try:
+                    close_evidence = write_gate.close_writes(
+                        plan, grant,
+                        idempotency_key=f"{plan.request_id}:write-gate-close",
+                    )
+                    self._validate_write_gate_evidence(
+                        plan, close_evidence, expected_state="closed"
+                    )
+                    if write_gate.verify_writes_closed(
+                        plan, grant, close_evidence
+                    ) is not True:
+                        raise ValueError("live_write_gate_close_verification_failed")
+                    write_gate_close_confirmed = True
+                except Exception:
+                    write_gate_close_confirmed = False
             audit_recorded = False
             try:
+                if write_gate_close_confirmed is True:
+                    self._emit(
+                        audit, plan, "write_gate_closed_after_block", phase,
+                        {
+                            "target_id": plan.candidate_primary_target,
+                            "epoch": plan.next_epoch,
+                            "proof_sha256": close_evidence.proof_sha256,
+                        },
+                    )
                 self._emit(
                     audit, plan, "recovery_blocked", phase,
                     {
@@ -667,6 +724,7 @@ class FencingRecoveryController:
                         "reason_code": type(exc).__name__,
                         "plan_sha256": plan_sha256,
                         "automatic_unfence_attempted": False,
+                        "write_gate_close_confirmed": write_gate_close_confirmed,
                     },
                 )
                 audit_recorded = True
@@ -675,5 +733,8 @@ class FencingRecoveryController:
                 # claim a durable blocked event when the sink was unavailable.
                 audit_recorded = False
             raise RecoveryBlocked(
-                phase, type(exc).__name__, audit_recorded
+                phase,
+                type(exc).__name__,
+                audit_recorded,
+                write_gate_close_confirmed,
             ) from exc
