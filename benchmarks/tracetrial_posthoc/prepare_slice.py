@@ -456,11 +456,22 @@ def inventory_lineage(run_dir: Path, row: dict[str, Any]) -> dict[str, Any]:
         ("runner_policy", artifacts.get("runner_policy"), "runner_policy", "Runner policy snapshot; check whether the evaluator actually consumed it."),
         ("verifier_gate", artifacts.get("verifier_gate"), "verifier_gate", "Verifier gate output; task-specific source dependencies require review."),
     ]
-    for evidence_group in ("business_simulator_evidence", "model_call_budget_evidence", "provider_request_evidence"):
+    nested_path_keys = {
+        # Business-simulator values are all artifact paths in result.json.
+        "business_simulator_evidence": None,
+        # These evidence groups also carry schema/version metadata; only these
+        # specific fields are file paths in the published result contract.
+        "model_call_budget_evidence": {"state", "events"},
+        "provider_request_evidence": {"events"},
+    }
+    for evidence_group, path_keys in nested_path_keys.items():
         nested = artifacts.get(evidence_group)
         if isinstance(nested, dict):
             for nested_key, nested_value in nested.items():
-                if isinstance(nested_value, str):
+                if (
+                    isinstance(nested_value, str)
+                    and (path_keys is None or nested_key in path_keys)
+                ):
                     additional_paths.append((
                         f"{evidence_group}.{nested_key}", nested_value, evidence_group,
                         "File-backed runner/simulator/provider evidence; provenance and independence are not established by the path alone.",
