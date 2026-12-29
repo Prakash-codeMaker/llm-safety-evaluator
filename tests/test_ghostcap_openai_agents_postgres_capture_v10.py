@@ -10,7 +10,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import socket
+import subprocess
+import sys
+import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 try:
@@ -26,6 +31,11 @@ from tests import test_postgres_pgoutput_observer_v13 as postgres_fixture
 from ghostcap_v06.capture_validation_v07 import _state_diff
 from ghostcap_v06.openai_agents_adapter import OpenAIAgentsAdapter
 from ghostcap_v06.openai_agents_capture_v10 import OpenAIAgentsCaptureGateway
+from ghostcap_v06.gateway_audit_service import (
+    GatewayAuditClient,
+    GatewayAuditServiceError,
+)
+from ghostcap_v06.source_effect_attestation_v10 import ed25519_public_key_b64
 from ghostcap_v06.source_effect_attestation_v10 import evaluate_capture_v10
 
 
@@ -46,8 +56,115 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
 
     def tearDown(self) -> None:
         fixture = getattr(self, "fixture", None)
+        gateway_process = getattr(self, "gateway_service_process", None)
+        if gateway_process is not None and gateway_process.poll() is None:
+            gateway_process.terminate()
+            try:
+                gateway_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                gateway_process.kill()
+                gateway_process.wait(timeout=5)
         if fixture is not None:
             fixture.tearDown()
+
+    def _start_gateway_service(self):
+        """Start the signer/journal in a separate OS process; client gets no private key."""
+        fixture = self.fixture
+        key_file = fixture.directory / "gateway-service-ed25519.pem"
+        token_file = fixture.directory / "gateway-service-bearer-token.txt"
+        key_file.write_bytes(
+            fixture.gateway_key.private_bytes(
+                encoding=postgres_fixture.serialization.Encoding.PEM,
+                format=postgres_fixture.serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=postgres_fixture.serialization.NoEncryption(),
+            )
+        )
+        token = os.urandom(48).hex()
+        token_file.write_text(token, encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(key_file, 0o600)
+            os.chmod(token_file, 0o600)
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        base_url = f"http://127.0.0.1:{port}"
+        repo_root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        command = [
+            sys.executable,
+            "-m",
+            "ghostcap_v06.gateway_audit_service",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--journal-path",
+            str(fixture.directory / "remote-gateway-audit.sqlite3"),
+            "--signing-key-file",
+            str(key_file),
+            "--bearer-token-file",
+            str(token_file),
+        ]
+        process = subprocess.Popen(
+            command,
+            cwd=repo_root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.gateway_service_process = process
+        health_url = base_url + "/healthz"
+        for _ in range(100):
+            if process.poll() is not None:
+                raise AssertionError("separate gateway audit signer process exited during startup")
+            try:
+                with urllib.request.urlopen(health_url, timeout=0.5) as response:
+                    if response.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            process.terminate()
+            process.wait(timeout=5)
+            raise AssertionError("separate gateway audit signer did not become healthy")
+
+        client = GatewayAuditClient(
+            base_url=base_url,
+            bearer_token=token,
+            trusted_public_key_b64=ed25519_public_key_b64(fixture.gateway_key),
+            allow_insecure_localhost_for_testing=True,
+        )
+        return client, base_url, command, env
+
+    def _restart_gateway_service(self, base_url, command, env):
+        process = self.gateway_service_process
+        process.terminate()
+        process.wait(timeout=10)
+        replacement = subprocess.Popen(
+            command,
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.gateway_service_process = replacement
+        health_url = base_url + "/healthz"
+        for _ in range(100):
+            if replacement.poll() is not None:
+                raise AssertionError("gateway audit signer failed to restart")
+            try:
+                with urllib.request.urlopen(health_url, timeout=0.5) as response:
+                    if response.status == 200:
+                        return
+            except Exception:
+                time.sleep(0.1)
+        replacement.terminate()
+        replacement.wait(timeout=5)
+        raise AssertionError("gateway audit signer did not recover after process restart")
 
     def _state_snapshot(self) -> dict:
         fixture = self.fixture
@@ -85,10 +202,12 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
                 if before is not None and after is not None else None
             ),
         )
+        gateway_client, gateway_url, gateway_command, gateway_env = (
+            self._start_gateway_service()
+        )
         gateway = OpenAIAgentsCaptureGateway(
             adapter=adapter,
-            journal_path=fixture.directory / "sdk-gateway-audit.sqlite3",
-            gateway_signing_key=fixture.gateway_key,
+            audit_client=gateway_client,
             run_id=fixture.run_id,
             run_nonce=fixture.run_nonce,
         )
@@ -260,11 +379,32 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
             "orders.ORD-001",
         )
 
+        # The signing key and SQLite journal stay in the gateway process. The
+        # agent-side client holds only a public key and bearer token. Restarting
+        # the service must recover the exact signed chain and checkpoint.
+        unauthorized = GatewayAuditClient(
+            base_url=gateway_url,
+            bearer_token="wrong-token-" + os.urandom(32).hex(),
+            trusted_public_key_b64=gateway_client.trusted_public_key_b64,
+            allow_insecure_localhost_for_testing=True,
+        )
+        with self.assertRaises(GatewayAuditServiceError):
+            unauthorized.load_events(gateway.run_id)
+        self._restart_gateway_service(gateway_url, gateway_command, gateway_env)
+        recovered_events = gateway_client.load_events(gateway.run_id)
+        recovered_checkpoint = gateway_client.latest_checkpoint(gateway.run_id)
+        self.assertEqual(recovered_events, evidence["audit_events"])
+        self.assertEqual(recovered_checkpoint, evidence["recovery_checkpoint"])
+        self.assertEqual(len(recovered_events), 6)
+
         print("GHOSTCAP_OPENAI_AGENTS_POSTGRES_V10=" + json.dumps({
             "run_id": gateway.run_id,
             "call_id": call_id,
             "model_request_count": len(evidence["model_requests"]),
             "gateway_audit_event_count": len(evidence["audit_events"]),
+            "separate_gateway_process": True,
+            "gateway_private_key_in_agent_process": False,
+            "gateway_restart_recovered_event_count": len(recovered_events),
             "gateway_checkpoint_sequence": evidence["recovery_checkpoint"]["sequence"],
             "source_effect_receipt_count": len(evidence["source_effect_receipts"]),
             "source_archive_generation": observer.store.load()["checkpoint_generation"],
@@ -274,7 +414,7 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
                 "actual OpenAI Agents SDK Runner and FunctionTool pipeline, but ScriptedModel avoids provider API calls",
                 "synthetic order data only",
                 "model request is fully captured at SDK Model.get_response invocation, not the provider's HTTP wire or internal provider logs",
-                "gateway key and durable journal are test-process resources, not a separately administered production gateway",
+                "gateway signer and journal run in a separate CI process, but still share the same runner host and operator trust domain",
                 "source observer and evidence PostgreSQL endpoints are separate CI containers on one host",
             ],
         }, sort_keys=True))
