@@ -427,8 +427,11 @@ class DurablePostgresPgoutputObserver:
             # Explicit one-time opt-in can migrate a legacy v1.4 local
             # checkpoint. A previously anchored state is never silently
             # re-enrolled after loss of the external anchor.
+            migration_payload = dict(local_state)
+            migration_payload["leadership_epoch"] = self.leadership_epoch or 0
+            migration_payload["leader_id"] = self.leader_id
             migrated = stamp_checkpoint(
-                local_state, generation=0, previous_checkpoint_digest=None
+                migration_payload, generation=0, previous_checkpoint_digest=None
             )
             envelope = self.store.sign_envelope(migrated)
             try:
