@@ -79,6 +79,13 @@ jobs:
             --input-dir artifacts/tracetrial_posthoc/review_sample \
             --output-dir artifacts/tracetrial_posthoc/ghostcap_adapter
 
+      - name: Validate GHOSTCAP trace structure for all selected TraceTrial runs
+        run: |
+          python benchmarks/tracetrial_posthoc/adapt_trace.py \
+            --ingest-manifest artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json \
+            --ingest-dir artifacts/tracetrial_posthoc \
+            --output-dir artifacts/tracetrial_posthoc/ghostcap_all_runs
+
       - name: Prepare compact report artifact
         run: |
           mkdir -p artifacts/tracetrial_posthoc_report
@@ -86,6 +93,7 @@ jobs:
           cp artifacts/tracetrial_posthoc/lineage_inventory.jsonl artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/review_sample artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_adapter artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/ghostcap_all_runs artifacts/tracetrial_posthoc_report/
           python - <<'PY'
           import json
           from pathlib import Path
