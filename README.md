@@ -19,3 +19,8 @@ See the current trust-boundary, runtime and release documentation before deployi
 - Public security contact metadata: [/.well-known/security.txt](.well-known/security.txt)
 
 This project is research-stage software. CI and automated scans do not constitute an independent security audit or production-security certification. See the security policy for responsible disclosure and deployment limitations.
+
+
+## External validation and novelty audit
+
+The next research step is a post-hoc, independently reproducible audit over selected public TraceTrial-Bench execution archives. The project explicitly acknowledges overlap with TraceTrial's O1 hook-audit and G2 guardrail-consistency tasks, as well as Sauron's evidence-first verifier. See [the external validation and novelty audit](docs/EXTERNAL_VALIDATION_AND_NOVELTY_AUDIT.md). No TraceTrial traces have yet been adapted or rescored by GHOSTCAP.
