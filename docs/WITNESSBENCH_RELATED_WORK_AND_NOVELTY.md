@@ -114,3 +114,12 @@ The public TraceTrial-Bench task definitions show direct overlap with specific W
 Therefore, the candidate contribution must not be generic evidence-first verification, tri-state abstention, hook-audit reconciliation, or guardrail-channel comparison. The narrower hypothesis is the measurable value of modelling common failure domains and provenance dependencies between apparently separate witnesses, under controlled source removal/collapse/replay/target-binding interventions. This remains unproven.
 
 See [the external validation and novelty audit](EXTERNAL_VALIDATION_AND_NOVELTY_AUDIT.md). The planned TraceTrial community audit has not yet been performed.
+
+
+### E6 timeout/completeness overlap confirmed
+
+The TraceTrial E6 task is also a direct overlap for generic call/result completeness. Its task description requires both the initial model-visible tool result and a correlated native post-tool result; its verifier checks the raw post-tool event's native call ID, explicit timeout/failure fields, contiguous trace sequence, run boundaries, and summary consistency. GHOSTCAP's validate_trace_structure() catches an unpaired normalized tool call, but this alone is not a novel capability over TraceTrial's task-specific verifier.
+
+The actual public archive audit has now been performed as a read-only structural comparison (180 selected runs, no task rescoring). It observed 44 calls without results and 10 invalid structures after correcting OpenClaw's provider-ID scoping. For the 37 DeepSeek/Claude missing results, the normalized traces advertise native-session archive paths and hashes, but those referenced bytes were not available as safe in-run files in the public packages. The seven sampled E6 Codex archive events are explicitly unavailable. This means the public dataset cannot currently adjudicate whether those missing results were present in the original native session and dropped by normalization.
+
+Consequently, the current GHOSTCAP work is an adapter/structure smoke test and a dataset-release completeness finding—not a demonstration that GHOSTCAP outperforms TraceTrial. The scientific hypothesis remains the narrower value of shared-failure-domain and provenance-dependency modelling, which still needs independently authored labels, matched baselines, and controlled source-dependency interventions.
