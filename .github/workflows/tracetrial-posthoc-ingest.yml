@@ -137,7 +137,7 @@ jobs:
               artifacts/tracetrial_posthoc/review_sample_opus \
             --output artifacts/tracetrial_posthoc/native_session_reconciliation.json
 
-      - name: Build dependency-aware lineage audit and reviewer template
+      - name: Build dependency-aware lineage audit and partially masked reviewer packet
         run: |
           python benchmarks/tracetrial_posthoc/dependency_audit.py \
             --lineage-inventory artifacts/tracetrial_posthoc/lineage_inventory.jsonl \
@@ -146,6 +146,10 @@ jobs:
             --review-manifest artifacts/tracetrial_posthoc/review_sample_grok/review_sample_manifest.json \
             --review-manifest artifacts/tracetrial_posthoc/review_sample_opus/review_sample_manifest.json \
             --review-manifest artifacts/tracetrial_posthoc/review_sample_qwen/review_sample_manifest.json
+            --review-source artifacts/tracetrial_posthoc/review_sample \
+            --review-source artifacts/tracetrial_posthoc/review_sample_grok \
+            --review-source artifacts/tracetrial_posthoc/review_sample_opus \
+            --review-source artifacts/tracetrial_posthoc/review_sample_qwen
 
       - name: Prepare compact report artifact
         run: |
