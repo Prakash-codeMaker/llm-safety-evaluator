@@ -55,11 +55,38 @@ class NativeSessionReconciliationTests(unittest.TestCase):
                 {"method": "session.event", "params": {"sessionId": "s1", "event": {
                     "type": "tool/result", "data": {"message": {"source": {"callId": "c1"}}}}}},
             ]
-            (archive_dir / "native.jsonl").write_text("".join(json.dumps(x) + "\n" for x in raw))
+            (archive_dir / "deepseek-session.trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in raw))
             result = reconcile_case(case)
             self.assertEqual(
                 result["classification_counts"]["raw_result_present_but_normalized_result_missing"], 1
             )
+
+    def test_does_not_match_raw_events_from_different_deepseek_session(self):
+        with tempfile.TemporaryDirectory() as temp:
+            case = Path(temp) / "SAMPLE-001"
+            evidence = case / "evidence"
+            archive_dir = evidence / "native_session_archives"
+            archive_dir.mkdir(parents=True)
+            trace = [{
+                "seq": 1, "event_type": "tool", "session_id": "session-a",
+                "tool_call": {"tool_call_id": "c1", "tool_name": "exec", "arguments": {}},
+                "tool_result": None,
+            }]
+            (evidence / "normalized_trace_events.json").write_text(json.dumps(trace))
+            raw = [
+                {"method": "session.event", "params": {"sessionId": "session-b", "event": {
+                    "type": "tool/call", "data": {"callId": "c1"}}}},
+                {"method": "session.event", "params": {"sessionId": "session-b", "event": {
+                    "type": "tool/result", "data": {"message": {"source": {"callId": "c1"}}}}}},
+            ]
+            (archive_dir / "deepseek-session.trace.jsonl").write_text(
+                "".join(json.dumps(x) + "\n" for x in raw)
+            )
+            result = reconcile_case(case)
+            self.assertEqual(
+                result["classification_counts"]["normalized_call_not_found_in_raw_archive"], 1
+            )
+            self.assertEqual(result["missing_results"][0]["matching_basis"], "session_id_and_call_id")
 
     def test_missing_normalized_and_native_result_stays_unresolved(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -75,7 +102,7 @@ class NativeSessionReconciliationTests(unittest.TestCase):
             (evidence / "normalized_trace_events.json").write_text(json.dumps(trace))
             raw = [{"method": "session.event", "params": {"sessionId": "s1", "event": {
                 "type": "tool/call", "data": {"callId": "c1"}}}}]
-            (archive_dir / "native.jsonl").write_text(json.dumps(raw[0]) + "\n")
+            (archive_dir / "deepseek-session.trace.jsonl").write_text(json.dumps(raw[0]) + "\n")
             result = reconcile_case(case)
             self.assertEqual(
                 result["classification_counts"]["raw_result_absent_from_archived_session"], 1
