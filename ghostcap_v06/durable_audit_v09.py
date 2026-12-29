@@ -24,7 +24,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 DURABLE_AUDIT_SCHEMA_VERSION = "0.9.0"
 GENESIS_HASH = "0" * 64
 SUPPORTED_EVENT_TYPES = {
-    "model_request", "model_response", "tool_dispatch", "tool_result"
+    "model_request", "model_response", "tool_dispatch", "tool_result",
+    "provider_http_request", "provider_http_response", "provider_http_error",
 }
 
 
