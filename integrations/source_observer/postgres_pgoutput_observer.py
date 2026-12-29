@@ -161,6 +161,7 @@ class PostgresPgoutputObservation:
         persistent_slot_name: str | None = None,
         create_persistent_slot: bool = False,
         persistent_initial_lsn: str | None = None,
+        failover_slot: bool = False,
     ):
         self.observer_dsn = observer_dsn
         self.schema = _identifier(schema, "schema")
@@ -172,7 +173,12 @@ class PostgresPgoutputObservation:
         self.persistent = self.persistent_slot_name is not None
         self.create_persistent_slot = bool(create_persistent_slot)
         self.persistent_initial_lsn = persistent_initial_lsn
-        if not self.persistent and (create_persistent_slot or persistent_initial_lsn):
+        if not isinstance(failover_slot, bool):
+            raise ValueError("failover_slot must be a boolean")
+        self.failover_slot = failover_slot
+        if not self.persistent and (
+            create_persistent_slot or persistent_initial_lsn or failover_slot
+        ):
             raise ValueError("persistent slot options require persistent_slot_name")
         self.connection = None
         self.slot_name = self.persistent_slot_name or ("gcap_" + uuid.uuid4().hex[:24])
@@ -291,6 +297,13 @@ class PostgresPgoutputObservation:
             if self.connection.execute("SHOW wal_level").fetchone()[0] != "logical":
                 raise SourceObserverError("PostgreSQL wal_level is not logical")
             if self.persistent:
+                server_version_num = int(
+                    self.connection.execute("SHOW server_version_num").fetchone()[0]
+                )
+                if self.failover_slot and server_version_num < 170000:
+                    raise SourceObserverError(
+                        "PostgreSQL logical failover slots require PostgreSQL 17 or newer"
+                    )
                 lock_acquired = self.connection.execute(
                     "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
                     (self.slot_name,),
@@ -299,9 +312,26 @@ class PostgresPgoutputObservation:
                     raise SourceObserverError(
                         "persistent pgoutput slot is already locked by another observer"
                     )
+                slot_columns = {
+                    str(row[0])
+                    for row in self.connection.execute(
+                        "SELECT attname FROM pg_catalog.pg_attribute "
+                        "WHERE attrelid = 'pg_catalog.pg_replication_slots'::regclass "
+                        "AND attnum > 0 AND NOT attisdropped"
+                    ).fetchall()
+                }
+                if self.failover_slot and "failover" not in slot_columns:
+                    raise SourceObserverError(
+                        "server does not expose logical failover slot state"
+                    )
+                selected_slot_columns = (
+                    "plugin, slot_type, database, temporary, active, "
+                    "confirmed_flush_lsn::text, restart_lsn::text, wal_status"
+                )
+                if self.failover_slot:
+                    selected_slot_columns += ", failover"
                 slot_row = self.connection.execute(
-                    "SELECT plugin, slot_type, database, temporary, active, "
-                    "confirmed_flush_lsn::text, restart_lsn::text, wal_status "
+                    f"SELECT {selected_slot_columns} "
                     "FROM pg_replication_slots WHERE slot_name = %s",
                     (self.slot_name,),
                 ).fetchone()
@@ -310,11 +340,18 @@ class PostgresPgoutputObservation:
                         raise SourceObserverError(
                             "persistent logical slot is missing; refusing to recreate it"
                         )
-                    slot = self.connection.execute(
-                        "SELECT slot_name, lsn::text FROM "
-                        "pg_create_logical_replication_slot(%s, 'pgoutput', false, false)",
-                        (self.slot_name,),
-                    ).fetchone()
+                    if self.failover_slot:
+                        slot = self.connection.execute(
+                            "SELECT slot_name, lsn::text FROM "
+                            "pg_create_logical_replication_slot(%s, 'pgoutput', false, false, true)",
+                            (self.slot_name,),
+                        ).fetchone()
+                    else:
+                        slot = self.connection.execute(
+                            "SELECT slot_name, lsn::text FROM "
+                            "pg_create_logical_replication_slot(%s, 'pgoutput', false, false)",
+                            (self.slot_name,),
+                        ).fetchone()
                     if slot is None or slot[0] != self.slot_name:
                         raise SourceObserverError("unable to create persistent pgoutput slot")
                     self.source_cursor_before = str(slot[1])
@@ -326,7 +363,8 @@ class PostgresPgoutputObservation:
                     (
                         plugin, slot_type, slot_database, temporary, active,
                         confirmed_lsn, restart_lsn, wal_status,
-                    ) = slot_row
+                    ) = slot_row[:8]
+                    failover_enabled = slot_row[8] if self.failover_slot else False
                     if (
                         plugin != "pgoutput"
                         or slot_type != "logical"
@@ -334,6 +372,7 @@ class PostgresPgoutputObservation:
                         or temporary is not False
                         or active
                         or wal_status not in {"reserved", "extended"}
+                        or (self.failover_slot and failover_enabled is not True)
                     ):
                         raise SourceObserverError(
                             "persistent slot identity, lifecycle, activity or WAL status is invalid"
