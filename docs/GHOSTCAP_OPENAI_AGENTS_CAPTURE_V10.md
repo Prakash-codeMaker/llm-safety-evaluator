@@ -19,11 +19,15 @@ dispatch evidence uses that ID and the SDK turn index. The source observer
 receipt uses the same dispatch binding, so runtime capture and independently
 decoded PostgreSQL WAL evidence join on the exact call ID, request ID and turn.
 
-The capture gateway then creates the v0.8 Ed25519 event chain and appends each
-event to the v0.9 \`DurableAuditJournal\`, which atomically stores the signed
-event and corresponding signed checkpoint. \`build_evidence()\` returns the
-v0.7-v1.0 evidence envelope and \`trust_policy()\` combines the gateway public
-key with the source-observer pins supplied out of band.
+The capture gateway can use either a local signer for development or
+GatewayAuditClient for a separate gateway process. In remote mode, the agent
+sends unsigned event fields over an authenticated HTTP connection. The
+separate service owns the Ed25519 private key, signs the v0.8 event chain and
+appends each signed event plus v0.9 checkpoint to its own DurableAuditJournal.
+The client holds only the gateway public key pinned out of band, verifies the
+returned signature/checkpoint and fetches the complete chain after capture.
+build_evidence() returns the v0.7-v1.0 envelope; trust_policy() combines the
+gateway public key with source-observer pins supplied out of band.
 
 ## CI integration
 
@@ -50,36 +54,53 @@ capture-to-WAL full-chain test. The expected success criteria are:
 - v0.7, v0.8, v0.9 and v1.0 checks all pass through
   \`evaluate_capture_v10\`.
 
-## Using a live OpenAI model
+## Using a live OpenAI model with a separate gateway signer
 
-The same wrapper can decorate a real Responses model. The following is the
-model setup; retain the existing \`OpenAIAgentsAdapter\` guardrail, state
-snapshot and independently observed source transaction used by the application.
+Run the gateway audit service as a separate process/container under its own
+operating identity. Create the Ed25519 private key and bearer token inside
+that gateway trust boundary, store them as owner-only secret files, and start:
 
-\`\`\`python
+```bash
+python -m ghostcap_v06.gateway_audit_service \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --journal-path /var/lib/ghostcap/gateway-audit.sqlite3 \
+  --signing-key-file /run/secrets/ghostcap-gateway-ed25519.pem \
+  --bearer-token-file /run/secrets/ghostcap-gateway-client-token
+```
+
+The service binds to loopback by default. For a remotely reachable deployment,
+place it behind a reviewed TLS or mTLS ingress/reverse proxy. Do not expose the
+plain HTTP listener to an untrusted network. The client refuses non-HTTPS URLs
+except when the explicit loopback-only test override is enabled.
+
+The agent process receives the gateway endpoint, bearer token and independently
+pinned public key—not the gateway private key:
+
+```python
 import os
-from pathlib import Path
 
 from agents import Agent, Runner
 from agents.models.openai_responses import OpenAIResponsesModel
 from openai import AsyncOpenAI
 
+from ghostcap_v06.gateway_audit_service import GatewayAuditClient
 from ghostcap_v06.openai_agents_adapter import OpenAIAgentsAdapter
 from ghostcap_v06.openai_agents_capture_v10 import OpenAIAgentsCaptureGateway
-
-# Load this private key from the gateway's reviewed secret/key-management
-# boundary. Do not reuse the source-observer key.
-gateway_key = load_gateway_ed25519_key()
 
 adapter = OpenAIAgentsAdapter(
     pre_execution_guard=application_authorization_guard,
     state_snapshot=read_authoritative_state,
     effect_observer=observe_authoritative_state_diff,
 )
+audit_client = GatewayAuditClient(
+    base_url=os.environ["GHOSTCAP_GATEWAY_AUDIT_URL"],
+    bearer_token=os.environ["GHOSTCAP_GATEWAY_AUDIT_TOKEN"],
+    trusted_public_key_b64=os.environ["GHOSTCAP_GATEWAY_PUBLIC_KEY_B64"],
+)
 gateway = OpenAIAgentsCaptureGateway(
     adapter=adapter,
-    journal_path=Path("private-evidence/gateway-audit.sqlite3"),
-    gateway_signing_key=gateway_key,
+    audit_client=audit_client,
 )
 
 delegate = OpenAIResponsesModel(
@@ -98,26 +119,26 @@ try:
 finally:
     adapter.finalize()
 
-# After each tool's committed source transaction has returned its independently
-# signed receipt:
 evidence = gateway.build_evidence(source_effect_receipts)
 trust_policy = gateway.trust_policy(source_observer_trust_policy)
 verdict = evaluate_capture_v10(
     task_contract, gateway.to_trace(), initial_state, final_state,
     evidence, trust_policy,
 )
-\`\`\`
+```
 
 Install the optional dependency with:
 
-\`\`\`bash
+```bash
 python -m pip install -r requirements-openai-agents-reference.txt
-\`\`\`
+```
 
-Set \`OPENAI_API_KEY\` and an exact, supported model snapshot in the runtime
-environment. This repository test does not make a live provider call. Provider
-billing, retention and regional-processing policies are controlled by the
-application's OpenAI account and deployment configuration.
+Set OPENAI_API_KEY and an exact supported model snapshot in the runtime
+environment. This repository test uses the real Agents SDK Runner and
+FunctionTool pipeline with a ScriptedModel; it does not make a live provider
+request or incur model charges. Provider billing, retention and
+regional-processing policies remain controlled by the application's OpenAI
+account and deployment configuration.
 
 ## Scope and trust boundaries
 
@@ -135,12 +156,20 @@ application's OpenAI account and deployment configuration.
 - State evidence is complete only for the application-owned snapshot scope.
   Effects outside that source of truth—payments, email, queues, webhooks,
   other databases or background jobs—remain outside coverage.
-- The integration currently runs in the agent process. The gateway key is
-  injected as an Ed25519 key object and the durable journal is local SQLite.
-  This code does not deploy a separately administered service, KMS/HSM signer,
-  remote append-only archive, mTLS boundary or independently controlled
-  verification host. Do not treat the test-process gateway as an independent
-  production trust domain.
+- The gateway signer and journal now have a separate-process service
+  implementation. The CI integration starts the signer as a distinct OS
+  process, sends capture events over an authenticated connection, verifies the
+  returned chain/checkpoints, rejects an invalid bearer token, restarts the
+  service and recovers the exact signed history.
+- The current CI proof uses a same-runner local HTTP listener with a random
+  bearer credential and owner-only private-key/token files. It demonstrates
+  process/key separation and durable restart recovery, not separate physical
+  hosting, administration, credentials management, or organizational control.
+- The reference service listener is plain HTTP on loopback. Remote deployments
+  must use HTTPS or a TLS/mTLS ingress proxy, independently manage the private
+  key and client credential, restrict the network path, and use separately
+  administered durable storage/backup. A KMS/HSM-backed signer and WORM or
+  independently administered archive are still deployment work.
 - The PostgreSQL source observer and evidence server use separate keys and
   endpoints in CI, but both containers share one runner host. This is not
   independent physical hosting or organizational administration.
