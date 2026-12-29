@@ -394,6 +394,25 @@ class PostgresEvidenceStore:
                 "evidence writer must not own leadership_authorizations"
             )
 
+        lock_function = connection.execute(
+            "SELECT p.prosecdef, pg_get_userbyid(p.proowner) = current_user, "
+            "has_function_privilege(current_user, p.oid, 'EXECUTE'), p.proconfig "
+            "FROM pg_proc p WHERE p.oid = to_regprocedure(%s)",
+            (f"{self.schema}.lock_leadership_authorization(text,bigint,text,text)",),
+        ).fetchone()
+        if (
+            lock_function is None
+            or lock_function[0] is not True
+            or lock_function[1] is not False
+            or lock_function[2] is not True
+            or not lock_function[3]
+            or "search_path=pg_catalog" not in lock_function[3]
+        ):
+            raise EvidenceStoreError(
+                "leadership lock function must be executable SECURITY DEFINER, "
+                "owned by the evidence administrator, and use a fixed pg_catalog search_path"
+            )
+
         anchor = self._table("checkpoint_anchor_heads")
         privileges = connection.execute(
             "SELECT has_table_privilege(current_user, %s, 'SELECT'), "
