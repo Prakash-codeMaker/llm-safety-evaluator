@@ -6,18 +6,9 @@ on:
     paths:
       - "benchmarks/tracetrial_posthoc/**"
       - ".github/workflows/tracetrial-posthoc-ingest.yml"
-  pull_request:
-    branches: ["main"]
-    paths:
-      - "benchmarks/tracetrial_posthoc/**"
-      - ".github/workflows/tracetrial-posthoc-ingest.yml"
 
 permissions:
   contents: read
-
-concurrency:
-  group: tracetrial-posthoc-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
 
 jobs:
   free-public-archive-ingest:
