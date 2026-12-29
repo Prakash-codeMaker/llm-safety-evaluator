@@ -11,6 +11,7 @@ on:
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
       - "tests/test_ghostcap_gateway_audit_client_tls.py"
+      - "tests/test_ghostcap_provider_api_proxy.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
       - "tools/ci/test_gateway_mtls_ingress.sh"
@@ -157,7 +158,9 @@ jobs:
           GHOSTCAP_GATEWAY_IMAGE: ghostcap-gateway-audit:ci
           GHOSTCAP_PROVIDER_PROXY_IMAGE: ghostcap-provider-api-proxy:ci
           NGINX_IMAGE: nginxinc/nginx-unprivileged:stable-alpine
-        run: bash tools/ci/test_gateway_mtls_ingress.sh
+        run: |
+          python -m unittest tests.test_ghostcap_provider_api_proxy -v
+          bash tools/ci/test_gateway_mtls_ingress.sh
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
