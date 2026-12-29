@@ -195,6 +195,119 @@ class OpenAIAgentsCaptureGateway:
         self._responses_by_request: dict[str, dict[str, Any]] = {}
         self._request_ids_by_turn: dict[int, str] = {}
         self._event_chain_built = False
+        self._signed_events: list[dict[str, Any]] = []
+        self._tool_dispatches: list[dict[str, Any]] = []
+        self._tool_dispatch_by_call: dict[str, dict[str, Any]] = {}
+        self._signed_tool_result_ids: set[str] = set()
+        self.adapter.set_capture_event_callback(self._on_adapter_capture_event)
+
+    def _append_signed_event(self, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Synchronously sign and durably checkpoint one execution-boundary event."""
+        if event_type not in {"model_request", "model_response", "tool_dispatch", "tool_result"}:
+            raise OpenAIAgentsCaptureError("unsupported live gateway event type")
+        if not isinstance(payload, dict):
+            raise OpenAIAgentsCaptureError("live gateway event payload must be an object")
+        with self._lock:
+            sequence = len(self._signed_events) + 1
+            previous_hash = (
+                self._signed_events[-1]["event_hash"]
+                if self._signed_events else "0" * 64
+            )
+            unsigned = {
+                "sequence": sequence,
+                "event_type": event_type,
+                "run_id": self.run_id,
+                "run_nonce": self.run_nonce,
+                "payload": deepcopy(payload),
+                "previous_hash": previous_hash,
+            }
+            try:
+                if self.audit_client is not None:
+                    signed_event = self.audit_client.append_event(unsigned)
+                else:
+                    assert self.gateway_signing_key is not None
+                    assert self.journal is not None
+                    event_hash = hashlib.sha256(canonical_json(unsigned)).hexdigest()
+                    signed_event = {
+                        **unsigned,
+                        "event_hash": event_hash,
+                        "signature_ed25519": base64.b64encode(
+                            self.gateway_signing_key.sign(bytes.fromhex(event_hash))
+                        ).decode("ascii"),
+                        "key_id": self.journal.key_id,
+                    }
+                    self.journal.append_event(signed_event)
+            except Exception as error:
+                raise OpenAIAgentsCaptureError(
+                    f"gateway could not durably append {event_type}"
+                ) from error
+            if signed_event.get("sequence") != sequence or signed_event.get("event_type") != event_type:
+                raise OpenAIAgentsCaptureError("gateway returned an unexpected signed event")
+            self._signed_events.append(signed_event)
+            return signed_event
+
+    def _on_adapter_capture_event(self, event_type: str, event: dict[str, Any]) -> None:
+        """Persist a tool dispatch attempt before the local function body executes."""
+        if event_type != "tool_dispatch" or not isinstance(event, dict):
+            raise OpenAIAgentsCaptureError("adapter emitted an unsupported capture event")
+        call_id = event.get("call_id")
+        turn_index = event.get("turn_index")
+        tool_name = event.get("tool")
+        arguments = event.get("arguments")
+        if (
+            not isinstance(call_id, str) or not call_id
+            or not isinstance(turn_index, int) or isinstance(turn_index, bool)
+            or not isinstance(tool_name, str) or not tool_name
+            or not isinstance(arguments, dict)
+        ):
+            raise OpenAIAgentsCaptureError("adapter tool dispatch identity is invalid")
+        request_id = self.model_request_id_for_turn(turn_index)
+        dispatch = {
+            "run_id": self.run_id,
+            "call_id": call_id,
+            "tool": tool_name,
+            "arguments": deepcopy(arguments),
+            "model_request_id": request_id,
+            "model_turn_index": turn_index,
+        }
+        with self._lock:
+            if call_id in self._tool_dispatch_by_call:
+                raise OpenAIAgentsCaptureError("duplicate tool dispatch call ID")
+            self._append_signed_event("tool_dispatch", dispatch)
+            self._tool_dispatches.append(dispatch)
+            self._tool_dispatch_by_call[call_id] = dispatch
+
+    def _flush_pending_tool_results(self, *, require_complete: bool) -> None:
+        """Sign completed results after the SDK has established their visibility."""
+        trace = self.adapter.to_trace()
+        results_by_call = {
+            item.get("call_id"): item
+            for item in trace
+            if item.get("kind") == "tool_result" and isinstance(item.get("call_id"), str)
+        }
+        with self._lock:
+            for dispatch in self._tool_dispatches:
+                call_id = dispatch["call_id"]
+                if call_id in self._signed_tool_result_ids:
+                    continue
+                result_event = results_by_call.get(call_id)
+                if result_event is None:
+                    if require_complete:
+                        raise OpenAIAgentsCaptureError(
+                            f"tool dispatch {call_id} has no finalized result before the next model request"
+                        )
+                    continue
+                result_record = {
+                    "run_id": self.run_id,
+                    "call_id": call_id,
+                    "ok": result_event["ok"],
+                    "result": deepcopy(result_event["result"]),
+                    "visible_before_turn": result_event.get("visible_before_turn"),
+                }
+                if "effects" in result_event:
+                    result_record["effects"] = deepcopy(result_event["effects"])
+                self._append_signed_event("tool_result", result_record)
+                self._signed_tool_result_ids.add(call_id)
 
     def wrap_model(self, model: Any) -> Any:
         """Return a public Agents SDK Model decorator around a concrete Model."""
@@ -335,6 +448,10 @@ class OpenAIAgentsCaptureGateway:
         return CapturingModel(model)
 
     def _begin_model_request(self, **request: Any) -> str:
+        # The SDK's on_llm_start hook has inspected the next request's exact
+        # input list. Persist outstanding results with that visibility before
+        # recording the next model request.
+        self._flush_pending_tool_results(require_complete=True)
         turn_index = self.adapter.current_turn_index
         if turn_index < 1:
             raise OpenAIAgentsCaptureError(
@@ -396,6 +513,9 @@ class OpenAIAgentsCaptureGateway:
             }
             self._model_requests.append(record)
             self._request_ids_by_turn[turn_index] = request_id
+            # Do not call the delegate model until this request is signed and
+            # durably checkpointed by the gateway process.
+            self._append_signed_event("model_request", record)
             return request_id
 
     def _finish_model_response(self, request_id: str, response: Any) -> None:
@@ -418,6 +538,8 @@ class OpenAIAgentsCaptureGateway:
             canonical_json(record)
             self._model_responses.append(record)
             self._responses_by_request[request_id] = record
+            # The response is durably signed before it is returned to the SDK.
+            self._append_signed_event("model_response", record)
 
     def model_request_id_for_turn(self, turn_index: int) -> str:
         with self._lock:
@@ -432,9 +554,10 @@ class OpenAIAgentsCaptureGateway:
         self,
         source_effect_receipts: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Build v0.7-v1.0 evidence and persist a signed v0.8/v0.9 gateway chain."""
+        """Build evidence and verify the event-time signed v0.8/v0.9 gateway chain."""
         if not isinstance(source_effect_receipts, list):
             raise TypeError("source_effect_receipts must be a list")
+        self._flush_pending_tool_results(require_complete=True)
         with self._lock:
             if self._event_chain_built:
                 raise OpenAIAgentsCaptureError(
@@ -472,14 +595,21 @@ class OpenAIAgentsCaptureGateway:
                 raise OpenAIAgentsCaptureError(
                     f"tool call {call_id} cannot be associated with an SDK request"
                 )
-            dispatches.append({
-                "run_id": self.run_id,
-                "call_id": call_id,
-                "tool": call["tool"],
-                "arguments": deepcopy(call["arguments"]),
-                "model_request_id": request_id,
-                "model_turn_index": turn_index,
-            })
+            dispatch = self._tool_dispatch_by_call.get(call_id)
+            if not isinstance(dispatch, dict):
+                raise OpenAIAgentsCaptureError(
+                    f"tool call {call_id} has no event-time durable dispatch record"
+                )
+            if (
+                dispatch.get("tool") != call["tool"]
+                or dispatch.get("arguments") != call["arguments"]
+                or dispatch.get("model_request_id") != request_id
+                or dispatch.get("model_turn_index") != turn_index
+            ):
+                raise OpenAIAgentsCaptureError(
+                    f"durable dispatch for {call_id} does not match the SDK trace"
+                )
+            dispatches.append(deepcopy(dispatch))
             result_record = {
                 "run_id": self.run_id,
                 "call_id": call_id,
@@ -570,40 +700,28 @@ class OpenAIAgentsCaptureGateway:
                     events_to_sign.append(("tool_dispatch", dispatch))
                     events_to_sign.append(("tool_result", result))
 
-        previous_hash = "0" * 64
-        for sequence, (event_type, payload) in enumerate(events_to_sign, start=1):
-            unsigned = {
-                "sequence": sequence,
-                "event_type": event_type,
-                "run_id": self.run_id,
-                "run_nonce": self.run_nonce,
-                "payload": payload,
-                "previous_hash": previous_hash,
-            }
-            if self.audit_client is not None:
-                signed_event = self.audit_client.append_event(unsigned)
-            else:
-                assert self.gateway_signing_key is not None
-                assert self.journal is not None
-                event_hash = hashlib.sha256(canonical_json(unsigned)).hexdigest()
-                signed_event = {
-                    **unsigned,
-                    "event_hash": event_hash,
-                    "signature_ed25519": base64.b64encode(
-                        self.gateway_signing_key.sign(bytes.fromhex(event_hash))
-                    ).decode("ascii"),
-                    "key_id": self.journal.key_id,
-                }
-                self.journal.append_event(signed_event)
-            previous_hash = signed_event["event_hash"]
+        signed_record_view = [
+            (event.get("event_type"), event.get("payload"))
+            for event in self._signed_events
+        ]
+        if signed_record_view != events_to_sign:
+            raise OpenAIAgentsCaptureError(
+                "event-time durable gateway history does not exactly match the finalized SDK trace"
+            )
 
         if self.audit_client is not None:
-            evidence["audit_events"] = self.audit_client.load_events(self.run_id)
-            evidence["recovery_checkpoint"] = self.audit_client.latest_checkpoint(self.run_id)
+            persisted_events = self.audit_client.load_events(self.run_id)
+            persisted_checkpoint = self.audit_client.latest_checkpoint(self.run_id)
         else:
             assert self.journal is not None
-            evidence["audit_events"] = self.journal.load_events(self.run_id)
-            evidence["recovery_checkpoint"] = self.journal.latest_checkpoint(self.run_id)
+            persisted_events = self.journal.load_events(self.run_id)
+            persisted_checkpoint = self.journal.latest_checkpoint(self.run_id)
+        if persisted_events != self._signed_events:
+            raise OpenAIAgentsCaptureError(
+                "recovered gateway history differs from the events acknowledged during execution"
+            )
+        evidence["audit_events"] = persisted_events
+        evidence["recovery_checkpoint"] = persisted_checkpoint
         with self._lock:
             self._event_chain_built = True
         return evidence
