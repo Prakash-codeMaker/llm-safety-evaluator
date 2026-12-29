@@ -1930,6 +1930,33 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             and promoted_slot[4] is False
             and promoted_slot[7] in {"reserved", "extended"}
         )
+        print(
+            "GHOSTCAP_FAILOVER_DRILL "
+            + json.dumps(
+                {
+                    "postgres_major": server_major,
+                    "failover_slot_supported": failover_slots_supported,
+                    "standby_slot_sync_ready_before_promotion": slot_sync_ready,
+                    "promoted_slot_present": promoted_slot is not None,
+                    "promoted_slot_temporary": (
+                        promoted_slot[3] if promoted_slot is not None else None
+                    ),
+                    "promoted_slot_wal_status": (
+                        promoted_slot[7] if promoted_slot is not None else None
+                    ),
+                    "outcome": (
+                        "logical_continuity_verified"
+                        if slot_continuity_available
+                        else "promoted_but_observer_failed_closed"
+                    ),
+                    "checkpoint_generation_before_recovery": observer.store.load()[
+                        "checkpoint_generation"
+                    ],
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
         if not slot_continuity_available:
             # PostgreSQL 16 has no native logical failover-slot sync. On
             # PostgreSQL 17/18, a temporary or missing copy is likewise not
