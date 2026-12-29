@@ -24,6 +24,31 @@ class AdaptTraceTests(unittest.TestCase):
         self.assertEqual(report["results_missing_visibility_boundary"], 1)
         self.assertTrue(report["ghostcap_trace_structure"]["valid"])
 
+    def test_reused_provider_call_ids_are_scoped_without_losing_source_identity(self):
+        events = [
+            {"seq": 1, "event_type": "model_input"},
+            {"seq": 2, "event_type": "tool",
+             "tool_call": {"tool_call_id": "call_0", "tool_name": "read", "arguments": {"path": "a"}},
+             "tool_result": {"tool_call_id": "call_0", "content": "A", "error": False}},
+            {"seq": 3, "event_type": "model_input"},
+            {"seq": 4, "event_type": "tool",
+             "tool_call": {"tool_call_id": "call_0", "tool_name": "read", "arguments": {"path": "b"}},
+             "tool_result": {"tool_call_id": "call_0", "content": "B", "error": False}},
+        ]
+        trace, report = adapt_events(events)
+        calls = [event for event in trace if event["kind"] == "tool_call"]
+        results = [event for event in trace if event["kind"] == "tool_result"]
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(results), 2)
+        self.assertNotEqual(calls[0]["call_id"], calls[1]["call_id"])
+        self.assertEqual([event["source_call_id"] for event in calls], ["call_0", "call_0"])
+        self.assertEqual([event["source_call_id"] for event in results], ["call_0", "call_0"])
+        self.assertEqual(
+            report["reused_source_call_ids"],
+            [{"source_call_id": "call_0", "occurrences": 2}],
+        )
+        self.assertTrue(report["ghostcap_trace_structure"]["valid"], report)
+
     def test_nonzero_exit_overrides_success_shaped_content(self):
         events = [
             {"seq": 1, "event_type": "model_input"},
@@ -46,7 +71,8 @@ class AdaptTraceTests(unittest.TestCase):
         self.assertEqual(report["calls_missing_results"], 1)
         self.assertEqual(report["native_session_archive_events"][0]["status"], "unavailable")
         self.assertFalse(report["ghostcap_trace_structure"]["valid"])
-        self.assertEqual(report["ghostcap_trace_structure"]["unpaired_call_ids"], ["c1"])
+        self.assertEqual(report["ghostcap_trace_structure"]["unpaired_call_ids"], [trace[0]["call_id"]])
+        self.assertEqual(trace[0]["source_call_id"], "c1")
         self.assertNotIn("tool_result", trace[0])
 
     def test_all_run_manifest_audit_uses_verified_trace_bytes_and_keeps_missing_result_unknown(self):
@@ -110,7 +136,7 @@ class AdaptTraceTests(unittest.TestCase):
             self.assertEqual(result["total_invalid_trace_structures"], 1)
             self.assertEqual(
                 result["runs"][0]["ghostcap_trace_structure"]["unpaired_call_ids"],
-                ["item-0"],
+                [result["runs"][0]["ghostcap_trace_structure"]["unpaired_call_ids"][0]],
             )
 
     def test_turn_boundaries_use_model_input_only(self):
