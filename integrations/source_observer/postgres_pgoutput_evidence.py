@@ -552,6 +552,9 @@ class PostgresEvidenceStore:
         receipt: dict[str, Any],
         dispatch_sha256: str,
         tool_result_sha256: str,
+        leadership_epoch: int | None = None,
+        leader_id: str | None = None,
+        leadership_token: str | None = None,
     ) -> None:
         """Atomically archive a receipt, append a snapshot, and CAS the head."""
         try:
@@ -591,21 +594,45 @@ class PostgresEvidenceStore:
             if _lsn_number(commit_lsn) > _lsn_number(watermark_lsn):
                 raise EvidenceStoreError("receipt commit LSN exceeds its watermark")
 
+            epoch, leader, _ = self._leadership_values(
+                leadership_epoch, leader_id, leadership_token
+            )
             with self._connect() as connection:
+                if epoch > 0:
+                    self._lock_leadership_authorization(
+                        connection,
+                        source_system_id=source_id,
+                        leadership_epoch=epoch,
+                        leader_id=leader,
+                        leadership_token=leadership_token,
+                    )
                 head = connection.execute(
                     f'SELECT generation, checkpoint_digest, last_call_id, receipt_digest, '
-                    f'acknowledged_lsn, watermark_lsn '
+                    f'acknowledged_lsn, watermark_lsn, leadership_epoch, leader_id '
                     f'FROM "{self.schema}".checkpoint_anchor_heads '
                     "WHERE source_system_id = %s FOR UPDATE",
                     (source_id,),
                 ).fetchone()
                 if head is None:
                     raise EvidenceStoreError("checkpoint anchor is not initialized")
+                if epoch == 0 and int(head[6]) > 0:
+                    raise EvidenceStoreError(
+                        "this anchored source requires an explicit leadership authorization"
+                    )
+                if epoch > 0 and (
+                    epoch < int(head[6])
+                    or (epoch == int(head[6]) and head[7] != leader)
+                ):
+                    raise EvidenceStoreError(
+                        "leadership epoch is stale or belongs to a different leader"
+                    )
                 if (
                     int(head[0]) == new_generation
                     and head[1] == payload["checkpoint_digest"]
                     and head[2] == call_id
                     and head[3] == receipt_digest
+                    and int(head[6]) == epoch
+                    and head[7] == leader
                 ):
                     archived = connection.execute(
                         f'SELECT dispatch_sha256, tool_result_sha256, receipt_sha256 '
@@ -658,12 +685,13 @@ class PostgresEvidenceStore:
                 connection.execute(
                     f'INSERT INTO "{self.schema}".receipt_archive '
                     "(source_system_id, call_id, dispatch_sha256, tool_result_sha256, "
-                    "receipt_sha256, commit_lsn, watermark_lsn, checkpoint_generation, receipt_json) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "receipt_sha256, commit_lsn, watermark_lsn, checkpoint_generation, "
+                    "leadership_epoch, leader_id, receipt_json) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     (
                         source_id, call_id, dispatch_sha256, tool_result_sha256,
                         receipt_digest, commit_lsn, watermark_lsn, new_generation,
-                        Jsonb(receipt),
+                        epoch, leader, Jsonb(receipt),
                     ),
                 )
                 connection.execute(
@@ -679,13 +707,14 @@ class PostgresEvidenceStore:
                 updated = connection.execute(
                     f'UPDATE "{self.schema}".checkpoint_anchor_heads SET '
                     "generation = %s, checkpoint_digest = %s, acknowledged_lsn = %s, "
-                    "watermark_lsn = %s, last_call_id = %s, receipt_digest = %s, updated_utc = %s "
+                    "watermark_lsn = %s, last_call_id = %s, receipt_digest = %s, "
+                    "leadership_epoch = %s, leader_id = %s, updated_utc = %s "
                     "WHERE source_system_id = %s AND generation = %s AND checkpoint_digest = %s "
                     "RETURNING generation",
                     (
                         new_generation, payload["checkpoint_digest"],
                         payload["acknowledged_lsn"], payload["last_watermark_lsn"],
-                        call_id, receipt_digest, payload["updated_utc"],
+                        call_id, receipt_digest, epoch, leader, payload["updated_utc"],
                         source_id, expected_generation, expected_checkpoint_digest,
                     ),
                 ).fetchone()
