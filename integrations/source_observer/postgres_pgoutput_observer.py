@@ -455,10 +455,9 @@ class PostgresPgoutputObservation:
                 "proto_version", "1",
                 "publication_names", self.publication_name,
             ]
-            # pg_logical_slot_get_binary_changes treats upto_lsn as an exclusive
-            # upper boundary for commit records; adding one byte includes the
-            # receipt's exact commit end LSN but no later transaction.
-            consume_through = format_lsn(target + 1)
+            # Bound decoding at the receipt's exact commit end LSN. The
+            # slot's confirmed_flush_lsn must remain equal to the signed cursor.
+            consume_through = format_lsn(target)
             rows = self.connection.execute(
                 "SELECT lsn::text, xid::text, data "
                 "FROM pg_logical_slot_get_binary_changes("
