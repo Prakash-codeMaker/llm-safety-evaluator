@@ -128,6 +128,48 @@ class ExportReviewSampleTests(unittest.TestCase):
                 for item in review["cases"][0]["missing_artifacts"]
             ))
 
+    def test_native_archive_path_absence_is_classified_precisely(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "ingest"
+            archive = "traces/archives/O1-hook-audit-coding-001.tar.gz"
+            digest = "e" * 64
+            run = output / "extracted" / f"01-O1-hook-audit-coding-001.tar.gz-{digest[:10]}" / "traces/O1-hook-audit-coding-001/gpt5.6-sol/codex"
+            (run / "agent/workspace/output").mkdir(parents=True)
+            (run / "artifacts/trace").mkdir(parents=True)
+            (run / "agent/prompt.md").write_text("prompt")
+            (run / "agent/workspace/output/out.txt").write_text("ok")
+            expected_hash = "f" * 64
+            events = [{
+                "event_type": "native_session_archive",
+                "status": "available",
+                "artifact": "native_sessions/session.jsonl",
+                "sha256": expected_hash,
+                "redacted": True,
+            }]
+            (run / "artifacts/trace/events.json").write_text(json.dumps(events))
+            (run / "result.json").write_text(json.dumps({
+                "artifacts": {"trace_events": "artifacts/trace/events.json"}
+            }))
+            manifest = {
+                "status": "archives_verified_and_lineage_inventoried_not_rescored",
+                "verified_archive_hashes": {archive: digest},
+                "run_audits": [{
+                    "identity": {"task_id": "O1-hook-audit-coding-001", "model": "gpt5.6-sol", "harness": "codex"},
+                    "archive": archive, "archive_sha256": digest,
+                    "path_in_archive": "traces/O1-hook-audit-coding-001/gpt5.6-sol/codex",
+                }],
+            }
+            manifest_path = output / "posthoc_ingest_manifest.json"
+            manifest_path.write_text(json.dumps(manifest))
+            export_review_sample(manifest_path=manifest_path, output_dir=output)
+            review = json.loads((output / "review_sample/review_sample_manifest.json").read_text())
+            audit = review["cases"][0]["native_archive_path_audit"]
+            self.assertEqual(len(audit), 1)
+            self.assertEqual(audit[0]["path_status"], "referenced_path_not_found")
+            self.assertEqual(audit[0]["path"], "native_sessions/session.jsonl")
+            self.assertEqual(audit[0]["published_sha256"], expected_hash)
+
     def test_custom_sample_directory_name(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
