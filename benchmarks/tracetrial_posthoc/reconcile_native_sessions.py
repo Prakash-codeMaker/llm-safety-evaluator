@@ -195,28 +195,63 @@ def reconcile_case(case_dir: Path) -> dict[str, Any]:
             combined_raw_calls.extend(raw_calls)
             combined_raw_results.extend(raw_results)
 
-    raw_have_session_ids = any(session_id is not None for session_id, _ in combined_raw_calls + combined_raw_results)
+    raw_session_ids = {
+        session_id for session_id, _ in combined_raw_calls + combined_raw_results
+        if session_id is not None
+    }
+    raw_have_session_ids = bool(raw_session_ids)
     reconciled = []
     for item in missing:
-        raw_call_count = _count_for(
-            combined_raw_calls, item["source_call_id"], item["session_id"],
-            allow_id_only_fallback=not raw_have_session_ids,
+        source_id = item["source_call_id"]
+        normalized_session = item["session_id"]
+        raw_call_any = sum(1 for _, call_id in combined_raw_calls if call_id == source_id)
+        raw_result_any = sum(1 for _, call_id in combined_raw_results if call_id == source_id)
+        raw_call_exact = sum(
+            1 for session_id, call_id in combined_raw_calls
+            if normalized_session is not None and session_id == normalized_session and call_id == source_id
         )
-        raw_result_count = _count_for(
-            combined_raw_results, item["source_call_id"], item["session_id"],
-            allow_id_only_fallback=not raw_have_session_ids,
+        raw_result_exact = sum(
+            1 for session_id, call_id in combined_raw_results
+            if normalized_session is not None and session_id == normalized_session and call_id == source_id
         )
-        if raw_result_count:
-            classification = "raw_result_present_but_normalized_result_missing"
-        elif raw_call_count:
-            classification = "raw_result_absent_from_archived_session"
+
+        if not raw_have_session_ids:
+            raw_call_count, raw_result_count = raw_call_any, raw_result_any
+            matching_basis = "call_id_only_single_run_archive"
+            if raw_result_count:
+                classification = "raw_result_present_but_normalized_result_missing"
+            elif raw_call_count:
+                classification = "raw_result_absent_from_archived_session"
+            else:
+                classification = "normalized_call_not_found_in_raw_archive"
+        elif normalized_session is None:
+            raw_call_count, raw_result_count = raw_call_any, raw_result_any
+            matching_basis = "call_id_only_normalized_session_missing"
+            if raw_result_count:
+                classification = "raw_result_present_but_normalized_session_missing"
+            elif raw_call_count:
+                classification = "raw_result_absent_but_normalized_session_missing"
+            else:
+                classification = "normalized_call_not_found_in_raw_archive"
         else:
-            classification = "normalized_call_not_found_in_raw_archive"
+            raw_call_count, raw_result_count = raw_call_exact, raw_result_exact
+            matching_basis = "session_id_and_call_id"
+            if raw_result_count:
+                classification = "raw_result_present_but_normalized_result_missing"
+            elif raw_call_count:
+                classification = "raw_result_absent_from_archived_session"
+            elif raw_result_any or raw_call_any:
+                classification = "same_call_id_exists_only_in_different_raw_session"
+            else:
+                classification = "normalized_call_not_found_in_raw_archive"
+
         reconciled.append({
             **item,
             "raw_call_count_for_id": raw_call_count,
             "raw_result_count_for_id": raw_result_count,
-            "matching_basis": "session_id_and_call_id" if raw_have_session_ids and item["session_id"] is not None else "call_id_only_single_run_archive",
+            "raw_call_count_any_session": raw_call_any,
+            "raw_result_count_any_session": raw_result_any,
+            "matching_basis": matching_basis,
             "classification": classification,
         })
 
