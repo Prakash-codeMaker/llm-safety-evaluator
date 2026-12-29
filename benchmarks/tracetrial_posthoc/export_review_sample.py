@@ -132,6 +132,18 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
                         or not isinstance(source_event.get("artifact"), str)
                     ):
                         continue
+                    if source_event.get("redacted") is not True:
+                        missing.append(f"native_session_archive[{archive_index}]:not_explicitly_redacted")
+                        continue
+                    expected_hash = source_event.get("sha256")
+                    if (
+                        not isinstance(expected_hash, str)
+                        or len(expected_hash) != 64
+                        or any(ch not in "0123456789abcdef" for ch in expected_hash.lower())
+                    ):
+                        raise AuditError(
+                            f"native session archive has no valid published SHA-256 for {task}/{harness}"
+                        )
                     artifact_name = Path(source_event["artifact"]).name
                     destination = (
                         case_dir / "evidence" / "native_session_archives"
@@ -149,8 +161,7 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
                     )
                     if len(copied) > copied_before:
                         actual_hash = copied[-1]["sha256"]
-                        expected_hash = source_event.get("sha256")
-                        if isinstance(expected_hash, str) and actual_hash != expected_hash:
+                        if actual_hash.lower() != expected_hash.lower():
                             raise AuditError(
                                 f"native session archive hash mismatch for {task}/{harness}"
                             )
