@@ -18,11 +18,11 @@ Anchored mode requires all of the following:
 3. The runtime evidence role is a non-superuser, does not own the evidence schema/tables, and has only the grants from `001_pgoutput_evidence_store_v15.sql`.
 4. The signing key is available, owner-only, backed up through an approved key-management process, and not stored in the repository.
 5. There is only one active observer for a given checkpoint/slot. The local lock serializes processes sharing the same checkpoint path; it is not a distributed lock across different hosts.
-6. Source-effect transactions must be serialized end-to-end: do not commit the next distinct call until `observer.observe()` for the previous call returns successfully. The observer accepts exactly one committed XID per WAL observation window. If multiple source transactions are committed before that window is observed, it fails closed rather than issuing per-call receipts. The checkpoint lock does not serialize independent application/source-writer transactions.
+6. Persistent-slot observations drain one committed XID at a time from the WAL peek, in PostgreSQL commit order. Multiple source transactions may already be committed in one peek window: each `observer.observe(dispatch, result)` processes only the earliest complete XID, durably records its receipt, and acknowledges exactly that transaction's commit LSN. Later XIDs remain on the slot for subsequent calls. The caller must submit dispatch/result pairs in that same commit order. An out-of-order call fails closed without changing the checkpoint or acknowledging the slot; retry it after the earlier XID has been observed. The local checkpoint lock serializes observers sharing one checkpoint path, but does not order application commits or coordinate different hosts. The temporary one-shot streaming observer retains its strict whole-window single-XID behavior.
 
 The DSN address/port comparison is a guardrail, not proof of independent control. A proxy, pooler, DNS alias, shared administrator, shared backup account, or shared host can undermine the intended separation. Production owners must review the actual infrastructure and trust boundaries.
 
-**Not supported as an automatic recovery promise:** transparent primary failover, logical-slot synchronization across replicas, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, multi-observer active/active operation, or automatic splitting/draining of multiple distinct source XIDs into separate receipts. PostgreSQL 16/17/18 CI success covers the tested single-primary integration fixtures only.
+**Not supported as an automatic recovery promise:** transparent primary failover, logical-slot synchronization across replicas, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, or multi-observer active/active operation. Persistent-slot ordered draining is sequential per observe() call, not an automatic background worker or a multi-XID batch receipt. PostgreSQL 16/17/18 CI success covers the tested single-primary integration fixtures only.
 
 ## 2. Provisioning and controlled startup
 
@@ -227,14 +227,14 @@ A stale but valid checkpoint is not permission to roll the anchor backward. A co
 
 ### I. Multiple distinct source transactions overlap one observation window
 
-The implementation reads a persistent slot without consuming the stream, then requires the returned window to contain exactly one complete XID. A window containing multiple XIDs is rejected before a receipt is committed, the local checkpoint is changed, or the slot is acknowledged. The concurrent source-writer integration test verifies this fail-closed behavior and checks that both the checkpoint and slot cursor remain unchanged.
+The durable persistent-slot observer now peeks the WAL and decodes only the first complete committed XID in the returned window. It signs a receipt whose source watermark is that transaction's commit LSN, commits the external archive/anchor and local checkpoint, then requires PostgreSQL to acknowledge exactly that LSN. Later committed XIDs are not consumed or included in the earlier receipt; they remain available for subsequent observe() calls. The integration test commits two source transactions before observing either, verifies that an out-of-order dispatch is rejected without checkpoint/slot changes, then receipts both in commit order and checks the slot boundary and archive generations after each call.
 
-1. Stop admitting new source-effect transactions until the already committed calls have been reconciled.
-2. Preserve the exact original dispatch and tool-result payload for every committed source transaction, along with commit order and application logs.
-3. Record the current checkpoint generation/digest, acknowledged LSN, signed watermark and slot cursor. Confirm that the rejected observation did not change the checkpoint or advance the slot.
-4. Do not treat either committed call as observed and do not retry an arbitrary later call while an earlier XID remains in the slot window.
-5. Do not manually advance the slot, skip an LSN range, drop/recreate the slot, or rewrite evidence. The current implementation does not automatically split a multi-XID window or issue separate receipts from it.
-6. Resume only after source-write admission is serialized so one transaction commits, is observed, and is acknowledged before the next transaction commits, or after a separately reviewed implementation/recovery design provides ordered per-XID draining.
+1. Preserve the exact dispatch and tool-result payload for every committed source transaction and determine their PostgreSQL commit order.
+2. Call observe(dispatch, result) for the earliest not-yet-receipted committed XID first. Each successful call durably records one receipt and acknowledges only through its commit LSN.
+3. If a later call is supplied out of order, expect a call-context identity mismatch. The observer must fail before changing the checkpoint or acknowledging the slot; retry that call after the earlier XID has been processed.
+4. An uncommitted source transaction is not emitted by logical decoding. A call attempted before commit returns no committed transaction and must not produce a receipt or advance the slot. Retry only after its source transaction commits.
+5. After each successful observation, verify the checkpoint/anchor generation, receipt archive record, and slot cursor before proceeding to the next pending call.
+6. Do not manually advance the slot, skip an LSN range, drop/recreate the slot, or rewrite evidence. Temporary one-shot streaming mode still requires exactly one XID in its consumed window; ordered draining applies to the durable persistent-slot observer only.
 
 ## 6. Recovery completion checklist
 
