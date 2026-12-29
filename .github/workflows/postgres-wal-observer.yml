@@ -75,7 +75,14 @@ jobs:
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
+        env:
+          POSTGRES_MAJOR: ${{ matrix.postgres }}
         run: |
+          if [ "$POSTGRES_MAJOR" = "16" ]; then
+            SYNC_SLOT_CONFIG=""
+          else
+            SYNC_SLOT_CONFIG="-c synchronized_standby_slots=ghostcap_physical"
+          fi
           docker run --detach --name ghostcap-postgres \
             --network ghostcap-ha \
             --network-alias ghostcap-primary \
@@ -87,7 +94,8 @@ jobs:
             postgres:${{ matrix.postgres }} \
             -c wal_level=logical \
             -c max_replication_slots=32 \
-            -c max_wal_senders=32
+            -c max_wal_senders=32 \
+            $SYNC_SLOT_CONFIG
           for attempt in $(seq 1 60); do
             if docker exec ghostcap-postgres \
               pg_isready -h 127.0.0.1 -U postgres -d ghostcap_test; then
