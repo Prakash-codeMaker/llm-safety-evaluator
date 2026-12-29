@@ -30,6 +30,7 @@ export GHOSTCAP_GATEWAY_CLIENT_CA_FILE="$INGRESS_DIR/client-ca.crt"
 export GHOSTCAP_PROVIDER_SIGNING_KEY_FILE="$PROVIDER_DIR/gateway-ed25519.pem"
 export GHOSTCAP_PROVIDER_PROXY_TOKEN_FILE="$PROVIDER_DIR/client-token"
 export GHOSTCAP_PROVIDER_API_KEY_FILE="$PROVIDER_DIR/provider-api-key"
+export GHOSTCAP_PROVIDER_BODY_ENCRYPTION_KEY_FILE="$PROVIDER_DIR/body-encryption-key"
 export GHOSTCAP_PROVIDER_UPSTREAM_BASE_URL="http://host.docker.internal:8780"
 export GHOSTCAP_PROVIDER_ALLOW_INSECURE_UPSTREAM_FOR_TESTING=1
 export GHOSTCAP_PROVIDER_TIMEOUT_SECONDS=10
@@ -54,7 +55,8 @@ trap cleanup EXIT
 python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory "$GATEWAY_DIR"
 python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory "$PROVIDER_DIR"
 printf '%s\n' "$CI_PROVIDER_API_KEY" > "$PROVIDER_DIR/provider-api-key"
-chmod 600 "$PROVIDER_DIR/provider-api-key"
+python -c 'import secrets,sys; sys.stdout.buffer.write(secrets.token_bytes(32))' > "$PROVIDER_DIR/body-encryption-key"
+chmod 600 "$PROVIDER_DIR/provider-api-key" "$PROVIDER_DIR/body-encryption-key"
 
 # Use distinct issuing CAs for the ingress server identity and agent client identity.
 openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 2 \
@@ -106,12 +108,16 @@ cp "$GATEWAY_DIR/gateway-public-key.b64" "$AGENT_DIR/gateway-public-key.b64"
 # and proxy public-key pin. The real provider key stays in the proxy container.
 cp "$PROVIDER_DIR/client-token" "$PROVIDER_AGENT_DIR/proxy-client-token"
 cp "$PROVIDER_DIR/gateway-public-key.b64" "$PROVIDER_AGENT_DIR/proxy-public-key.b64"
+# CI acts as the evidence custodian; the agent-facing environment never gets
+# the body-decryption key in a real deployment.
+cp "$PROVIDER_DIR/body-encryption-key" "$PROVIDER_AGENT_DIR/evidence-body-encryption.key"
 
 # Set file modes while the files are still owned by the CI user, then
 # transfer each secret directory to the identity that consumes it.
 chmod 700 "$GATEWAY_DIR" "$INGRESS_DIR" "$AGENT_DIR" "$PROVIDER_DIR" "$PROVIDER_AGENT_DIR"
 chmod 600 "$GATEWAY_DIR/gateway-ed25519.pem" "$GATEWAY_DIR/client-token"
-chmod 600 "$PROVIDER_DIR/gateway-ed25519.pem" "$PROVIDER_DIR/client-token" "$PROVIDER_DIR/provider-api-key"
+chmod 600 "$PROVIDER_DIR/gateway-ed25519.pem" "$PROVIDER_DIR/client-token" "$PROVIDER_DIR/provider-api-key" "$PROVIDER_DIR/body-encryption-key"
+chmod 600 "$PROVIDER_AGENT_DIR/evidence-body-encryption.key"
 chmod 600 "$PROVIDER_AGENT_DIR/proxy-client-token"
 chmod 644 "$PROVIDER_AGENT_DIR/proxy-public-key.b64"
 chmod 600 "$INGRESS_DIR/gateway-ingress.key"
@@ -168,6 +174,7 @@ GHOSTCAP_PROVIDER_PROXY_TOKEN="$(tr -d '\r\n' < "$PROVIDER_AGENT_DIR/proxy-clien
 export GHOSTCAP_PROVIDER_PROXY_PUBLIC_KEY
 GHOSTCAP_PROVIDER_PROXY_PUBLIC_KEY="$(tr -d '\r\n' < "$PROVIDER_AGENT_DIR/proxy-public-key.b64")"
 export GHOSTCAP_PROVIDER_API_KEY_CI="$CI_PROVIDER_API_KEY"
+export GHOSTCAP_PROVIDER_BODY_ENCRYPTION_KEY_FOR_AUDIT="$PROVIDER_AGENT_DIR/evidence-body-encryption.key"
 export GHOSTCAP_FAKE_UPSTREAM_RECORD="$FAKE_UPSTREAM_RECORD"
 
 python - <<'PY'
@@ -185,6 +192,7 @@ from ghostcap_v06.gateway_audit_service import (
     GatewayAuditClient,
     GatewayAuditServiceError,
 )
+from ghostcap_v06.provider_api_proxy import decrypt_provider_body
 
 url = "https://localhost:8767"
 server_ca = os.environ["GHOSTCAP_MTLS_SERVER_CA"]
@@ -196,6 +204,9 @@ provider_proxy_token = os.environ["GHOSTCAP_PROVIDER_PROXY_TOKEN"]
 provider_proxy_public_key = os.environ["GHOSTCAP_PROVIDER_PROXY_PUBLIC_KEY"]
 provider_api_key = os.environ["GHOSTCAP_PROVIDER_API_KEY_CI"]
 fake_upstream_record = os.environ["GHOSTCAP_FAKE_UPSTREAM_RECORD"]
+body_encryption_key = open(
+    os.environ["GHOSTCAP_PROVIDER_BODY_ENCRYPTION_KEY_FOR_AUDIT"], "rb"
+).read()
 
 client = GatewayAuditClient(
     base_url=url,
@@ -322,15 +333,23 @@ assert [item["event_type"] for item in provider_events] == [
 ]
 request_payload = provider_events[0]["payload"]
 response_payload = provider_events[1]["payload"]
-assert base64.b64decode(request_payload["request_body_b64"]) == provider_body
-assert request_payload["request_body_sha256"] == hashlib.sha256(provider_body).hexdigest()
+assert decrypt_provider_body(
+    request_payload, run_id=provider_run_id, direction="request",
+    encryption_key=body_encryption_key,
+) == provider_body
+assert request_payload["body_sha256"] == hashlib.sha256(provider_body).hexdigest()
 assert request_payload["capture_boundary"].startswith("independent provider egress proxy")
 assert request_payload["provider_credential"].startswith("injected from proxy-only secret")
 assert "Authorization" in request_payload["upstream_request_headers"]
 assert provider_events[1]["payload"]["request_event_hash"] == provider_events[0]["event_hash"]
-assert base64.b64decode(response_payload["response_body_b64"]) == provider_response_body
-assert response_payload["response_body_sha256"] == hashlib.sha256(provider_response_body).hexdigest()
+assert decrypt_provider_body(
+    response_payload, run_id=provider_run_id, direction="response",
+    encryption_key=body_encryption_key,
+) == provider_response_body
+assert response_payload["body_sha256"] == hashlib.sha256(provider_response_body).hexdigest()
 assert response_payload["provider_http_status"] == 200
+assert provider_body.decode("utf-8") not in repr(provider_events)
+assert provider_response_body.decode("utf-8") not in repr(provider_events)
 assert provider_checkpoint["sequence"] == 2
 assert provider_api_key not in repr(provider_events)
 assert provider_proxy_token not in repr(provider_events)
