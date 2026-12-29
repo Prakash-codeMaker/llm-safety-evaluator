@@ -196,3 +196,27 @@ Therefore, the attempted raw-source reconciliation could not determine whether t
 This is an important boundary on the current finding: **the public release is insufficient for native-session adjudication**. The report does not claim a DeepSeek, Claude Code or TraceTrial adapter bug from these missing result records. To resolve that question, the maintainers would need to provide the redacted native-session archive bytes or a release package that includes them at the paths referenced by the trace, plus their hashes.
 
 The successful corrected audit remains structural only. No task-specific GHOSTCAP PASS/FAIL/UNKNOWN verdicts, accuracy estimate, independent human adjudication, or superiority claim is made.
+
+
+## 11. Exact path-level audit of the native-session references
+
+The latest successful free workflow, run 52566028182 on code commit 87926d4fdfcc110a84fe9f14cb07a01752904b51, added a reason-coded path inspection to the four diagnostic score-free samples (80 distinct selected runs; four model aliases × five tasks × four harnesses).
+
+The result is more precise than a generic “not exported” label:
+
+| Path outcome for native-session references | Count |
+|---|---:|
+| Event marked available, redacted and hash-pinned; referenced path not found | 324 |
+| Resolved outside the run directory | 0 |
+| Symlink component | 0 |
+| Not a regular file | 0 |
+| Successfully exported and hash-verified | 0 |
+| Explicitly unavailable events with no archive path | 12 |
+
+Each of the four model-alias samples has 81 native-session archive events: 81 are marked available with a relative path, SHA-256 and \`redacted=true\`; three are explicitly unavailable. All 324 available references were classified as \`referenced_path_not_found\` in the extracted run package. The exporter refused to reconstruct these files or substitute summaries, and it did not treat the published SHA-256 alone as evidence of the underlying event content.
+
+The reconciler consequently has no raw native-session event stream to compare. Its zero counts for “raw result present”, “raw result absent”, and “call not found” mean **no raw archive bytes were available to classify**, not that a raw search found no matching result. The 40 normalized missing-result entries in this 80-run diagnostic bundle are drawn from the four selected model-alias samples; they are not 40 additional failures beyond the 44 in the full 180-run slice.
+
+This closes the packaging question for the selected public run packages: the trace events point to files that are not present at those relative paths. It does not establish whether those native files were retained in the original execution workspace before the release was assembled, or intentionally omitted during publication. The maintainer would need to provide the redacted files or an archive package containing those paths to answer that remaining question.
+
+The final public structural result remains 180 runs, 4,454 calls, 4,410 result events, 44 unpaired calls and 10 invalid trace structures. It is a structure-only audit. TraceTrial's own E6 task verifier already covers correlated native post-tool outcome evidence and trace completeness; the GHOSTCAP validator is therefore a structural interoperability/smoke check, not a novel benchmark result. No task-level PASS/FAIL accuracy, performance comparison, or superiority claim is made.
