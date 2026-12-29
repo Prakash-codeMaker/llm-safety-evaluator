@@ -25,8 +25,19 @@ class ExportReviewSampleTests(unittest.TestCase):
             (run_dir / "artifacts/container/trace/run-x").mkdir(parents=True)
             (run_dir / "agent/prompt.md").write_text("Do the task\n")
             (run_dir / "agent/workspace/output/result.txt").write_text("done\n")
-            (run_dir / "artifacts/container/trace/run-x/events.json").write_text("[]\n")
-            (run_dir / "artifacts/container/trace/run-x/summary.json").write_text("{}\n")
+            archive_payload = b'{"type":"session_record"}\\n'
+            (run_dir / "native_sessions").mkdir()
+            (run_dir / "native_sessions/session.jsonl").write_bytes(archive_payload)
+            events_payload = [{
+                "seq": 1,
+                "event_type": "native_session_archive",
+                "status": "available",
+                "artifact": "native_sessions/session.jsonl",
+                "sha256": hashlib.sha256(archive_payload).hexdigest(),
+                "redacted": True,
+            }]
+            (run_dir / "artifacts/container/trace/run-x/events.json").write_text(json.dumps(events_payload) + "\\n")
+            (run_dir / "artifacts/container/trace/run-x/summary.json").write_text("{}\\n")
             (run_dir / "artifacts/workspace.diff").parent.mkdir(parents=True, exist_ok=True)
             (run_dir / "artifacts/workspace.diff").write_text("diff\n")
             (run_dir / "result.json").write_text(json.dumps({
@@ -56,6 +67,17 @@ class ExportReviewSampleTests(unittest.TestCase):
             self.assertTrue((exported / "task_prompt.md").is_file())
             self.assertTrue((exported / "evidence/normalized_trace_events.json").is_file())
             self.assertTrue((exported / "deliverables/result.txt").is_file())
+            native_archives = list((exported / "evidence/native_session_archives").glob("*.jsonl"))
+            self.assertEqual(len(native_archives), 1)
+            self.assertEqual(native_archives[0].read_bytes(), archive_payload)
+            review_manifest = json.loads((output / "review_sample/review_sample_manifest.json").read_text())
+            archive_record = next(
+                row for row in review_manifest["cases"][0]["copied_artifacts"]
+                if row["label"] == "native_session_archive[0]"
+            )
+            self.assertEqual(archive_record["sha256"], hashlib.sha256(archive_payload).hexdigest())
+            self.assertEqual(archive_record["event_status"], "available")
+            self.assertTrue(archive_record["redacted"])
             self.assertFalse((exported / "result.json").exists())
             sample_text = (output / "review_sample/review_sample_manifest.json").read_text()
             self.assertNotIn('"status": "fail"', sample_text)
