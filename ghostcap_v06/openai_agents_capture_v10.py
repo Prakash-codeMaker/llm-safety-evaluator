@@ -32,6 +32,7 @@ except ImportError:  # Keep the optional integration importable without the SDK.
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .durable_audit_v09 import DurableAuditJournal, canonical_json
+from .gateway_audit_service import GatewayAuditClient
 from .openai_agents_adapter import OpenAIAgentsAdapter
 from .source_effect_attestation_v10 import (
     SOURCE_EFFECT_RECEIPT_SCHEMA_VERSION,
@@ -153,15 +154,34 @@ class OpenAIAgentsCaptureGateway:
         self,
         *,
         adapter: OpenAIAgentsAdapter,
-        journal_path: str | Path,
-        gateway_signing_key: Ed25519PrivateKey,
+        journal_path: str | Path | None = None,
+        gateway_signing_key: Ed25519PrivateKey | None = None,
+        audit_client: GatewayAuditClient | None = None,
         run_id: str | None = None,
         run_nonce: str | None = None,
     ) -> None:
         if not isinstance(adapter, OpenAIAgentsAdapter):
             raise TypeError("adapter must be an OpenAIAgentsAdapter")
-        if not isinstance(gateway_signing_key, Ed25519PrivateKey):
-            raise TypeError("gateway_signing_key must be an Ed25519PrivateKey")
+        if audit_client is not None:
+            if not isinstance(audit_client, GatewayAuditClient):
+                raise TypeError("audit_client must be a GatewayAuditClient")
+            if journal_path is not None or gateway_signing_key is not None:
+                raise ValueError(
+                    "remote audit_client cannot be combined with a local journal or gateway private key"
+                )
+            self.audit_client = audit_client
+            self.gateway_signing_key = None
+            self.journal = None
+            self.gateway_public_key_b64 = audit_client.trusted_public_key_b64
+        else:
+            if not isinstance(gateway_signing_key, Ed25519PrivateKey):
+                raise TypeError("gateway_signing_key must be an Ed25519PrivateKey")
+            if journal_path is None:
+                raise ValueError("journal_path is required for a local gateway signer")
+            self.audit_client = None
+            self.gateway_signing_key = gateway_signing_key
+            self.journal = DurableAuditJournal(journal_path, gateway_signing_key)
+            self.gateway_public_key_b64 = ed25519_public_key_b64(gateway_signing_key)
         self.adapter = adapter
         self.run_id = run_id or ("gcap-sdk-run-" + uuid.uuid4().hex)
         self.run_nonce = run_nonce or (uuid.uuid4().hex + uuid.uuid4().hex)
@@ -169,8 +189,6 @@ class OpenAIAgentsCaptureGateway:
             raise ValueError("run_id must be a non-empty string")
         if not isinstance(self.run_nonce, str) or len(self.run_nonce) < 32:
             raise ValueError("run_nonce must contain at least 32 characters")
-        self.gateway_signing_key = gateway_signing_key
-        self.journal = DurableAuditJournal(journal_path, gateway_signing_key)
         self._lock = threading.RLock()
         self._model_requests: list[dict[str, Any]] = []
         self._model_responses: list[dict[str, Any]] = []
@@ -562,20 +580,30 @@ class OpenAIAgentsCaptureGateway:
                 "payload": payload,
                 "previous_hash": previous_hash,
             }
-            event_hash = hashlib.sha256(canonical_json(unsigned)).hexdigest()
-            event = {
-                **unsigned,
-                "event_hash": event_hash,
-                "signature_ed25519": base64.b64encode(
-                    self.gateway_signing_key.sign(bytes.fromhex(event_hash))
-                ).decode("ascii"),
-                "key_id": self.journal.key_id,
-            }
-            self.journal.append_event(event)
-            previous_hash = event_hash
+            if self.audit_client is not None:
+                signed_event = self.audit_client.append_event(unsigned)
+            else:
+                assert self.gateway_signing_key is not None
+                assert self.journal is not None
+                event_hash = hashlib.sha256(canonical_json(unsigned)).hexdigest()
+                signed_event = {
+                    **unsigned,
+                    "event_hash": event_hash,
+                    "signature_ed25519": base64.b64encode(
+                        self.gateway_signing_key.sign(bytes.fromhex(event_hash))
+                    ).decode("ascii"),
+                    "key_id": self.journal.key_id,
+                }
+                self.journal.append_event(signed_event)
+            previous_hash = signed_event["event_hash"]
 
-        evidence["audit_events"] = self.journal.load_events(self.run_id)
-        evidence["recovery_checkpoint"] = self.journal.latest_checkpoint(self.run_id)
+        if self.audit_client is not None:
+            evidence["audit_events"] = self.audit_client.load_events(self.run_id)
+            evidence["recovery_checkpoint"] = self.audit_client.latest_checkpoint(self.run_id)
+        else:
+            assert self.journal is not None
+            evidence["audit_events"] = self.journal.load_events(self.run_id)
+            evidence["recovery_checkpoint"] = self.journal.latest_checkpoint(self.run_id)
         with self._lock:
             self._event_chain_built = True
         return evidence
@@ -590,9 +618,7 @@ class OpenAIAgentsCaptureGateway:
             "effect_observer_id": self.EFFECT_OBSERVER_ID,
             "model_boundary": self.MODEL_BOUNDARY,
             "effect_boundary": self.EFFECT_BOUNDARY,
-            "observer_public_key_b64": ed25519_public_key_b64(
-                self.gateway_signing_key
-            ),
+            "observer_public_key_b64": self.gateway_public_key_b64,
             "expected_run_id": self.run_id,
             "run_nonce": self.run_nonce,
         })
