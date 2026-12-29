@@ -63,3 +63,10 @@ The archived TraceTrial final score is retained only as a historical benchmark f
 ```bash
 python -m unittest discover -s benchmarks/tracetrial_posthoc/tests -v
 ```
+## Real-archive findings (29 December 2026)
+
+The first free public archive ingest and score-free sample review are complete. See [the post-hoc findings report](../../docs/TRACETRIAL_POSTHOC_FINDINGS_2026-12-29.md) for the five verified task archives, 180 selected runs, 20-run score-free sample, source-lineage analysis, and the E6 Codex missing-result / run-level-complete discrepancy.
+
+A conservative `adapt_trace.py` adapter now maps normalized TraceTrial tool events to GHOSTCAP v0.6 trace structure. Missing results and unrecorded visibility boundaries remain missing. It does not infer task contracts or produce task scores. The all-180-run structure audit is wired into the free public GitHub Actions ingest workflow; its report is separate from the 20-run score-free review packet.
+
+The current scientific result remains descriptive: one observed archive case demonstrates that `trace_complete=true` can coexist with an unpaired tool call. This does not establish a timeout, task failure, general Codex defect rate, GHOSTCAP accuracy, or superiority over TraceTrial.
