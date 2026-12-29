@@ -1,0 +1,2 @@
+# Optional AWS EC2 fencing adapter; not part of the GHOSTCAP core install.
+boto3>=1.40,<2

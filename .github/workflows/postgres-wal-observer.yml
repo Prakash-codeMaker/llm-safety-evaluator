@@ -13,6 +13,10 @@ on:
       - "integrations/source_observer/ha_recovery_controller.py"
       - "tests/test_ghostcap_ha_recovery_controller.py"
       - "docs/GHOSTCAP_HA_RECOVERY_CONTROLLER_V16.md"
+      - "integrations/source_observer/aws_ec2_fencing.py"
+      - "tests/test_aws_ec2_fencing.py"
+      - "docs/GHOSTCAP_AWS_EC2_FENCING_V17.md"
+      - "requirements-aws-ha-adapter.txt"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
@@ -73,11 +77,13 @@ jobs:
           python -m pip install -e .
           python -m pip install -r requirements-openai-agents-reference.txt
           python -m pip install -r requirements-postgres-source-observer.txt
+          python -m pip install -r requirements-aws-ha-adapter.txt
           python -m pip install pip-audit
       - name: Audit optional observer dependencies
         run: |
           pip-audit -r requirements-openai-agents-reference.txt \
-            -r requirements-postgres-source-observer.txt --progress-spinner=off
+            -r requirements-postgres-source-observer.txt \
+            -r requirements-aws-ha-adapter.txt --progress-spinner=off
       - name: Create disposable primary/standby Docker network
         run: docker network create ghostcap-ha
       - name: Start PostgreSQL with logical WAL enabled
@@ -137,6 +143,8 @@ jobs:
           python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
       - name: Run deterministic HA recovery controller tests
         run: python -m unittest tests.test_ghostcap_ha_recovery_controller -v
+      - name: Run deterministic AWS EC2 fencing adapter tests
+        run: python -m unittest tests.test_aws_ec2_fencing -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
       - name: Run real evidence pg_dump/pg_restore recovery drill
