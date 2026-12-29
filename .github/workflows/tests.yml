@@ -114,7 +114,6 @@ jobs:
     timeout-minutes: 35
     env:
       OLLAMA_CONTEXT_LENGTH: "32768"
-      CODEX_HOME: ${{ runner.temp }}/codex-home
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Check out experiment revision
