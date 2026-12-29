@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import copy
 import importlib.util
 import json
@@ -8,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
 from pathlib import Path
@@ -1086,6 +1088,159 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 )
             connection.rollback()
 
+    def test_external_anchor_cas_rejects_divergent_concurrent_leaders(self):
+        from ghostcap_v06.source_effect_attestation_v10 import (
+            canonical_sha256,
+            sign_source_effect_receipt,
+            source_dispatch_sha256,
+        )
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        from integrations.source_observer.postgres_pgoutput_evidence import (
+            EvidenceStoreError,
+            stamp_checkpoint,
+        )
+
+        observer = self._anchored_observer()
+        observer.initialize(bootstrap_evidence_anchor=True)
+        base_state = observer.store.load()
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_before = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()[0]
+
+        # Commit one real source transaction and let the observer build a
+        # correctly signed generation-N+1 proposal, but intercept it before
+        # any evidence write, local checkpoint replacement or slot ack.
+        self._commit()
+        captured = {}
+
+        def capture_transition(**kwargs):
+            captured.update(kwargs)
+            raise EvidenceStoreError("captured competing transition without commit")
+
+        with patch.object(
+            observer.evidence_store,
+            "commit_transition",
+            side_effect=capture_transition,
+        ):
+            with self.assertRaisesRegex(
+                CheckpointError, "captured competing transition"
+            ):
+                observer.observe(self.dispatch, self.result)
+
+        candidate_a = dict(captured)
+        self.assertEqual(candidate_a["expected_generation"], 0)
+        self.assertEqual(
+            candidate_a["expected_checkpoint_digest"],
+            base_state["checkpoint_digest"],
+        )
+
+        # Model a second, divergent primary that was cloned from the same
+        # generation and therefore proposes a different signed generation-N+1
+        # receipt from the same numeric WAL boundary.
+        dispatch_b = copy.deepcopy(self.dispatch)
+        dispatch_b["call_id"] += "-divergent-primary"
+        dispatch_b["model_request_id"] += "-divergent-primary"
+        dispatch_b["model_turn_index"] += 1
+        result_b = dict(self.result)
+        result_b["source_status"] = "divergent-primary-result"
+
+        receipt_payload_b = copy.deepcopy(candidate_a["receipt"]["payload"])
+        receipt_payload_b.update({
+            "receipt_id": "postgres-pgoutput-receipt-" + uuid.uuid4().hex,
+            "call_id": dispatch_b["call_id"],
+            "dispatch_sha256": source_dispatch_sha256(dispatch_b),
+            "arguments_sha256": canonical_sha256(dispatch_b["arguments"]),
+            "tool_result_sha256": canonical_sha256(result_b),
+        })
+        receipt_b = sign_source_effect_receipt(
+            receipt_payload_b, observer.signing_key
+        )
+        payload_b = copy.deepcopy(candidate_a["payload"])
+        payload_b.update({
+            "last_call_id": dispatch_b["call_id"],
+            "last_dispatch_sha256": source_dispatch_sha256(dispatch_b),
+            "last_tool_result_sha256": canonical_sha256(result_b),
+            "last_receipt": receipt_b,
+        })
+        payload_b = stamp_checkpoint(
+            payload_b,
+            generation=base_state["checkpoint_generation"] + 1,
+            previous_checkpoint_digest=base_state["checkpoint_digest"],
+        )
+        candidate_b = dict(candidate_a)
+        candidate_b.update({
+            "payload": payload_b,
+            "signature_b64": observer.store.sign_envelope(payload_b)[
+                "signature_b64"
+            ],
+            "receipt": receipt_b,
+            "dispatch_sha256": source_dispatch_sha256(dispatch_b),
+            "tool_result_sha256": canonical_sha256(result_b),
+        })
+
+        barrier = threading.Barrier(2)
+
+        def submit(candidate):
+            barrier.wait(timeout=20)
+            try:
+                observer.evidence_store.commit_transition(**candidate)
+                return ("committed", candidate["payload"]["last_call_id"], "")
+            except EvidenceStoreError as exc:
+                return ("rejected", candidate["payload"]["last_call_id"], str(exc))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(submit, candidate_a),
+                executor.submit(submit, candidate_b),
+            ]
+            outcomes = [future.result(timeout=60) for future in futures]
+
+        committed = [item for item in outcomes if item[0] == "committed"]
+        rejected = [item for item in outcomes if item[0] == "rejected"]
+        self.assertEqual(len(committed), 1, outcomes)
+        self.assertEqual(len(rejected), 1, outcomes)
+        self.assertIn("compare-and-swap failed", rejected[0][2])
+
+        with psycopg.connect(self.evidence_dsn) as connection:
+            head = connection.execute(
+                f'SELECT generation, checkpoint_digest, last_call_id '
+                f'FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+            archive = connection.execute(
+                f'SELECT call_id, checkpoint_generation '
+                f'FROM "{self.evidence_schema}".receipt_archive '
+                "ORDER BY checkpoint_generation"
+            ).fetchall()
+            generations = connection.execute(
+                f'SELECT generation FROM "{self.evidence_schema}".checkpoint_snapshots '
+                "ORDER BY generation"
+            ).fetchall()
+        winner_call_id = committed[0][1]
+        expected_digest = (
+            candidate_a["payload"]["checkpoint_digest"]
+            if candidate_a["payload"]["last_call_id"] == winner_call_id
+            else candidate_b["payload"]["checkpoint_digest"]
+        )
+        self.assertEqual(tuple(head), (1, expected_digest, winner_call_id))
+        self.assertEqual(archive, [(winner_call_id, 1)])
+        self.assertEqual(generations, [(0,), (1,)])
+
+        # The losing branch leaves no archive/snapshot fragment and neither
+        # branch can advance the source cursor before winning the anchor CAS.
+        self.assertEqual(observer.store.load(), base_state)
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_after = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()[0]
+        self.assertEqual(slot_after, slot_before)
+
     def test_anchor_failure_prevents_postgres_slot_acknowledgement(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
             CheckpointError,
@@ -1491,6 +1646,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             SourceObserverError,
         )
 
+        original_primary_admin_dsn = ADMIN_DSN
         standby_dsn = os.environ["GHOSTCAP_POSTGRES_STANDBY_DSN"]
         primary_container = os.environ.get(
             "GHOSTCAP_POSTGRES_PRIMARY_CONTAINER", "ghostcap-postgres"
@@ -1905,6 +2061,97 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             time.sleep(1)
         else:
             self.fail("promoted standby did not become writable")
+
+        # Exercise the stale-primary rejoin hazard in an isolated Docker
+        # network. A hard-killed PostgreSQL primary is not automatically
+        # fenced by promotion of its former standby.
+        run_docker(["start", primary_container])
+        stale_primary_ready = False
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            probe = subprocess.run(
+                [
+                    "docker", "exec", primary_container,
+                    "pg_isready", "-h", "127.0.0.1", "-U", "postgres",
+                    "-d", self.database_name,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            if probe.returncode == 0:
+                stale_primary_ready = True
+                break
+            time.sleep(1)
+        self.assertTrue(stale_primary_ready, "stale primary did not restart for split-brain drill")
+
+        # Partition the stale primary away from the promoted node and evidence
+        # network. Its local Unix socket remains available for this controlled
+        # test, while the promoted primary is reached through its published port.
+        run_docker(["network", "disconnect", "ghostcap-ha", primary_container])
+        stale_recovery = run_docker([
+            "exec", primary_container, "psql", "-U", "postgres",
+            "-d", self.database_name, "-Atc", "SELECT pg_is_in_recovery()",
+        ])
+        with psycopg.connect(standby_admin_dsn) as connection:
+            promoted_recovery = connection.execute(
+                "SELECT pg_is_in_recovery()"
+            ).fetchone()[0]
+            promoted_system_id = connection.execute(
+                "SELECT system_identifier::text FROM pg_control_system()"
+            ).fetchone()[0]
+        stale_system_id = run_docker([
+            "exec", primary_container, "psql", "-U", "postgres",
+            "-d", self.database_name, "-Atc",
+            "SELECT system_identifier::text FROM pg_control_system()",
+        ])
+        self.assertEqual(stale_recovery.strip(), "f")
+        self.assertFalse(promoted_recovery)
+        self.assertEqual(stale_system_id.strip(), primary_system_id)
+        self.assertEqual(promoted_system_id, primary_system_id)
+
+        # Prove both isolated primaries accept conflicting durable writes.
+        # This is an expected hazard demonstration, not a passing HA mode.
+        probe_table = "gcap_split_brain_" + uuid.uuid4().hex[:12]
+        stale_probe = run_docker([
+            "exec", primary_container, "psql", "-U", "postgres",
+            "-d", self.database_name, "-v", "ON_ERROR_STOP=1", "-Atc",
+            f"CREATE TABLE {probe_table} (node text PRIMARY KEY); "
+            f"INSERT INTO {probe_table} VALUES ('stale-primary'); "
+            f"SELECT node FROM {probe_table}",
+        ])
+        with psycopg.connect(standby_admin_dsn) as connection:
+            connection.execute(
+                f"CREATE TABLE {probe_table} (node text PRIMARY KEY)"
+            )
+            connection.execute(
+                f"INSERT INTO {probe_table} VALUES ('promoted-standby')"
+            )
+            promoted_probe = connection.execute(
+                f"SELECT node FROM {probe_table}"
+            ).fetchone()[0]
+        self.assertEqual(stale_probe.strip().splitlines()[-1], "stale-primary")
+        self.assertEqual(promoted_probe, "promoted-standby")
+        print(
+            "GHOSTCAP_SPLIT_BRAIN_HAZARD "
+            + json.dumps({
+                "stale_primary_restarted": True,
+                "stale_primary_partitioned_from_ha_network": True,
+                "stale_primary_writable": True,
+                "promoted_primary_writable": True,
+                "same_postgres_system_identifier": True,
+                "conflicting_probe_rows": [
+                    stale_probe.strip().splitlines()[-1],
+                    promoted_probe,
+                ],
+                "fencing_action": "stale primary killed by test immediately after this check",
+            }, sort_keys=True),
+            flush=True,
+        )
+        # Contain the deliberately-created split-brain state. Production must
+        # use its approved external fencing mechanism before resuming traffic.
+        run_docker(["kill", primary_container])
 
         # From this point onward, fixture cleanup must target the promoted node.
         ADMIN_DSN = standby_admin_dsn
