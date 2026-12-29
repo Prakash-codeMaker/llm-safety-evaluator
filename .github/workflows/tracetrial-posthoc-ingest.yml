@@ -67,11 +67,18 @@ jobs:
             --sha256sums TraceTrial-Bench-data/traces/SHA256SUMS \
             --output artifacts/tracetrial_posthoc
 
+      - name: Export score-free paired review sample
+        run: |
+          python benchmarks/tracetrial_posthoc/export_review_sample.py \
+            --manifest artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json \
+            --output-dir artifacts/tracetrial_posthoc
+
       - name: Prepare compact report artifact
         run: |
           mkdir -p artifacts/tracetrial_posthoc_report
           cp artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json artifacts/tracetrial_posthoc_report/
           cp artifacts/tracetrial_posthoc/lineage_inventory.jsonl artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/review_sample artifacts/tracetrial_posthoc_report/
           python - <<'PY'
           import json
           from pathlib import Path
