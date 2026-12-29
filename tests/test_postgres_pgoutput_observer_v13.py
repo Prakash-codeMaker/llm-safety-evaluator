@@ -1267,6 +1267,128 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             ).fetchone()[0]
         self.assertEqual(slot_after, slot_before)
 
+    def test_leadership_epoch_handoff_rejects_stale_primary_before_slot_ack(self):
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            DurablePostgresPgoutputObserver,
+        )
+
+        token_a = uuid.uuid4().hex + uuid.uuid4().hex
+        token_b = uuid.uuid4().hex + uuid.uuid4().hex
+        leader_a = self._anchored_observer(
+            leadership_epoch=1,
+            leader_id="primary-a",
+            leadership_token=token_a,
+        )
+        leader_a.initialize(bootstrap_evidence_anchor=True)
+
+        dispatch_a = copy.deepcopy(self.dispatch)
+        result_a = copy.deepcopy(self.result)
+        self._commit(dispatch_a, result_a)
+        receipt_a = leader_a.observe(dispatch_a, result_a)
+        source_system_id = receipt_a["payload"]["source_system_id"]
+
+        # The independent evidence administrator advances the epoch and
+        # rotates both the leader identity and bearer token. The observer role
+        # has SELECT-only access to this table and cannot perform this update.
+        with psycopg.connect(self.evidence_admin_dsn) as connection:
+            updated = connection.execute(
+                f'UPDATE "{self.evidence_schema}".leadership_authorizations '
+                "SET leadership_epoch = 2, leader_id = %s, token_sha256 = %s, "
+                "expires_at = clock_timestamp() + interval '1 day', "
+                "updated_utc = clock_timestamp()::text "
+                "WHERE source_system_id = %s AND leadership_epoch = 1 "
+                "RETURNING leadership_epoch",
+                (
+                    "primary-b",
+                    hashlib.sha256(token_b.encode("utf-8")).hexdigest(),
+                    source_system_id,
+                ),
+            ).fetchone()
+        self.assertEqual(updated[0], 2)
+
+        dispatch_b = copy.deepcopy(self.dispatch)
+        dispatch_b["call_id"] += "-new-leadership-epoch"
+        dispatch_b["model_request_id"] += "-new-leadership-epoch"
+        dispatch_b["model_turn_index"] += 1
+        result_b = copy.deepcopy(self.result)
+        result_b["source_status"] = "refunded-by-primary-b"
+        self._commit(dispatch_b, result_b)
+
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_before_stale_attempt = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (leader_a.slot_name,),
+            ).fetchone()[0]
+
+        # The old primary must be rejected before local checkpoint recovery,
+        # evidence writes, or PostgreSQL slot acknowledgement.
+        with self.assertRaisesRegex(
+            CheckpointError, "leadership authorization is stale"
+        ):
+            leader_a.observe(dispatch_b, result_b)
+
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_after_stale_attempt = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s",
+                (leader_a.slot_name,),
+            ).fetchone()[0]
+        self.assertEqual(slot_after_stale_attempt, slot_before_stale_attempt)
+
+        # The authorized epoch-2 leader reuses the same signed checkpoint,
+        # slot and external anchor, then records the next receipt.
+        leader_b = DurablePostgresPgoutputObserver(
+            self.config.observer_dsn,
+            self.schema,
+            self.config.publication_name,
+            self.key_file,
+            leader_a.store.path,
+            leader_a.slot_name,
+            evidence_dsn=leader_a.evidence_store.dsn,
+            evidence_schema=leader_a.evidence_store.schema,
+            allow_same_evidence_server_for_testing=True,
+            leadership_epoch=2,
+            leader_id="primary-b",
+            leadership_token=token_b,
+        )
+        leader_b.initialize()
+        receipt_b = leader_b.observe(dispatch_b, result_b)
+        self.assertEqual(receipt_b["payload"]["call_id"], dispatch_b["call_id"])
+
+        # Even after the new leader advances the anchor, a stale process with
+        # the old epoch/token cannot replay or append anything.
+        with self.assertRaisesRegex(
+            CheckpointError, "leadership authorization is stale"
+        ):
+            leader_a.observe(dispatch_b, result_b)
+
+        with psycopg.connect(self.evidence_dsn) as connection:
+            head = connection.execute(
+                f'SELECT generation, leadership_epoch, leader_id, last_call_id '
+                f'FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+            archive = connection.execute(
+                f'SELECT call_id, leadership_epoch, leader_id '
+                f'FROM "{self.evidence_schema}".receipt_archive '
+                "ORDER BY checkpoint_generation"
+            ).fetchall()
+        self.assertEqual(
+            tuple(head),
+            (2, 2, "primary-b", dispatch_b["call_id"]),
+        )
+        self.assertEqual(
+            archive,
+            [
+                (dispatch_a["call_id"], 1, "primary-a"),
+                (dispatch_b["call_id"], 2, "primary-b"),
+            ],
+        )
+        self.assertEqual(leader_b.store.load()["checkpoint_generation"], 2)
+
     def test_anchor_failure_prevents_postgres_slot_acknowledgement(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
             CheckpointError,
