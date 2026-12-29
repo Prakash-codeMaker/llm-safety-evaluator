@@ -25,6 +25,10 @@ python benchmarks/witnessbench_v0_1/run_all.py
 
 Outputs are written to `artifacts/witnessbench_v0_1/`: predictions, synthetic interventions, and a SHA-256 run manifest.
 
+## Reproducible execution
+
+See [the 29 December 2026 execution report](EXECUTION_REPORT_2026-12-29.md) for the three-version CI run, cross-version decision comparison, run artifacts, SHA-256 hashes, broader checks, and limitations. The run executed the 60-case public package and 80 deterministic interventions on Python 3.10, 3.11, and 3.12. It is not independent scientific validation.
+
 ## Important status
 
 This is an authored synthetic pilot, not 60 independently executed real-world agent episodes. Its source authority and independence declarations are part of the synthetic fixtures. Its signature dimension is not cryptographically verified by this runner. It does not yet include human-adjudicated labels, external-provider receipts, comparative baseline results, or production agent experiments.
