@@ -162,6 +162,8 @@ A failed observer call after the source transaction committed means the business
 
 Treat this as a possible permanent gap in the logical evidence stream.
 
+The CI suite now includes a real WAL-retention exhaustion drill on an isolated PostgreSQL 16/17/18 server. It configures `max_slot_wal_keep_size=1MB`, generates more than 32 MiB of WAL in a separate database on the same cluster, and forces a checkpoint. The test confirms PostgreSQL marks the slot `lost`, the health report returns `status=failed` with `wal_status_lost`, normal initialization fails closed, and neither the lost slot nor the signed checkpoint is rewritten. This demonstrates detection and preservation at that failure boundary; it does not provide an automatic continuity-preserving rebaseline or recovery after WAL loss.
+
 1. Stop the observer and source-effect operations that depend on its receipts.
 2. Preserve the external anchor, all checkpoint snapshots, the full receipt archive, source logs and backups.
 3. Compare the latest anchor and snapshot chain with the local checkpoint. Record the highest acknowledged LSN and signed watermark. Do not lower either value.
@@ -268,6 +270,6 @@ Never use these actions as generic recovery:
 
 ## 8. Version and assurance statement
 
-The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary integration scenarios. The current suite includes real subprocess exits after the external evidence transaction commits and immediately before local atomic checkpoint replacement, plus two independent processes racing to observe the same call through a shared checkpoint lock. Recovery checks verify the exact archived receipt is returned and the WAL slot is not advanced ahead of durable evidence. These tests validate the selected failure boundaries; they do not prove production HA, organizational separation, backup independence, host-level durability under every storage failure, all process-kill boundaries, or independent security certification.
+The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary integration scenarios. The current suite includes real subprocess exits after the external evidence transaction commits and immediately before local atomic checkpoint replacement, two independent processes racing to observe the same call through a shared checkpoint lock, ordered per-XID WAL draining, and an isolated real WAL-retention exhaustion drill that verifies a lost slot is detected and never silently recreated. Recovery checks verify the exact archived receipt is returned and the WAL slot is not advanced ahead of durable evidence. These tests validate the selected failure boundaries; they do not prove production HA, organizational separation, backup independence, host-level durability under every storage failure, all process-kill boundaries, or independent security certification.
 
 Operators must validate this runbook against their actual PostgreSQL topology, WAL settings, backup/restore design, secret management, data-retention rules and incident-response policy before production use.
