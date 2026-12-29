@@ -221,6 +221,10 @@ A stale but valid checkpoint is not permission to roll the anchor backward. A co
 
 ### H. Evidence archive or anchor backup restore
 
+The CI suite exercises one concrete database-level recovery path on PostgreSQL 16/17/18. It creates a signed generation-one checkpoint and receipt, creates a custom-format backup with the PostgreSQL image's `pg_dump`, drops the original disposable evidence database, restores the dump into a fresh database with `pg_restore`, and reconnects through the restricted evidence-writer role. It verifies the restored anchor head, both signed snapshot generations and the receipt archive, then replaces the local checkpoint with a stale but valid generation-zero copy and confirms normal initialization recovers the exact generation-one state. Retrying the same dispatch/result must return the original receipt without adding a duplicate archive row.
+
+This is a same-cluster CI exercise. It does not establish independent-host or off-site backup survival, point-in-time recovery, backup encryption/key management, preservation of cluster-global roles/credentials, or recovery after loss of the PostgreSQL cluster. Production backup procedures must test those separately.
+
 1. Restore the evidence database using the approved recovery point and preserve the restore metadata.
 2. Check that every generation from the trusted starting point to the anchor head exists in order, each predecessor digest matches, and every snapshot signature verifies.
 3. Check that the head's latest call ID and receipt digest correspond to the receipt archive row and checkpoint payload.
