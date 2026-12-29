@@ -1,9 +1,11 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dependency_audit import analyze_run, summarize
+from dependency_audit import analyze_run, summarize, write_review_template, write_review_packet
 
 
 class DependencyAuditTests(unittest.TestCase):
@@ -57,6 +59,38 @@ class DependencyAuditTests(unittest.TestCase):
         report = summarize([row])
         self.assertFalse(report["runs"][0]["historical_scores_used"])
         self.assertEqual(report["verified_independent_families"], 0)
+
+    def test_reviewer_packet_pseudonymises_identifiers_and_excludes_gold(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sample = root / "review_sample"
+            case_dir = sample / "SAMPLE-001"
+            (case_dir / "evidence").mkdir(parents=True)
+            (case_dir / "task_prompt.md").write_text("do task", encoding="utf-8")
+            (case_dir / "evidence" / "trace.json").write_text(
+                "hidden-model hidden-harness SAMPLE-001", encoding="utf-8"
+            )
+            (case_dir / "gold_labels.json").write_text("{}", encoding="utf-8")
+            manifest = sample / "review_sample_manifest.json"
+            manifest.write_text(json.dumps({
+                "sample_model_alias": "hidden-model",
+                "cases": [{"case_id": "SAMPLE-001",
+                           "identity": {"task_id": "task", "harness": "hidden-harness"}}],
+            }), encoding="utf-8")
+            output = root / "out"
+            output.mkdir()
+            entries = write_review_template([manifest], output / "review.csv", source_dirs=[sample])
+            write_review_packet(entries, output / "review_packet")
+            self.assertTrue((output / "review_packet" / "B001" / "task_prompt.md").exists())
+            self.assertFalse((output / "review_packet" / "SAMPLE-001").exists())
+            self.assertFalse((output / "review_packet" / "B001" / "gold_labels.json").exists())
+            instructions = (output / "review_packet" / "REVIEWER_INSTRUCTIONS.md").read_text(encoding="utf-8")
+            self.assertIn("not guaranteed fully blind", instructions)
+            self.assertFalse((output / "review_packet" / "MODERATOR_KEY.csv").exists())
+            transformed = (output / "review_packet" / "B001" / "evidence" / "trace.json").read_text(encoding="utf-8")
+            self.assertNotIn("hidden-model", transformed)
+            self.assertNotIn("hidden-harness", transformed)
+            self.assertIn("B001", transformed)
 
 
 if __name__ == "__main__":
