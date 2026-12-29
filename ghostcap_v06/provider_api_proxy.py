@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .durable_audit_v09 import DurableAuditJournal, GENESIS_HASH
 from .gateway_audit_service import GatewayAuditCollector, _load_gateway_private_key, _load_bearer_token
@@ -61,6 +62,46 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
+def _load_body_encryption_key(path: Path) -> bytes:
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("provider evidence encryption key must be a regular, non-symlink file")
+    if os.name != "nt" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise PermissionError("provider evidence encryption key file must be owner-only (0600)")
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise ValueError("provider evidence encryption key must contain exactly 32 bytes")
+    return key
+
+
+def decrypt_provider_body(
+    payload: dict[str, Any],
+    *,
+    run_id: str,
+    direction: str,
+    encryption_key: bytes,
+) -> bytes:
+    """Decrypt a signed request/response payload and verify its plaintext digest."""
+    if direction not in {"request", "response"} or not isinstance(run_id, str):
+        raise ValueError("provider body direction or run_id is invalid")
+    if not isinstance(encryption_key, bytes) or len(encryption_key) != 32:
+        raise ValueError("provider body encryption key must contain 32 bytes")
+    if not isinstance(payload, dict) or payload.get("body_encryption") != "AES-256-GCM":
+        raise ValueError("provider body encryption envelope is unsupported")
+    try:
+        nonce = base64.b64decode(payload["body_nonce_b64"], validate=True)
+        ciphertext = base64.b64decode(payload["body_ciphertext_b64"], validate=True)
+        capture_id = payload["capture_id"]
+        aad = f"{run_id}|{capture_id}|{direction}".encode("utf-8")
+        plaintext = AESGCM(encryption_key).decrypt(nonce, ciphertext, aad)
+    except Exception as exc:
+        raise ValueError("provider body authentication/decryption failed") from exc
+    if len(plaintext) != payload.get("body_bytes"):
+        raise ValueError("provider body length does not match the signed envelope")
+    if hashlib.sha256(plaintext).hexdigest() != payload.get("body_sha256"):
+        raise ValueError("provider body SHA-256 does not match the signed envelope")
+    return plaintext
+
+
 def _load_provider_api_key(path: Path) -> str:
     if not path.is_file() or path.is_symlink():
         raise ValueError("provider API key must be a regular, non-symlink file")
@@ -81,6 +122,7 @@ class ProviderAPIProxy:
         collector: GatewayAuditCollector,
         provider_api_key: str,
         client_token: str,
+        body_encryption_key: bytes,
         upstream_base_url: str,
         timeout_seconds: float = 90.0,
         max_body_bytes: int = _MAX_BODY_BYTES,
@@ -92,6 +134,8 @@ class ProviderAPIProxy:
             raise ValueError("provider API key is invalid")
         if not isinstance(client_token, str) or len(client_token) < 32:
             raise ValueError("proxy client token must contain at least 32 characters")
+        if not isinstance(body_encryption_key, bytes) or len(body_encryption_key) != 32:
+            raise ValueError("provider body encryption key must contain exactly 32 bytes")
         parsed = urlsplit(upstream_base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("upstream_base_url must be an absolute HTTP(S) origin")
@@ -109,6 +153,7 @@ class ProviderAPIProxy:
         self.collector = collector
         self.provider_api_key = provider_api_key
         self.client_token = client_token
+        self.body_encryption_key = body_encryption_key
         self.upstream_base_url = upstream_base_url.rstrip("/")
         self.upstream_origin = f"{parsed.scheme}://{parsed.netloc}"
         self.timeout_seconds = float(timeout_seconds)
@@ -163,20 +208,32 @@ class ProviderAPIProxy:
         for name, value in safe_client_headers.items():
             canonical_name = "-".join(part.capitalize() for part in name.split("-"))
             outbound_headers[canonical_name] = value
+        capture_id = f"{run_id}:provider-http:{uuid.uuid4().hex}"
+        encrypted = self._encrypt_body(run_id, capture_id, "request", body)
         payload = {
-            "capture_id": f"{run_id}:provider-http:{uuid.uuid4().hex}",
+            "capture_id": capture_id,
             "capture_boundary": "independent provider egress proxy before upstream TLS request",
             "provider_origin": self.upstream_origin,
             "http_method": "POST",
             "request_target": path,
             "upstream_request_headers": outbound_headers,
             "provider_credential": "injected from proxy-only secret; secret value not retained",
-            "request_body_b64": base64.b64encode(body).decode("ascii"),
-            "request_body_sha256": hashlib.sha256(body).hexdigest(),
-            "request_body_bytes": len(body),
+            **encrypted,
             "observed_at_utc": _utc_now(),
         }
         return self._append_event("provider_http_request", run_id, run_nonce, payload)
+
+    def _encrypt_body(self, run_id: str, capture_id: str, direction: str, body: bytes) -> dict[str, Any]:
+        nonce = os.urandom(12)
+        aad = f"{run_id}|{capture_id}|{direction}".encode("utf-8")
+        ciphertext = AESGCM(self.body_encryption_key).encrypt(nonce, body, aad)
+        return {
+            "body_encryption": "AES-256-GCM",
+            "body_nonce_b64": base64.b64encode(nonce).decode("ascii"),
+            "body_ciphertext_b64": base64.b64encode(ciphertext).decode("ascii"),
+            "body_sha256": hashlib.sha256(body).hexdigest(),
+            "body_bytes": len(body),
+        }
 
     def capture_response(
         self,
@@ -199,9 +256,7 @@ class ProviderAPIProxy:
             "request_event_hash": request_event["event_hash"],
             "provider_http_status": status,
             "response_headers": safe_headers,
-            "response_body_b64": base64.b64encode(body).decode("ascii"),
-            "response_body_sha256": hashlib.sha256(body).hexdigest(),
-            "response_body_bytes": len(body),
+            **self._encrypt_body(run_id, request_payload["capture_id"], "response", body),
             "observed_at_utc": _utc_now(),
         }
         return self._append_event("provider_http_response", run_id, run_nonce, payload)
@@ -449,6 +504,7 @@ def main() -> int:
     parser.add_argument("--signing-key-file", type=Path, required=True)
     parser.add_argument("--bearer-token-file", type=Path, required=True)
     parser.add_argument("--provider-api-key-file", type=Path, required=True)
+    parser.add_argument("--body-encryption-key-file", type=Path, required=True)
     parser.add_argument("--upstream-base-url", required=True)
     parser.add_argument("--timeout-seconds", type=float, default=90.0)
     parser.add_argument(
@@ -461,12 +517,14 @@ def main() -> int:
     signing_key = _load_gateway_private_key(args.signing_key_file)
     client_token = _load_bearer_token(args.bearer_token_file)
     provider_api_key = _load_provider_api_key(args.provider_api_key_file)
+    body_encryption_key = _load_body_encryption_key(args.body_encryption_key_file)
     journal = DurableAuditJournal(args.journal_path, signing_key)
     collector = GatewayAuditCollector(journal, signing_key)
     proxy = ProviderAPIProxy(
         collector=collector,
         provider_api_key=provider_api_key,
         client_token=client_token,
+        body_encryption_key=body_encryption_key,
         upstream_base_url=args.upstream_base_url,
         timeout_seconds=args.timeout_seconds,
         allow_insecure_upstream_for_testing=args.allow_insecure_upstream_for_testing,
@@ -492,4 +550,4 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-__all__ = ["ProviderAPIProxy", "ProviderAPIProxyError", "main"]
+__all__ = ["ProviderAPIProxy", "ProviderAPIProxyError", "decrypt_provider_body", "main"]
