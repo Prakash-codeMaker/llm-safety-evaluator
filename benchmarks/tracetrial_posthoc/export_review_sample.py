@@ -57,7 +57,8 @@ def _copy_file(*, run_dir: Path, value: object, destination: Path, label: str,
     })
 
 def export_review_sample(*, manifest_path: Path, output_dir: Path,
-                         sample_model: str = DEFAULT_SAMPLE_MODEL) -> dict[str, Any]:
+                         sample_model: str = DEFAULT_SAMPLE_MODEL,
+                         sample_dir_name: str = "review_sample") -> dict[str, Any]:
     manifest = read_json(manifest_path)
     if not isinstance(manifest, dict) or not isinstance(manifest.get("run_audits"), list):
         raise AuditError("posthoc ingest manifest is malformed")
@@ -74,7 +75,10 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
         raise AuditError(f"sample model alias has no selected rows: {sample_model}")
     records.sort(key=lambda row: (row["identity"].get("task_id", ""),
                                   row["identity"].get("harness", "")))
-    review_root = output_dir / "review_sample"
+    sample_dir = safe_relative(sample_dir_name, "sample_dir_name")
+    if len(sample_dir.parts) != 1:
+        raise AuditError("sample_dir_name must be one safe path component")
+    review_root = output_dir / sample_dir.parts[0]
     if review_root.exists():
         raise AuditError(f"review sample output already exists: {review_root}")
     review_root.mkdir(parents=True)
@@ -182,6 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--sample-model", default=DEFAULT_SAMPLE_MODEL)
+    parser.add_argument("--sample-dir-name", default="review_sample")
     return parser
 
 def main(argv: list[str] | None = None) -> int:
@@ -189,7 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         output = export_review_sample(manifest_path=args.manifest,
                                       output_dir=args.output_dir,
-                                      sample_model=args.sample_model)
+                                      sample_model=args.sample_model,
+                                      sample_dir_name=args.sample_dir_name)
     except (AuditError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}")
         return 2
