@@ -328,6 +328,8 @@ class DurablePostgresPgoutputObserver:
             "last_dispatch_sha256": None,
             "last_tool_result_sha256": None,
             "last_receipt": None,
+            "leadership_epoch": self.leadership_epoch or 0,
+            "leader_id": self.leader_id,
             "slot_failover_enabled": observation.failover_slot,
             "updated_utc": utc_now(),
         }
@@ -557,6 +559,8 @@ class DurablePostgresPgoutputObserver:
             "acknowledged_lsn": latest_payload.get("acknowledged_lsn"),
             "watermark_lsn": latest_payload.get("last_watermark_lsn"),
             "last_call_id": latest_payload.get("last_call_id"),
+            "leadership_epoch": latest_payload.get("leadership_epoch", 0),
+            "leader_id": latest_payload.get("leader_id"),
         }
         for name, value in head_fields.items():
             if head.get(name) != value:
@@ -741,6 +745,8 @@ class DurablePostgresPgoutputObserver:
                     "last_dispatch_sha256": dispatch_digest,
                     "last_tool_result_sha256": result_digest,
                     "last_receipt": receipt,
+                    "leadership_epoch": self.leadership_epoch or 0,
+                    "leader_id": self.leader_id,
                     "updated_utc": utc_now(),
                 })
                 if self.evidence_store is not None:
