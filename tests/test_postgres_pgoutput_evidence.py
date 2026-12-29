@@ -60,6 +60,28 @@ class CheckpointEvidenceHelpersTests(unittest.TestCase):
         )
         self.assertIn("checkpoint_anchor_heads", sql)
         self.assertIn("receipt_archive", sql)
+        self.assertIn("leadership_authorizations", sql)
+        self.assertIn("GRANT SELECT ON", sql)
+        self.assertIn("REVOKE INSERT, UPDATE, DELETE, TRUNCATE", sql)
+
+    def test_leadership_values_require_epoch_identity_and_secret_together(self):
+        from integrations.source_observer.postgres_pgoutput_evidence import (
+            EvidenceStoreError,
+            PostgresEvidenceStore,
+        )
+
+        epoch, leader, token_hash = PostgresEvidenceStore._leadership_values(
+            3, "primary-c", "x" * 40
+        )
+        self.assertEqual(epoch, 3)
+        self.assertEqual(leader, "primary-c")
+        self.assertEqual(len(token_hash), 64)
+        with self.assertRaises(EvidenceStoreError):
+            PostgresEvidenceStore._leadership_values(3, "primary-c", None)
+        with self.assertRaises(EvidenceStoreError):
+            PostgresEvidenceStore._leadership_values(0, "primary-c", "x" * 40)
+        with self.assertRaises(EvidenceStoreError):
+            PostgresEvidenceStore._leadership_values(3, "primary-c", "short")
 
     def test_sql_rejects_untrusted_identifiers(self):
         with self.assertRaises(ValueError):
