@@ -73,11 +73,39 @@ jobs:
             --manifest artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json \
             --output-dir artifacts/tracetrial_posthoc
 
+      - name: Export diagnostic score-free sample for Grok OpenClaw ID reuse cases
+        run: |
+          python benchmarks/tracetrial_posthoc/export_review_sample.py \
+            --manifest artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json \
+            --output-dir artifacts/tracetrial_posthoc \
+            --sample-model grok-4.6 \
+            --sample-dir-name review_sample_grok
+
+      - name: Export diagnostic score-free sample for Qwen DeepSeek missing-result cases
+        run: |
+          python benchmarks/tracetrial_posthoc/export_review_sample.py \
+            --manifest artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json \
+            --output-dir artifacts/tracetrial_posthoc \
+            --sample-model qwen3.8-max \
+            --sample-dir-name review_sample_qwen
+
       - name: Adapt score-free traces and validate GHOSTCAP trace structure
         run: |
           python benchmarks/tracetrial_posthoc/adapt_trace.py \
             --input-dir artifacts/tracetrial_posthoc/review_sample \
             --output-dir artifacts/tracetrial_posthoc/ghostcap_adapter
+
+      - name: Adapt Grok diagnostic sample traces
+        run: |
+          python benchmarks/tracetrial_posthoc/adapt_trace.py \
+            --input-dir artifacts/tracetrial_posthoc/review_sample_grok \
+            --output-dir artifacts/tracetrial_posthoc/ghostcap_adapter_grok
+
+      - name: Adapt Qwen diagnostic sample traces
+        run: |
+          python benchmarks/tracetrial_posthoc/adapt_trace.py \
+            --input-dir artifacts/tracetrial_posthoc/review_sample_qwen \
+            --output-dir artifacts/tracetrial_posthoc/ghostcap_adapter_qwen
 
       - name: Validate GHOSTCAP trace structure for all selected TraceTrial runs
         run: |
@@ -94,6 +122,10 @@ jobs:
           cp -R artifacts/tracetrial_posthoc/review_sample artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_adapter artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_all_runs artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/review_sample_grok artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/review_sample_qwen artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_grok artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_qwen artifacts/tracetrial_posthoc_report/
           python - <<'PY'
           import json
           from pathlib import Path
