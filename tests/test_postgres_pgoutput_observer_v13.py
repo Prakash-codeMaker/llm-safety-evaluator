@@ -471,6 +471,133 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.assertEqual(stdout.strip(), "")
         self.assertIn("multiple XIDs", stderr)
 
+    def test_concurrent_distinct_source_writers_fail_closed_without_advancing_slot(self):
+        observer = self._durable_observer()
+        observer.initialize()
+        checkpoint_before = observer.store.load()
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_before = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()[0]
+
+        dispatches = []
+        results = []
+        order_ids = ["ORD-CONCURRENT-A", "ORD-CONCURRENT-B"]
+        for suffix, order_id in (("writer-a", order_ids[0]), ("writer-b", order_ids[1])):
+            dispatch = copy.deepcopy(self.dispatch)
+            dispatch["run_id"] += "-" + suffix
+            dispatch["run_nonce"] += "-" + suffix
+            dispatch["call_id"] += "-" + suffix
+            dispatch["tool"] = "create_order"
+            dispatch["arguments"] = {"order_id": order_id, "amount_minor": 2500}
+            dispatches.append(dispatch)
+            results.append({"created": True, "order_id": order_id, "amount_minor": 2500})
+
+        repo_root = Path(__file__).resolve().parents[1]
+        start_file = self.directory / "concurrent-source-writers.start"
+        script = r"""
+import json
+import os
+import sys
+import time
+from integrations.source_observer.postgres_source import begin_postgres_source_transaction
+
+print("READY", flush=True)
+start_file = os.environ["GHOSTCAP_CONCURRENT_START_FILE"]
+deadline = time.monotonic() + 15
+while not os.path.exists(start_file):
+    if time.monotonic() >= deadline:
+        raise SystemExit("parent did not release concurrent source writers")
+    time.sleep(0.005)
+
+dispatch = json.loads(os.environ["GHOSTCAP_CONCURRENT_DISPATCH"])
+result = json.loads(os.environ["GHOSTCAP_CONCURRENT_RESULT"])
+order_id = os.environ["GHOSTCAP_CONCURRENT_ORDER_ID"]
+with begin_postgres_source_transaction(
+    os.environ["GHOSTCAP_CONCURRENT_APP_DSN"],
+    os.environ["GHOSTCAP_CONCURRENT_SCHEMA"],
+    dispatch,
+) as transaction:
+    transaction.upsert_order(
+        order_id,
+        {
+            "id": order_id,
+            "status": "created",
+            "amount_minor": result["amount_minor"],
+            "currency": "USD",
+        },
+    )
+    transaction.complete(result)
+print("COMMITTED", flush=True)
+"""
+        envs = []
+        for dispatch, result, order_id in zip(dispatches, results, order_ids):
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env.update({
+                "GHOSTCAP_CONCURRENT_START_FILE": str(start_file),
+                "GHOSTCAP_CONCURRENT_DISPATCH": json.dumps(dispatch),
+                "GHOSTCAP_CONCURRENT_RESULT": json.dumps(result),
+                "GHOSTCAP_CONCURRENT_ORDER_ID": order_id,
+                "GHOSTCAP_CONCURRENT_APP_DSN": self.config.app_dsn,
+                "GHOSTCAP_CONCURRENT_SCHEMA": self.schema,
+            })
+            envs.append(env)
+
+        processes = [
+            subprocess.Popen(
+                [sys.executable, "-c", script],
+                cwd=repo_root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            for env in envs
+        ]
+        try:
+            for process in processes:
+                self.assertEqual(process.stdout.readline().strip(), "READY")
+            start_file.write_text("go", encoding="utf-8")
+
+            for process in processes:
+                stdout, stderr = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 0, stderr)
+                self.assertIn("COMMITTED", stdout)
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                try:
+                    process.communicate(timeout=5)
+                except Exception:
+                    pass
+
+        # Both independent source transactions committed before the observer
+        # opened its bounded WAL window. The implementation must not claim
+        # that this multi-XID window represents either call.
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            CheckpointError,
+        )
+        with self.assertRaisesRegex(CheckpointError, "multiple XIDs"):
+            observer.observe(dispatches[0], results[0])
+
+        self.assertEqual(observer.store.load(), checkpoint_before)
+        with psycopg.connect(self.config.observer_dsn) as connection:
+            slot_after = connection.execute(
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
+                (observer.slot_name,),
+            ).fetchone()[0]
+            committed_contexts = connection.execute(
+                f'SELECT count(*) FROM "{self.schema}".ghostcap_call_context'
+            ).fetchone()[0]
+        self.assertEqual(slot_after, slot_before)
+        self.assertEqual(committed_contexts, 2)
+
+
     def test_application_and_observer_roles_are_separately_restricted(self):
         with psycopg.connect(self.config.app_dsn) as connection:
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
