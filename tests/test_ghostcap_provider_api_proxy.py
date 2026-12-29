@@ -63,6 +63,10 @@ class ProviderAPIProxyCaptureTests(unittest.TestCase):
         self.assertEqual(request_event["event_type"], "provider_http_request")
         request_payload = request_event["payload"]
         self.assertEqual(request_payload["body_encryption"], "AES-256-GCM")
+        self.assertEqual(
+            request_payload["body_encryption_key_id"],
+            hashlib.sha256(self.encryption_key).hexdigest()[:16],
+        )
         self.assertNotIn(base64.b64encode(request_body).decode("ascii"), repr(request_payload))
         self.assertNotIn(request_body.decode("utf-8"), repr(request_payload))
         self.assertNotIn("agent-proxy-token-must-not-forward", repr(request_payload))
