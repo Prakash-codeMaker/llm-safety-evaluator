@@ -1602,13 +1602,49 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         else:
             self.fail("physical standby did not reach streaming state")
 
-        # Start the physical standby from a base backup before creating the
-        # logical failover slot. The standby then has an older catalog horizon;
-        # after slot creation, WAL and hot_standby_feedback can preserve the
-        # catalog rows required by the primary slot's catalog_xmin. Creating
-        # the logical slot before the base backup can make the standby's
-        # initial catalog horizon newer than the slot and PostgreSQL will
-        # correctly refuse to synchronize it as unsafe.
+        # Pin a read-only standby snapshot and wait until hot-standby
+        # feedback reaches the primary before creating the logical failover
+        # slot. Otherwise the primary can establish catalog_xmin older than
+        # the standby's catalog horizon; PostgreSQL then correctly refuses
+        # to persist the synchronized slot because recovery could lose data.
+        standby_pin = psycopg.connect(standby_dsn)
+        standby_pin.execute(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+        )
+        standby_pin_xmin = standby_pin.execute(
+            "SELECT txid_snapshot_xmin(txid_current_snapshot())::text"
+        ).fetchone()[0]
+        standby_pin.execute(
+            "SELECT count(*) FROM pg_catalog.pg_class"
+        ).fetchone()
+        feedback_state = None
+        feedback_deadline = time.monotonic() + 60
+        while time.monotonic() < feedback_deadline:
+            with psycopg.connect(ADMIN_DSN) as primary:
+                feedback_state = primary.execute(
+                    "SELECT r.state, r.backend_xmin::text "
+                    "FROM pg_catalog.pg_replication_slots s "
+                    "JOIN pg_catalog.pg_stat_replication r ON r.pid = s.active_pid "
+                    "WHERE s.slot_name = 'ghostcap_physical'"
+                ).fetchone()
+            if (
+                feedback_state is not None
+                and feedback_state[0] == "streaming"
+                and feedback_state[1] is not None
+            ):
+                break
+            time.sleep(1)
+        else:
+            standby_pin.rollback()
+            standby_pin.close()
+            self.fail(
+                "standby did not report hot_standby_feedback before slot creation: "
+                + repr({
+                    "standby_pin_xmin": standby_pin_xmin,
+                    "replication": feedback_state,
+                })
+            )
+
         observer = self._anchored_observer(
             failover_slot=failover_slots_supported
         )
@@ -1619,6 +1655,11 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         self._commit()
         first_receipt = observer.observe(self.dispatch, self.result)
         checkpoint_before = observer.store.load()
+        # Release the bootstrap snapshot only after the primary's failover
+        # slot and signed receipt have been created while the feedback horizon
+        # was pinned on the standby.
+        standby_pin.commit()
+        standby_pin.close()
         self.assertEqual(checkpoint_before["checkpoint_generation"], 1)
         self.assertEqual(
             checkpoint_before["slot_failover_enabled"],
