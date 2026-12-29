@@ -698,7 +698,7 @@ class DurablePostgresPgoutputObserver:
                     raise CheckpointError(
                         "PostgreSQL slot acknowledgement did not stop at this receipt's transaction boundary"
                     )
-                # Keep the anchored checkpoint at the receipt-covered LSN.
-                # A later slot position is safe only because it was bounded by
-                # the signed watermark above; it does not change the receipt.
+                # The receipt watermark is this transaction's commit LSN.
+                # Requiring an exact acknowledgement keeps later queued XIDs
+                # outside the durable checkpoint until their own receipts exist.
                 return receipt
