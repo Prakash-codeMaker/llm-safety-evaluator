@@ -1602,66 +1602,93 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         else:
             self.fail("physical standby did not reach streaming state")
 
-        # Pin a read-only standby snapshot and wait until hot-standby
-        # feedback reaches the primary before creating the logical failover
-        # slot. Otherwise the primary can establish catalog_xmin older than
-        # the standby's catalog horizon; PostgreSQL then correctly refuses
-        # to persist the synchronized slot because recovery could lose data.
-        standby_pin = psycopg.connect(standby_dsn)
-        standby_pin.execute(
-            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
-        )
-        standby_pin_xmin = standby_pin.execute(
-            "SELECT txid_snapshot_xmin(txid_current_snapshot())::text"
-        ).fetchone()[0]
-        standby_pin.execute(
-            "SELECT count(*) FROM pg_catalog.pg_class"
-        ).fetchone()
-        standby_pin_activity = standby_pin.execute(
-            "SELECT backend_xmin::text, xact_start::text, state "
-            "FROM pg_stat_activity WHERE pid = pg_backend_pid()"
-        ).fetchone()
-        standby_feedback_settings = {
-            "hot_standby_feedback": standby_pin.execute(
-                "SHOW hot_standby_feedback"
-            ).fetchone()[0],
-            "wal_receiver_status_interval": standby_pin.execute(
-                "SHOW wal_receiver_status_interval"
-            ).fetchone()[0],
-            "receiver": standby_pin.execute(
-                "SELECT status, slot_name, written_lsn::text, flushed_lsn::text "
-                "FROM pg_stat_wal_receiver"
-            ).fetchall(),
-        }
+        # A repeatable-read transaction advertises only the standby's global
+        # xmin. Slot synchronization also needs catalog_xmin protection, which
+        # PostgreSQL reports upstream from logical slots on the standby. Create
+        # a disposable temporary logical slot so hot_standby_feedback carries
+        # the required catalog horizon before the primary failover slot exists.
+        standby_pin = None
+        standby_pin_slot_name = None
+        standby_pin_catalog_xmin = None
+        standby_pin_slot_state = None
+        standby_feedback_settings = None
         feedback_state = None
-        feedback_deadline = time.monotonic() + 60
-        while time.monotonic() < feedback_deadline:
+        if failover_slots_supported:
             with psycopg.connect(ADMIN_DSN) as primary:
-                feedback_state = primary.execute(
-                    "SELECT r.state, s.xmin::text, s.catalog_xmin::text "
-                    "FROM pg_catalog.pg_replication_slots s "
-                    "JOIN pg_catalog.pg_stat_replication r ON r.pid = s.active_pid "
-                    "WHERE s.slot_name = 'ghostcap_physical'"
-                ).fetchone()
-            if (
-                feedback_state is not None
-                and feedback_state[0] == "streaming"
-                and feedback_state[1] == standby_pin_xmin
-            ):
-                break
-            time.sleep(1)
-        else:
-            standby_pin.rollback()
-            standby_pin.close()
-            self.fail(
-                "standby did not report hot_standby_feedback before slot creation: "
-                + repr({
-                    "standby_pin_xmin": standby_pin_xmin,
-                    "standby_pin_activity": standby_pin_activity,
-                    "standby_feedback_settings": standby_feedback_settings,
-                    "replication": feedback_state,
-                })
+                primary.execute("SELECT pg_log_standby_snapshot()")
+            standby_pin = psycopg.connect(standby_dsn, autocommit=True)
+            standby_pin_slot_name = "gcap_pin_" + uuid.uuid4().hex[:10]
+            standby_pin_slot = standby_pin.execute(
+                "SELECT slot_name, lsn::text FROM "
+                "pg_create_logical_replication_slot(%s, 'pgoutput', true, false)",
+                (standby_pin_slot_name,),
+            ).fetchone()
+            self.assertIsNotNone(
+                standby_pin_slot, "standby did not create its temporary catalog pin slot"
             )
+            standby_pin_slot_state = standby_pin.execute(
+                "SELECT temporary, catalog_xmin::text "
+                "FROM pg_catalog.pg_replication_slots WHERE slot_name = %s",
+                (standby_pin_slot_name,),
+            ).fetchone()
+            self.assertIsNotNone(standby_pin_slot_state)
+            self.assertTrue(standby_pin_slot_state[0])
+            standby_pin_catalog_xmin = standby_pin_slot_state[1]
+            self.assertIsNotNone(
+                standby_pin_catalog_xmin,
+                "standby catalog pin slot did not reserve catalog_xmin",
+            )
+            standby_feedback_settings = {
+                "sync_replication_slots": standby_pin.execute(
+                    "SHOW sync_replication_slots"
+                ).fetchone()[0],
+                "hot_standby_feedback": standby_pin.execute(
+                    "SHOW hot_standby_feedback"
+                ).fetchone()[0],
+                "primary_slot_name": standby_pin.execute(
+                    "SHOW primary_slot_name"
+                ).fetchone()[0],
+                "pin_slot": standby_pin_slot_state,
+                "receiver": standby_pin.execute(
+                    "SELECT status, slot_name, written_lsn::text, flushed_lsn::text "
+                    "FROM pg_stat_wal_receiver"
+                ).fetchall(),
+            }
+            feedback_deadline = time.monotonic() + 60
+            while time.monotonic() < feedback_deadline:
+                with psycopg.connect(ADMIN_DSN) as primary:
+                    feedback_state = primary.execute(
+                        "SELECT r.state, s.xmin::text, s.catalog_xmin::text, "
+                        "age(s.catalog_xmin), age(%s::xid) "
+                        "FROM pg_catalog.pg_replication_slots s "
+                        "JOIN pg_catalog.pg_stat_replication r ON r.pid = s.active_pid "
+                        "WHERE s.slot_name = 'ghostcap_physical'",
+                        (standby_pin_catalog_xmin,),
+                    ).fetchone()
+                if (
+                    feedback_state is not None
+                    and feedback_state[0] == "streaming"
+                    and feedback_state[2] is not None
+                    and feedback_state[3] is not None
+                    and feedback_state[4] is not None
+                    and int(feedback_state[3]) >= int(feedback_state[4])
+                ):
+                    break
+                time.sleep(1)
+            else:
+                standby_pin.close()
+                self.fail(
+                    "physical standby slot did not reserve the standby logical "
+                    "slot's catalog_xmin before failover-slot creation: "
+                    + repr({
+                        "standby_pin_slot": standby_pin_slot_name,
+                        "standby_pin_catalog_xmin": standby_pin_catalog_xmin,
+                        "standby_feedback_settings": standby_feedback_settings,
+                        "replication": feedback_state,
+                    })
+                )
+        else:
+            standby_feedback_settings = {"failover_slots_supported": False}
 
         observer = self._anchored_observer(
             failover_slot=failover_slots_supported
@@ -1672,10 +1699,8 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         # advance. synchronized_standby_slots gates that acknowledgement.
         self._commit()
         first_receipt = observer.observe(self.dispatch, self.result)
-        # Keep the standby's older catalog horizon pinned through the second
-        # signed receipt and the checkpoint that follows it. Releasing this
-        # snapshot earlier can let the standby advance catalog_xmin just beyond
-        # the primary failover slot's required catalog horizon.
+        # Keep the standby's temporary logical catalog-pin slot alive through
+        # the second signed receipt and the checkpoint that follows it.
         self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
         self.assertEqual(
             observer.store.load()["slot_failover_enabled"],
@@ -1726,10 +1751,10 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             primary.execute("CHECKPOINT")
 
         # The primary slot now includes the post-snapshot transaction and
-        # checkpoint. Release the standby feedback pin only after that
-        # evidence-backed advancement has completed.
-        standby_pin.commit()
-        standby_pin.close()
+        # checkpoint. Release the temporary standby catalog pin only after
+        # that evidence-backed advancement has completed.
+        if standby_pin is not None:
+            standby_pin.close()
 
         deadline = time.monotonic() + 90
         last_standby_state = None
