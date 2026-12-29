@@ -7,6 +7,8 @@ on:
       - "integrations/source_observer/postgres_pgoutput_checkpoint.py"
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
+      - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
+      - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "tests/test_postgres_pgoutput_evidence.py"
       - "tests/test_postgres_pgoutput_checkpoint_faults.py"
       - "tests/test_postgres_pgoutput_wal_health.py"
@@ -27,6 +29,8 @@ on:
       - "integrations/source_observer/sql/**"
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
+      - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
+      - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "tests/test_postgres_pgoutput_evidence.py"
       - "tests/test_postgres_pgoutput_checkpoint_faults.py"
       - "tests/test_postgres_pgoutput_wal_health.py"
@@ -146,6 +150,19 @@ jobs:
         with:
           name: ghostcap-postgres-order-refund-vertical-slice
           path: artifacts/ghostcap-postgres-order-refund-vertical-slice.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Run full GHOSTCAP v0.7-v1.0 capture-to-WAL verification
+        env:
+          GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
+          GHOSTCAP_V10_VERTICAL_SLICE_REPORT: artifacts/ghostcap-capture-to-wal-v10.json
+        run: python -m unittest tests.test_ghostcap_postgres_capture_to_wal_v10 -v
+      - name: Upload full GHOSTCAP capture-to-WAL v1.0 report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-capture-to-wal-v10
+          path: artifacts/ghostcap-capture-to-wal-v10.json
           if-no-files-found: ignore
           retention-days: 30
       - name: Run real evidence pg_dump/pg_restore recovery drill
