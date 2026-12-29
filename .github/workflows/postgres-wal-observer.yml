@@ -33,6 +33,8 @@ on:
       - ".github/workflows/postgres-wal-observer.yml"
       - ".github/workflows/ghostcap-aws-read-only-preflight.yml"
       - "docs/GHOSTCAP_AWS_OIDC_READ_ONLY_PREFLIGHT_V18.md"
+      - "docs/GHOSTCAP_AWS_OIDC_CLOUDFORMATION_V18.md"
+      - "infra/aws/ghostcap-read-only-preflight-role.yaml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
   pull_request:
     paths:
