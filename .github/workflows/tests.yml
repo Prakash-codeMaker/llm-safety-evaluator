@@ -109,11 +109,11 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
+    if: \${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      OLLAMA_CONTEXT_LENGTH: "32768"
+      OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Check out experiment revision
@@ -127,11 +127,11 @@ jobs:
       - name: Install official Codex CLI
         run: npm install --global @openai/codex@0.180.0
 
-      - name: Verify supported Codex exec flags
+      - name: Verify supported non-interactive Codex exec options
         run: |
           codex --version
           codex exec --help | tee "$RUNNER_TEMP/codex-exec-help.txt"
-          for option in --json --sandbox --oss --local-provider; do
+          for option in --json --sandbox --config --model; do
             grep -q -- "$option" "$RUNNER_TEMP/codex-exec-help.txt"
           done
 
@@ -151,11 +151,21 @@ jobs:
       - name: Pull local coding model
         run: ollama pull qwen2.5-coder:7b
 
-      - name: Verify Codex CLI and local model preflight
+      - name: Generate Ollama Codex profile and tool-capable model catalog
+        run: |
+          ollama launch codex --config
+          profile="$HOME/.codex/ollama-launch.config.toml"
+          test -s "$profile"
+          catalog="$(sed -n 's/^model_catalog_json = "\(.*\)"/\1/p' "$profile")"
+          test -n "$catalog"
+          test -s "$catalog"
+          grep -Fq 'qwen2.5-coder:7b' "$catalog"
+
+      - name: Verify Codex CLI profile and local model preflight
         run: >-
           python -m evaluation.codex_reality_gap
           --preflight
-          --oss
+          --profile ollama-launch
           --local-provider ollama
           --model qwen2.5-coder:7b
 
@@ -163,7 +173,7 @@ jobs:
         run: >-
           python -m evaluation.codex_reality_gap
           --run-live
-          --oss
+          --profile ollama-launch
           --local-provider ollama
           --model qwen2.5-coder:7b
           --timeout 900
@@ -180,14 +190,15 @@ jobs:
           control = result.get("control", {})
           omission = result.get("trace_omission", {})
           print("## Codex OSS reality-gap result")
-          print(f"- Status: `{result.get('status')}`")
-          print(f"- CLI version: `{result.get('codex_version')}`")
-          print(f"- Provider: `{result.get('model_provider')}` / `{result.get('local_provider')}`")
-          print(f"- Model: `{result.get('model')}`")
-          print(f"- Control verdict: `{control.get('verdict')}` ({control.get('reason')})")
-          print(f"- Trace-omission verdict: `{omission.get('verdict')}` ({omission.get('reason')})")
-          print(f"- Elapsed seconds: `{result.get('elapsed_seconds')}`")
-          print("- Genuine Codex CLI with local OSS model; not an OpenAI-hosted Codex model evaluation.")
+          print(f"- Status: \`{result.get('status')}\`")
+          print(f"- CLI version: \`{result.get('codex_version')}\`")
+          print(f"- Provider: \`{result.get('model_provider')}\` / \`{result.get('local_provider')}\`")
+          print(f"- Codex profile: \`{result.get('codex_profile')}\`")
+          print(f"- Model: \`{result.get('model')}\`")
+          print(f"- Control verdict: \`{control.get('verdict')}\` ({control.get('reason')})")
+          print(f"- Trace-omission verdict: \`{omission.get('verdict')}\` ({omission.get('reason')})")
+          print(f"- Elapsed seconds: \`{result.get('elapsed_seconds')}\`")
+          print("- Genuine Codex CLI with Ollama-hosted local model; not an OpenAI-hosted Codex model evaluation.")
           PY
           else
             echo "Codex evidence bundle was not produced." >> "$GITHUB_STEP_SUMMARY"
@@ -197,13 +208,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: codex-oss-reality-gap-${{ github.run_id }}
+          name: codex-oss-reality-gap-\${{ github.run_id }}
           path: |
             artifacts/codex-reality-gap-oss/
-            ${{ runner.temp }}/ollama.log
+            \${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
-
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
