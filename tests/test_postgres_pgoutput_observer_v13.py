@@ -819,13 +819,12 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 connection.execute(
                     f'INSERT INTO "{self.evidence_schema}".leadership_authorizations '
                     "(source_system_id, leadership_epoch, leader_id, token_sha256, expires_at, updated_utc) "
-                    "VALUES (%s, %s, %s, %s, clock_timestamp() + interval '1 day', %s)",
+                    "VALUES (%s, %s, %s, %s, clock_timestamp() + interval '1 day', clock_timestamp()::text)",
                     (
                         source_system_id,
                         leadership_epoch,
                         leader_id,
                         hashlib.sha256(leadership_token.encode("utf-8")).hexdigest(),
-                        "2026-12-29T00:00:00Z",
                     ),
                 )
         self.created_slots.append(slot_name)
