@@ -1617,6 +1617,22 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         standby_pin.execute(
             "SELECT count(*) FROM pg_catalog.pg_class"
         ).fetchone()
+        standby_pin_activity = standby_pin.execute(
+            "SELECT backend_xmin::text, xact_start::text, state "
+            "FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+        ).fetchone()
+        standby_feedback_settings = {
+            "hot_standby_feedback": standby_pin.execute(
+                "SHOW hot_standby_feedback"
+            ).fetchone()[0],
+            "wal_receiver_status_interval": standby_pin.execute(
+                "SHOW wal_receiver_status_interval"
+            ).fetchone()[0],
+            "receiver": standby_pin.execute(
+                "SELECT status, slot_name, written_lsn::text, flushed_lsn::text "
+                "FROM pg_stat_wal_receiver"
+            ).fetchall(),
+        }
         feedback_state = None
         feedback_deadline = time.monotonic() + 60
         while time.monotonic() < feedback_deadline:
@@ -1641,6 +1657,8 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 "standby did not report hot_standby_feedback before slot creation: "
                 + repr({
                     "standby_pin_xmin": standby_pin_xmin,
+                    "standby_pin_activity": standby_pin_activity,
+                    "standby_feedback_settings": standby_feedback_settings,
                     "replication": feedback_state,
                 })
             )
