@@ -2114,14 +2114,17 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         # Prove both isolated primaries accept conflicting durable writes.
         # This is an expected hazard demonstration, not a passing HA mode.
         probe_table = "gcap_split_brain_" + uuid.uuid4().hex[:12]
+        # Use the administrative "postgres" database for the probe so the
+        # observer's pinned application publication inventory stays unchanged.
         stale_probe = run_docker([
             "exec", primary_container, "psql", "-U", "postgres",
-            "-d", self.database_name, "-v", "ON_ERROR_STOP=1", "-Atc",
+            "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc",
             f"CREATE TABLE {probe_table} (node text PRIMARY KEY); "
             f"INSERT INTO {probe_table} VALUES ('stale-primary'); "
             f"SELECT node FROM {probe_table}",
         ])
-        with psycopg.connect(standby_admin_dsn) as connection:
+        standby_probe_dsn = make_conninfo(standby_admin_dsn, dbname="postgres")
+        with psycopg.connect(standby_probe_dsn) as connection:
             connection.execute(
                 f"CREATE TABLE {probe_table} (node text PRIMARY KEY)"
             )
