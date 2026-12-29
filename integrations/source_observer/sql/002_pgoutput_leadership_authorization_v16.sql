@@ -38,6 +38,47 @@ BEFORE UPDATE ON ghostcap_evidence.leadership_authorizations
 FOR EACH ROW
 EXECUTE FUNCTION ghostcap_evidence.enforce_monotonic_leadership_epoch();
 
+-- The writer stays SELECT-only on the authorization table. This narrowly
+-- scoped definer function takes the row lock needed to serialize a receipt
+-- transition with a control-plane epoch rotation.
+CREATE OR REPLACE FUNCTION ghostcap_evidence.lock_leadership_authorization(
+    p_source_system_id text,
+    p_leadership_epoch bigint,
+    p_leader_id text,
+    p_token_sha256 text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $
+DECLARE
+    authorization_row record;
+BEGIN
+    SELECT leadership_epoch, leader_id, token_sha256, expires_at
+    INTO authorization_row
+    FROM ghostcap_evidence.leadership_authorizations
+    WHERE source_system_id = p_source_system_id
+    FOR SHARE;
+
+    IF NOT FOUND THEN
+        RETURN FALSE;
+    END IF;
+
+    RETURN authorization_row.leadership_epoch = p_leadership_epoch
+       AND authorization_row.leader_id = p_leader_id
+       AND authorization_row.token_sha256 = p_token_sha256
+       AND authorization_row.expires_at > clock_timestamp();
+END;
+$;
+
+REVOKE ALL ON FUNCTION ghostcap_evidence.lock_leadership_authorization(
+    text, bigint, text, text
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ghostcap_evidence.lock_leadership_authorization(
+    text, bigint, text, text
+) TO ghostcap_evidence_writer;
+
 GRANT USAGE ON SCHEMA ghostcap_evidence TO ghostcap_evidence_writer;
 REVOKE ALL ON ghostcap_evidence.leadership_authorizations FROM PUBLIC;
 REVOKE ALL ON ghostcap_evidence.leadership_authorizations FROM ghostcap_evidence_writer;
