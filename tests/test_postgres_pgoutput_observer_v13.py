@@ -1551,16 +1551,45 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     synced_slot = standby.execute(
                         "SELECT failover, synced, temporary, "
                         "confirmed_flush_lsn::text, restart_lsn::text, "
-                        "wal_status, invalidation_reason "
+                        "wal_status, invalidation_reason, xmin::text, "
+                        "catalog_xmin::text, inactive_since::text "
                         "FROM pg_replication_slots WHERE slot_name = %s",
                         (observer.slot_name,),
                     ).fetchone()
+                    standby_settings = {
+                        "sync_replication_slots": standby.execute(
+                            "SHOW sync_replication_slots"
+                        ).fetchone()[0],
+                        "primary_slot_name": standby.execute(
+                            "SHOW primary_slot_name"
+                        ).fetchone()[0],
+                        "primary_conninfo": standby.execute(
+                            "SHOW primary_conninfo"
+                        ).fetchone()[0],
+                        "hot_standby_feedback": standby.execute(
+                            "SHOW hot_standby_feedback"
+                        ).fetchone()[0],
+                        "wal_receiver": standby.execute(
+                            "SELECT status, receive_start_lsn::text, written_lsn::text, "
+                            "flushed_lsn::text, slot_name FROM pg_stat_wal_receiver"
+                        ).fetchall(),
+                    }
                 else:
                     synced_slot = None
+                    standby_settings = None
+                with psycopg.connect(ADMIN_DSN) as primary:
+                    primary_slot = primary.execute(
+                        "SELECT failover, active, confirmed_flush_lsn::text, "
+                        "restart_lsn::text, xmin::text, catalog_xmin::text, "
+                        "wal_status FROM pg_replication_slots WHERE slot_name = %s",
+                        (observer.slot_name,),
+                    ).fetchone()
                 last_standby_state = {
                     "replay_lsn": replay_lsn,
                     "primary_wal_lsn": primary_wal,
                     "slot": synced_slot,
+                    "primary_slot": primary_slot,
+                    "standby_settings": standby_settings,
                 }
             if replay_lsn is not None and (
                 int(replay_lsn.split("/")[0], 16) << 32
