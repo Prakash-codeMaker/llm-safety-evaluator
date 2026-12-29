@@ -402,10 +402,27 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
         self.assertEqual(recovered_checkpoint, evidence["recovery_checkpoint"])
         self.assertEqual(len(recovered_events), 6)
 
-        print("GHOSTCAP_OPENAI_AGENTS_POSTGRES_V10=" + json.dumps({
+        with postgres_fixture.psycopg.connect(postgres_fixture.ADMIN_DSN) as connection:
+            postgres_server_version = connection.execute(
+                "SHOW server_version"
+            ).fetchone()[0]
+        report = {
+            "schema": "ghostcap.openai_agents_postgres_capture_v10.v1",
             "run_id": gateway.run_id,
             "call_id": call_id,
+            "sdk_runner_executed": True,
+            "sdk_tool_name": "refund_order",
             "model_request_count": len(evidence["model_requests"]),
+            "model_response_count": len(evidence["model_responses"]),
+            "tool_call_count": len(evidence["tool_dispatches"]),
+            "tool_result_count": len(evidence["tool_results"]),
+            "tool_result_visible_before_turn": trace[1]["visible_before_turn"],
+            "request_turns": [
+                record["turn_index"] for record in evidence["model_requests"]
+            ],
+            "tool_dispatch_model_request_id_matches": (
+                dispatch["model_request_id"] == gateway.model_request_id_for_turn(1)
+            ),
             "gateway_audit_event_count": len(evidence["audit_events"]),
             "separate_gateway_process": True,
             "gateway_private_key_passed_to_agent_client": False,
@@ -413,16 +430,34 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
             "gateway_checkpoint_sequence": evidence["recovery_checkpoint"]["sequence"],
             "source_effect_receipt_count": len(evidence["source_effect_receipts"]),
             "source_archive_generation": observer.store.load()["checkpoint_generation"],
+            "source_effect_paths": [
+                effect["path"]
+                for receipt in evidence["source_effect_receipts"]
+                for effect in receipt["payload"]["effects"]
+            ],
+            "postgres_server_version": postgres_server_version,
             "strict_success": verdict["strict_success"],
             "capture_boundary": request_payload["capture_boundary"],
+            "model_provider_mode": "ScriptedModel; no provider API request",
             "limitations": [
-                "actual OpenAI Agents SDK Runner and FunctionTool pipeline, but ScriptedModel avoids provider API calls",
+                "actual OpenAI Agents SDK Runner and FunctionTool pipeline; ScriptedModel avoids provider API calls",
                 "synthetic order data only",
-                "model request is fully captured at SDK Model.get_response invocation, not the provider's HTTP wire or internal provider logs",
+                "model request is fully captured at SDK Model.get_response invocation, not provider HTTP wire bytes or internal provider logs",
                 "gateway signer and journal run in a separate CI process, but still share the same runner host and operator trust domain",
                 "source observer and evidence PostgreSQL endpoints are separate CI containers on one host",
+                "this is integration evidence, not independent organizational control or production certification",
             ],
-        }, sort_keys=True))
+        }
+        self.assertTrue(report["strict_success"], report)
+        report_path = os.environ.get("GHOSTCAP_OPENAI_AGENTS_POSTGRES_V10_REPORT")
+        if report_path:
+            output_path = Path(report_path)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(
+                json.dumps(report, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+        print("GHOSTCAP_OPENAI_AGENTS_POSTGRES_V10=" + json.dumps(report, sort_keys=True))
 
 
 if __name__ == "__main__":
