@@ -694,9 +694,9 @@ class DurablePostgresPgoutputObserver:
 
                 actual_text = observation.acknowledge(format_lsn(commit_lsn))
                 actual_lsn = parse_lsn(actual_text)
-                if actual_lsn < commit_lsn or actual_lsn > watermark_lsn:
+                if actual_lsn != commit_lsn or actual_lsn > watermark_lsn:
                     raise CheckpointError(
-                        "PostgreSQL slot acknowledgement escaped the signed receipt window"
+                        "PostgreSQL slot acknowledgement did not stop at this receipt's transaction boundary"
                     )
                 # Keep the anchored checkpoint at the receipt-covered LSN.
                 # A later slot position is safe only because it was bounded by
