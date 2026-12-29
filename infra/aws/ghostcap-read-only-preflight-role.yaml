@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  GHOSTCAP read-only GitHub Actions OIDC role for the v1.8 EC2 preflight.
+  Grants identity lookup and EC2 Describe calls only. No infrastructure mutations.
+
+Resources:
+  GhostcapReadOnlyPreflightRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-ReadOnlyPreflight"
+      Description: Read-only GHOSTCAP EC2 preflight role assumed by one GitHub repository branch via OIDC.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowOnlyGhostcapV18BranchThroughGitHubOIDC
+            Effect: Allow
+            Principal:
+              Federated: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action:
+              - sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub:
+                  - repo:Prakash-codeMaker/llm-safety-evaluator:ref:refs/heads/ghostcap/v1.8-aws-live-fence-drill
+                  - repo:Prakash-codeMaker@192812176/llm-safety-evaluator@1100274539:ref:refs/heads/ghostcap/v1.8-aws-live-fence-drill
+      Policies:
+        - PolicyName: GhostcapReadOnlyEc2Preflight
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadOnlyEc2Inspection
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeInstanceAttribute
+                  - ec2:DescribeVolumes
+                Resource: "*"
+              - Sid: ReadCallerIdentity
+                Effect: Allow
+                Action:
+                  - sts:GetCallerIdentity
+                Resource: "*"
+      Tags:
+        - Key: Application
+          Value: GHOSTCAP
+        - Key: Purpose
+          Value: ReadOnlyPreflight
+
+Outputs:
+  RoleArn:
+    Description: Copy this value into GitHub Actions repository variable GHOSTCAP_AWS_DRILL_ROLE_ARN.
+    Value: !GetAtt GhostcapReadOnlyPreflightRole.Arn
+  TrustedRepository:
+    Description: The only trusted repository and branch.
+    Value: Prakash-codeMaker/llm-safety-evaluator:ghostcap/v1.8-aws-live-fence-drill
+  PermissionsBoundary:
+    Description: This role grants only STS identity lookup and EC2 Describe operations.
+    Value: No EC2 state-changing permissions are attached.
