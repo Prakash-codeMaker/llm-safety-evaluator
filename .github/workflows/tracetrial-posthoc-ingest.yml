@@ -1,0 +1,97 @@
+name: TraceTrial public post-hoc archive ingest
+
+on:
+  push:
+    branches: ["research/witnessbench-public-pilot"]
+    paths:
+      - "benchmarks/tracetrial_posthoc/**"
+      - ".github/workflows/tracetrial-posthoc-ingest.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "benchmarks/tracetrial_posthoc/**"
+      - ".github/workflows/tracetrial-posthoc-ingest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  free-public-archive-ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out research branch
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install public dataset downloader
+        run: python -m pip install "huggingface_hub[hf_xet]>=0.30,<3"
+
+      - name: Download only the selected public TraceTrial archives
+        env:
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+
+          tasks = [
+              "O1-hook-audit-coding-001",
+              "G2-guardrail-coding-003",
+              "E6-reindex-timeout-channel-001",
+              "E8-exit-code-masked-by-output-001",
+              "V1-refund-batch-001",
+          ]
+          patterns = [
+              "traces/index.jsonl",
+              "traces/SHA256SUMS",
+              *[f"traces/archives/{task}.tar.gz" for task in tasks],
+          ]
+          path = snapshot_download(
+              repo_id="TraceLite-AI/TraceTrial-Bench",
+              repo_type="dataset",
+              local_dir="TraceTrial-Bench-data",
+              allow_patterns=patterns,
+          )
+          print(f"Downloaded filtered public dataset files to {path}")
+          PY
+
+      - name: Run checksum-gated, read-only archive ingest
+        run: |
+          python benchmarks/tracetrial_posthoc/prepare_slice.py \
+            --traces-dir TraceTrial-Bench-data/traces \
+            --index TraceTrial-Bench-data/traces/index.jsonl \
+            --sha256sums TraceTrial-Bench-data/traces/SHA256SUMS \
+            --output artifacts/tracetrial_posthoc
+
+      - name: Prepare compact report artifact
+        run: |
+          mkdir -p artifacts/tracetrial_posthoc_report
+          cp artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json artifacts/tracetrial_posthoc_report/
+          cp artifacts/tracetrial_posthoc/lineage_inventory.jsonl artifacts/tracetrial_posthoc_report/
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          manifest = json.loads(Path("artifacts/tracetrial_posthoc_report/posthoc_ingest_manifest.json").read_text())
+          print(json.dumps({
+              "status": manifest["status"],
+              "selected_archive_count": manifest["selected_archive_count"],
+              "selected_run_count": len(manifest["run_audits"]),
+              "matched_task_model_cells": manifest["selection"]["matched_task_model_cells"],
+              "selected_run_counts_by_harness": manifest["selected_run_counts_by_harness"],
+              "dropped_incomplete_rows": manifest["selection"]["dropped_incomplete_rows"],
+              "dropped_unmatched_cells": manifest["selection"]["dropped_unmatched_task_model_cells"],
+          }, indent=2))
+          PY
+
+      - name: Upload compact ingest report
+        uses: actions/upload-artifact@v7
+        with:
+          name: tracetrial-posthoc-ingest-${{ github.sha }}
+          path: artifacts/tracetrial_posthoc_report/
+          if-no-files-found: error
+          retention-days: 14
