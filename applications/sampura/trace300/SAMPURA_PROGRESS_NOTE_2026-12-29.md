@@ -60,6 +60,8 @@ The current target remains 300 usable records:
 
 The existing 36 synthetic pilot cases are a development aid and are not automatically counted toward these 300 records.
 
+The ordinary-run stratum is the key route to natural failures: models will receive realistic task instructions and be allowed to behave normally; the collection process will preserve naturally occurring omissions, wrong targets, unsafe side effects, inaccurate reports, refusals, timeouts and successes. We will not tell agents to fail, edit their outputs to manufacture failures, or discard inconvenient runs. Counterfactual examples will be separately marked and will not be presented as natural failures. Task coverage will be broadened beyond the current three-task pilot after task-validity review, with candidate workflows including customer/financial operations, repository/CI changes, support/access administration, cloud operations and research/experiment reporting.
+
 ## 5. Proposed construct and differentiation
 
 The field already contains relevant work. REFLECT evaluates whether judges detect process- and outcome-level failures in evidence-based research-agent traces. AgentHorizon evaluates judges of long-horizon computer-use trajectories. HoneyBench includes programmatically detectable reward-hacking behaviour. TRACE-300 therefore will not claim that evaluating judges on agent traces is itself new.
