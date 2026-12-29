@@ -99,6 +99,14 @@ jobs:
           python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
+      - name: Run real evidence pg_dump/pg_restore recovery drill
+        env:
+          GHOSTCAP_RUN_EVIDENCE_BACKUP_RESTORE_DRILL: "1"
+          GHOSTCAP_POSTGRES_CONTAINER: ghostcap-postgres
+        run: |
+          python -m unittest \
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_restored_external_evidence_backup_recovers_checkpoint_and_receipt \
+            -v
       - name: Stop standard PostgreSQL before isolated retention drill
         run: docker rm -f ghostcap-postgres
       - name: Start isolated low-retention PostgreSQL
