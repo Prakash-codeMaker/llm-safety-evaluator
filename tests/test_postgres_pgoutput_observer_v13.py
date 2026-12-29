@@ -1622,7 +1622,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         while time.monotonic() < feedback_deadline:
             with psycopg.connect(ADMIN_DSN) as primary:
                 feedback_state = primary.execute(
-                    "SELECT r.state, r.backend_xmin::text "
+                    "SELECT r.state, s.xmin::text, s.catalog_xmin::text "
                     "FROM pg_catalog.pg_replication_slots s "
                     "JOIN pg_catalog.pg_stat_replication r ON r.pid = s.active_pid "
                     "WHERE s.slot_name = 'ghostcap_physical'"
@@ -1630,7 +1630,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             if (
                 feedback_state is not None
                 and feedback_state[0] == "streaming"
-                and feedback_state[1] is not None
+                and feedback_state[1] == standby_pin_xmin
             ):
                 break
             time.sleep(1)
