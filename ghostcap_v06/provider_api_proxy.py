@@ -118,8 +118,8 @@ class ProviderAPIProxy:
             if lock is None:
                 lock = threading.RLock()
                 self._run_locks[run_id] = lock
-            if len(self._run_locks) > 10000:
-                self._run_locks = {key: value for key, value in self._run_locks.items() if value._is_owned()}
+            if len(self._run_locks) >= 10000 and run_id not in self._run_locks:
+                raise ProviderAPIProxyError("active run-lock capacity reached; restart or scale the proxy")
             return lock
 
     def _append_event(self, event_type: str, run_id: str, run_nonce: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -407,10 +407,6 @@ class _ProviderProxyRequestHandler(BaseHTTPRequestHandler):
                 self._send_error(503, "response_capture_unavailable", "provider response could not be durably signed")
                 return
 
-        for name in ("Content-Type", "Retry-After", "X-Request-ID", "OpenAI-Processing-Ms", "OpenAI-Version"):
-            value = next((v for k, v in response_headers.items() if k.lower() == name.lower()), None)
-            if value:
-                self.send_header  # Keep header forwarding explicit below.
         content_type = next(
             (v for k, v in response_headers.items() if k.lower() == "content-type"),
             "application/json",
