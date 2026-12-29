@@ -84,9 +84,41 @@ class NativeSessionReconciliationTests(unittest.TestCase):
             )
             result = reconcile_case(case)
             self.assertEqual(
-                result["classification_counts"]["normalized_call_not_found_in_raw_archive"], 1
+                result["classification_counts"]["same_call_id_exists_only_in_different_raw_session"], 1
             )
+            self.assertEqual(result["missing_results"][0]["raw_result_count_for_id"], 0)
+            self.assertEqual(result["missing_results"][0]["raw_result_count_any_session"], 1)
             self.assertEqual(result["missing_results"][0]["matching_basis"], "session_id_and_call_id")
+
+    def test_raw_result_with_missing_normalized_session_is_not_overclaimed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            case = Path(temp) / "SAMPLE-001"
+            evidence = case / "evidence"
+            archive_dir = evidence / "native_session_archives"
+            archive_dir.mkdir(parents=True)
+            trace = [{
+                "seq": 1, "event_type": "tool", "session_id": None,
+                "tool_call": {"tool_call_id": "c1", "tool_name": "exec", "arguments": {}},
+                "tool_result": None,
+            }]
+            (evidence / "normalized_trace_events.json").write_text(json.dumps(trace))
+            raw = [
+                {"method": "session.event", "params": {"sessionId": "session-a", "event": {
+                    "type": "tool/call", "data": {"callId": "c1"}}}},
+                {"method": "session.event", "params": {"sessionId": "session-a", "event": {
+                    "type": "tool/result", "data": {"message": {"source": {"callId": "c1"}}}}}},
+            ]
+            (archive_dir / "deepseek-session.trace.jsonl").write_text(
+                "".join(json.dumps(x) + "\n" for x in raw)
+            )
+            result = reconcile_case(case)
+            self.assertEqual(
+                result["classification_counts"]["raw_result_present_but_normalized_session_missing"], 1
+            )
+            self.assertEqual(
+                result["missing_results"][0]["matching_basis"],
+                "call_id_only_normalized_session_missing",
+            )
 
     def test_missing_normalized_and_native_result_stays_unresolved(self):
         with tempfile.TemporaryDirectory() as temp:
