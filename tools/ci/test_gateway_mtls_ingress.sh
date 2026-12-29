@@ -26,6 +26,11 @@ export COMPOSE_PROJECT_NAME="$PROJECT"
 
 cleanup() {
     docker compose -f infra/gateway-audit/compose.mtls.yml down --volumes --remove-orphans >/dev/null 2>&1 || true
+    if command -v sudo >/dev/null 2>&1; then
+        sudo rm -rf "$TEMP_ROOT"
+    else
+        rm -rf "$TEMP_ROOT"
+    fi
 }
 trap cleanup EXIT
 
@@ -34,10 +39,16 @@ python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory "$GATEWAY_D
 # Use distinct issuing CAs for the ingress server identity and agent client identity.
 openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 2 \
   -keyout "$CA_DIR/server-ca.key" -out "$AGENT_DIR/server-ca.crt" \
-  -subj "/CN=GHOSTCAP CI ingress server CA"
+  -subj "/CN=GHOSTCAP CI ingress server CA" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" \
+  -addext "subjectKeyIdentifier=hash"
 openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 2 \
   -keyout "$CA_DIR/client-ca.key" -out "$INGRESS_DIR/client-ca.crt" \
-  -subj "/CN=GHOSTCAP CI agent client CA"
+  -subj "/CN=GHOSTCAP CI agent client CA" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" \
+  -addext "subjectKeyIdentifier=hash"
 
 openssl req -new -newkey rsa:2048 -nodes -sha256 \
   -keyout "$INGRESS_DIR/gateway-ingress.key" \
@@ -66,7 +77,14 @@ openssl x509 -req -sha256 -days 1 \
   -CA "$INGRESS_DIR/client-ca.crt" -CAkey "$CA_DIR/client-ca.key" -CAcreateserial \
   -extfile "$CA_DIR/client.ext" -out "$AGENT_DIR/agent-client.crt"
 
-# Private material is readable only by the designated container identity.
+# Set file modes while the files are still owned by the CI user, then
+# transfer each secret directory to the identity that consumes it.
+chmod 700 "$GATEWAY_DIR" "$INGRESS_DIR" "$AGENT_DIR"
+chmod 600 "$GATEWAY_DIR/gateway-ed25519.pem" "$GATEWAY_DIR/client-token"
+chmod 600 "$INGRESS_DIR/gateway-ingress.key"
+chmod 644 "$INGRESS_DIR/gateway-ingress.crt" "$INGRESS_DIR/client-ca.crt"
+chmod 600 "$AGENT_DIR/agent-client.key"
+chmod 644 "$AGENT_DIR/agent-client.crt" "$AGENT_DIR/server-ca.crt"
 if command -v sudo >/dev/null 2>&1; then
     sudo chown -R 10001:10001 "$GATEWAY_DIR"
     sudo chown -R 101:101 "$INGRESS_DIR"
@@ -74,12 +92,6 @@ else
     chown -R 10001:10001 "$GATEWAY_DIR"
     chown -R 101:101 "$INGRESS_DIR"
 fi
-chmod 700 "$GATEWAY_DIR" "$INGRESS_DIR" "$AGENT_DIR"
-chmod 600 "$GATEWAY_DIR/gateway-ed25519.pem" "$GATEWAY_DIR/client-token"
-chmod 600 "$INGRESS_DIR/gateway-ingress.key"
-chmod 644 "$INGRESS_DIR/gateway-ingress.crt" "$INGRESS_DIR/client-ca.crt"
-chmod 600 "$AGENT_DIR/agent-client.key"
-chmod 644 "$AGENT_DIR/agent-client.crt" "$AGENT_DIR/server-ca.crt"
 
 docker compose -f infra/gateway-audit/compose.mtls.yml config --quiet
 docker compose -f infra/gateway-audit/compose.mtls.yml up --detach
