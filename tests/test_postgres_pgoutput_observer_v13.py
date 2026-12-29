@@ -1508,8 +1508,9 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         while time.monotonic() < deadline:
             with psycopg.connect(ADMIN_DSN) as connection:
                 replication_state = connection.execute(
-                    "SELECT state FROM pg_stat_replication "
-                    "WHERE slot_name = 'ghostcap_physical'"
+                    "SELECT r.state FROM pg_catalog.pg_replication_slots s "
+                    "JOIN pg_catalog.pg_stat_replication r ON r.pid = s.active_pid "
+                    "WHERE s.slot_name = 'ghostcap_physical'"
                 ).fetchone()
             if replication_state is not None and replication_state[0] == "streaming":
                 break
