@@ -33,7 +33,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .durable_audit_v09 import DurableAuditJournal, GENESIS_HASH
-from .gateway_audit_service import GatewayAuditCollector, _load_gateway_private_key, _load_bearer_token
+from .gateway_audit_service import (
+    PROVIDER_API_EVENT_TYPES,
+    GatewayAuditCollector,
+    _load_gateway_private_key,
+    _load_bearer_token,
+)
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")
 _RUN_NONCE = re.compile(r"^[A-Za-z0-9_-]{32,200}$")
@@ -542,7 +547,11 @@ def main() -> int:
     provider_api_key = _load_provider_api_key(args.provider_api_key_file)
     body_encryption_key = _load_body_encryption_key(args.body_encryption_key_file)
     journal = DurableAuditJournal(args.journal_path, signing_key)
-    collector = GatewayAuditCollector(journal, signing_key)
+    collector = GatewayAuditCollector(
+        journal,
+        signing_key,
+        allowed_event_types=PROVIDER_API_EVENT_TYPES,
+    )
     proxy = ProviderAPIProxy(
         collector=collector,
         provider_api_key=provider_api_key,
