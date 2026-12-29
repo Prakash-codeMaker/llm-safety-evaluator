@@ -1,0 +1,37 @@
+services:
+  gateway-audit:
+    build:
+      context: ../..
+      dockerfile: infra/gateway-audit/Dockerfile
+    image: ghostcap-gateway-audit:local
+    container_name: ghostcap-gateway-audit
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      # Localhost only. Publish through a reviewed TLS/mTLS ingress for remote agents.
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - gateway-audit-data:/var/lib/ghostcap
+      - ${GHOSTCAP_GATEWAY_SIGNING_KEY_FILE:?Set GHOSTCAP_GATEWAY_SIGNING_KEY_FILE}:/run/secrets/gateway-ed25519.pem:ro
+      - ${GHOSTCAP_GATEWAY_TOKEN_FILE:?Set GHOSTCAP_GATEWAY_TOKEN_FILE}:/run/secrets/client-token:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 5s
+
+volumes:
+  gateway-audit-data:

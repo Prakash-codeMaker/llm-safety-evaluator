@@ -161,6 +161,7 @@ class PostgresPgoutputObservation:
         persistent_slot_name: str | None = None,
         create_persistent_slot: bool = False,
         persistent_initial_lsn: str | None = None,
+        failover_slot: bool = False,
     ):
         self.observer_dsn = observer_dsn
         self.schema = _identifier(schema, "schema")
@@ -172,7 +173,12 @@ class PostgresPgoutputObservation:
         self.persistent = self.persistent_slot_name is not None
         self.create_persistent_slot = bool(create_persistent_slot)
         self.persistent_initial_lsn = persistent_initial_lsn
-        if not self.persistent and (create_persistent_slot or persistent_initial_lsn):
+        if not isinstance(failover_slot, bool):
+            raise ValueError("failover_slot must be a boolean")
+        self.failover_slot = failover_slot
+        if not self.persistent and (
+            create_persistent_slot or persistent_initial_lsn or failover_slot
+        ):
             raise ValueError("persistent slot options require persistent_slot_name")
         self.connection = None
         self.slot_name = self.persistent_slot_name or ("gcap_" + uuid.uuid4().hex[:24])
@@ -182,6 +188,9 @@ class PostgresPgoutputObservation:
         self.database_name: str | None = None
         self.app_role: str | None = None
         self.expected_inventory: tuple = ()
+        # Rows peeked and fully validated for the one receipt currently being
+        # persisted. They are consumed only after the signed checkpoint is durable.
+        self._pending_ack_rows: list[tuple[str, str, bytes]] | None = None
 
     def _verify_publication(self) -> tuple:
         assert self.connection is not None
@@ -291,6 +300,13 @@ class PostgresPgoutputObservation:
             if self.connection.execute("SHOW wal_level").fetchone()[0] != "logical":
                 raise SourceObserverError("PostgreSQL wal_level is not logical")
             if self.persistent:
+                server_version_num = int(
+                    self.connection.execute("SHOW server_version_num").fetchone()[0]
+                )
+                if self.failover_slot and server_version_num < 170000:
+                    raise SourceObserverError(
+                        "PostgreSQL logical failover slots require PostgreSQL 17 or newer"
+                    )
                 lock_acquired = self.connection.execute(
                     "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
                     (self.slot_name,),
@@ -299,9 +315,26 @@ class PostgresPgoutputObservation:
                     raise SourceObserverError(
                         "persistent pgoutput slot is already locked by another observer"
                     )
+                slot_columns = {
+                    str(row[0])
+                    for row in self.connection.execute(
+                        "SELECT attname FROM pg_catalog.pg_attribute "
+                        "WHERE attrelid = 'pg_catalog.pg_replication_slots'::regclass "
+                        "AND attnum > 0 AND NOT attisdropped"
+                    ).fetchall()
+                }
+                if self.failover_slot and "failover" not in slot_columns:
+                    raise SourceObserverError(
+                        "server does not expose logical failover slot state"
+                    )
+                selected_slot_columns = (
+                    "plugin, slot_type, database, temporary, active, "
+                    "confirmed_flush_lsn::text, restart_lsn::text, wal_status"
+                )
+                if self.failover_slot:
+                    selected_slot_columns += ", failover"
                 slot_row = self.connection.execute(
-                    "SELECT plugin, slot_type, database, temporary, active, "
-                    "confirmed_flush_lsn::text, restart_lsn::text, wal_status "
+                    f"SELECT {selected_slot_columns} "
                     "FROM pg_replication_slots WHERE slot_name = %s",
                     (self.slot_name,),
                 ).fetchone()
@@ -310,11 +343,18 @@ class PostgresPgoutputObservation:
                         raise SourceObserverError(
                             "persistent logical slot is missing; refusing to recreate it"
                         )
-                    slot = self.connection.execute(
-                        "SELECT slot_name, lsn::text FROM "
-                        "pg_create_logical_replication_slot(%s, 'pgoutput', false, false)",
-                        (self.slot_name,),
-                    ).fetchone()
+                    if self.failover_slot:
+                        slot = self.connection.execute(
+                            "SELECT slot_name, lsn::text FROM "
+                            "pg_create_logical_replication_slot(%s, 'pgoutput', false, false, true)",
+                            (self.slot_name,),
+                        ).fetchone()
+                    else:
+                        slot = self.connection.execute(
+                            "SELECT slot_name, lsn::text FROM "
+                            "pg_create_logical_replication_slot(%s, 'pgoutput', false, false)",
+                            (self.slot_name,),
+                        ).fetchone()
                     if slot is None or slot[0] != self.slot_name:
                         raise SourceObserverError("unable to create persistent pgoutput slot")
                     self.source_cursor_before = str(slot[1])
@@ -326,7 +366,8 @@ class PostgresPgoutputObservation:
                     (
                         plugin, slot_type, slot_database, temporary, active,
                         confirmed_lsn, restart_lsn, wal_status,
-                    ) = slot_row
+                    ) = slot_row[:8]
+                    failover_enabled = slot_row[8] if self.failover_slot else False
                     if (
                         plugin != "pgoutput"
                         or slot_type != "logical"
@@ -334,6 +375,7 @@ class PostgresPgoutputObservation:
                         or temporary is not False
                         or active
                         or wal_status not in {"reserved", "extended"}
+                        or (self.failover_slot and failover_enabled is not True)
                     ):
                         raise SourceObserverError(
                             "persistent slot identity, lifecycle, activity or WAL status is invalid"
@@ -387,20 +429,77 @@ class PostgresPgoutputObservation:
             ) from exc
 
     def acknowledge(self, upto_lsn: str) -> str:
-        """Advance a persistent slot only after its signed checkpoint is durable."""
+        """Consume only checkpointed WAL and verify the exact slot boundary.
+
+        Persistent observations first peek and validate one complete XID. The
+        caller invokes this method only after the external evidence transaction
+        and local signed checkpoint are durable. Using get_binary_changes here
+        makes the slot a real logical-decoding consumer (including catalog
+        horizon advancement needed by PostgreSQL failover-slot synchronization)
+        without consuming anything before evidence is durable.
+        """
         if not self.persistent or self.connection is None:
             raise SourceObserverError("slot acknowledgement requires an open persistent slot")
         target = parse_lsn(upto_lsn)
+        if self.source_cursor_before is None:
+            raise SourceObserverError("slot acknowledgement has no captured starting LSN")
+        current = parse_lsn(self.source_cursor_before)
+        if current > target:
+            raise SourceObserverError("persistent slot is already beyond the durable checkpoint")
+        if current == target:
+            self._pending_ack_rows = None
+            return format_lsn(current)
+
         try:
+            options = [
+                "proto_version", "1",
+                "publication_names", self.publication_name,
+            ]
+            # Bound decoding at the receipt's exact commit end LSN. The
+            # slot's confirmed_flush_lsn must remain equal to the signed cursor.
+            consume_through = format_lsn(target)
+            rows = self.connection.execute(
+                "SELECT lsn::text, xid::text, data "
+                "FROM pg_logical_slot_get_binary_changes("
+                "%s, %s::pg_lsn, NULL::integer, VARIADIC %s::text[])",
+                (self.slot_name, consume_through, options),
+            ).fetchall()
+            consumed = [
+                (str(lsn), str(xid), bytes(data))
+                for lsn, xid, data in rows
+            ]
+            expected = self._pending_ack_rows
+            if expected is not None and consumed != expected:
+                expected_bounds = [
+                    (row[0], row[1]) for row in expected
+                ]
+                consumed_bounds = [
+                    (row[0], row[1]) for row in consumed
+                ]
+                raise SourceObserverError(
+                    "consumed pgoutput records differ from the previously validated peek "
+                    f"(expected_count={len(expected)}, consumed_count={len(consumed)}, "
+                    f"expected={expected_bounds[:4]}, consumed={consumed_bounds[:4]})"
+                )
+            if not consumed:
+                raise SourceObserverError(
+                    "PostgreSQL did not consume the receipt-covered pgoutput transaction"
+                )
             row = self.connection.execute(
-                "SELECT end_lsn::text FROM pg_replication_slot_advance(%s, %s::pg_lsn)",
-                (self.slot_name, upto_lsn),
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s AND slot_type = 'logical'",
+                (self.slot_name,),
             ).fetchone()
             if row is None or row[0] is None:
-                raise SourceObserverError("PostgreSQL did not return a slot acknowledgement LSN")
+                raise SourceObserverError("PostgreSQL logical slot acknowledgement is unavailable")
             acknowledged = str(row[0])
-            if parse_lsn(acknowledged) < target:
-                raise SourceObserverError("PostgreSQL slot acknowledgement stopped before target LSN")
+            if parse_lsn(acknowledged) != target:
+                raise SourceObserverError(
+                    "PostgreSQL logical consumption did not stop at the receipt commit LSN "
+                    f"(target={format_lsn(target)}, actual={acknowledged}, "
+                    f"consume_through={consume_through})"
+                )
+            self._pending_ack_rows = None
             return acknowledged
         except SourceObserverError:
             raise
@@ -425,26 +524,67 @@ class PostgresPgoutputObservation:
             }),
         }
 
-    def _decode_transaction(self, rows, dispatch, tool_result):
+    def _decode_transaction(
+        self,
+        rows,
+        dispatch,
+        tool_result,
+        *,
+        first_transaction_only: bool = False,
+    ):
+        """Decode one source call, optionally stopping at the first committed XID.
+
+        Persistent slots are peeked, not consumed, so the durable observer may
+        safely process only the first complete transaction and leave later XIDs
+        for subsequent observe() calls. Temporary one-shot slots retain the
+        strict whole-window/one-XID rule because their read consumes the window.
+        """
         if not rows:
             raise SourceObserverError("no committed pgoutput transaction in observation window")
         decoder = Decoder(strict_relations=True)
         decoded = []
         xids: set[int] = set()
+        first_xid = None
+        found_first_commit = False
         for lsn_text, xid_text, payload in rows:
             try:
                 xid = int(xid_text)
-                lsn = parse_lsn(str(lsn_text))
+                parse_lsn(str(lsn_text))
                 message = decoder.decode(bytes(payload))
             except Exception as exc:
                 raise SourceObserverError(
                     f"pgoutput message decode failed: {type(exc).__name__}: {exc}"
                 ) from exc
+
+            if first_transaction_only:
+                if not decoded:
+                    if not isinstance(message, Begin):
+                        raise SourceObserverError(
+                            "first pgoutput record is not the beginning of a transaction"
+                        )
+                    first_xid = xid
+                elif xid != first_xid:
+                    raise SourceObserverError(
+                        "pgoutput XID changed before the first transaction COMMIT"
+                    )
+
             xids.add(xid)
             decoded.append((str(lsn_text), xid, message))
-        if len(xids) != 1:
-            raise SourceObserverError("pgoutput window contains zero or multiple XIDs")
-        xid = next(iter(xids))
+            if first_transaction_only and isinstance(message, Commit):
+                found_first_commit = True
+                break
+
+        if first_transaction_only:
+            if not found_first_commit or first_xid is None:
+                raise SourceObserverError(
+                    "first pgoutput transaction has no complete COMMIT in the observation window"
+                )
+            xid = first_xid
+        else:
+            if len(xids) != 1:
+                raise SourceObserverError("pgoutput window contains zero or multiple XIDs")
+            xid = next(iter(xids))
+
         begins = [item for item in decoded if isinstance(item[2], Begin)]
         commits = [item for item in decoded if isinstance(item[2], Commit)]
         if len(begins) != 1 or len(commits) != 1:
@@ -523,7 +663,11 @@ class PostgresPgoutputObservation:
             raise SourceObserverError("provided tool result differs from committed pgoutput context")
         if context.get("tool_result_sha256") != canonical_sha256(tool_result):
             raise SourceObserverError("pgoutput call-context result digest mismatch")
-        return effects, xid, format_lsn(commit.end_lsn), begin.final_lsn
+        consumed_rows = [
+            (str(lsn_text), str(xid_text), bytes(payload))
+            for lsn_text, xid_text, payload in rows[:len(decoded)]
+        ]
+        return effects, xid, format_lsn(commit.end_lsn), begin.final_lsn, consumed_rows
 
     def issue_receipt(self, signing_key, dispatch, tool_result):
         if self.connection is None:
@@ -544,8 +688,11 @@ class PostgresPgoutputObservation:
             "SELECT pg_current_wal_lsn()::text"
         ).fetchone()[0])
         rows = self._read_binary_changes(watermark)
-        effects, xid, commit_lsn, begin_lsn = self._decode_transaction(
-            rows, dispatch, tool_result
+        effects, xid, commit_lsn, begin_lsn, consumed_rows = self._decode_transaction(
+            rows,
+            dispatch,
+            tool_result,
+            first_transaction_only=self.persistent,
         )
         inventory_after = self._verify_publication()
         if inventory_after != self.expected_inventory:
@@ -553,11 +700,16 @@ class PostgresPgoutputObservation:
 
         slot_lsn = parse_lsn(self.source_cursor_before)
         commit_end = parse_lsn(commit_lsn)
-        watermark_lsn = parse_lsn(watermark)
+        window_watermark_lsn = parse_lsn(watermark)
         if begin_lsn < slot_lsn:
             raise SourceObserverError("source transaction begins before slot cursor")
-        if not slot_lsn < commit_end <= watermark_lsn:
+        if not slot_lsn < commit_end <= window_watermark_lsn:
             raise SourceObserverError("commit is outside the closed WAL observation window")
+
+        # A persistent-slot receipt is bounded to this transaction's commit,
+        # not the broader pg_current_wal_lsn() peek limit. That prevents a
+        # later queued XID from becoming an implicitly trusted cursor ceiling.
+        receipt_watermark = commit_lsn if self.persistent else watermark
 
         payload = {
             "schema_version": "1.0.0",
@@ -580,16 +732,19 @@ class PostgresPgoutputObservation:
             "source_cursor_before": f"pg-lsn:{self.source_cursor_before}",
             "source_cursor_after": f"pg-lsn:{commit_lsn}",
             "source_transaction_id": f"postgres-xid:{xid}",
-            "source_watermark": f"pg-lsn:{watermark}",
+            "source_watermark": f"pg-lsn:{receipt_watermark}",
             "observation_closed": True,
             "observation_started_utc": self.observation_started_utc,
             "observation_ended_utc": utc_now(),
             "effects": effects,
         }
         try:
-            return sign_source_effect_receipt(payload, signing_key)
+            receipt = sign_source_effect_receipt(payload, signing_key)
         except (TypeError, ValueError) as exc:
             raise SourceObserverError(f"unable to sign pgoutput receipt: {exc}") from exc
+        if self.persistent:
+            self._pending_ack_rows = consumed_rows
+        return receipt
 
     def close(self):
         connection = self.connection

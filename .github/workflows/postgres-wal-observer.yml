@@ -7,24 +7,75 @@ on:
       - "integrations/source_observer/postgres_pgoutput_checkpoint.py"
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
+      - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
+      - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
+      - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
+      - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
+      - "tests/test_postgres_pgoutput_evidence.py"
+      - "tests/test_postgres_pgoutput_checkpoint_faults.py"
+      - "tests/test_postgres_pgoutput_wal_health.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_HARDENING_V15.md"
+      - "docs/GHOSTCAP_POSTGRES_ORDER_REFUND_VERTICAL_SLICE_V1.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_V15_OPERATIONS_RUNBOOK.md"
+      - "integrations/source_observer/sql/**"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
+      - "ghostcap_v06/openai_agents_adapter.py"
+      - "ghostcap_v06/openai_agents_capture_v10.py"
+      - "ghostcap_v06/gateway_audit_service.py"
+      - "ghostcap_v06/effect_observation.py"
+      - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
   pull_request:
     paths:
       - "integrations/source_observer/postgres_*.py"
       - "integrations/source_observer/postgres_pgoutput_checkpoint.py"
+      - "integrations/source_observer/sql/**"
       - "integrations/source_observer/vendor/**"
       - "tests/test_postgres_pgoutput_observer_v13.py"
+      - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
+      - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
+      - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
+      - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
+      - "tests/test_postgres_pgoutput_evidence.py"
+      - "tests/test_postgres_pgoutput_checkpoint_faults.py"
+      - "tests/test_postgres_pgoutput_wal_health.py"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_HARDENING_V15.md"
+      - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_V15_OPERATIONS_RUNBOOK.md"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
       - "ghostcap_v06/source_effect_attestation_v10.py"
+      - "ghostcap_v06/openai_agents_adapter.py"
+      - "ghostcap_v06/openai_agents_capture_v10.py"
+      - "ghostcap_v06/gateway_audit_service.py"
+      - "ghostcap_v06/effect_observation.py"
+      - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
+      - "infra/gateway-audit/**"
+      - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
   workflow_dispatch:
 
 permissions:
@@ -60,28 +111,206 @@ jobs:
         run: |
           pip-audit -r requirements-openai-agents-reference.txt \
             -r requirements-postgres-source-observer.txt --progress-spinner=off
-      - name: Start PostgreSQL with logical WAL enabled
+      - name: Build and smoke-test standalone gateway signer container
         run: |
+          SECRET_DIR="$RUNNER_TEMP/ghostcap-gateway-secrets"
+          mkdir -p "$SECRET_DIR"
+          python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory "$SECRET_DIR"
+          sudo chown -R 10001:10001 "$SECRET_DIR"
+          docker build --file infra/gateway-audit/Dockerfile --tag ghostcap-gateway-audit:ci .
+          docker run --detach --name ghostcap-gateway-container-test \
+            --publish 127.0.0.1:8766:8765 \
+            --volume "$SECRET_DIR/gateway-ed25519.pem:/run/secrets/gateway-ed25519.pem:ro" \
+            --volume "$SECRET_DIR/client-token:/run/secrets/client-token:ro" \
+            ghostcap-gateway-audit:ci
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          url = "http://127.0.0.1:8766/healthz"
+          for _ in range(60):
+              try:
+                  with urllib.request.urlopen(url, timeout=1) as response:
+                      if response.status == 200:
+                          print("GHOSTCAP_GATEWAY_CONTAINER_HEALTHY")
+                          break
+              except Exception:
+                  time.sleep(1)
+          else:
+              raise SystemExit("gateway audit container did not become healthy")
+          PY
+      - name: Remove gateway signer smoke-test container
+        if: always()
+        run: docker rm -f ghostcap-gateway-container-test || true
+      - name: Create disposable primary/standby Docker network
+        run: docker network create ghostcap-ha
+      - name: Start PostgreSQL with logical WAL enabled
+        env:
+          POSTGRES_MAJOR: ${{ matrix.postgres }}
+        run: |
+          if [ "$POSTGRES_MAJOR" = "16" ]; then
+            SYNC_SLOT_CONFIG=""
+          else
+            SYNC_SLOT_CONFIG="-c synchronized_standby_slots=ghostcap_physical"
+          fi
           docker run --detach --name ghostcap-postgres \
+            --network ghostcap-ha \
+            --network-alias ghostcap-primary \
             --env POSTGRES_USER=postgres \
             --env POSTGRES_PASSWORD=postgres \
+            --env POSTGRES_HOST_AUTH_METHOD=trust \
             --env POSTGRES_DB=ghostcap_test \
             --publish 5432:5432 \
             postgres:${{ matrix.postgres }} \
             -c wal_level=logical \
-            -c max_replication_slots=10 \
-            -c max_wal_senders=10
+            -c max_replication_slots=32 \
+            -c max_wal_senders=32 \
+            $SYNC_SLOT_CONFIG
           for attempt in $(seq 1 60); do
             if docker exec ghostcap-postgres \
-              pg_isready -U postgres -d ghostcap_test; then
+              pg_isready -h 127.0.0.1 -U postgres -d ghostcap_test; then
               exit 0
             fi
             sleep 1
           done
           docker logs ghostcap-postgres
           exit 1
+      - name: Start separate evidence PostgreSQL instance
+        run: |
+          docker run --detach --name ghostcap-postgres-evidence \
+            --network ghostcap-ha \
+            --network-alias ghostcap-evidence \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD=postgres \
+            --env POSTGRES_DB=postgres \
+            --publish 5435:5432 \
+            postgres:${{ matrix.postgres }}
+          for attempt in $(seq 1 60); do
+            if docker exec ghostcap-postgres-evidence \
+              pg_isready -h 127.0.0.1 -U postgres -d postgres; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ghostcap-postgres-evidence
+          exit 1
+      - name: Run deterministic evidence, WAL-health and checkpoint fault tests
+        run: |
+          python -m unittest tests.test_postgres_pgoutput_evidence -v
+          python -m unittest tests.test_postgres_pgoutput_wal_health -v
+          python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
+      - name: Run GHOSTCAP order/refund vertical slice with separate evidence server
+        env:
+          GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
+          GHOSTCAP_VERTICAL_SLICE_REPORT: artifacts/ghostcap-postgres-order-refund-vertical-slice.json
+        run: |
+          python -m unittest \
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_ghostcap_order_refund_vertical_slice \
+            -v
+      - name: Upload GHOSTCAP order/refund vertical-slice report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-postgres-order-refund-vertical-slice
+          path: artifacts/ghostcap-postgres-order-refund-vertical-slice.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Run full GHOSTCAP v0.7-v1.0 capture-to-WAL verification
+        env:
+          GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
+          GHOSTCAP_V10_VERTICAL_SLICE_REPORT: artifacts/ghostcap-capture-to-wal-v10.json
+          GHOSTCAP_OPENAI_AGENTS_POSTGRES_V10_REPORT: artifacts/ghostcap-openai-agents-postgres-v10.json
+        run: |
+          python -m unittest \
+            tests.test_ghostcap_postgres_capture_to_wal_v10 \
+            tests.test_ghostcap_openai_agents_postgres_capture_v10 \
+            tests.test_ghostcap_capture_validation_v07_sdk_literals \
+            tests.test_ghostcap_gateway_audit_client_tls \
+            -v
+      - name: Upload full GHOSTCAP capture-to-WAL v1.0 report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-capture-to-wal-v10
+          path: artifacts/ghostcap-capture-to-wal-v10.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload actual OpenAI Agents SDK capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-openai-agents-postgres-v10-pg${{ matrix.postgres }}
+          path: artifacts/ghostcap-openai-agents-postgres-v10.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Run real evidence pg_dump/pg_restore recovery drill
+        env:
+          GHOSTCAP_RUN_EVIDENCE_BACKUP_RESTORE_DRILL: "1"
+          GHOSTCAP_POSTGRES_CONTAINER: ghostcap-postgres
+        run: |
+          python -m unittest \
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_restored_external_evidence_backup_recovers_checkpoint_and_receipt \
+            -v
+      - name: Run real primary-promotion and logical-slot continuity drill
+        env:
+          GHOSTCAP_RUN_PRIMARY_PROMOTION_DRILL: "1"
+          GHOSTCAP_POSTGRES_STANDBY_DSN: postgresql://postgres:postgres@127.0.0.1:5434/ghostcap_test
+          GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
+          GHOSTCAP_POSTGRES_PRIMARY_CONTAINER: ghostcap-postgres
+          GHOSTCAP_POSTGRES_STANDBY_CONTAINER: ghostcap-postgres-standby
+        run: |
+          python -m unittest \
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_primary_promotion_preserves_or_rejects_logical_slot_continuity \
+            -v
+      - name: Dump primary/standby failover diagnostics on failure
+        if: failure()
+        run: |
+          docker logs ghostcap-postgres || true
+          docker logs ghostcap-postgres-evidence || true
+          docker exec ghostcap-postgres-standby bash -lc \
+            'cat /tmp/ghostcap-standby.log || true; ps aux; ls -ld "$PGDATA"' || true
+      - name: Stop primary/standby before isolated retention drill
+        run: |
+          docker rm -f ghostcap-postgres ghostcap-postgres-standby ghostcap-postgres-evidence || true
+          docker network rm ghostcap-ha || true
+      - name: Start isolated low-retention PostgreSQL
+        run: |
+          docker run --detach --name ghostcap-postgres-wal-retention \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD=postgres \
+            --env POSTGRES_DB=ghostcap_test \
+            --publish 5433:5432 \
+            postgres:${{ matrix.postgres }} \
+            -c wal_level=logical \
+            -c max_replication_slots=32 \
+            -c max_wal_senders=32 \
+            -c max_slot_wal_keep_size=1MB \
+            -c min_wal_size=32MB \
+            -c max_wal_size=32MB
+          for attempt in $(seq 1 60); do
+            if docker exec ghostcap-postgres-wal-retention \
+              pg_isready -h 127.0.0.1 -U postgres -d ghostcap_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ghostcap-postgres-wal-retention
+          exit 1
+      - name: Run real WAL retention exhaustion and lost-slot fail-closed drill
+        env:
+          GHOSTCAP_POSTGRES_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5433/ghostcap_test
+          GHOSTCAP_RUN_WAL_RETENTION_DRILL: "1"
+        run: |
+          python -m unittest \
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_actual_wal_retention_exhaustion_marks_slot_lost_and_fails_closed \
+            -v
+      - name: Dump low-retention PostgreSQL logs on failure
+        if: failure()
+        run: docker logs ghostcap-postgres-wal-retention || true
       - name: Stop PostgreSQL
         if: always()
-        run: docker rm -f ghostcap-postgres || true
+        run: |
+          docker rm -f ghostcap-postgres ghostcap-postgres-standby ghostcap-postgres-wal-retention || true
+          docker network rm ghostcap-ha || true

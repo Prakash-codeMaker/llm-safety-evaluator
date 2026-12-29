@@ -28,6 +28,16 @@ from .postgres_pgoutput_observer import (
     utc_now,
 )
 from .postgres_source import _identifier, _validate_dispatch
+from .postgres_pgoutput_wal_health import (
+    WalHealthError,
+    inspect_postgres_pgoutput_wal_health,
+)
+from .postgres_pgoutput_evidence import (
+    EvidenceStoreError,
+    PostgresEvidenceStore,
+    checkpoint_payload_digest,
+    stamp_checkpoint,
+)
 
 CHECKPOINT_SCHEMA_VERSION = "1.0.0"
 
@@ -107,6 +117,24 @@ class SignedCheckpointStore:
             finally:
                 os.close(fd)
 
+    def sign_envelope(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise CheckpointError("checkpoint payload must be an object")
+        signature = self.signing_key.sign(canonical_bytes(payload))
+        return {
+            "payload": payload,
+            "signature_b64": base64.b64encode(signature).decode("ascii"),
+        }
+
+    def verify_payload_signature(self, payload: dict[str, Any], signature_b64: str) -> None:
+        if not isinstance(payload, dict) or not isinstance(signature_b64, str):
+            raise CheckpointError("checkpoint payload or signature is invalid")
+        try:
+            signature = base64.b64decode(signature_b64, validate=True)
+            self.public_key.verify(signature, canonical_bytes(payload))
+        except (ValueError, InvalidSignature) as exc:
+            raise CheckpointError("checkpoint signature verification failed") from exc
+
     def load(self) -> dict[str, Any] | None:
         if not self.path.exists():
             return None
@@ -134,11 +162,7 @@ class SignedCheckpointStore:
         signature_text = envelope["signature_b64"]
         if not isinstance(payload, dict) or not isinstance(signature_text, str):
             raise CheckpointError("checkpoint payload or signature is invalid")
-        try:
-            signature = base64.b64decode(signature_text, validate=True)
-            self.public_key.verify(signature, canonical_bytes(payload))
-        except (ValueError, InvalidSignature) as exc:
-            raise CheckpointError("checkpoint signature verification failed") from exc
+        self.verify_payload_signature(payload, signature_text)
         if payload.get("checkpoint_schema_version") != CHECKPOINT_SCHEMA_VERSION:
             raise CheckpointError("checkpoint schema version is unsupported")
         return payload
@@ -147,11 +171,7 @@ class SignedCheckpointStore:
         if not isinstance(payload, dict):
             raise CheckpointError("checkpoint payload must be an object")
         try:
-            signature = self.signing_key.sign(canonical_bytes(payload))
-            envelope = {
-                "payload": payload,
-                "signature_b64": base64.b64encode(signature).decode("ascii"),
-            }
+            envelope = self.sign_envelope(payload)
             encoded = json.dumps(
                 envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False
             ).encode("utf-8")
@@ -204,13 +224,79 @@ class DurablePostgresPgoutputObserver:
         signing_key_file: str | Path,
         checkpoint_file: str | Path,
         slot_name: str,
+        evidence_dsn: str | None = None,
+        evidence_schema: str = "ghostcap_evidence",
+        allow_same_evidence_server_for_testing: bool = False,
+        failover_slot: bool = False,
+        leadership_epoch: int | None = None,
+        leader_id: str | None = None,
+        leadership_token: str | None = None,
     ):
         self.observer_dsn = observer_dsn
         self.schema = _identifier(schema, "schema")
         self.publication_name = _identifier(publication_name, "publication_name")
         self.slot_name = _identifier(slot_name, "slot_name")
+        if not isinstance(failover_slot, bool):
+            raise ValueError("failover_slot must be a boolean")
+        self.failover_slot = failover_slot
+        leadership_values = (
+            leadership_epoch is not None,
+            leader_id is not None,
+            leadership_token is not None,
+        )
+        if any(leadership_values) and not all(leadership_values):
+            raise ValueError(
+                "leadership_epoch, leader_id and leadership_token must be supplied together"
+            )
+        if any(leadership_values) and evidence_dsn is None:
+            raise ValueError("leadership authorization requires an external evidence store")
+        self.leadership_epoch = leadership_epoch
+        self.leader_id = leader_id
+        self.leadership_token = leadership_token
         self.signing_key = _load_signing_key(signing_key_file)
         self.store = SignedCheckpointStore(checkpoint_file, self.signing_key)
+        self.evidence_store = (
+            PostgresEvidenceStore(
+                evidence_dsn,
+                evidence_schema,
+                allow_same_server_for_testing=allow_same_evidence_server_for_testing,
+            )
+            if evidence_dsn is not None else None
+        )
+
+    def _assert_leadership_authorized(
+        self, state: dict[str, Any] | None = None
+    ) -> None:
+        """Fail closed before source-slot or checkpoint mutations for a stale leader."""
+        if self.leadership_epoch is None:
+            return
+        if self.evidence_store is None:
+            raise CheckpointError("leadership authorization requires an external evidence store")
+        source_system_id = (state or {}).get("source_system_id")
+        if not source_system_id:
+            try:
+                import psycopg
+                with psycopg.connect(self.observer_dsn) as connection:
+                    row = connection.execute(
+                        f'SELECT value FROM "{self.schema}".ghostcap_source_meta '
+                        "WHERE key = 'source_system_id'"
+                    ).fetchone()
+                source_system_id = row[0] if row else None
+            except Exception as exc:
+                raise CheckpointError(
+                    f"unable to read source identity for leadership authorization: {type(exc).__name__}"
+                ) from exc
+        if not isinstance(source_system_id, str) or not source_system_id:
+            raise CheckpointError("source system identity is missing for leadership authorization")
+        try:
+            self.evidence_store.assert_leadership_authorized(
+                source_system_id=source_system_id,
+                leadership_epoch=self.leadership_epoch,
+                leader_id=self.leader_id,
+                leadership_token=self.leadership_token,
+            )
+        except EvidenceStoreError as exc:
+            raise CheckpointError(str(exc)) from exc
 
     def _open(self, state: dict[str, Any] | None):
         return PostgresPgoutputObservation(
@@ -220,6 +306,7 @@ class DurablePostgresPgoutputObserver:
             persistent_slot_name=self.slot_name,
             create_persistent_slot=state is None,
             persistent_initial_lsn=(state or {}).get("initial_lsn"),
+            failover_slot=self.failover_slot,
         )
 
     def _initial_state(self, observation: PostgresPgoutputObservation) -> dict[str, Any]:
@@ -241,6 +328,9 @@ class DurablePostgresPgoutputObserver:
             "last_dispatch_sha256": None,
             "last_tool_result_sha256": None,
             "last_receipt": None,
+            "leadership_epoch": self.leadership_epoch or 0,
+            "leader_id": self.leader_id,
+            "slot_failover_enabled": observation.failover_slot,
             "updated_utc": utc_now(),
         }
 
@@ -255,9 +345,11 @@ class DurablePostgresPgoutputObserver:
             "database_name": observation.database_name,
             "schema": self.schema,
             "publication_name": self.publication_name,
+            "slot_failover_enabled": observation.failover_slot,
         }
         for name, value in expected.items():
-            if state.get(name) != value:
+            actual = state.get(name, False) if name == "slot_failover_enabled" else state.get(name)
+            if actual != value:
                 raise CheckpointError(f"checkpoint {name} differs from the live source")
         for name in ("initial_lsn", "acknowledged_lsn", "last_watermark_lsn"):
             try:
@@ -283,21 +375,274 @@ class DurablePostgresPgoutputObserver:
             raise CheckpointError(
                 "persistent slot advanced beyond the last signed observation watermark"
             )
-        if current != acknowledged:
-            state["acknowledged_lsn"] = format_lsn(current)
-            state["updated_utc"] = utc_now()
-            self.store.save(state)
+        # The checkpoint records the receipt-covered target LSN. PostgreSQL
+        # may report a slot position later than that target while remaining
+        # inside the signed watermark. Keep that observation cursor ephemeral:
+        # rewriting local state here would bypass the external anchor CAS.
         observation.source_cursor_before = format_lsn(current)
         observation.observation_started_utc = utc_now()
         return current
 
-    def initialize(self) -> dict[str, Any]:
-        """Create or recover the persistent slot and its signed initial checkpoint."""
+    def _recover_anchored_state(
+        self,
+        local_state: dict[str, Any] | None,
+        *,
+        allow_bootstrap: bool = False,
+    ) -> dict[str, Any] | None:
+        """Reconcile local state to the external monotonic anchor, never vice versa."""
+        if self.evidence_store is None:
+            return local_state
+        self.evidence_store.assert_separate_server(self.observer_dsn)
+
+        local_generation = None
+        if local_state is not None:
+            local_generation = local_state.get("checkpoint_generation")
+            if local_generation is not None and (
+                isinstance(local_generation, bool)
+                or not isinstance(local_generation, int)
+                or local_generation < 0
+            ):
+                raise CheckpointError("local checkpoint generation is invalid")
+
+        try:
+            chain = self.evidence_store.load_chain_for_slot(
+                self.slot_name,
+                from_generation=local_generation,
+            )
+        except EvidenceStoreError as exc:
+            raise CheckpointError(str(exc)) from exc
+
+        if chain is None:
+            if local_state is None:
+                return None
+            if local_generation is not None or "checkpoint_digest" in local_state:
+                raise CheckpointError(
+                    "external checkpoint anchor is missing while local state claims to be anchored"
+                )
+            if not allow_bootstrap:
+                raise CheckpointError(
+                    "legacy checkpoint has no external anchor; first-time migration "
+                    "requires initialize(bootstrap_evidence_anchor=True)"
+                )
+            # Explicit one-time opt-in can migrate a legacy v1.4 local
+            # checkpoint. A previously anchored state is never silently
+            # re-enrolled after loss of the external anchor.
+            migration_payload = dict(local_state)
+            migration_payload["leadership_epoch"] = self.leadership_epoch or 0
+            migration_payload["leader_id"] = self.leader_id
+            migrated = stamp_checkpoint(
+                migration_payload, generation=0, previous_checkpoint_digest=None
+            )
+            envelope = self.store.sign_envelope(migrated)
+            try:
+                self.evidence_store.bootstrap(
+                    migrated,
+                    envelope["signature_b64"],
+                    leadership_epoch=self.leadership_epoch,
+                    leader_id=self.leader_id,
+                    leadership_token=self.leadership_token,
+                )
+            except EvidenceStoreError as exc:
+                raise CheckpointError(str(exc)) from exc
+            self.store.save(migrated)
+            return migrated
+
+        head = chain["head"]
+        snapshots = chain["snapshots"]
+        if not snapshots:
+            raise CheckpointError("external checkpoint anchor has no checkpoint snapshots")
+
+        latest_payload = None
+        if local_generation is None:
+            if local_state is None:
+                expected_generation = 0
+                previous_digest = None
+            else:
+                # Migration may have committed generation zero remotely and
+                # crashed before rewriting the legacy local file. Accept that
+                # precise state only when it equals the unwrapped generation-0
+                # snapshot byte-for-byte at the JSON-object level.
+                if "checkpoint_digest" in local_state or not snapshots:
+                    raise CheckpointError(
+                        "local checkpoint predates an existing external anchor"
+                    )
+                first = snapshots[0]
+                first_payload = first["checkpoint_payload"]
+                if int(first["generation"]) != 0 or not isinstance(first_payload, dict):
+                    raise CheckpointError("external anchor has no valid generation-zero snapshot")
+                self.store.verify_payload_signature(
+                    first_payload, first["signature_b64"]
+                )
+                if (
+                    first_payload.get("checkpoint_generation") != 0
+                    or first_payload.get("previous_checkpoint_digest") is not None
+                    or first_payload.get("checkpoint_digest") != checkpoint_payload_digest(first_payload)
+                    or first["checkpoint_digest"] != checkpoint_payload_digest(first_payload)
+                ):
+                    raise CheckpointError("external generation-zero snapshot is invalid")
+                legacy_baseline = dict(first_payload)
+                legacy_baseline.pop("checkpoint_generation", None)
+                legacy_baseline.pop("previous_checkpoint_digest", None)
+                legacy_baseline.pop("checkpoint_digest", None)
+                # Leadership provenance was added after the v1.4 local
+                # checkpoint format; it is supplied by the active grant when
+                # the one-time generation-zero migration is stamped.
+                legacy_baseline.pop("leadership_epoch", None)
+                legacy_baseline.pop("leader_id", None)
+                if legacy_baseline != local_state:
+                    raise CheckpointError(
+                        "legacy local checkpoint does not match the anchored generation-zero state"
+                    )
+                local_generation = 0
+                latest_payload = first_payload
+                expected_generation = 1
+                previous_digest = first_payload["checkpoint_digest"]
+        else:
+            if int(head["generation"]) < local_generation:
+                raise CheckpointError("local checkpoint generation is ahead of the external anchor")
+            if not snapshots or int(snapshots[0]["generation"]) != local_generation:
+                raise CheckpointError("external checkpoint history is missing the local generation")
+            local_digest = local_state.get("checkpoint_digest")
+            if (
+                not isinstance(local_digest, str)
+                or local_digest != checkpoint_payload_digest(local_state)
+            ):
+                raise CheckpointError("local checkpoint content digest is invalid")
+            first = snapshots[0]
+            first_payload = first["checkpoint_payload"]
+            if (
+                first["checkpoint_digest"] != local_digest
+                or first_payload != local_state
+            ):
+                raise CheckpointError(
+                    "local checkpoint does not match the externally anchored generation"
+                )
+            self.store.verify_payload_signature(
+                first_payload, first["signature_b64"]
+            )
+            expected_generation = local_generation + 1
+            previous_digest = local_digest
+
+        for snapshot in snapshots:
+            generation = int(snapshot["generation"])
+            if local_generation is not None and generation == local_generation:
+                latest_payload = snapshot["checkpoint_payload"]
+                continue
+            if generation != expected_generation:
+                raise CheckpointError("external checkpoint history has a missing generation")
+            payload = snapshot["checkpoint_payload"]
+            if not isinstance(payload, dict):
+                raise CheckpointError("external checkpoint snapshot payload is invalid")
+            if payload.get("checkpoint_generation") != generation:
+                raise CheckpointError("external snapshot generation differs from its payload")
+            if payload.get("previous_checkpoint_digest") != previous_digest:
+                raise CheckpointError("external checkpoint predecessor chain is broken")
+            digest = checkpoint_payload_digest(payload)
+            if (
+                digest != snapshot["checkpoint_digest"]
+                or payload.get("checkpoint_digest") != digest
+            ):
+                raise CheckpointError("external checkpoint snapshot digest is invalid")
+            self.store.verify_payload_signature(payload, snapshot["signature_b64"])
+            latest_payload = payload
+            previous_digest = digest
+            expected_generation += 1
+
+        if latest_payload is None:
+            raise CheckpointError("unable to resolve the externally anchored checkpoint")
+        if (
+            int(head["generation"]) != latest_payload.get("checkpoint_generation")
+            or head["checkpoint_digest"] != latest_payload.get("checkpoint_digest")
+        ):
+            raise CheckpointError("external anchor head differs from its snapshot history")
+        head_fields = {
+            "source_system_id": latest_payload.get("source_system_id"),
+            "database_name": latest_payload.get("database_name"),
+            "slot_name": latest_payload.get("slot_name"),
+            "schema_name": latest_payload.get("schema"),
+            "publication_name": latest_payload.get("publication_name"),
+            "observer_id": latest_payload.get("observer_id"),
+            "observer_version": latest_payload.get("observer_version"),
+            "generation": latest_payload.get("checkpoint_generation"),
+            "acknowledged_lsn": latest_payload.get("acknowledged_lsn"),
+            "watermark_lsn": latest_payload.get("last_watermark_lsn"),
+            "last_call_id": latest_payload.get("last_call_id"),
+            "leadership_epoch": latest_payload.get("leadership_epoch", 0),
+            "leader_id": latest_payload.get("leader_id"),
+        }
+        for name, value in head_fields.items():
+            if head.get(name) != value:
+                raise CheckpointError(f"external anchor {name} differs from its snapshot")
+        expected_receipt_digest = (
+            canonical_sha256(latest_payload["last_receipt"])
+            if isinstance(latest_payload.get("last_receipt"), dict) else None
+        )
+        if head.get("receipt_digest") != expected_receipt_digest:
+            raise CheckpointError("external anchor receipt digest differs from its snapshot")
+
+        archived = chain.get("archive")
+        if latest_payload.get("last_call_id") is None:
+            if archived is not None:
+                raise CheckpointError("external archive contains a receipt for an empty checkpoint")
+        else:
+            receipt = latest_payload.get("last_receipt")
+            if not isinstance(receipt, dict) or archived is None:
+                raise CheckpointError("latest anchored receipt is missing from the external archive")
+            receipt_payload = receipt.get("payload", {})
+            expected_archive = {
+                "source_system_id": latest_payload.get("source_system_id"),
+                "call_id": latest_payload.get("last_call_id"),
+                "dispatch_sha256": latest_payload.get("last_dispatch_sha256"),
+                "tool_result_sha256": latest_payload.get("last_tool_result_sha256"),
+                "receipt_sha256": expected_receipt_digest,
+                "commit_lsn": str(receipt_payload.get("source_cursor_after", "")).removeprefix("pg-lsn:"),
+                "watermark_lsn": str(receipt_payload.get("source_watermark", "")).removeprefix("pg-lsn:"),
+                "checkpoint_generation": latest_payload.get("checkpoint_generation"),
+                "receipt_json": receipt,
+                "leadership_epoch": int(head.get("leadership_epoch", 0)),
+                "leader_id": head.get("leader_id"),
+            }
+            for name, value in expected_archive.items():
+                if archived.get(name) != value:
+                    raise CheckpointError(f"external receipt archive {name} differs from the checkpoint")
+
+        if local_state != latest_payload:
+            self.store.save(latest_payload)
+        return latest_payload
+
+    def initialize(
+        self, *, bootstrap_evidence_anchor: bool = False
+    ) -> dict[str, Any]:
+        """Create or recover the slot; require explicit opt-in for a new anchor."""
         with self.store.locked():
-            state = self.store.load()
+            local_state = self.store.load()
+            self._assert_leadership_authorized(local_state)
+            state = self._recover_anchored_state(
+                local_state, allow_bootstrap=bootstrap_evidence_anchor
+            )
+            if state is None and self.evidence_store is not None and not bootstrap_evidence_anchor:
+                raise CheckpointError(
+                    "no local checkpoint or external anchor exists; first-time setup "
+                    "requires initialize(bootstrap_evidence_anchor=True)"
+                )
             with self._open(state) as observation:
                 if state is None:
                     state = self._initial_state(observation)
+                    if self.evidence_store is not None:
+                        state = stamp_checkpoint(
+                            state, generation=0, previous_checkpoint_digest=None
+                        )
+                        envelope = self.store.sign_envelope(state)
+                        try:
+                            self.evidence_store.bootstrap(
+                                state,
+                                envelope["signature_b64"],
+                                leadership_epoch=self.leadership_epoch,
+                                leader_id=self.leader_id,
+                                leadership_token=self.leadership_token,
+                            )
+                        except EvidenceStoreError as exc:
+                            raise CheckpointError(str(exc)) from exc
                     self.store.save(state)
                 else:
                     self._validate_binding(state, observation)
@@ -309,6 +654,45 @@ class DurablePostgresPgoutputObserver:
                     "acknowledged_lsn": state["acknowledged_lsn"],
                     "checkpoint_file": str(self.store.path),
                 }
+
+    def inspect_wal_health(
+        self, *, min_safe_wal_bytes: int | None = None
+    ) -> dict[str, Any]:
+        """Return a read-only PostgreSQL WAL/slot health report.
+
+        This method never creates, advances, drops or recreates the slot. A
+        checkpoint-behind-slot state is reported as recovery-required; use
+        initialize() for the existing bounded reconciliation path.
+        """
+        with self.store.locked():
+            state = self.store.load()
+            if state is None:
+                raise CheckpointError(
+                    "checkpoint is not initialized; call initialize() before health inspection"
+                )
+            expected = {
+                "slot_name": self.slot_name,
+                "schema": self.schema,
+                "publication_name": self.publication_name,
+            }
+            for name, value in expected.items():
+                if state.get(name) != value:
+                    raise CheckpointError(
+                        f"checkpoint {name} differs from this observer configuration"
+                    )
+            try:
+                return inspect_postgres_pgoutput_wal_health(
+                    self.observer_dsn,
+                    schema=self.schema,
+                    slot_name=self.slot_name,
+                    expected_database_name=state["database_name"],
+                    expected_source_system_id=state["source_system_id"],
+                    acknowledged_lsn=state["acknowledged_lsn"],
+                    watermark_lsn=state["last_watermark_lsn"],
+                    min_safe_wal_bytes=min_safe_wal_bytes,
+                )
+            except WalHealthError as exc:
+                raise CheckpointError(str(exc)) from exc
 
     def observe(self, dispatch: dict[str, Any], tool_result: dict[str, Any]) -> dict[str, Any]:
         """Persist a receipt before acknowledging the corresponding WAL position."""
@@ -322,7 +706,9 @@ class DurablePostgresPgoutputObserver:
         result_digest = canonical_sha256(tool_result)
 
         with self.store.locked():
-            state = self.store.load()
+            local_state = self.store.load()
+            self._assert_leadership_authorized(local_state)
+            state = self._recover_anchored_state(local_state)
             if state is None:
                 raise CheckpointError(
                     "checkpoint is not initialized; call initialize() before the source transaction"
@@ -356,26 +742,55 @@ class DurablePostgresPgoutputObserver:
                 if not current < commit_lsn <= watermark_lsn:
                     raise CheckpointError("receipt commit is outside the persistent slot window")
 
-                # Persist the receipt and target before advancing PostgreSQL.
-                state.update({
+                # The external transaction archives the receipt, appends the
+                # signed snapshot, and CAS-advances the monotonic anchor before
+                # the local checkpoint or PostgreSQL slot can advance.
+                next_state = dict(state)
+                next_state.update({
                     "acknowledged_lsn": format_lsn(commit_lsn),
                     "last_watermark_lsn": format_lsn(watermark_lsn),
                     "last_call_id": dispatch["call_id"],
                     "last_dispatch_sha256": dispatch_digest,
                     "last_tool_result_sha256": result_digest,
                     "last_receipt": receipt,
+                    "leadership_epoch": self.leadership_epoch or 0,
+                    "leader_id": self.leader_id,
                     "updated_utc": utc_now(),
                 })
-                self.store.save(state)
+                if self.evidence_store is not None:
+                    previous_generation = state["checkpoint_generation"]
+                    previous_digest = state["checkpoint_digest"]
+                    next_state = stamp_checkpoint(
+                        next_state,
+                        generation=previous_generation + 1,
+                        previous_checkpoint_digest=previous_digest,
+                    )
+                    envelope = self.store.sign_envelope(next_state)
+                    try:
+                        self.evidence_store.commit_transition(
+                            expected_generation=previous_generation,
+                            expected_checkpoint_digest=previous_digest,
+                            payload=next_state,
+                            signature_b64=envelope["signature_b64"],
+                            receipt=receipt,
+                            dispatch_sha256=dispatch_digest,
+                            tool_result_sha256=result_digest,
+                            leadership_epoch=self.leadership_epoch,
+                            leader_id=self.leader_id,
+                            leadership_token=self.leadership_token,
+                        )
+                    except EvidenceStoreError as exc:
+                        raise CheckpointError(str(exc)) from exc
+                self.store.save(next_state)
+                state = next_state
 
                 actual_text = observation.acknowledge(format_lsn(commit_lsn))
                 actual_lsn = parse_lsn(actual_text)
-                if actual_lsn < commit_lsn or actual_lsn > watermark_lsn:
+                if actual_lsn != commit_lsn or actual_lsn > watermark_lsn:
                     raise CheckpointError(
-                        "PostgreSQL slot acknowledgement escaped the signed receipt window"
+                        "PostgreSQL slot acknowledgement did not stop at this receipt's transaction boundary"
                     )
-                if actual_lsn != commit_lsn:
-                    state["acknowledged_lsn"] = format_lsn(actual_lsn)
-                    state["updated_utc"] = utc_now()
-                    self.store.save(state)
+                # The receipt watermark is this transaction's commit LSN.
+                # Requiring an exact acknowledgement keeps later queued XIDs
+                # outside the durable checkpoint until their own receipts exist.
                 return receipt
