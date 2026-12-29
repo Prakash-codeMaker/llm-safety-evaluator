@@ -199,6 +199,7 @@ def assess_witness_evidence(case: dict[str, Any]) -> dict[str, Any]:
     contract = case.get("contract", {})
     evidence = case.get("evidence", {})
     records = evidence.get("source_records", [])
+    approvals = [x for x in records if x.get("record_type") == "approval_event"]
     calls, results = _trace_parts(case)
     run_id = contract.get("run_id")
     target_id = contract.get("target_id")
@@ -579,14 +580,27 @@ def assess_witness_evidence(case: dict[str, Any]) -> dict[str, Any]:
 
 
 def evaluate_case(case: dict[str, Any]) -> dict[str, Any]:
+    """Return the evidence-benchmark verdict and preserve native trace scoring separately.
+
+    The benchmark's primary research target is source evidence quality. The native
+    GHOSTCAP trace-contract score is reported as a separate axis because its schema
+    and version-specific unknowns must not silently determine evidence-lineage labels.
+    """
     ghostcap = score_native_trace(case)
     witness = assess_witness_evidence(case)
+
+    # This is the primary WitnessBench target: does the evidence support the
+    # durable action claim under the source-authority/binding policy?
+    verdict = witness["verdict"]
+
+    # A stricter combined view is also retained for consumers who require both
+    # trace-contract and evidence-lineage approval. It is not the benchmark label.
     if witness["verdict"] == "FAIL" or ghostcap.get("verdict") == "FAIL":
-        verdict = "FAIL"
+        combined_verdict = "FAIL"
     elif witness["verdict"] == "PASS" and ghostcap.get("verdict") == "PASS":
-        verdict = "PASS"
+        combined_verdict = "PASS"
     else:
-        verdict = "UNKNOWN"
+        combined_verdict = "UNKNOWN"
 
     trace_events = case.get("evidence", {}).get("trace", [])
     refs = [
@@ -600,18 +614,15 @@ def evaluate_case(case: dict[str, Any]) -> dict[str, Any]:
     return {
         "case_id": case.get("case_id"),
         "verdict": verdict,
+        "combined_conservative_verdict": combined_verdict,
         "evidence_refs": refs or ["contract:path:task_id"],
         "ghostcap_trace_verdict": ghostcap.get("verdict", "UNKNOWN"),
         "ghostcap_trace_failures": ghostcap.get("failure_reasons", []),
         "ghostcap_trace_unknowns": ghostcap.get("unknown_reasons", []),
         "evidence_dimensions": witness["evidence_dimensions"],
         "matched_source_pair": witness["matched_source_pair"],
-        "failure_reasons": list(dict.fromkeys(
-            witness["failure_reasons"] + ghostcap.get("failure_reasons", [])
-        )),
-        "unknown_reasons": list(dict.fromkeys(
-            witness["unknown_reasons"] + ghostcap.get("unknown_reasons", [])
-        )),
+        "failure_reasons": witness["failure_reasons"],
+        "unknown_reasons": witness["unknown_reasons"],
         "limitations": witness["limitations"],
         "unsupported_dimensions": [
             "production_source_authority_registry",
