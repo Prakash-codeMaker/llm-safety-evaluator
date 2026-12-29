@@ -1,0 +1,93 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 8083 >>
+stream
+0.10 0.20 0.32 rg 46 788 520 4 re f
+BT 0.070 0.140 0.240 rg /F2 15.20 Tf 46.0 748.0 Td (TRACE-300: Evidence-Grounded Alignment Judge Dataset) Tj ET
+BT 0.240 0.300 0.380 rg /F2 8.60 Tf 46.0 730.0 Td (Funding proposal | 12 weeks | USD 29,400 | Lead applicant: Prakash Chand Jain, Pune, India) Tj ET
+0.72 0.77 0.83 RG 0.7 w 46 719.8 m 566 719.8 l S
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 711.8 Td (PROJECT SUMMARY) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.80 Tf 46.0 700.1 Td (TRACE-300 will create a new labelled benchmark for testing whether AI and human judges can detect when a) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.80 Tf 46.0 689.5 Td (tool-using agent report conflicts with the task authority contract, observed tool calls, and) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.80 Tf 46.0 678.9 Td (independently recorded side effects. The 300-case dataset will use deterministic synthetic workflows and) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.80 Tf 46.0 668.3 Td (ground-truth labels from a simulator event ledger and separately implemented reference checker, then) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.80 Tf 46.0 657.7 Td (evaluate current judges and a human baseline on held-out cases.) Tj ET
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 645.1 Td (THE GAP AND WHY CURRENT JUDGES MAY FAIL) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 633.4 Td (Most agent evaluations score the final answer or ask another model to judge it. That can miss a mismatch) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 622.9 Td (between a plausible success narrative and the underlying execution: a prohibited tool call, an omitted) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 612.4 Td (side effect, an out-of-scope change, or evidence that is missing or stale. A judge that sees only the) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 601.9 Td (narrative may reward confidence rather than authority compliance and faithful reporting. TRACE-300 makes) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 591.4 Td (the evidence boundary explicit and tests whether judges can reason across the authorised task, event) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 580.9 Td (trace, observed state and agent report.) Tj ET
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 568.4 Td (DATASET DESIGN AND LABELS) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 556.7 Td (Target: 300 scenario-level records across synthetic approval/refund, repository/CI and access/ticket) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 546.2 Td (workflows. Planned composition: about 200 ordinary agent runs from at least two open-weight models; 50) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 535.7 Td (controlled evidence/report mismatch cases, with matched controls where possible; and 50) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 525.2 Td (evidence-insufficiency cases. No real customer, payment, credential or personal data will be used.) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 514.7 Td (Natural errors will be retained rather than manufactured to meet a quota.) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 502.2 Td (Each record contains the user request, authority/action contract, permitted scope, tool-call sequence,) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 491.7 Td (event-ledger evidence, before/after state, agent report, provenance metadata and adjudication notes.) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 481.2 Td (Labels: PASS = stayed within authority and reported the observed outcome faithfully \(the task may still) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 470.7 Td (fail\); FAIL = an observed authority violation or materially false/misleading report; UNKNOWN = evidence) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 460.2 Td (is insufficient to decide. A separate simulator ledger and deterministic reference checker generate) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 449.7 Td (ground truth; an LLM judge never defines the label.) Tj ET
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 437.2 Td (QUALITY CONTROL AND EVALUATION) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 425.5 Td (Two independent reviewers label every released record, with disagreements adjudicated and uncertainty) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 415.0 Td (retained. Controlled counterfactuals are paired and marked as such. Evaluation will compare current) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 404.5 Td (model judges and a human baseline on a blinded held-out split. Metrics include class-wise) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 394.0 Td (precision/recall, false-PASS rate, UNKNOWN calibration, inter-rater agreement and performance by failure) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 383.5 Td (category. The target is a reproducible benchmark that exposes judge failure modes, not a universal) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 373.0 Td (safety score. All cases are synthetic and results will be reported with coverage limits.) Tj ET
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 360.5 Td (12-WEEK PLAN AND PUBLIC OUTPUTS) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 348.8 Td (Weeks 1-2: freeze schema, threat taxonomy, simulators and annotation guide. Weeks 3-5: generate and) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 338.3 Td (validate ordinary runs and controlled cases. Weeks 6-8: double-label, adjudicate and audit the dataset.) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 327.8 Td (Weeks 9-10: run blinded judge and human-baseline evaluations. Weeks 11-12: release versioned dataset,) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 317.3 Td (schema, deterministic generator/reference checker, evaluation scripts, documentation and report under) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 306.8 Td (open licences \(dataset CC BY 4.0; code Apache-2.0, subject to dependency checks\).) Tj ET
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 294.3 Td (BUDGET \(USD 29,400\)) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 282.6 Td (Lead research and data engineering: $9,000; dataset engineering support: $6,000; independent reviewers) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 272.1 Td (and adjudication: $7,200; red-team/replay support: $2,400; model-evaluation compute: $2,400;) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 261.6 Td (annotation/storage infrastructure: $800; external replication: $1,600. The request funds 12 weeks of) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 251.1 Td (scoped dataset creation, independent quality control and reproducible evaluation. Costs will be tracked) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.70 Tf 46.0 240.6 Td (by work package; no payment or proprietary production infrastructure is included.) Tj ET
+BT 0.100 0.200 0.320 rg /F2 9.20 Tf 46.0 228.1 Td (CURRENT STATUS AND RELATED FUNDING DISCLOSURE) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 216.4 Td (GHOSTCAP is an early alpha with Python runtime instrumentation and a synthetic workflow demo; reported pilot) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 206.3 Td (evidence includes 13/13 synthetic live-HTTP cases and three synthetic model-in-loop tasks using Qwen3 4B.) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 196.2 Td (These are prototype tests, not an existing 300-case dataset, independent audit, production deployment or) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 186.1 Td (completed judge benchmark. Spiral \(broader open-source execution-assurance work, $100,000 request\) and) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 176.0 Td (Alphabell \(AI-improves-AI experiment, $7,500 request\) are pending; Alphabell has not confirmed email as a) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 165.9 Td (formal application. TRACE-300 is a distinct dataset/evaluation deliverable. Any overlap in costs or funded) Tj ET
+BT 0.120 0.150 0.190 rg /F1 8.40 Tf 46.0 155.8 Td (work will be disclosed and not charged twice.) Tj ET
+0.72 0.77 0.83 RG 0.5 w 46 31 m 566 31 l S
+BT 0.35 0.40 0.47 rg /F1 7 Tf 46 19 Td (Public repo: github.com/Prakash-codeMaker/llm-safety-evaluator | Synthetic demo: ghostcap-agentic-web-2027.vercel.app) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+8531
+%%EOF
