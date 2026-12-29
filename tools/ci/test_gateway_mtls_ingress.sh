@@ -171,11 +171,8 @@ export GHOSTCAP_PROVIDER_API_KEY_CI="$CI_PROVIDER_API_KEY"
 export GHOSTCAP_FAKE_UPSTREAM_RECORD="$FAKE_UPSTREAM_RECORD"
 
 python - <<'PY'
-import os
-import ssl
-import subprocess
-import time
 import base64
+import hashlib
 import json
 import os
 import ssl
@@ -326,13 +323,13 @@ assert [item["event_type"] for item in provider_events] == [
 request_payload = provider_events[0]["payload"]
 response_payload = provider_events[1]["payload"]
 assert base64.b64decode(request_payload["request_body_b64"]) == provider_body
-assert request_payload["request_body_sha256"] == __import__("hashlib").sha256(provider_body).hexdigest()
+assert request_payload["request_body_sha256"] == hashlib.sha256(provider_body).hexdigest()
 assert request_payload["capture_boundary"].startswith("independent provider egress proxy")
 assert request_payload["provider_credential"].startswith("injected from proxy-only secret")
 assert "Authorization" in request_payload["upstream_request_headers"]
 assert provider_events[1]["payload"]["request_event_hash"] == provider_events[0]["event_hash"]
 assert base64.b64decode(response_payload["response_body_b64"]) == provider_response_body
-assert response_payload["response_body_sha256"] == __import__("hashlib").sha256(provider_response_body).hexdigest()
+assert response_payload["response_body_sha256"] == hashlib.sha256(provider_response_body).hexdigest()
 assert response_payload["provider_http_status"] == 200
 assert provider_checkpoint["sequence"] == 2
 assert provider_api_key not in repr(provider_events)
