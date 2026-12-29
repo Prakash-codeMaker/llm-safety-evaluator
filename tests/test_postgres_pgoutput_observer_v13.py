@@ -1939,7 +1939,9 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             observer.slot_name,
             evidence_dsn=promoted_evidence_dsn,
             evidence_schema=self.evidence_schema,
-            allow_same_evidence_server_for_testing=True,
+            # The evidence DSN points to the third PostgreSQL container. Keep
+            # the production server-separation guard enabled after promotion too.
+            allow_same_evidence_server_for_testing=False,
             failover_slot=failover_slots_supported,
         )
 
