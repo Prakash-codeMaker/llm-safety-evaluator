@@ -131,6 +131,22 @@ jobs:
           python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
+      - name: Run GHOSTCAP order/refund vertical slice with separate evidence server
+        env:
+          GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
+          GHOSTCAP_VERTICAL_SLICE_REPORT: artifacts/ghostcap-postgres-order-refund-vertical-slice.json
+        run: |
+          python -m unittest \
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_ghostcap_order_refund_vertical_slice \
+            -v
+      - name: Upload GHOSTCAP order/refund vertical-slice report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-postgres-order-refund-vertical-slice
+          path: artifacts/ghostcap-postgres-order-refund-vertical-slice.json
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Run real evidence pg_dump/pg_restore recovery drill
         env:
           GHOSTCAP_RUN_EVIDENCE_BACKUP_RESTORE_DRILL: "1"
