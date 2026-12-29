@@ -97,7 +97,7 @@ This means the selected public run packages contain archive availability metadat
 
 The latest workflow also generates a descriptive dependency-aware inventory from the 180-run lineage manifest. It groups TraceTrial's derived trace representations into their recorded source lineage and groups the six business-simulator files into one same-producer trust domain per run. It does not infer independence for unlinked channels, consume historical scores as labels, or produce task-level PASS/FAIL/UNKNOWN predictions.
 
-The reference audit is documented in [the dependency-aware lineage report](../../docs/DEPENDENCY_AWARE_LINEAGE_AUDIT_2026-12-29.md). The workflow artifact includes the machine-readable summary, per-run CSV and an 80-case score/model-masked reviewer template. Native trace content may reveal harness identity, so this template is not guaranteed fully blind. The workflow does not publish a moderator key.
+The reference audit is documented in [the dependency-aware lineage report](../../docs/DEPENDENCY_AWARE_LINEAGE_AUDIT_2026-12-29.md). The workflow artifact includes the machine-readable summary, per-run CSV, an 80-case reviewer template and a pseudonymised evidence packet. Literal model/harness IDs and sample IDs are tokenised in the packet; source event formats may still reveal harness identity, so review is partially masked rather than guaranteed fully blind. The packet excludes historical scores and gold labels and includes transformed-file hashes. The workflow does not publish a moderator key.
 
 ### Novelty and interpretation
 
