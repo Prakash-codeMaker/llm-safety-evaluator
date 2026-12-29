@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import concurrent.futures
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -754,6 +755,9 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         *,
         failover_slot: bool = False,
         external_evidence_admin_dsn: str | None = None,
+        leadership_epoch: int | None = None,
+        leader_id: str | None = None,
+        leadership_token: str | None = None,
     ):
         from psycopg import sql
         from psycopg.conninfo import make_conninfo
@@ -805,6 +809,25 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             password=evidence_password,
         )
         slot_name = "gcap_anc_" + suffix
+        if leadership_epoch is not None:
+            with psycopg.connect(self.config.observer_dsn) as connection:
+                source_system_id = connection.execute(
+                    f'SELECT value FROM "{self.schema}".ghostcap_source_meta '
+                    "WHERE key = 'source_system_id'"
+                ).fetchone()[0]
+            with psycopg.connect(self.evidence_admin_dsn) as connection:
+                connection.execute(
+                    f'INSERT INTO "{self.evidence_schema}".leadership_authorizations '
+                    "(source_system_id, leadership_epoch, leader_id, token_sha256, expires_at, updated_utc) "
+                    "VALUES (%s, %s, %s, %s, clock_timestamp() + interval '1 day', %s)",
+                    (
+                        source_system_id,
+                        leadership_epoch,
+                        leader_id,
+                        hashlib.sha256(leadership_token.encode("utf-8")).hexdigest(),
+                        "2026-12-29T00:00:00Z",
+                    ),
+                )
         self.created_slots.append(slot_name)
         return DurablePostgresPgoutputObserver(
             self.config.observer_dsn,
@@ -819,6 +842,9 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 external_evidence_admin_dsn is None
             ),
             failover_slot=failover_slot,
+            leadership_epoch=leadership_epoch,
+            leader_id=leader_id,
+            leadership_token=leadership_token,
         )
 
     def _durable_observer(self):
