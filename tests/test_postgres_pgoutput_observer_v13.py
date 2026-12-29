@@ -134,6 +134,15 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                             sql.Identifier(wal_burn_database)
                         )
                     )
+            restore_database = getattr(self, "restore_evidence_database", None)
+            if restore_database:
+                from psycopg import sql
+                with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+                    connection.execute(
+                        sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                            sql.Identifier(restore_database)
+                        )
+                    )
             evidence_database = getattr(self, "evidence_database", None)
             evidence_role = getattr(self, "evidence_role", None)
             if evidence_database or evidence_role:
@@ -1316,6 +1325,139 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             ).fetchone()
         self.assertEqual(after, slot)
         self.assertEqual(parse_lsn(after[2]), parse_lsn(checkpoint_before["acknowledged_lsn"]))
+
+    @unittest.skipUnless(
+        os.environ.get("GHOSTCAP_RUN_EVIDENCE_BACKUP_RESTORE_DRILL") == "1",
+        "run only against the disposable PostgreSQL backup/restore CI instance",
+    )
+    def test_restored_external_evidence_backup_recovers_checkpoint_and_receipt(self):
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            DurablePostgresPgoutputObserver,
+        )
+
+        observer = self._anchored_observer()
+        observer.initialize(bootstrap_evidence_anchor=True)
+        initial_checkpoint = observer.store.path.read_text(encoding="utf-8")
+
+        self._commit()
+        receipt = observer.observe(self.dispatch, self.result)
+        latest_state = observer.store.load()
+        self.assertEqual(latest_state["checkpoint_generation"], 1)
+        self.assertEqual(latest_state["last_receipt"], receipt)
+
+        container = os.environ.get("GHOSTCAP_POSTGRES_CONTAINER", "ghostcap-postgres")
+        admin_conninfo = conninfo_to_dict(ADMIN_DSN)
+        admin_user = admin_conninfo.get("user", "postgres")
+        admin_password = admin_conninfo.get("password")
+        self.assertTrue(admin_password, "containerized PostgreSQL backup requires a password")
+
+        # Use the pg_dump binary shipped with the exact PostgreSQL matrix image,
+        # avoiding client/server major-version skew on the GitHub runner.
+        dump = subprocess.run(
+            [
+                "docker", "exec", "--env", f"PGPASSWORD={admin_password}",
+                container, "pg_dump", "--host=127.0.0.1",
+                "--username", admin_user, "--format=custom",
+                "--dbname", self.evidence_database,
+            ],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(
+            dump.returncode, 0,
+            dump.stderr.decode("utf-8", errors="replace"),
+        )
+        self.assertGreater(len(dump.stdout), 0, "pg_dump produced an empty backup")
+
+        # Remove the original evidence database before restoring. The only
+        # evidence copy available to the recovery path is now the dump.
+        self.restore_evidence_database = "gcap_restore_" + uuid.uuid4().hex[:10]
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+            connection.execute(
+                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
+                    sql.Identifier(self.evidence_database)
+                )
+            )
+            connection.execute(
+                sql.SQL("CREATE DATABASE {}").format(
+                    sql.Identifier(self.restore_evidence_database)
+                )
+            )
+
+        restore = subprocess.run(
+            [
+                "docker", "exec", "-i", "--env", f"PGPASSWORD={admin_password}",
+                container, "pg_restore", "--exit-on-error", "--no-owner",
+                "--host=127.0.0.1", "--username", admin_user,
+                "--dbname", self.restore_evidence_database,
+            ],
+            input=dump.stdout,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(
+            restore.returncode, 0,
+            restore.stderr.decode("utf-8", errors="replace"),
+        )
+
+        # Reconnect through the restricted evidence-writer identity, not the
+        # administrator used to create and restore the database.
+        writer_conninfo = conninfo_to_dict(self.evidence_dsn)
+        restored_evidence_dsn = make_conninfo(
+            ADMIN_DSN,
+            dbname=self.restore_evidence_database,
+            user=writer_conninfo["user"],
+            password=writer_conninfo["password"],
+        )
+        with psycopg.connect(restored_evidence_dsn) as connection:
+            head = connection.execute(
+                f'SELECT generation, checkpoint_digest, last_call_id '
+                f'FROM "{self.evidence_schema}".checkpoint_anchor_heads'
+            ).fetchone()
+            snapshot_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".checkpoint_snapshots'
+            ).fetchone()[0]
+            archive_count = connection.execute(
+                f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+            ).fetchone()[0]
+        self.assertEqual(
+            tuple(head),
+            (1, latest_state["checkpoint_digest"], self.dispatch["call_id"]),
+        )
+        self.assertEqual(snapshot_count, 2)
+        self.assertEqual(archive_count, 1)
+
+        # Simulate loss/rollback of the local checkpoint after the evidence
+        # database has been restored. Recovery must verify the entire signed
+        # generation chain and latest archive before rebuilding local state.
+        observer.store.path.write_text(initial_checkpoint, encoding="utf-8")
+        restored_observer = DurablePostgresPgoutputObserver(
+            self.config.observer_dsn,
+            self.schema,
+            self.config.publication_name,
+            self.key_file,
+            observer.store.path,
+            observer.slot_name,
+            evidence_dsn=restored_evidence_dsn,
+            evidence_schema=self.evidence_schema,
+            allow_same_evidence_server_for_testing=True,
+        )
+        recovered = restored_observer.initialize()
+        recovered_state = restored_observer.store.load()
+        self.assertEqual(recovered["acknowledged_lsn"], latest_state["acknowledged_lsn"])
+        self.assertEqual(recovered_state, latest_state)
+        self.assertEqual(restored_observer.observe(self.dispatch, self.result), receipt)
+
+        with psycopg.connect(restored_evidence_dsn) as connection:
+            self.assertEqual(
+                connection.execute(
+                    f'SELECT count(*) FROM "{self.evidence_schema}".receipt_archive'
+                ).fetchone()[0],
+                1,
+            )
+
 
     def test_tampered_checkpoint_is_rejected(self):
         from integrations.source_observer.postgres_pgoutput_checkpoint import (
