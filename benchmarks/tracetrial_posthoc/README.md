@@ -93,6 +93,12 @@ The four diagnostic samples cover gpt5.6-sol, grok-4.6, qwen3.8-max, and opus5 (
 
 This means the selected public run packages contain archive availability metadata and hashes but not the referenced native-session files at those paths. The raw DeepSeek/Claude event streams therefore cannot be adjudicated from this release. We cannot tell whether the 37 corresponding missing result events existed in the original native sessions and were lost during normalization, or were absent in those original streams. The seven sampled E6/Codex cases are explicitly marked unavailable with session_file_not_found; the action outcome is still not established.
 
+### Dependency-aware source-lineage audit
+
+The latest workflow also generates a descriptive dependency-aware inventory from the 180-run lineage manifest. It groups TraceTrial's derived trace representations into their recorded source lineage and groups the six business-simulator files into one same-producer trust domain per run. It does not infer independence for unlinked channels, consume historical scores as labels, or produce task-level PASS/FAIL/UNKNOWN predictions.
+
+The reference audit is documented in [the dependency-aware lineage report](../../docs/DEPENDENCY_AWARE_LINEAGE_AUDIT_2026-12-29.md). The workflow artifact includes the machine-readable summary, per-run CSV and an 80-case score/model-masked reviewer template. Native trace content may reveal harness identity, so this template is not guaranteed fully blind. The workflow does not publish a moderator key.
+
 ### Novelty and interpretation
 
 TraceTrial's own E6 task verifier already requires both the initial model-visible result and a correlated native post-tool result, including call-ID correlation and trace completeness. GHOSTCAP's generic structure validator is therefore an interoperability/smoke check, not a novel result by itself. TraceTrial also directly overlaps O1 hook-audit reconciliation and G2 multi-channel guardrail consistency; these are not claimed as novel contributions.
