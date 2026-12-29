@@ -1291,7 +1291,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
 
         self.assertIsNotNone(slot, "PostgreSQL should retain the lost slot's catalog row")
         self.assertEqual(slot[0], "lost")
-        self.assertEqual(slot[2], checkpoint_before["acknowledged_lsn"])
+        self.assertEqual(parse_lsn(slot[2]), parse_lsn(checkpoint_before["acknowledged_lsn"]))
 
         # The production health path must expose WAL loss as a hard failure,
         # not as a low-headroom warning or a missing-slot condition.
