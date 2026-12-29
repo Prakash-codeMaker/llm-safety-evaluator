@@ -78,3 +78,12 @@ These are technical alignments, not claims of employment eligibility, referral, 
 ## Current limitations
 
 Synthetic cases are authored; they are not representative samples of production usage. Source authority and independence groups are fixture declarations. The WitnessBench evaluator does not cryptographically verify signatures. Human labels have not been independently adjudicated. No fair competitor baseline, production-provider integration, or real-agent monitor-tampering experiment is yet claimed.
+
+
+## Reproducibility status — 29 December 2026
+
+The public unlabelled pilot completed on Python 3.10.22, 3.11.18, and 3.12.16. Each run executed the 60-case package and 80 deterministic fault interventions, including the 19-test metamorphic/regression suite. The native GHOSTCAP trace-contract adapter returned `strict_success=true` on all 60 fixture traces. Decision-bearing outputs were identical across the three Python versions.
+
+The same commit passed the broader unit/API/runtime test matrix, CodeQL, secret scanning, and Python code analysis. The repository-wide dependency audit remains failed on Pillow 13.0.0 / CVE-2026-137940.
+
+This is execution and cross-version reproducibility evidence only. It is not human adjudication, a real-agent experiment, external replication, a baseline comparison, or evidence of production safety. See the [execution report](../benchmarks/witnessbench_v0_1/EXECUTION_REPORT_2026-12-29.md) for run identifiers and hashes.
