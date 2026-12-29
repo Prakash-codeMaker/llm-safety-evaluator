@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import unittest
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.gateway_audit_service import GatewayAuditClient
@@ -14,7 +15,10 @@ class GatewayAuditClientTlsTests(unittest.TestCase):
     def setUp(self) -> None:
         key = Ed25519PrivateKey.generate()
         self.public_key_b64 = base64.b64encode(
-            key.public_key().public_bytes_raw()
+            key.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
         ).decode("ascii")
         self.token = "gateway-client-token-" + ("x" * 48)
 
