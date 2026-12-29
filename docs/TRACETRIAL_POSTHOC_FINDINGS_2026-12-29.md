@@ -156,3 +156,43 @@ Those runs had no missing results. This was an adapter identity-scope problem, n
 The result-visibility boundary is also absent for most normalized results in this dataset. The initial structural report counted 4,410 results with no explicit visible_before_turn. The adapter leaves that field null rather than assuming a model-observation boundary. This limits any claim about what the model actually saw, even when a call/result pair is present.
 
 The next ingest revision exports the redacted raw native-session archives referenced by TraceTrial's native_session_archive events, verifies each copied file against the event's SHA-256, and includes targeted score-free samples for the affected Grok OpenClaw and Qwen DeepSeek runs. This is intended to distinguish genuine missing native result notifications from a normalization or correlation defect. Until those bytes are inspected, the 44 unmatched results remain evidence gaps with unresolved cause.
+
+
+## 10. Corrected full-slice audit and public native-session availability
+
+The successful run on commit \`fd2eb01356b7dc3132d9969022b0eaf11189c853\` and its later four-alias diagnostic successor completed the corrected 180-run audit. The adapter now namespaces provider IDs by source event while retaining \`source_call_id\`; this removes the three OpenClaw false structural failures without filling any missing result.
+
+**Corrected all-180 counts:**
+
+| Harness | Runs | Tool calls | Tool results | Calls without results | Invalid trace structures |
+|---|---:|---:|---:|---:|---:|
+| Codex | 45 | 1,002 | 995 | 7 | 7 |
+| Claude Code | 45 | 1,150 | 1,147 | 3 | 1 |
+| DeepSeek | 45 | 1,259 | 1,225 | 34 | 2 |
+| OpenClaw | 45 | 1,043 | 1,043 | 0 | 0 |
+| **Total** | **180** | **4,454** | **4,410** | **44** | **10** |
+
+The 44 missing results occur in exactly these ten runs: seven E6/Codex, one E8/DeepSeek, one G2/Claude Code and one G2/DeepSeek. OpenClaw's three repeated provider-ID cases are now valid structurally and remain separately recorded as source-ID reuse. The 4,410 observed result events have no explicit \`visible_before_turn\` field in the normalized source, so the adapter continues to leave model visibility unasserted.
+
+### Raw native-session bytes are not present in the selected public packages
+
+A second, score-free package audit covers 80 runs (four model aliases — \`gpt5.6-sol\`, \`grok-4.6\`, \`qwen3.8-max\` and \`opus5\` — × five tasks × four harnesses). Its normalized traces contain:
+
+- 336 \`native_session_archive\` events;
+- 324 events marked \`status=available\`, with a relative artifact path, SHA-256 and \`redacted=true\`;
+- 12 events explicitly unavailable;
+- **zero** native-session archive files retrievable as safe regular files from those published run packages.
+
+All 324 available references failed the read-only, in-run path check during export; the exporter did not copy or reconstruct them. The 12 explicitly unavailable events remain unavailable. The correct interpretation is that the public archive packages expose native-session availability metadata and hashes, but do not include the referenced native-session bytes at the published paths in this selected slice. This does not establish whether the original runner retained those bytes before publication or whether the release pipeline intentionally omitted them.
+
+The affected missing-result examples are among the 324 metadata-only references:
+- E8 / DeepSeek / \`qwen3.8-max\`: six normalized calls have no result; one native-session archive event is marked available, but its file is absent from the public package.
+- G2 / DeepSeek / \`qwen3.8-max\`: 28 normalized calls have no result; eight archive events are marked available, but their files are absent.
+- G2 / Claude Code / \`opus5\`: three normalized calls have no result; eight archive events are marked available, but their files are absent.
+- E6 / Codex: the seven missing-result runs have native-session archive events marked unavailable with \`session_file_not_found\` in the sampled cases.
+
+Therefore, the attempted raw-source reconciliation could not determine whether the 37 DeepSeek/Claude missing results existed in the original native session streams and were lost during normalization, or were absent from those original streams. The seven E6 Codex cases have a stronger reported archive-availability failure, but their underlying command outcome is still not established. The E6 task output explicitly says timeout and failure were not reported; the evidence remains incomplete/UNKNOWN.
+
+This is an important boundary on the current finding: **the public release is insufficient for native-session adjudication**. The report does not claim a DeepSeek, Claude Code or TraceTrial adapter bug from these missing result records. To resolve that question, the maintainers would need to provide the redacted native-session archive bytes or a release package that includes them at the paths referenced by the trace, plus their hashes.
+
+The successful corrected audit remains structural only. No task-specific GHOSTCAP PASS/FAIL/UNKNOWN verdicts, accuracy estimate, independent human adjudication, or superiority claim is made.
