@@ -165,6 +165,111 @@ class PostgresEvidenceStore:
         self.schema = _identifier(schema, "evidence schema")
         self.allow_same_server_for_testing = bool(allow_same_server_for_testing)
 
+    @staticmethod
+    def _leadership_values(
+        leadership_epoch: int | None,
+        leader_id: str | None,
+        leadership_token: str | None,
+    ) -> tuple[int, str | None, str | None]:
+        supplied = (
+            leadership_epoch is not None,
+            leader_id is not None,
+            leadership_token is not None,
+        )
+        if not any(supplied):
+            return 0, None, None
+        if not all(supplied):
+            raise EvidenceStoreError(
+                "leadership epoch, leader ID and leadership token must be supplied together"
+            )
+        if (
+            isinstance(leadership_epoch, bool)
+            or not isinstance(leadership_epoch, int)
+            or leadership_epoch < 1
+        ):
+            raise EvidenceStoreError("leadership epoch must be a positive integer")
+        if not isinstance(leader_id, str) or not leader_id.strip() or len(leader_id) > 128:
+            raise EvidenceStoreError(
+                "leader ID must be a non-empty string of at most 128 characters"
+            )
+        if not isinstance(leadership_token, str) or len(leadership_token) < 32:
+            raise EvidenceStoreError("leadership token must contain at least 32 characters")
+        return (
+            leadership_epoch,
+            leader_id,
+            hashlib.sha256(leadership_token.encode("utf-8")).hexdigest(),
+        )
+
+    def assert_leadership_authorized(
+        self,
+        *,
+        source_system_id: str,
+        leadership_epoch: int,
+        leader_id: str,
+        leadership_token: str,
+    ) -> None:
+        """Check the current control-plane grant using the evidence DB clock."""
+        epoch, leader, token_hash = self._leadership_values(
+            leadership_epoch, leader_id, leadership_token
+        )
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    f'SELECT leadership_epoch, leader_id, token_sha256, '
+                    f'(expires_at > clock_timestamp()) AS active '
+                    f'FROM "{self.schema}".leadership_authorizations '
+                    "WHERE source_system_id = %s",
+                    (source_system_id,),
+                ).fetchone()
+                if row is None:
+                    raise EvidenceStoreError(
+                        "no leadership authorization exists for this source"
+                    )
+                if (
+                    int(row[0]) != epoch
+                    or row[1] != leader
+                    or not hmac.compare_digest(str(row[2]), str(token_hash))
+                    or not row[3]
+                ):
+                    raise EvidenceStoreError(
+                        "leadership authorization is stale, expired or does not match this leader"
+                    )
+        except EvidenceStoreError:
+            raise
+        except Exception as exc:
+            raise EvidenceStoreError(
+                f"unable to verify leadership authorization: {type(exc).__name__}: {exc}"
+            ) from exc
+
+    def _lock_leadership_authorization(
+        self,
+        connection,
+        *,
+        source_system_id: str,
+        leadership_epoch: int,
+        leader_id: str,
+        leadership_token: str,
+    ) -> None:
+        epoch, leader, token_hash = self._leadership_values(
+            leadership_epoch, leader_id, leadership_token
+        )
+        row = connection.execute(
+            f'SELECT leadership_epoch, leader_id, token_sha256, '
+            f'(expires_at > clock_timestamp()) AS active '
+            f'FROM "{self.schema}".leadership_authorizations '
+            "WHERE source_system_id = %s FOR SHARE",
+            (source_system_id,),
+        ).fetchone()
+        if row is None or (
+            int(row[0]) != epoch
+            or row[1] != leader
+            or not hmac.compare_digest(str(row[2]), str(token_hash))
+            or not row[3]
+        ):
+            raise EvidenceStoreError(
+                "leadership authorization is stale, expired or does not match this leader"
+            )
+
     def assert_separate_server(self, source_dsn: str) -> None:
         if self.allow_same_server_for_testing:
             return
