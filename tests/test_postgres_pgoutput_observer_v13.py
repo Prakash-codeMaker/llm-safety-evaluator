@@ -579,10 +579,7 @@ print("COMMITTED", flush=True)
         # Both independent source transactions committed before the observer
         # opened its bounded WAL window. The implementation must not claim
         # that this multi-XID window represents either call.
-        from integrations.source_observer.postgres_pgoutput_checkpoint import (
-            CheckpointError,
-        )
-        with self.assertRaisesRegex(CheckpointError, "multiple XIDs"):
+        with self.assertRaisesRegex(SourceObserverError, "multiple XIDs"):
             observer.observe(dispatches[0], results[0])
 
         self.assertEqual(observer.store.load(), checkpoint_before)
