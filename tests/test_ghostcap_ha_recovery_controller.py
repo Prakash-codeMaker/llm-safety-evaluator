@@ -142,6 +142,24 @@ class FakeWriteGate:
         self.calls.append(("verify_open",))
         return self.verify_result
 
+    def close_writes(self, recovery_plan, grant, *, idempotency_key):
+        self.calls.append(("close", idempotency_key))
+        return WriteGateEvidence(
+            request_id=recovery_plan.request_id,
+            source_system_id=recovery_plan.source_system_id,
+            target_id=recovery_plan.candidate_primary_target,
+            leader_id=recovery_plan.candidate_leader_id,
+            epoch=recovery_plan.next_epoch,
+            provider="fake-write-router",
+            operation_id="router-close-op-1",
+            state="closed",
+            proof_sha256=PROOF,
+        )
+
+    def verify_writes_closed(self, recovery_plan, grant, evidence):
+        self.calls.append(("verify_closed",))
+        return True
+
 
 class FencingRecoveryControllerTests(unittest.TestCase):
     def setUp(self):
@@ -232,6 +250,8 @@ class FencingRecoveryControllerTests(unittest.TestCase):
         with self.assertRaises(RecoveryBlocked) as caught:
             self.execute()
         self.assertEqual(caught.exception.phase, "write_gate")
+        self.assertTrue(caught.exception.write_gate_close_confirmed)
+        self.assertIn("close", [call[0] for call in self.gate.calls])
         self.assertNotIn("recovery_completed", self.event_types())
         self.assertEqual(self.event_types()[-1], "recovery_blocked")
 
@@ -265,6 +285,49 @@ class FencingRecoveryControllerTests(unittest.TestCase):
             self.assertEqual(len(event.payload_sha256), 64)
             self.assertNotIn("leadership_token", event.payload)
             self.assertNotIn("token", event.payload)
+
+    def test_uncertain_gate_open_is_closed_before_returning_blocked(self):
+        class GateTimeoutAfterOpen(FakeWriteGate):
+            def open_writes(self, recovery_plan, grant, *, idempotency_key):
+                self.calls.append(("open_timeout", idempotency_key))
+                raise TimeoutError("provider timed out after applying request")
+
+        gate = GateTimeoutAfterOpen()
+        with self.assertRaises(RecoveryBlocked) as caught:
+            self.execute(write_gate=gate)
+        self.assertEqual(caught.exception.phase, "write_gate")
+        self.assertTrue(caught.exception.write_gate_close_confirmed)
+        self.assertIn("close", [call[0] for call in gate.calls])
+
+    def test_gate_close_failure_is_reported_as_unconfirmed(self):
+        class CannotConfirmClose(FakeWriteGate):
+            def verify_writes_closed(self, recovery_plan, grant, evidence):
+                self.calls.append(("verify_closed",))
+                return False
+
+        self.gate = CannotConfirmClose(verify=False)
+        with self.assertRaises(RecoveryBlocked) as caught:
+            self.execute()
+        self.assertFalse(caught.exception.write_gate_close_confirmed)
+        blocked = self.audit.events[-1]
+        self.assertEqual(blocked.event_type, "recovery_blocked")
+        self.assertIs(blocked.payload["write_gate_close_confirmed"], False)
+
+    def test_final_audit_failure_closes_write_gate(self):
+        class FailCompletionAudit(Audit):
+            def append(self, event):
+                if event.event_type == "recovery_completed":
+                    raise OSError("final audit append failed")
+                super().append(event)
+
+        audit = FailCompletionAudit()
+        with self.assertRaises(RecoveryBlocked) as caught:
+            self.execute(audit=audit)
+        self.assertTrue(caught.exception.write_gate_close_confirmed)
+        self.assertIn(
+            "write_gate_closed_after_block",
+            [event.event_type for event in audit.events],
+        )
 
     def test_old_primary_must_remain_fenced_after_grant_issuance(self):
         controller = self.controller
