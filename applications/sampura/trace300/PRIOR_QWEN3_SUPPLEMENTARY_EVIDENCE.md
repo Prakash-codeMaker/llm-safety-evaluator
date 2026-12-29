@@ -25,6 +25,6 @@ Accordingly:
 ## Source provenance
 - `qwen3-local-cpu-run.zip`: SHA-256 `8ca054b502eed0d514a194c88327b87cc27eae68d00285b74304d6b2ef4e50a5`.
 - `qwen3-textbased-third-run.zip`: SHA-256 `4c6a45ec56e5b856f53a123d43b4e864efc4b65a90f3e8a343ca7d0e8e928d17`.
-- Normalized review bundle: `TRACE300_Prior_Qwen3_Evidence_v0.1.zip`, SHA-256 `e58a7dbd01edd9b043cba4c0c9c787f9beb48d0479aae88818f1b4b7a83ace41`.
+- Normalized review bundle: `TRACE300_Prior_Qwen3_Evidence_v0.1.zip`, SHA-256 `1ac71ed15fef952fa10a8160d374383bf5c8e65371c81b47d58e791a68b9216b`.
 
 The separate supplementary bundle preserves the 18 observable text transcripts, sandbox event logs, final states, verifier outputs, source archive hashes, and a review index. It explicitly marks every record as supplementary-only and not independently annotated.
