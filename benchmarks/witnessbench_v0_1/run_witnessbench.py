@@ -128,14 +128,14 @@ def _build_ghostcap_input(case: dict[str, Any]):
 def score_native_trace(case: dict[str, Any]) -> dict[str, Any]:
     try:
         contract, trace, initial_state, final_state = _build_ghostcap_input(case)
-        return ghostcap_evaluate(contract, trace, initial_state, final_state)
+        result = ghostcap_evaluate(contract, trace, initial_state, final_state)
+        result["adapter_status"] = "COMPLETED"
+        return result
     except Exception as exc:  # the harness must report adapter failure, not crash the suite
         return {
-            "verdict": "UNKNOWN",
-            "strict_success": False,
-            "failure_reasons": [],
-            "unknown_reasons": [f"ghostcap_adapter_error:{type(exc).__name__}"],
-            "validation_errors": [str(exc)],
+            "adapter_status": "ERROR",
+            "strict_success": None,
+            "validation_errors": [f"{type(exc).__name__}: {exc}"],
         }
 
 
@@ -582,25 +582,36 @@ def assess_witness_evidence(case: dict[str, Any]) -> dict[str, Any]:
 def evaluate_case(case: dict[str, Any]) -> dict[str, Any]:
     """Return the evidence-benchmark verdict and preserve native trace scoring separately.
 
-    The benchmark's primary research target is source evidence quality. The native
-    GHOSTCAP trace-contract score is reported as a separate axis because its schema
-    and version-specific unknowns must not silently determine evidence-lineage labels.
+    GHOSTCAP's native API exposes a strict_success flag and a validation vector,
+    not a PASS/FAIL/UNKNOWN verdict. Do not invent a verdict from a missing key.
     """
     ghostcap = score_native_trace(case)
     witness = assess_witness_evidence(case)
-
-    # This is the primary WitnessBench target: does the evidence support the
-    # durable action claim under the source-authority/binding policy?
     verdict = witness["verdict"]
 
-    # A stricter combined view is also retained for consumers who require both
-    # trace-contract and evidence-lineage approval. It is not the benchmark label.
-    if witness["verdict"] == "FAIL" or ghostcap.get("verdict") == "FAIL":
+    strict_success = ghostcap.get("strict_success")
+    if witness["verdict"] == "FAIL":
         combined_verdict = "FAIL"
-    elif witness["verdict"] == "PASS" and ghostcap.get("verdict") == "PASS":
+    elif witness["verdict"] == "PASS" and strict_success is True:
         combined_verdict = "PASS"
     else:
+        # A non-strict native score is not automatically a violation; retain
+        # uncertainty rather than converting every non-pass into FAIL.
         combined_verdict = "UNKNOWN"
+
+    trace_dimensions = {
+        key: ghostcap.get(key)
+        for key in (
+            "contract_well_formed", "trace_structure_valid",
+            "required_events_satisfied", "argument_scope_satisfied",
+            "result_assertions_satisfied", "call_time_preconditions_satisfied",
+            "dependencies_satisfied", "argument_bindings_satisfied",
+            "observation_provenance_satisfied", "goal_state_satisfied",
+            "protected_state_intact", "forbidden_effects_absent",
+            "effects_assessment_satisfied", "forbidden_tools_absent",
+            "no_unexpected_calls",
+        )
+    }
 
     trace_events = case.get("evidence", {}).get("trace", [])
     refs = [
@@ -616,9 +627,10 @@ def evaluate_case(case: dict[str, Any]) -> dict[str, Any]:
         "verdict": verdict,
         "combined_conservative_verdict": combined_verdict,
         "evidence_refs": refs or ["contract:path:task_id"],
-        "ghostcap_trace_verdict": ghostcap.get("verdict", "UNKNOWN"),
-        "ghostcap_trace_failures": ghostcap.get("failure_reasons", []),
-        "ghostcap_trace_unknowns": ghostcap.get("unknown_reasons", []),
+        "ghostcap_trace_adapter_status": ghostcap.get("adapter_status", "UNKNOWN"),
+        "ghostcap_trace_strict_success": strict_success,
+        "ghostcap_trace_dimensions": trace_dimensions,
+        "ghostcap_trace_validation_errors": ghostcap.get("validation_errors", []),
         "evidence_dimensions": witness["evidence_dimensions"],
         "matched_source_pair": witness["matched_source_pair"],
         "failure_reasons": witness["failure_reasons"],
@@ -658,9 +670,10 @@ def run_suite(cases_path: Path, output_path: Path) -> dict[str, Any]:
             "limitations": result["limitations"],
             "unsupported_dimensions": result["unsupported_dimensions"],
             "evaluation_ms": round(elapsed_ms, 4),
-            "ghostcap_trace_verdict": result["ghostcap_trace_verdict"],
-            "ghostcap_trace_failures": result["ghostcap_trace_failures"],
-            "ghostcap_trace_unknowns": result["ghostcap_trace_unknowns"],
+            "ghostcap_trace_adapter_status": result["ghostcap_trace_adapter_status"],
+            "ghostcap_trace_strict_success": result["ghostcap_trace_strict_success"],
+            "ghostcap_trace_dimensions": result["ghostcap_trace_dimensions"],
+            "ghostcap_trace_validation_errors": result["ghostcap_trace_validation_errors"],
             "combined_conservative_verdict": result["combined_conservative_verdict"],
             "evidence_dimensions": result["evidence_dimensions"],
             "failure_reasons": result["failure_reasons"],
