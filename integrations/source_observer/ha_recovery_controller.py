@@ -261,7 +261,7 @@ class WriteTrafficGate(Protocol):
     def verify_writes_open(
         self, plan: RecoveryPlan, grant: LeadershipGrant, evidence: WriteGateEvidence
     ) -> bool:
-        """Re-query live routing/authorization state and verify the exact target."""
+        """Verify exact target/epoch and that the issued grant is still active."""
 
     def close_writes(
         self,
@@ -270,7 +270,7 @@ class WriteTrafficGate(Protocol):
         *,
         idempotency_key: str,
     ) -> WriteGateEvidence:
-        """Fail closed after an uncertain or partially completed gate-open action."""
+        """Fail closed out of band; this operation must remain available on grant expiry."""
 
     def verify_writes_closed(
         self, plan: RecoveryPlan, grant: LeadershipGrant, evidence: WriteGateEvidence
@@ -716,6 +716,7 @@ class FencingRecoveryController:
                             "epoch": plan.next_epoch,
                             "proof_sha256": close_evidence.proof_sha256,
                         },
+                        scope=f"{phase}:{close_evidence.operation_id}",
                     )
                 self._emit(
                     audit, plan, "recovery_blocked", phase,
@@ -726,6 +727,7 @@ class FencingRecoveryController:
                         "automatic_unfence_attempted": False,
                         "write_gate_close_confirmed": write_gate_close_confirmed,
                     },
+                    scope=f"{phase}:{type(exc).__name__}:{write_gate_close_confirmed}",
                 )
                 audit_recorded = True
             except Exception:
