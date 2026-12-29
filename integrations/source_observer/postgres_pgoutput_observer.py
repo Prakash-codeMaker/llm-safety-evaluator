@@ -188,6 +188,9 @@ class PostgresPgoutputObservation:
         self.database_name: str | None = None
         self.app_role: str | None = None
         self.expected_inventory: tuple = ()
+        # Rows peeked and fully validated for the one receipt currently being
+        # persisted. They are consumed only after the signed checkpoint is durable.
+        self._pending_ack_rows: list[tuple[str, str, bytes]] | None = None
 
     def _verify_publication(self) -> tuple:
         assert self.connection is not None
@@ -426,20 +429,68 @@ class PostgresPgoutputObservation:
             ) from exc
 
     def acknowledge(self, upto_lsn: str) -> str:
-        """Advance a persistent slot only after its signed checkpoint is durable."""
+        """Consume only checkpointed WAL and verify the exact slot boundary.
+
+        Persistent observations first peek and validate one complete XID. The
+        caller invokes this method only after the external evidence transaction
+        and local signed checkpoint are durable. Using get_binary_changes here
+        makes the slot a real logical-decoding consumer (including catalog
+        horizon advancement needed by PostgreSQL failover-slot synchronization)
+        without consuming anything before evidence is durable.
+        """
         if not self.persistent or self.connection is None:
             raise SourceObserverError("slot acknowledgement requires an open persistent slot")
         target = parse_lsn(upto_lsn)
+        if self.source_cursor_before is None:
+            raise SourceObserverError("slot acknowledgement has no captured starting LSN")
+        current = parse_lsn(self.source_cursor_before)
+        if current > target:
+            raise SourceObserverError("persistent slot is already beyond the durable checkpoint")
+        if current == target:
+            self._pending_ack_rows = None
+            return format_lsn(current)
+
         try:
+            options = [
+                "proto_version", "1",
+                "publication_names", self.publication_name,
+            ]
+            # pg_logical_slot_get_binary_changes treats upto_lsn as an exclusive
+            # upper boundary for commit records; adding one byte includes the
+            # receipt's exact commit end LSN but no later transaction.
+            consume_through = format_lsn(target + 1)
+            rows = self.connection.execute(
+                "SELECT lsn::text, xid::text, data "
+                "FROM pg_logical_slot_get_binary_changes("
+                "%s, %s::pg_lsn, NULL::integer, VARIADIC %s::text[])",
+                (self.slot_name, consume_through, options),
+            ).fetchall()
+            consumed = [
+                (str(lsn), str(xid), bytes(data))
+                for lsn, xid, data in rows
+            ]
+            expected = self._pending_ack_rows
+            if expected is not None and consumed != expected:
+                raise SourceObserverError(
+                    "consumed pgoutput records differ from the previously validated peek"
+                )
+            if not consumed:
+                raise SourceObserverError(
+                    "PostgreSQL did not consume the receipt-covered pgoutput transaction"
+                )
             row = self.connection.execute(
-                "SELECT end_lsn::text FROM pg_replication_slot_advance(%s, %s::pg_lsn)",
-                (self.slot_name, upto_lsn),
+                "SELECT confirmed_flush_lsn::text FROM pg_replication_slots "
+                "WHERE slot_name = %s AND slot_type = 'logical'",
+                (self.slot_name,),
             ).fetchone()
             if row is None or row[0] is None:
-                raise SourceObserverError("PostgreSQL did not return a slot acknowledgement LSN")
+                raise SourceObserverError("PostgreSQL logical slot acknowledgement is unavailable")
             acknowledged = str(row[0])
-            if parse_lsn(acknowledged) < target:
-                raise SourceObserverError("PostgreSQL slot acknowledgement stopped before target LSN")
+            if parse_lsn(acknowledged) != target:
+                raise SourceObserverError(
+                    "PostgreSQL logical consumption did not stop at the receipt commit LSN"
+                )
+            self._pending_ack_rows = None
             return acknowledged
         except SourceObserverError:
             raise
@@ -603,7 +654,11 @@ class PostgresPgoutputObservation:
             raise SourceObserverError("provided tool result differs from committed pgoutput context")
         if context.get("tool_result_sha256") != canonical_sha256(tool_result):
             raise SourceObserverError("pgoutput call-context result digest mismatch")
-        return effects, xid, format_lsn(commit.end_lsn), begin.final_lsn
+        consumed_rows = [
+            (str(lsn_text), str(xid_text), bytes(payload))
+            for lsn_text, xid_text, payload in rows[:len(decoded)]
+        ]
+        return effects, xid, format_lsn(commit.end_lsn), begin.final_lsn, consumed_rows
 
     def issue_receipt(self, signing_key, dispatch, tool_result):
         if self.connection is None:
@@ -624,7 +679,7 @@ class PostgresPgoutputObservation:
             "SELECT pg_current_wal_lsn()::text"
         ).fetchone()[0])
         rows = self._read_binary_changes(watermark)
-        effects, xid, commit_lsn, begin_lsn = self._decode_transaction(
+        effects, xid, commit_lsn, begin_lsn, consumed_rows = self._decode_transaction(
             rows,
             dispatch,
             tool_result,
@@ -675,9 +730,12 @@ class PostgresPgoutputObservation:
             "effects": effects,
         }
         try:
-            return sign_source_effect_receipt(payload, signing_key)
+            receipt = sign_source_effect_receipt(payload, signing_key)
         except (TypeError, ValueError) as exc:
             raise SourceObserverError(f"unable to sign pgoutput receipt: {exc}") from exc
+        if self.persistent:
+            self._pending_ack_rows = consumed_rows
+        return receipt
 
     def close(self):
         connection = self.connection
