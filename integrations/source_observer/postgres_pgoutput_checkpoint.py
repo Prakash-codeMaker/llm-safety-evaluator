@@ -228,6 +228,9 @@ class DurablePostgresPgoutputObserver:
         evidence_schema: str = "ghostcap_evidence",
         allow_same_evidence_server_for_testing: bool = False,
         failover_slot: bool = False,
+        leadership_epoch: int | None = None,
+        leader_id: str | None = None,
+        leadership_token: str | None = None,
     ):
         self.observer_dsn = observer_dsn
         self.schema = _identifier(schema, "schema")
@@ -236,6 +239,20 @@ class DurablePostgresPgoutputObserver:
         if not isinstance(failover_slot, bool):
             raise ValueError("failover_slot must be a boolean")
         self.failover_slot = failover_slot
+        leadership_values = (
+            leadership_epoch is not None,
+            leader_id is not None,
+            leadership_token is not None,
+        )
+        if any(leadership_values) and not all(leadership_values):
+            raise ValueError(
+                "leadership_epoch, leader_id and leadership_token must be supplied together"
+            )
+        if any(leadership_values) and evidence_dsn is None:
+            raise ValueError("leadership authorization requires an external evidence store")
+        self.leadership_epoch = leadership_epoch
+        self.leader_id = leader_id
+        self.leadership_token = leadership_token
         self.signing_key = _load_signing_key(signing_key_file)
         self.store = SignedCheckpointStore(checkpoint_file, self.signing_key)
         self.evidence_store = (
@@ -246,6 +263,40 @@ class DurablePostgresPgoutputObserver:
             )
             if evidence_dsn is not None else None
         )
+
+    def _assert_leadership_authorized(
+        self, state: dict[str, Any] | None = None
+    ) -> None:
+        """Fail closed before source-slot or checkpoint mutations for a stale leader."""
+        if self.leadership_epoch is None:
+            return
+        if self.evidence_store is None:
+            raise CheckpointError("leadership authorization requires an external evidence store")
+        source_system_id = (state or {}).get("source_system_id")
+        if not source_system_id:
+            try:
+                import psycopg
+                with psycopg.connect(self.observer_dsn) as connection:
+                    row = connection.execute(
+                        f'SELECT value FROM "{self.schema}".ghostcap_source_meta '
+                        "WHERE key = 'source_system_id'"
+                    ).fetchone()
+                source_system_id = row[0] if row else None
+            except Exception as exc:
+                raise CheckpointError(
+                    f"unable to read source identity for leadership authorization: {type(exc).__name__}"
+                ) from exc
+        if not isinstance(source_system_id, str) or not source_system_id:
+            raise CheckpointError("source system identity is missing for leadership authorization")
+        try:
+            self.evidence_store.assert_leadership_authorized(
+                source_system_id=source_system_id,
+                leadership_epoch=self.leadership_epoch,
+                leader_id=self.leader_id,
+                leadership_token=self.leadership_token,
+            )
+        except EvidenceStoreError as exc:
+            raise CheckpointError(str(exc)) from exc
 
     def _open(self, state: dict[str, Any] | None):
         return PostgresPgoutputObservation(
@@ -379,7 +430,13 @@ class DurablePostgresPgoutputObserver:
             )
             envelope = self.store.sign_envelope(migrated)
             try:
-                self.evidence_store.bootstrap(migrated, envelope["signature_b64"])
+                self.evidence_store.bootstrap(
+                    migrated,
+                    envelope["signature_b64"],
+                    leadership_epoch=self.leadership_epoch,
+                    leader_id=self.leader_id,
+                    leadership_token=self.leadership_token,
+                )
             except EvidenceStoreError as exc:
                 raise CheckpointError(str(exc)) from exc
             self.store.save(migrated)
@@ -544,8 +601,10 @@ class DurablePostgresPgoutputObserver:
     ) -> dict[str, Any]:
         """Create or recover the slot; require explicit opt-in for a new anchor."""
         with self.store.locked():
+            local_state = self.store.load()
+            self._assert_leadership_authorized(local_state)
             state = self._recover_anchored_state(
-                self.store.load(), allow_bootstrap=bootstrap_evidence_anchor
+                local_state, allow_bootstrap=bootstrap_evidence_anchor
             )
             if state is None and self.evidence_store is not None and not bootstrap_evidence_anchor:
                 raise CheckpointError(
@@ -562,7 +621,11 @@ class DurablePostgresPgoutputObserver:
                         envelope = self.store.sign_envelope(state)
                         try:
                             self.evidence_store.bootstrap(
-                                state, envelope["signature_b64"]
+                                state,
+                                envelope["signature_b64"],
+                                leadership_epoch=self.leadership_epoch,
+                                leader_id=self.leader_id,
+                                leadership_token=self.leadership_token,
                             )
                         except EvidenceStoreError as exc:
                             raise CheckpointError(str(exc)) from exc
@@ -629,7 +692,9 @@ class DurablePostgresPgoutputObserver:
         result_digest = canonical_sha256(tool_result)
 
         with self.store.locked():
-            state = self._recover_anchored_state(self.store.load())
+            local_state = self.store.load()
+            self._assert_leadership_authorized(local_state)
+            state = self._recover_anchored_state(local_state)
             if state is None:
                 raise CheckpointError(
                     "checkpoint is not initialized; call initialize() before the source transaction"
@@ -694,6 +759,9 @@ class DurablePostgresPgoutputObserver:
                             receipt=receipt,
                             dispatch_sha256=dispatch_digest,
                             tool_result_sha256=result_digest,
+                            leadership_epoch=self.leadership_epoch,
+                            leader_id=self.leader_id,
+                            leadership_token=self.leadership_token,
                         )
                     except EvidenceStoreError as exc:
                         raise CheckpointError(str(exc)) from exc
