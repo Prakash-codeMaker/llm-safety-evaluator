@@ -85,7 +85,7 @@ class PostgresCaptureToWalV10Tests(unittest.TestCase):
         self.assertTrue(initialized["initialized"])
 
         # Establish the v0.7 state snapshots from actual PostgreSQL row images.
-        with postgres_fixture.psycopg.connect(fixture.config.observer_dsn) as connection:
+        with postgres_fixture.psycopg.connect(postgres_fixture.ADMIN_DSN) as connection:
             before_row = connection.execute(
                 f'SELECT row_b64 FROM "{fixture.schema}".orders WHERE id_b64 = %s',
                 ("T1JELTAwMQ==",),
@@ -170,7 +170,7 @@ class PostgresCaptureToWalV10Tests(unittest.TestCase):
             "orders.ORD-001",
         )
 
-        with postgres_fixture.psycopg.connect(fixture.config.observer_dsn) as connection:
+        with postgres_fixture.psycopg.connect(postgres_fixture.ADMIN_DSN) as connection:
             after_row = connection.execute(
                 f'SELECT row_b64 FROM "{fixture.schema}".orders WHERE id_b64 = %s',
                 ("T1JELTAwMQ==",),
