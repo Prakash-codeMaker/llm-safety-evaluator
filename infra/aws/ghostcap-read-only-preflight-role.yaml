@@ -55,6 +55,6 @@ Outputs:
   TrustedRepository:
     Description: The only trusted repository and branch.
     Value: Prakash-codeMaker/llm-safety-evaluator:ghostcap/v1.8-aws-live-fence-drill
-  PermissionsBoundary:
-    Description: This role grants only STS identity lookup and EC2 Describe operations.
+  PermissionScope:
+    Description: This role grants only STS identity lookup and EC2 Describe operations; this is not an IAM permissions-boundary resource.
     Value: No EC2 state-changing permissions are attached.
