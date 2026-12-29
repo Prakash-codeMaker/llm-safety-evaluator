@@ -2903,7 +2903,7 @@ raise SystemExit("fault injection did not terminate the worker")
         self.assertEqual(archive_row[0], 1)
         self.assertEqual(anchor_row[0], 1)
         self.assertEqual(
-            archive_row[1], receipt["payload_sha256"]
+            archive_row[1], canonical_sha256(receipt)
         )
 
         report = {
