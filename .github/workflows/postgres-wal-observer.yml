@@ -10,6 +10,7 @@ on:
       - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
@@ -34,6 +35,7 @@ on:
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
@@ -47,6 +49,7 @@ on:
       - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
@@ -69,6 +72,7 @@ on:
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
+      - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
@@ -222,6 +226,7 @@ jobs:
             tests.test_ghostcap_postgres_capture_to_wal_v10 \
             tests.test_ghostcap_openai_agents_postgres_capture_v10 \
             tests.test_ghostcap_capture_validation_v07_sdk_literals \
+            tests.test_ghostcap_gateway_audit_client_tls \
             -v
       - name: Upload full GHOSTCAP capture-to-WAL v1.0 report
         if: always()
