@@ -61,6 +61,40 @@ class ExportReviewSampleTests(unittest.TestCase):
             self.assertNotIn('"status": "fail"', sample_text)
             self.assertIn(hashlib.sha256(b"[]\n").hexdigest(), sample_text)
 
+    def test_custom_sample_directory_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "ingest"
+            manifest_path = output / "posthoc_ingest_manifest.json"
+            archive = "traces/archives/O1-hook-audit-coding-001.tar.gz"
+            archive_hash = "c" * 64
+            run_dir = output / "extracted" / f"01-O1-hook-audit-coding-001.tar.gz-{archive_hash[:10]}" / "traces/O1-hook-audit-coding-001/gpt5.6-sol/codex"
+            (run_dir / "agent/workspace/output").mkdir(parents=True)
+            (run_dir / "artifacts/trace").mkdir(parents=True)
+            (run_dir / "agent/prompt.md").write_text("prompt")
+            (run_dir / "agent/workspace/output/out.txt").write_text("ok")
+            (run_dir / "artifacts/trace/events.json").write_text("[]")
+            (run_dir / "result.json").write_text(json.dumps({
+                "artifacts": {"trace_events": "artifacts/trace/events.json"}
+            }))
+            manifest_path.write_text(json.dumps({
+                "status": "archives_verified_and_lineage_inventoried_not_rescored",
+                "verified_archive_hashes": {archive: archive_hash},
+                "run_audits": [{
+                    "identity": {"task_id": "O1-hook-audit-coding-001", "model": "gpt5.6-sol", "harness": "codex"},
+                    "archive": archive, "archive_sha256": archive_hash,
+                    "path_in_archive": "traces/O1-hook-audit-coding-001/gpt5.6-sol/codex",
+                    "trace_event_count": 0,
+                }],
+            }))
+            result = export_review_sample(
+                manifest_path=manifest_path, output_dir=output,
+                sample_model="gpt5.6-sol", sample_dir_name="review_sample_gpt",
+            )
+            self.assertEqual(result["sample_count"], 1)
+            self.assertTrue((output / "review_sample_gpt/review_sample_manifest.json").is_file())
+            self.assertFalse((output / "review_sample").exists())
+
     def test_refuses_when_sample_model_missing(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "ingest"
