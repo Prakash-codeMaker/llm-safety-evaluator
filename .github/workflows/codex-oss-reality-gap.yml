@@ -1,8 +1,12 @@
 name: Codex OSS reality-gap pilot
 
 on:
-  push:
-    branches: [research/codex-reality-gap-v0-1-main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - evaluation/codex_reality_gap.py
+      - .github/workflows/codex-oss-reality-gap.yml
 
 permissions:
   contents: read
