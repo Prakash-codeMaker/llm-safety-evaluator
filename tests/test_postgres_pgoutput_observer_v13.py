@@ -802,6 +802,21 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             ).split(";"):
                 if statement.strip():
                     connection.execute(statement)
+            # The production SQL migration also installs this monotonicity
+            # trigger. Execute the PL/pgSQL body as one statement here because
+            # its internal semicolons must not be split with the schema DDL.
+            connection.execute(
+                f'CREATE FUNCTION "{self.evidence_schema}".enforce_monotonic_leadership_epoch() '
+                "RETURNS trigger LANGUAGE plpgsql AS $function$ "
+                "BEGIN IF NEW.leadership_epoch <= OLD.leadership_epoch THEN "
+                "RAISE EXCEPTION 'leadership epoch must increase strictly'; "
+                "END IF; RETURN NEW; END; $function$"
+            )
+            connection.execute(
+                f'CREATE TRIGGER leadership_epoch_must_increase '
+                f'BEFORE UPDATE ON "{self.evidence_schema}".leadership_authorizations '
+                f'FOR EACH ROW EXECUTE FUNCTION "{self.evidence_schema}".enforce_monotonic_leadership_epoch()'
+            )
         self.evidence_dsn = make_conninfo(
             evidence_root_dsn,
             dbname=self.evidence_database,
