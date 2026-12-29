@@ -817,6 +817,29 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 f'BEFORE UPDATE ON "{self.evidence_schema}".leadership_authorizations '
                 f'FOR EACH ROW EXECUTE FUNCTION "{self.evidence_schema}".enforce_monotonic_leadership_epoch()'
             )
+            connection.execute(
+                f'CREATE FUNCTION "{self.evidence_schema}".lock_leadership_authorization('
+                "p_source_system_id text, p_leadership_epoch bigint, "
+                "p_leader_id text, p_token_sha256 text) "
+                "RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER "
+                "SET search_path = pg_catalog AS $function$ "
+                "DECLARE authorization_row record; BEGIN "
+                f'SELECT leadership_epoch, leader_id, token_sha256, expires_at '
+                f'INTO authorization_row FROM "{self.evidence_schema}".leadership_authorizations '
+                "WHERE source_system_id = p_source_system_id FOR SHARE; "
+                "IF NOT FOUND THEN RETURN FALSE; END IF; "
+                "RETURN authorization_row.leadership_epoch = p_leadership_epoch "
+                "AND authorization_row.leader_id = p_leader_id "
+                "AND authorization_row.token_sha256 = p_token_sha256 "
+                "AND authorization_row.expires_at > clock_timestamp(); "
+                "$function$"
+            )
+            connection.execute(
+                f'REVOKE ALL ON FUNCTION "{self.evidence_schema}".lock_leadership_authorization(text, bigint, text, text) FROM PUBLIC'
+            )
+            connection.execute(
+                f'GRANT EXECUTE ON FUNCTION "{self.evidence_schema}".lock_leadership_authorization(text, bigint, text, text) TO "{self.evidence_role}"'
+            )
         self.evidence_dsn = make_conninfo(
             evidence_root_dsn,
             dbname=self.evidence_database,
