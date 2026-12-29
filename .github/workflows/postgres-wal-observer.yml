@@ -56,6 +56,7 @@ on:
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
       - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
       - "tests/test_ghostcap_gateway_audit_client_tls.py"
+      - "tests/test_ghostcap_provider_api_proxy.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
       - "tools/ci/test_gateway_mtls_ingress.sh"
