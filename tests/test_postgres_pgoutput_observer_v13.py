@@ -583,7 +583,7 @@ print("COMMITTED", flush=True)
             observer.observe(dispatches[0], results[0])
 
         self.assertEqual(observer.store.load(), checkpoint_before)
-        with psycopg.connect(self.config.observer_dsn) as connection:
+        with psycopg.connect(ADMIN_DSN) as connection:
             slot_after = connection.execute(
                 "SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = %s",
                 (observer.slot_name,),
