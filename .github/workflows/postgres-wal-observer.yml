@@ -99,6 +99,40 @@ jobs:
           python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
+      - name: Stop standard PostgreSQL before isolated retention drill
+        run: docker rm -f ghostcap-postgres
+      - name: Start isolated low-retention PostgreSQL
+        run: |
+          docker run --detach --name ghostcap-postgres-wal-retention \\
+            --env POSTGRES_USER=postgres \\
+            --env POSTGRES_PASSWORD=postgres \\
+            --env POSTGRES_DB=ghostcap_test \\
+            --publish 5433:5432 \\
+            postgres:${{ matrix.postgres }} \\
+            -c wal_level=logical \\
+            -c max_replication_slots=32 \\
+            -c max_wal_senders=32 \\
+            -c max_slot_wal_keep_size=1MB \\
+            -c min_wal_size=16MB \\
+            -c max_wal_size=32MB \\
+            -c checkpoint_timeout=5s
+          for attempt in $(seq 1 60); do
+            if docker exec ghostcap-postgres-wal-retention \\
+              pg_isready -U postgres -d ghostcap_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ghostcap-postgres-wal-retention
+          exit 1
+      - name: Run real WAL retention exhaustion and lost-slot fail-closed drill
+        env:
+          GHOSTCAP_POSTGRES_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5433/ghostcap_test
+          GHOSTCAP_RUN_WAL_RETENTION_DRILL: "1"
+        run: |
+          python -m unittest \\
+            tests.test_postgres_pgoutput_observer_v13.PostgresPgoutputObserverV13Tests.test_actual_wal_retention_exhaustion_marks_slot_lost_and_fails_closed \\
+            -v
       - name: Stop PostgreSQL
         if: always()
-        run: docker rm -f ghostcap-postgres || true
+        run: docker rm -f ghostcap-postgres ghostcap-postgres-wal-retention || true
