@@ -68,6 +68,8 @@ services:
       - /run/secrets/proxy-client-token
       - --provider-api-key-file
       - /run/secrets/provider-api-key
+      - --body-encryption-key-file
+      - /run/secrets/provider-body-encryption.key
       - --upstream-base-url
       - ${GHOSTCAP_PROVIDER_UPSTREAM_BASE_URL:-https://api.openai.com}
       - --timeout-seconds
@@ -79,6 +81,7 @@ services:
       - ${GHOSTCAP_PROVIDER_SIGNING_KEY_FILE:?Set GHOSTCAP_PROVIDER_SIGNING_KEY_FILE}:/run/secrets/provider-ed25519.pem:ro
       - ${GHOSTCAP_PROVIDER_PROXY_TOKEN_FILE:?Set GHOSTCAP_PROVIDER_PROXY_TOKEN_FILE}:/run/secrets/proxy-client-token:ro
       - ${GHOSTCAP_PROVIDER_API_KEY_FILE:?Set GHOSTCAP_PROVIDER_API_KEY_FILE}:/run/secrets/provider-api-key:ro
+      - ${GHOSTCAP_PROVIDER_BODY_ENCRYPTION_KEY_FILE:?Set GHOSTCAP_PROVIDER_BODY_ENCRYPTION_KEY_FILE}:/run/secrets/provider-body-encryption.key:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
