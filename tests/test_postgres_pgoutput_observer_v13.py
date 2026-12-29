@@ -1504,15 +1504,6 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     "logical failover slot advancement must wait for the physical standby",
                 )
 
-        # Create the failover-enabled logical slot before taking the
-        # physical standby's base backup. The backup must include the catalog
-        # state retained by the slot; creating the slot after cloning can leave
-        # the standby's initial catalog_xmin newer than the publisher's.
-        observer = self._anchored_observer(
-            failover_slot=failover_slots_supported
-        )
-        observer.initialize(bootstrap_evidence_anchor=True)
-
         def run_docker(arguments, *, timeout=120):
             completed = subprocess.run(
                 ["docker", *arguments],
@@ -1610,6 +1601,18 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             time.sleep(1)
         else:
             self.fail("physical standby did not reach streaming state")
+
+        # Start the physical standby from a base backup before creating the
+        # logical failover slot. The standby then has an older catalog horizon;
+        # after slot creation, WAL and hot_standby_feedback can preserve the
+        # catalog rows required by the primary slot's catalog_xmin. Creating
+        # the logical slot before the base backup can make the standby's
+        # initial catalog horizon newer than the slot and PostgreSQL will
+        # correctly refuse to synchronize it as unsafe.
+        observer = self._anchored_observer(
+            failover_slot=failover_slots_supported
+        )
+        observer.initialize(bootstrap_evidence_anchor=True)
 
         # Only after the physical slot is streaming may the logical consumer
         # advance. synchronized_standby_slots gates that acknowledgement.
