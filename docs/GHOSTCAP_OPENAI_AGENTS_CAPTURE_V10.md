@@ -14,16 +14,23 @@ The optional OpenAI Agents integration now has two cooperating components:
   response ID, conversation ID and prompt configuration. It captures the
   normalized model response after the delegate returns.
 
-The wrapper assigns a run-scoped request ID at the SDK model boundary. Tool
-dispatch evidence uses that ID and the SDK turn index. The source observer
-receipt uses the same dispatch binding, so runtime capture and independently
-decoded PostgreSQL WAL evidence join on the exact call ID, request ID and turn.
+The wrapper assigns a run-scoped request ID at the SDK model boundary. In
+remote-signer mode, it durably appends the model request before calling the
+delegate and the model response before returning it to the SDK. The adapter
+sends the tool-dispatch attempt to the signer before the local function body
+can execute. Once the next model request exposes the tool result, the gateway
+signs that result before allowing the next delegate request. Finalization
+compares the recovered signed history with the SDK trace; it does not create
+the event chain retroactively. The source observer receipt uses the same
+dispatch binding, so runtime capture and independently decoded PostgreSQL WAL
+evidence join on the exact call ID, request ID and turn.
 
 The capture gateway can use either a local signer for development or
-GatewayAuditClient for a separate gateway process. In remote mode, the agent
-sends unsigned event fields over an authenticated HTTP connection. The
-separate service owns the Ed25519 private key, signs the v0.8 event chain and
-appends each signed event plus v0.9 checkpoint to its own DurableAuditJournal.
+GatewayAuditClient for a separate gateway process. In remote mode, the SDK
+wrapper sends unsigned event fields at each execution boundary over an
+authenticated HTTP connection. The separate service owns the Ed25519 private
+key, signs the v0.8 event chain and appends each signed event plus v0.9
+checkpoint to its own DurableAuditJournal.
 The client holds only the gateway public key pinned out of band, verifies the
 returned signature/checkpoint and fetches the complete chain after capture.
 build_evidence() returns the v0.7-v1.0 envelope; trust_policy() combines the
@@ -37,8 +44,10 @@ OpenAI Agents SDK \`Runner.run_sync\` invocation and a decorated local
 \`FunctionTool\`. The SDK model is \`ScriptedModel\`, not a provider model, so
 there is no network request, API key or inference charge.
 
-The function tool commits a synthetic refund to PostgreSQL. The source
-observer independently decodes its committed pgoutput transaction, signs the
+The function tool first checks the signer from inside its own body and
+requires the model request, model response and tool-dispatch event to already
+be durable before it opens the synthetic PostgreSQL transaction. The source
+observer independently decodes the committed pgoutput transaction, signs the
 receipt with the separate source key and archives it on the separate evidence
 PostgreSQL service. The test then calls the real, unpatched
 \`evaluate_capture_v10\` on the SDK-captured request/response, trace, state
@@ -49,8 +58,8 @@ capture-to-WAL full-chain test. Each matrix job writes a machine-readable
 `ghostcap-openai-agents-postgres-v10.json` report and uploads it under a
 PostgreSQL-version-specific artifact name. The report records the two actual
 SDK model-boundary invocations, follow-up tool-result visibility, six signed
-gateway events, restart recovery, source receipt/archive generation and final
-strict verdict. It explicitly labels the model mode as `ScriptedModel`; it
+gateway events in execution order, restart recovery, source receipt/archive
+generation and final strict verdict. It explicitly labels the model mode as `ScriptedModel`; it
 does not claim a provider API request or live inference.
 
 The expected success criteria are:
@@ -169,13 +178,19 @@ account and deployment configuration.
   other databases or background jobs—remain outside coverage.
 - The gateway signer and journal now have a separate-process service
   implementation. The CI integration starts the signer as a distinct OS
-  process, sends capture events over an authenticated connection, verifies the
-  returned chain/checkpoints, rejects an invalid bearer token, restarts the
-  service and recovers the exact signed history.
+  process. It receives model requests/responses and dispatch attempts as they
+  occur, and receives completed tool results before the next model request.
+  The test checks that the first three signed events are already present from
+  inside the function tool before it opens the business transaction. It also
+  verifies the returned chain/checkpoints, rejects an invalid bearer token,
+  restarts the service and recovers the exact signed history.
 - The current CI proof uses a same-runner local HTTP listener with a random
   bearer credential and owner-only private-key/token files. It demonstrates
-  process/key separation and durable restart recovery, not separate physical
-  hosting, administration, credentials management, or organizational control.
+  process/key separation, event-time acknowledgements and durable restart
+  recovery, not separate physical hosting, administration, credentials
+  management, or organizational control. The signer authenticates the client
+  and signs what it receives; it cannot prove that a compromised client with a
+  valid bearer credential reported every SDK event truthfully.
 - The reference service listener is plain HTTP on loopback. Remote deployments
   must use HTTPS or a TLS/mTLS ingress proxy, independently manage the private
   key and client credential, restrict the network path, and use separately
