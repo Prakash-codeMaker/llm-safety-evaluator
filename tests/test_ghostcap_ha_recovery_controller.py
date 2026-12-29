@@ -266,6 +266,24 @@ class FencingRecoveryControllerTests(unittest.TestCase):
             self.assertNotIn("leadership_token", event.payload)
             self.assertNotIn("token", event.payload)
 
+    def test_old_primary_must_remain_fenced_after_grant_issuance(self):
+        controller = self.controller
+        issuer = self.issuer
+        fence = self.fences["write_network_isolation"]
+
+        class ReenableFenceDuringGrant(FakeGrantIssuer):
+            def issue_grant(self, recovery_plan, **kwargs):
+                grant = super().issue_grant(recovery_plan, **kwargs)
+                fence.verify_result = False
+                return grant
+
+        with self.assertRaises(RecoveryBlocked) as caught:
+            self.execute(grant_issuer=ReenableFenceDuringGrant())
+        self.assertEqual(caught.exception.phase, "write_gate")
+        self.assertEqual(self.gate.calls, [])
+        self.assertEqual(self.event_types()[-1], "recovery_blocked")
+        self.assertNotIn("recovery_completed", self.event_types())
+
     def test_grant_expiry_is_checked_before_write_gate(self):
         class ExpiredIssuer(FakeGrantIssuer):
             def issue_grant(self, recovery_plan, **kwargs):
