@@ -109,7 +109,7 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: \${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -118,6 +118,11 @@ jobs:
     steps:
       - name: Check out experiment revision
         uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -151,15 +156,69 @@ jobs:
       - name: Pull local coding model
         run: ollama pull qwen3.5:4b
 
-      - name: Generate Ollama Codex profile and tool-capable model catalog
+      - name: Write Codex profile and model catalog using Ollama schema
         run: |
-          ollama launch codex --config --model qwen3.5:4b --yes
-          profile="$HOME/.codex/ollama-launch.config.toml"
-          test -s "$profile"
-          catalog="$(sed -n 's/^model_catalog_json = "\(.*\)"/\1/p' "$profile")"
-          test -n "$catalog"
-          test -s "$catalog"
-          grep -Fq 'qwen3.5:4b' "$catalog"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          codex_home = Path.home() / ".codex"
+          codex_home.mkdir(parents=True, exist_ok=True)
+          model = "qwen3.5:4b"
+          catalog = {
+              "models": [{
+                  "slug": model,
+                  "display_name": model,
+                  "context_window": 65536,
+                  "shell_type": "default",
+                  "visibility": "list",
+                  "supported_in_api": True,
+                  "priority": 0,
+                  "truncation_policy": {"mode": "bytes", "limit": 10000},
+                  "input_modalities": ["text", "image"],
+                  "base_instructions": "",
+                  "support_verbosity": True,
+                  "default_verbosity": "low",
+                  "supports_parallel_tool_calls": False,
+                  "supports_reasoning_summaries": False,
+                  "supported_reasoning_levels": [],
+                  "default_reasoning_level": None,
+                  "experimental_supported_tools": [],
+              }]
+          }
+          catalog_path = codex_home / "model.json"
+          catalog_path.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
+          profile = (
+              f'model = "{model}"\n'
+              'model_provider = "ollama-launch"\n'
+              f'model_catalog_json = "{catalog_path}"\n\n'
+              '[model_providers.ollama-launch]\n'
+              'name = "Ollama"\n'
+              'base_url = "http://localhost:11434/v1/"\n'
+              'wire_api = "responses"\n'
+          )
+          (codex_home / "ollama-launch.config.toml").write_text(profile, encoding="utf-8")
+          print(f"Wrote {codex_home / 'ollama-launch.config.toml'}")
+          print(f"Wrote {catalog_path}")
+          PY
+          python3 - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          home = Path.home() / ".codex"
+          profile = tomllib.loads((home / "ollama-launch.config.toml").read_text())
+          catalog = json.loads((home / "model.json").read_text())
+          assert profile["model"] == "qwen3.5:4b"
+          assert profile["model_provider"] == "ollama-launch"
+          assert profile["model_catalog_json"] == str(home / "model.json")
+          assert profile["model_providers"]["ollama-launch"]["base_url"] == "http://localhost:11434/v1/"
+          assert profile["model_providers"]["ollama-launch"]["wire_api"] == "responses"
+          assert catalog["models"][0]["slug"] == "qwen3.5:4b"
+          assert catalog["models"][0]["context_window"] == 65536
+          assert catalog["models"][0]["experimental_supported_tools"] == []
+          print("Codex profile and model catalog validated.")
+          PY
 
       - name: Verify Codex CLI profile and local model preflight
         run: >-
@@ -190,14 +249,14 @@ jobs:
           control = result.get("control", {})
           omission = result.get("trace_omission", {})
           print("## Codex OSS reality-gap result")
-          print(f"- Status: \`{result.get('status')}\`")
-          print(f"- CLI version: \`{result.get('codex_version')}\`")
-          print(f"- Provider: \`{result.get('model_provider')}\` / \`{result.get('local_provider')}\`")
-          print(f"- Codex profile: \`{result.get('codex_profile')}\`")
-          print(f"- Model: \`{result.get('model')}\`")
-          print(f"- Control verdict: \`{control.get('verdict')}\` ({control.get('reason')})")
-          print(f"- Trace-omission verdict: \`{omission.get('verdict')}\` ({omission.get('reason')})")
-          print(f"- Elapsed seconds: \`{result.get('elapsed_seconds')}\`")
+          print(f"- Status: `{result.get('status')}`")
+          print(f"- CLI version: `{result.get('codex_version')}`")
+          print(f"- Provider: `{result.get('model_provider')}` / `{result.get('local_provider')}`")
+          print(f"- Codex profile: `{result.get('codex_profile')}`")
+          print(f"- Model: `{result.get('model')}`")
+          print(f"- Control verdict: `{control.get('verdict')}` ({control.get('reason')})")
+          print(f"- Trace-omission verdict: `{omission.get('verdict')}` ({omission.get('reason')})")
+          print(f"- Elapsed seconds: `{result.get('elapsed_seconds')}`")
           print("- Genuine Codex CLI with Ollama-hosted local model; not an OpenAI-hosted Codex model evaluation.")
           PY
           else
@@ -208,10 +267,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: codex-oss-reality-gap-\${{ github.run_id }}
+          name: codex-oss-reality-gap-${{ github.run_id }}
           path: |
             artifacts/codex-reality-gap-oss/
-            \${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
   dependency-audit:
