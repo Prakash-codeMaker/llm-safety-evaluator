@@ -1,0 +1,120 @@
+name: GHOSTCAP AWS read-only EC2 preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      instance_id:
+        description: Exact disposable EC2 instance ID (must carry GHOSTCAP test tags)
+        required: true
+        type: string
+      expected_account_id:
+        description: Expected 12-digit AWS test account ID
+        required: true
+        type: string
+      region:
+        description: AWS Region containing the disposable test instance
+        required: true
+        type: string
+      source_system_id:
+        description: Exact GhostcapSourceSystemId tag on the instance
+        required: true
+        default: ghostcap-postgres-pgoutput:aws-drill
+        type: string
+      former_leader_id:
+        description: Exact GhostcapLeaderId tag on the instance
+        required: true
+        default: primary-drill-a
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ghostcap-aws-read-only-preflight
+  cancel-in-progress: false
+
+jobs:
+  read-only-preflight:
+    name: Read-only AWS EC2 preflight
+    if: github.ref == 'refs/heads/ghostcap/v1.8-aws-live-fence-drill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out selected GHOSTCAP branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Validate required role configuration
+        env:
+          ROLE_TO_ASSUME: ${{ vars.GHOSTCAP_AWS_DRILL_ROLE_ARN }}
+          EXPECTED_ACCOUNT_ID: ${{ inputs.expected_account_id }}
+          INSTANCE_ID: ${{ inputs.instance_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$ROLE_TO_ASSUME" ]]; then
+            echo "::error::Set the repository variable GHOSTCAP_AWS_DRILL_ROLE_ARN before dispatching this workflow."
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]; then
+            echo "::error::expected_account_id must contain exactly 12 digits."
+            exit 1
+          fi
+          if [[ ! "$INSTANCE_ID" =~ ^i-[0-9a-f]{8}([0-9a-f]{9})?$ ]]; then
+            echo "::error::instance_id must be an exact EC2 instance ID."
+            exit 1
+          fi
+
+      - name: Configure short-lived AWS credentials through GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.GHOSTCAP_AWS_DRILL_ROLE_ARN }}
+          aws-region: ${{ inputs.region }}
+          role-session-name: ghostcap-preflight-${{ github.run_id }}
+          allowed-account-ids: ${{ inputs.expected_account_id }}
+          mask-aws-account-id: true
+          role-duration-seconds: 900
+          unset-current-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install optional AWS adapter dependency
+        run: python -m pip install 'boto3>=1.40,<2'
+
+      - name: Run read-only EC2 preflight
+        env:
+          INSTANCE_ID: ${{ inputs.instance_id }}
+          EXPECTED_ACCOUNT_ID: ${{ inputs.expected_account_id }}
+          AWS_REGION: ${{ inputs.region }}
+          SOURCE_SYSTEM_ID: ${{ inputs.source_system_id }}
+          FORMER_LEADER_ID: ${{ inputs.former_leader_id }}
+          REQUEST_ID: ghostcap-aws-preflight-${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/ghostcap_aws_ec2_live_fence_drill.py \
+            --instance-id "$INSTANCE_ID" \
+            --expected-account-id "$EXPECTED_ACCOUNT_ID" \
+            --region "$AWS_REGION" \
+            --source-system-id "$SOURCE_SYSTEM_ID" \
+            --former-leader-id "$FORMER_LEADER_ID" \
+            --request-id "$REQUEST_ID" \
+            --output "$GITHUB_WORKSPACE/ghostcap-aws-ec2-live-fence-drill-report.json"
+
+      - name: Upload short-lived preflight report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-aws-read-only-preflight-${{ github.run_id }}
+          path: ghostcap-aws-ec2-live-fence-drill-report.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Confirm workflow remained read-only
+        run: |
+          echo "Read-only preflight completed. This workflow never passes --execute-stop."
+          echo "No EC2 stop, start, reboot, terminate, IAM change, or write-gate operation is performed."

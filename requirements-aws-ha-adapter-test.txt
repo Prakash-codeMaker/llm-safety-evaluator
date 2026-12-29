@@ -1,0 +1,3 @@
+# Test-only AWS API emulator. Install alongside requirements-aws-ha-adapter.txt.
+# Moto intercepts boto3 calls locally; tests do not need AWS credentials or resources.
+moto[ec2]>=5.2.7,<6

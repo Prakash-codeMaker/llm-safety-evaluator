@@ -80,6 +80,7 @@ class FakeEC2:
         self.volume_calls = 0
         self.stop_error_after_apply = False
         self.stop_error_without_apply = False
+        self.disable_api_stop = False
 
     @staticmethod
     def _meta(name):
@@ -100,6 +101,14 @@ class FakeEC2:
                     "BlockDeviceMappings": [{"Ebs": {"VolumeId": VOLUME_ID}}],
                 }]
             }],
+        }
+
+    def describe_instance_attribute(self, *, InstanceId, Attribute):
+        if InstanceId != INSTANCE_ID or Attribute != "disableApiStop":
+            raise AssertionError("adapter requested an unexpected instance attribute")
+        return {
+            **self._meta("stop-protection"),
+            "DisableApiStop": {"Value": self.disable_api_stop},
         }
 
     def describe_volumes(self, *, VolumeIds):
@@ -332,6 +341,41 @@ class AwsEc2StopFenceTests(unittest.TestCase):
         self.assertEqual(caught.exception.phase, "fencing")
         self.assertEqual(promotion.calls, 0)
         self.assertEqual(audit.events[-1].event_type, "recovery_blocked")
+
+    def test_drill_mode_requires_test_tags_and_disabled_stop_protection(self):
+        tags = {
+            "GhostcapManaged": "true",
+            "GhostcapRole": "primary",
+            "GhostcapSourceSystemId": "ghostcap-postgres-pgoutput:prod-a",
+            "GhostcapLeaderId": "primary-a",
+            "GhostcapDrillAllowed": "true",
+            "GhostcapEnvironment": "test",
+        }
+        ec2 = FakeEC2(tags=tags)
+        drill_fence = adapter(ec2, require_drill_tags=True)
+        evidence = drill_fence.fence(
+            make_plan(), AWS_EC2_STOP_INSTANCE, idempotency_key="drill-only"
+        )
+        self.assertTrue(
+            drill_fence.verify_fence(make_plan(), AWS_EC2_STOP_INSTANCE, evidence)
+        )
+
+        missing_marker = dict(tags)
+        del missing_marker["GhostcapDrillAllowed"]
+        rejected = FakeEC2(tags=missing_marker)
+        with self.assertRaisesRegex(AwsEc2FencingError, "tags_mismatch"):
+            adapter(rejected, require_drill_tags=True).fence(
+                make_plan(), AWS_EC2_STOP_INSTANCE, idempotency_key="missing-marker"
+            )
+        self.assertEqual(rejected.stop_calls, [])
+
+        protected = FakeEC2(tags=tags)
+        protected.disable_api_stop = True
+        with self.assertRaisesRegex(AwsEc2FencingError, "stop_protection"):
+            adapter(protected, require_drill_tags=True).fence(
+                make_plan(), AWS_EC2_STOP_INSTANCE, idempotency_key="protected"
+            )
+        self.assertEqual(protected.stop_calls, [])
 
     def test_constructor_rejects_region_mismatch(self):
         ec2 = FakeEC2()
