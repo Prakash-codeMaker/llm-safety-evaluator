@@ -74,7 +74,7 @@ VALUES
      clock_timestamp() + interval '15 minutes', clock_timestamp()::text);
 ~~~
 
-The evidence database clock enforces expiry. Never reuse a leadership token across epochs. The leadership controller must maintain an audit record of approvals and rotations outside the runtime writer's control.
+The evidence database clock enforces expiry. The control-plane migration installs the lock function and grants its EXECUTE permission to the runtime writer while preserving SELECT-only table access. Never reuse a leadership token across epochs. The leadership controller must maintain an audit record of approvals and rotations outside the runtime writer's control.
 
 Keep the evidence DSN in a secret manager or protected environment variable:
 
@@ -102,7 +102,7 @@ observer = DurablePostgresPgoutputObserver(
 )
 ~~~
 
-The epoch, leader ID and token must be supplied together. Before normal initialization or observation, the runtime checks the current grant against the external evidence database. Every receipt transition rechecks the same grant while holding a shared row lock on the authorization row; an epoch rotation waits for any already-authorized transition to finish. The transition stores the epoch and leader ID in the signed checkpoint snapshot, anchor head and corresponding receipt-archive row. The runtime writer can read this table but cannot insert, update or delete authorizations.
+The epoch, leader ID and token must be supplied together. Before normal initialization or observation, the runtime checks the current grant against the external evidence database. Every receipt transition rechecks the same grant while holding a shared row lock on the authorization row; an epoch rotation waits for any already-authorized transition to finish. The transition stores the epoch and leader ID in the signed checkpoint snapshot, anchor head and corresponding receipt-archive row. The runtime writer can read this table but cannot insert, update or delete authorizations. The row lock is taken by `lock_leadership_authorization(...)`, a narrowly scoped `SECURITY DEFINER` function owned by the evidence authorization-table owner, with `search_path` fixed to `pg_catalog`. The runtime role receives EXECUTE on this function but remains SELECT-only on the authorization table; the function is not executable by PUBLIC. A commit-time check revalidates the token and expiry before moving the anchor head.
 
 To hand leadership from epoch 1 to epoch 2, first fence the former primary using the infrastructure procedure below. Then the control-plane operator rotates the grant using a compare-and-swap update:
 
