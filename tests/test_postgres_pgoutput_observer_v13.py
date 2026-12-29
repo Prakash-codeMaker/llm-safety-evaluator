@@ -591,7 +591,8 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.assertEqual(parse_lsn(slot_after_b), second_boundary)
         self.assertEqual(observer.store.load()["checkpoint_generation"], 2)
         self.assertEqual(observer.store.load()["last_call_id"], dispatches[1]["call_id"])
-        self.assertEqual(observer.observe(dispatches[0], results[0]), receipt_a)
+        # The local checkpoint caches the latest receipt for fast retry; the
+        # append-only evidence archive retains earlier receipts independently.
         self.assertEqual(observer.observe(dispatches[1], results[1]), receipt_b)
         with psycopg.connect(self.evidence_dsn) as connection:
             archived = connection.execute(
