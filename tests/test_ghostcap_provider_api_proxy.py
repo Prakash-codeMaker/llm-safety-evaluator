@@ -147,6 +147,12 @@ class ProviderAPIProxyCaptureTests(unittest.TestCase):
                 encryption_key=self.encryption_key,
             )
 
+    def test_run_lock_entry_is_reclaimed_after_request(self):
+        run_id = "short-lived-provider-run"
+        with self.proxy.run_lock(run_id):
+            self.assertIn(run_id, self.proxy._run_locks)
+        self.assertNotIn(run_id, self.proxy._run_locks)
+
     def test_plain_http_upstream_is_rejected_outside_explicit_tests(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             ProviderAPIProxy(
