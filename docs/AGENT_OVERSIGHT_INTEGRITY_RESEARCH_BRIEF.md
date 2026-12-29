@@ -87,3 +87,10 @@ The public unlabelled pilot completed on Python 3.10.22, 3.11.18, and 3.12.16. E
 The same commit passed the broader unit/API/runtime test matrix, CodeQL, secret scanning, and Python code analysis. The repository-wide dependency audit remains failed on Pillow 13.0.0 / CVE-2026-137940.
 
 This is execution and cross-version reproducibility evidence only. It is not human adjudication, a real-agent experiment, external replication, a baseline comparison, or evidence of production safety. See the [execution report](../benchmarks/witnessbench_v0_1/EXECUTION_REPORT_2026-12-29.md) for run identifiers and hashes.
+
+
+## External benchmark overlap and next validation
+
+A detailed novelty audit now explicitly compares GHOSTCAP with TraceTrial-Bench, Sauron, and AgentEval. In particular, TraceTrial's public O1 hook-audit task already tests native outcome evidence against a simulated hook export with duplicate and missing rows, while G2 tests guardrail consistency across native channels. These overlaps rule out a broad novelty claim for hook reconciliation or generic evidence-first evaluation.
+
+The candidate contribution to test is narrower: whether modelling shared source failure domains and binding evidence to the same run/actor/transaction/target adds measurable value over naive witness counting and existing task/harness scoring. The proposed next step is a post-hoc community audit on selected public TraceTrial archives. No TraceTrial traces have yet been downloaded, adapted, or rescored by GHOSTCAP. See [the external validation and novelty audit](EXTERNAL_VALIDATION_AND_NOVELTY_AUDIT.md).
