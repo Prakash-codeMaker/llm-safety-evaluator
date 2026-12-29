@@ -439,7 +439,12 @@ class _ProviderProxyRequestHandler(BaseHTTPRequestHandler):
             )
         }
         proxy = self.server.proxy
-        with proxy.run_lock(run_id):
+        try:
+            run_lock = proxy.run_lock(run_id)
+        except ProviderAPIProxyError:
+            self._send_error(503, "capture_capacity", "provider capture is at active-run capacity")
+            return
+        with run_lock:
             try:
                 request_event = proxy.capture_request(
                     run_id=run_id,
