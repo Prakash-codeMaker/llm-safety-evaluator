@@ -31,6 +31,8 @@ on:
       - "integrations/source_observer/sql/**"
       - "requirements-postgres-source-observer.txt"
       - ".github/workflows/postgres-wal-observer.yml"
+      - ".github/workflows/ghostcap-aws-read-only-preflight.yml"
+      - "docs/GHOSTCAP_AWS_OIDC_READ_ONLY_PREFLIGHT_V18.md"
       - "ghostcap_v06/source_effect_attestation_v10.py"
   pull_request:
     paths:
