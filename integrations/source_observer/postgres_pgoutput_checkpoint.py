@@ -587,6 +587,8 @@ class DurablePostgresPgoutputObserver:
                 "watermark_lsn": str(receipt_payload.get("source_watermark", "")).removeprefix("pg-lsn:"),
                 "checkpoint_generation": latest_payload.get("checkpoint_generation"),
                 "receipt_json": receipt,
+                "leadership_epoch": int(head.get("leadership_epoch", 0)),
+                "leader_id": head.get("leader_id"),
             }
             for name, value in expected_archive.items():
                 if archived.get(name) != value:
