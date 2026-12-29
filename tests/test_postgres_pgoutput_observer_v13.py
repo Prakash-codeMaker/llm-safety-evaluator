@@ -1493,16 +1493,16 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             primary_system_id = connection.execute(
                 "SELECT system_identifier::text FROM pg_control_system()"
             ).fetchone()[0]
-        failover_slots_supported = server_version_num >= 170000
-        if failover_slots_supported:
-            synchronized_slots = connection.execute(
-                "SHOW synchronized_standby_slots"
-            ).fetchone()[0]
-            self.assertIn(
-                "ghostcap_physical",
-                synchronized_slots,
-                "logical failover slot advancement must wait for the physical standby",
-            )
+            failover_slots_supported = server_version_num >= 170000
+            if failover_slots_supported:
+                synchronized_slots = connection.execute(
+                    "SHOW synchronized_standby_slots"
+                ).fetchone()[0]
+                self.assertIn(
+                    "ghostcap_physical",
+                    synchronized_slots,
+                    "logical failover slot advancement must wait for the physical standby",
+                )
 
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -1589,17 +1589,14 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             check=False,
         )
         self.assertEqual(killed.returncode, 0, killed.stderr)
-        promoted = subprocess.run(
-            [
-                "docker", "exec", "--user", "postgres", standby_container,
-                "bash", "-lc", 'pg_ctl -D "$PGDATA" promote -w -t 60',
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=75,
-        )
-        self.assertEqual(promoted.returncode, 0, promoted.stderr)
+        # Ask the standby to promote through SQL; pg_promote(wait=false)
+        # returns after signalling the postmaster, so the test can poll the
+        # new primary even if the promotion closes the original connection.
+        with psycopg.connect(standby_admin_dsn) as connection:
+            promotion_requested = connection.execute(
+                "SELECT pg_promote(false)"
+            ).fetchone()[0]
+        self.assertTrue(promotion_requested, "standby did not accept promotion request")
 
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
