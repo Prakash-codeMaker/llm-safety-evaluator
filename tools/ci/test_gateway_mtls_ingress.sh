@@ -115,7 +115,7 @@ import os
 import ssl
 import subprocess
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from ghostcap_v06.gateway_audit_service import (
@@ -179,6 +179,12 @@ try:
         raise AssertionError("mTLS ingress accepted a client without a certificate")
 except ssl.SSLError:
     pass
+except HTTPError as exc:
+    body = exc.read().decode("utf-8", errors="replace")
+    if exc.code != 400 or "No required SSL certificate" not in body:
+        raise AssertionError(
+            f"unexpected response to certificate-less request: HTTP {exc.code}: {body}"
+        ) from exc
 except URLError as exc:
     if not isinstance(exc.reason, ssl.SSLError):
         raise
