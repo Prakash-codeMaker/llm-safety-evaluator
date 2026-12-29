@@ -10,9 +10,9 @@ agent runtime.
 
 Run from the repository root:
 
-\`\`\`bash
+```bash
 python tools/bootstrap_ghostcap_gateway_audit_secrets.py --directory ./private-gateway-secrets
-\`\`\`
+```
 
 The bootstrap command refuses to overwrite existing files. It creates:
 
@@ -20,20 +20,23 @@ The bootstrap command refuses to overwrite existing files. It creates:
 - client-token: random bearer token, owner-only.
 - gateway-public-key.b64: public key for out-of-band pinning.
 
-For the container's non-root UID, arrange host ownership of the private key and
-token as UID/GID 10001 while preserving mode 0600. Do not commit the secret
+For the container's non-root UID, arrange host ownership of the secrets
+directory and its private key/token as UID/GID 10001 while preserving mode
+0700 for the directory and 0600 for the two secret files. For example, after
+running the bootstrap command, use your host's approved privilege mechanism
+to chown the directory recursively to 10001:10001. Do not commit the secret
 directory, copy it into an image, or include it in CI logs. In a managed
 environment, provision the files through a secret manager or HSM-backed
 workload identity instead.
 
 Set the two host file paths and start the signer:
 
-\`\`\`bash
+```bash
 export GHOSTCAP_GATEWAY_SIGNING_KEY_FILE=/absolute/path/private-gateway-secrets/gateway-ed25519.pem
 export GHOSTCAP_GATEWAY_TOKEN_FILE=/absolute/path/private-gateway-secrets/client-token
 docker compose -f infra/gateway-audit/compose.yml up --build -d
 docker compose -f infra/gateway-audit/compose.yml ps
-\`\`\`
+```
 
 The container runs as UID 10001, with a read-only root filesystem, dropped
 Linux capabilities, no-new-privileges, a small no-exec tmpfs, and a persistent
