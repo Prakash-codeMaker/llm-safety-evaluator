@@ -1557,6 +1557,11 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             "exec", "--user", "postgres", standby_container, "bash", "-lc",
             'chmod 700 "$PGDATA"',
         ])
+        standby_pgdata = run_docker([
+            "exec", "--user", "postgres", standby_container, "bash", "-lc",
+            'printf "%s" "$PGDATA"',
+        ])
+        self.assertTrue(standby_pgdata, "standby container has no PGDATA")
         standby_options = (
             "-p 5432 -c listen_addresses=0.0.0.0 -c wal_level=logical "
             "-c max_replication_slots=32 -c max_wal_senders=32 "
@@ -1567,7 +1572,7 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         run_docker([
             "exec", "--user", "postgres", standby_container,
             f"/usr/lib/postgresql/{server_major}/bin/pg_ctl",
-            "-D", "/var/lib/postgresql/data",
+            "-D", standby_pgdata,
             "-l", "/tmp/ghostcap-standby.log",
             "-o", standby_options,
             "start", "-w", "-t", "90",
