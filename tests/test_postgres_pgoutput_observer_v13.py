@@ -1127,6 +1127,12 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                     f'DELETE FROM "{self.evidence_schema}".receipt_archive'
                 )
             connection.rollback()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    f'UPDATE "{self.evidence_schema}".leadership_authorizations '
+                    "SET leadership_epoch = leadership_epoch + 1"
+                )
+            connection.rollback()
 
     def test_external_anchor_cas_rejects_divergent_concurrent_leaders(self):
         from ghostcap_v06.source_effect_attestation_v10 import (
@@ -1322,6 +1328,14 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 ),
             ).fetchone()
         self.assertEqual(updated[0], 2)
+        with psycopg.connect(self.evidence_admin_dsn) as connection:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                connection.execute(
+                    f'UPDATE "{self.evidence_schema}".leadership_authorizations '
+                    "SET leadership_epoch = 1 WHERE source_system_id = %s",
+                    (source_system_id,),
+                )
+            connection.rollback()
 
         dispatch_b = copy.deepcopy(self.dispatch)
         dispatch_b["call_id"] += "-new-leadership-epoch"
