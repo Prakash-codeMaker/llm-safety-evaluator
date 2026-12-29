@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import os
 import ssl
+import tempfile
 import unittest
 
 from cryptography.hazmat.primitives import serialization
@@ -70,6 +72,26 @@ class GatewayAuditClientTlsTests(unittest.TestCase):
         )
         self.assertEqual(client._ssl_context.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(client._ssl_context.check_hostname)
+
+    @unittest.skipIf(os.name == "nt", "POSIX key file mode check")
+    def test_mtls_client_private_key_must_be_owner_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            certificate = os.path.join(directory, "client.crt")
+            private_key = os.path.join(directory, "client.key")
+            with open(certificate, "w", encoding="ascii") as stream:
+                stream.write("not parsed before private-key permissions are checked")
+            with open(private_key, "w", encoding="ascii") as stream:
+                stream.write("not a private key")
+            os.chmod(private_key, 0o644)
+
+            with self.assertRaisesRegex(PermissionError, "owner-only"):
+                GatewayAuditClient(
+                    base_url="https://gateway.example.com",
+                    bearer_token=self.token,
+                    trusted_public_key_b64=self.public_key_b64,
+                    client_certificate_file=certificate,
+                    client_private_key_file=private_key,
+                )
 
 
 if __name__ == "__main__":
