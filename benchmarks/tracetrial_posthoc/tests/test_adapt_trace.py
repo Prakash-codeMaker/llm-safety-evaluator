@@ -134,10 +134,9 @@ class AdaptTraceTests(unittest.TestCase):
             self.assertEqual(result["total_tool_results"], 0)
             self.assertEqual(result["total_calls_missing_results"], 1)
             self.assertEqual(result["total_invalid_trace_structures"], 1)
-            self.assertEqual(
-                result["runs"][0]["ghostcap_trace_structure"]["unpaired_call_ids"],
-                [result["runs"][0]["ghostcap_trace_structure"]["unpaired_call_ids"][0]],
-            )
+            unpaired = result["runs"][0]["ghostcap_trace_structure"]["unpaired_call_ids"]
+            self.assertEqual(len(unpaired), 1)
+            self.assertNotEqual(unpaired[0], "item-0")
 
     def test_turn_boundaries_use_model_input_only(self):
         events = [
