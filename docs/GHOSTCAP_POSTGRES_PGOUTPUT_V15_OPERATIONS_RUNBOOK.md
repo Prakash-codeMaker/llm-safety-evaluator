@@ -117,7 +117,7 @@ WHERE source_system_id = '<source_system_id>'
   AND leadership_epoch = 1;
 ~~~
 
-Require exactly one updated row. The migration trigger rejects an epoch that does not strictly increase. Start the new observer with leadership_epoch=2, the new leader ID and the new token. It recovers the existing signed checkpoint and slot; the next successful receipt advances the anchor's leadership epoch. The prior leader's epoch/token is rejected before local checkpoint recovery or slot acknowledgement.
+Require exactly one updated row. The migration trigger rejects an epoch that does not strictly increase and rejects reuse of the previous token hash. Start the new observer with leadership_epoch=2, the new leader ID and the new token. It recovers the existing signed checkpoint and slot; the next successful receipt advances the anchor's leadership epoch. The prior leader's epoch/token is rejected before local checkpoint recovery or slot acknowledgement.
 
 This check protects the evidence boundary, not the source database write path. A former primary may still accept writes until it is physically or logically fenced by the deployment's independent HA control plane. Do not promote or reopen source-effect traffic merely because the evidence store now authorizes a higher epoch. A preflight check is not a distributed transaction or a source-side write fence. If an old leader's source transaction committed but its receipt was rejected, preserve its exact dispatch/result and reconcile it under the reviewed failover procedure.
 
