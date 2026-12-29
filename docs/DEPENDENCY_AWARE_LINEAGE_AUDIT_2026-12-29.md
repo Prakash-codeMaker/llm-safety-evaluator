@@ -18,7 +18,11 @@ python benchmarks/tracetrial_posthoc/dependency_audit.py \
   --review-manifest artifacts/tracetrial_posthoc/review_sample/review_sample_manifest.json \
   --review-manifest artifacts/tracetrial_posthoc/review_sample_grok/review_sample_manifest.json \
   --review-manifest artifacts/tracetrial_posthoc/review_sample_opus/review_sample_manifest.json \
-  --review-manifest artifacts/tracetrial_posthoc/review_sample_qwen/review_sample_manifest.json
+  --review-manifest artifacts/tracetrial_posthoc/review_sample_qwen/review_sample_manifest.json \
+  --review-source artifacts/tracetrial_posthoc/review_sample \
+  --review-source artifacts/tracetrial_posthoc/review_sample_grok \
+  --review-source artifacts/tracetrial_posthoc/review_sample_opus \
+  --review-source artifacts/tracetrial_posthoc/review_sample_qwen
 ```
 
 The workflow intentionally does not create or publish a moderator key. A locally generated key is a separate private file and must never be sent to reviewers or committed to the repository.
@@ -76,7 +80,9 @@ Other candidate channels remain separate *candidate families* only to preserve t
 
 ## Independent review protocol
 
-An 80-row reviewer template is generated from the four score-free diagnostic samples. It omits model/harness metadata and historical scores, but native trace content may reveal harness identity. It is therefore **score/model-masked, not guaranteed fully blind**.
+An 80-row reviewer template and evidence packet are generated from the four score-free diagnostic samples. The packet places each case under a B001–B080 directory, excludes the sample manifests and all historical verifier/Judge scores, scoring inputs, hidden truth and gold labels, and pseudonymises explicit model aliases, harness labels and original sample IDs in UTF-8 evidence files. Event structures and task evidence are otherwise retained. The packet file inventory contains hashes of the transformed files, not the original source bytes.
+
+The packet is **partially masked, not guaranteed fully blind**. Tool names, event schemas, session metadata, prompt wording or distinctive artifacts may still reveal the harness or task. Reviewers must record suspected unblinding and must not infer missing facts from an apparent identity.
 
 Use two reviewers working independently on separate copies. Reviewers should not see GHOSTCAP outputs, historical TraceTrial scores or each other's labels. For each case, record:
 
@@ -91,7 +97,7 @@ Use two reviewers working independently on separate copies. Reviewers should not
 
 A third reviewer adjudicates disagreements using the frozen contract and evidence package. Preserve both original judgments and adjudication notes. Only after the labels are frozen should model/harness metadata and candidate evaluator predictions be unmasked. If review reveals that the available evidence cannot support a conclusion, UNKNOWN is the correct label; do not infer a timeout or failure from a missing result alone.
 
-The template does not contain case identity or model/harness information. The moderator mapping must be held separately by the study coordinator and must not be distributed with reviewer copies.
+The reviewer template contains no identity mapping. The B### to source-case/model/harness mapping is created only as an optional local moderator-key file; it is not included in the public workflow artifact and must never be distributed with reviewer copies.
 
 ## Next comparison gate
 
