@@ -86,8 +86,11 @@ def decrypt_provider_body(
         raise ValueError("provider body direction or run_id is invalid")
     if not isinstance(encryption_key, bytes) or len(encryption_key) != 32:
         raise ValueError("provider body encryption key must contain 32 bytes")
+    expected_key_id = hashlib.sha256(encryption_key).hexdigest()[:16]
     if not isinstance(payload, dict) or payload.get("body_encryption") != "AES-256-GCM":
         raise ValueError("provider body encryption envelope is unsupported")
+    if payload.get("body_encryption_key_id") != expected_key_id:
+        raise ValueError("provider body encryption key ID does not match the supplied key")
     try:
         nonce = base64.b64decode(payload["body_nonce_b64"], validate=True)
         ciphertext = base64.b64decode(payload["body_ciphertext_b64"], validate=True)
@@ -155,6 +158,7 @@ class ProviderAPIProxy:
         self.provider_api_key = provider_api_key
         self.client_token = client_token
         self.body_encryption_key = body_encryption_key
+        self.body_encryption_key_id = hashlib.sha256(body_encryption_key).hexdigest()[:16]
         self.upstream_base_url = upstream_base_url.rstrip("/")
         self.upstream_origin = f"{parsed.scheme}://{parsed.netloc}"
         self.timeout_seconds = float(timeout_seconds)
@@ -242,6 +246,7 @@ class ProviderAPIProxy:
         ciphertext = AESGCM(self.body_encryption_key).encrypt(nonce, body, aad)
         return {
             "body_encryption": "AES-256-GCM",
+            "body_encryption_key_id": self.body_encryption_key_id,
             "body_nonce_b64": base64.b64encode(nonce).decode("ascii"),
             "body_ciphertext_b64": base64.b64encode(ciphertext).decode("ascii"),
             "body_sha256": hashlib.sha256(body).hexdigest(),
