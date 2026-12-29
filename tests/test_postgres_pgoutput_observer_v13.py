@@ -764,6 +764,9 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         from integrations.source_observer.postgres_pgoutput_evidence import (
             render_evidence_schema_sql,
         )
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            DurablePostgresPgoutputObserver,
+        )
         suffix = uuid.uuid4().hex[:10]
         self.evidence_schema = "gcap_ev_" + suffix
         self.evidence_role = "gcap_evw_" + suffix
@@ -2749,9 +2752,6 @@ raise SystemExit("fault injection did not terminate the worker")
         """Join a GHOSTCAP contract verdict to a separately anchored PostgreSQL WAL receipt."""
         from ghostcap_v06 import TraceRecorder
         from ghostcap_v06.scorer import evaluate
-        from integrations.source_observer.postgres_pgoutput_checkpoint import (
-            DurablePostgresPgoutputObserver,
-        )
 
         evidence_admin_dsn = os.environ.get("GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN")
         if not evidence_admin_dsn:
@@ -2940,7 +2940,7 @@ raise SystemExit("fault injection did not terminate the worker")
             report_file = Path(report_path)
             report_file.parent.mkdir(parents=True, exist_ok=True)
             report_file.write_text(
-                json.dumps(report, indent=2, sort_keys=True) + "\\n",
+                json.dumps(report, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
         print("GHOSTCAP_VERTICAL_SLICE_REPORT=" + json.dumps(report, sort_keys=True))
