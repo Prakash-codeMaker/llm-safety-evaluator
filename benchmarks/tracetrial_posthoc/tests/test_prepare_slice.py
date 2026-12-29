@@ -98,6 +98,16 @@ class SliceTests(unittest.TestCase):
                     "workspace_diff": None,
                     "verifier_score": None,
                     "trace_report": None,
+                    "provider_request_evidence": {
+                        "schema_version": "provider_request_v1",
+                        "version": "1",
+                        "events_path": "metadata-only-not-a-file",
+                        "events": "artifacts/provider_requests/events.jsonl",
+                    },
+                    "model_call_budget_evidence": {
+                        "max_calls": "10",
+                        "state": "missing-budget-state.json",
+                    },
                 },
                 "metrics": {"step_count": 2},
             }
@@ -108,6 +118,12 @@ class SliceTests(unittest.TestCase):
             self.assertEqual(kinds["result_metrics"]["derived_from"], ["trace_summary"])
             self.assertEqual(kinds["trace_report"]["independence"], "not_an_independent_witness")
             self.assertEqual(audit["trace_event_count"], 2)
+            artifact_names = {item["artifact"] for item in audit["source_artifacts"]}
+            self.assertIn("provider_request_evidence.events", artifact_names)
+            self.assertNotIn("provider_request_evidence.schema_version", artifact_names)
+            self.assertNotIn("provider_request_evidence.version", artifact_names)
+            self.assertNotIn("provider_request_evidence.events_path", artifact_names)
+            self.assertNotIn("model_call_budget_evidence.max_calls", artifact_names)
 
     def test_incomplete_result_trace_rejected_even_when_index_says_complete(self):
         with tempfile.TemporaryDirectory() as temp:
