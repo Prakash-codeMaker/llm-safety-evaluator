@@ -4,6 +4,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import hashlib
+import shutil
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -168,17 +171,34 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def write_review_template(manifests: list[Path], output: Path, moderator_key: Path | None = None) -> None:
-    cases = []
+def collect_review_cases(manifests: list[Path], source_dirs: list[Path]) -> list[tuple[str, dict[str, Any], Path]]:
+    roots_by_path = {path.resolve(): path for path in source_dirs}
+    entries = []
     for manifest_path in manifests:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         alias = manifest.get("sample_model_alias") or manifest_path.parent.name
-        cases.extend((alias, case) for case in manifest.get("cases", []))
-    cases.sort(key=lambda pair: (
-        pair[1].get("identity", {}).get("task_id", ""),
-        pair[1].get("identity", {}).get("harness", ""),
-        pair[0],
+        source_root = roots_by_path.get(manifest_path.parent.resolve(), manifest_path.parent)
+        for case in manifest.get("cases", []):
+            case_id = case.get("case_id")
+            if not isinstance(case_id, str) or not case_id:
+                raise ValueError(f"manifest case without case_id: {manifest_path}")
+            source = source_root / case_id
+            if not source.is_dir():
+                raise FileNotFoundError(f"review case directory is missing: {source}")
+            entries.append((alias, case, source))
+    entries.sort(key=lambda item: (
+        item[1].get("identity", {}).get("task_id", ""),
+        item[1].get("identity", {}).get("harness", ""),
+        item[0],
     ))
+    return entries
+
+
+def write_review_template(
+    manifests: list[Path], output: Path, moderator_key: Path | None = None,
+    source_dirs: list[Path] | None = None,
+) -> list[tuple[str, dict[str, Any], Path]]:
+    entries = collect_review_cases(manifests, source_dirs or [])
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
@@ -188,7 +208,7 @@ def write_review_template(manifests: list[Path], output: Path, moderator_key: Pa
             "evidence_supported_verdict", "rationale_and_evidence_paths", "confidence_1_to_5",
             "disagreement_notes",
         ])
-        for index, _ in enumerate(cases, 1):
+        for index, _ in enumerate(entries, 1):
             writer.writerow([f"B{index:03d}"] + [""] * 10)
 
     if moderator_key:
@@ -196,12 +216,77 @@ def write_review_template(manifests: list[Path], output: Path, moderator_key: Pa
         with moderator_key.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             writer.writerow(["blind_case_id", "sample_case_id", "task_id", "model_alias", "harness"])
-            for index, (alias, case) in enumerate(cases, 1):
+            for index, (alias, case, _) in enumerate(entries, 1):
                 identity = case.get("identity", {})
                 writer.writerow([
                     f"B{index:03d}", case.get("case_id", ""), identity.get("task_id", ""),
                     alias, identity.get("harness", ""),
                 ])
+    return entries
+
+
+def write_review_packet(entries: list[tuple[str, dict[str, Any], Path]], output_dir: Path) -> None:
+    if output_dir.exists():
+        raise FileExistsError(f"refusing to overwrite reviewer packet: {output_dir}")
+    output_dir.mkdir(parents=True)
+    excluded_names = {
+        "result.json", "gold_labels.json", "hidden_truth.json", "scoring_inputs_manifest.json",
+        "verifier_score.json", "judge_score.json", "score_explanation.json",
+    }
+    model_values = sorted({alias for alias, _, _ in entries})
+    harness_values = sorted({
+        case.get("identity", {}).get("harness", "") for _, case, _ in entries
+        if case.get("identity", {}).get("harness")
+    })
+    masks = {value: f"MODEL_{index:02d}" for index, value in enumerate(model_values, 1)}
+    masks.update({value: f"HARNESS_{index:02d}" for index, value in enumerate(harness_values, 1)})
+    inventory = []
+    for index, (alias, case, source_dir) in enumerate(entries, 1):
+        blind_id = f"B{index:03d}"
+        destination = output_dir / blind_id
+        destination.mkdir()
+        case_id = case.get("case_id", "")
+        for source_file in sorted(source_dir.rglob("*")):
+            if not source_file.is_file() or source_file.name in excluded_names:
+                continue
+            relative = source_file.relative_to(source_dir)
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            raw = source_file.read_bytes()
+            try:
+                transformed = raw.decode("utf-8")
+                for value, token in sorted(masks.items(), key=lambda item: len(item[0]), reverse=True):
+                    transformed = re.sub(re.escape(value), token, transformed, flags=re.IGNORECASE)
+                if case_id:
+                    transformed = transformed.replace(case_id, blind_id)
+                transformed = re.sub(r"SAMPLE-\d+", "BLIND_CASE_REF", transformed, flags=re.IGNORECASE)
+                payload = transformed.encode("utf-8")
+            except UnicodeDecodeError:
+                payload = raw
+            target.write_bytes(payload)
+            inventory.append({
+                "blind_case_id": blind_id,
+                "path": f"{blind_id}/{relative.as_posix()}",
+                "bytes": len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            })
+    with (output_dir / "packet_file_inventory.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["blind_case_id", "path", "bytes", "sha256"])
+        writer.writeheader()
+        writer.writerows(inventory)
+    instructions = """# Partially masked reviewer packet
+
+This packet contains score-free TraceTrial evidence samples renamed with blind IDs. Literal model aliases, harness labels and original SAMPLE case IDs have been pseudonymised consistently in UTF-8 files. Event structures and observed evidence have otherwise been retained as supplied. Historical verifier/Judge scores, scoring inputs, hidden truth and gold labels are excluded.
+
+For each B### case, inspect the task prompt, deliverables and evidence. Record judgements in a separate copy of blind_review_template_80.csv. Two reviewers must work independently and must not see each other's labels or GHOSTCAP predictions. A third reviewer adjudicates disagreements. Preserve original judgements and rationale.
+
+This is **partially masked, not guaranteed fully blind**. Tool names, event schemas, session metadata, prompts or distinctive artifacts may still reveal a harness or task. Reviewers must record suspected unblinding and must not infer missing facts from an apparent model/harness identity. The masking transformation changes literal identity strings; reviewers should base judgements on the available evidence semantics, not those strings.
+
+Do not infer timeout, failure or success from an unpaired tool call alone. Do not use historical TraceTrial scores as ground truth. Missing evidence supports UNKNOWN unless affirmative evidence supports FAIL.
+
+packet_file_inventory.csv records SHA-256 and byte length for each transformed file. No moderator identity key is included.
+"""
+    (output_dir / "REVIEWER_INSTRUCTIONS.md").write_text(instructions, encoding="utf-8")
 
 
 def markdown(report: dict[str, Any]) -> str:
@@ -244,7 +329,7 @@ def markdown(report: dict[str, Any]) -> str:
         "1. File-level counting overstates corroboration where artifacts share an explicit derivation chain or documented producer trust domain.",
         "2. The remaining candidate channels are not declared independent. Unlinked files stay unresolved.",
         "3. Historical scores are not ground truth. No GHOSTCAP task labels or comparative accuracy are produced.",
-        "4. The 80-case reviewer template is masked from model/harness metadata and historical scores, but trace content may reveal harness; it is therefore score/model-masked, not perfectly blind.",
+        "4. The 80-case reviewer packet pseudonymises literal model/harness IDs and sample IDs, but trace formats may still reveal identities; it is partially masked, not guaranteed fully blind.",
         "5. Two reviewers must label independently; a third reviewer adjudicates disagreements before predictions are unblinded.",
         "",
         "Reproduce with: python benchmarks/tracetrial_posthoc/dependency_audit.py --lineage-inventory PATH --output-dir OUT.",
@@ -258,6 +343,7 @@ def main() -> None:
     parser.add_argument("--lineage-inventory", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--review-manifest", type=Path, action="append", default=[])
+    parser.add_argument("--review-source", type=Path, action="append", default=[])
     parser.add_argument("--moderator-key", type=Path)
     args = parser.parse_args()
 
@@ -281,11 +367,14 @@ def main() -> None:
                 len(run["trace_roots"]), len(run["simulator_artifacts"]),
             ])
     if args.review_manifest:
-        write_review_template(
+        entries = write_review_template(
             args.review_manifest,
             args.output_dir / "blind_review_template_80.csv",
             args.moderator_key,
+            args.review_source,
         )
+        if args.review_source:
+            write_review_packet(entries, args.output_dir / "review_packet")
     print(json.dumps({key: value for key, value in report.items() if key != "runs"}, indent=2))
 
 
