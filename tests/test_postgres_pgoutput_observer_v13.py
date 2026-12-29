@@ -1530,6 +1530,13 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
             checkpoint_before["slot_failover_enabled"],
             failover_slots_supported,
         )
+        if failover_slots_supported:
+            # Logical slot sync on the standby needs a consistent running-xacts
+            # snapshot at the slot's WAL position. On an otherwise idle primary,
+            # emit an explicit standby snapshot record to avoid waiting for
+            # unrelated application traffic to generate one.
+            with psycopg.connect(ADMIN_DSN) as primary:
+                primary.execute("SELECT pg_log_standby_snapshot()")
 
         deadline = time.monotonic() + 90
         last_standby_state = None
