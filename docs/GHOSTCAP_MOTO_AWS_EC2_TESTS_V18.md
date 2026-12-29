@@ -41,6 +41,13 @@ The test suite supplies dummy credentials to Boto3 for Moto's in-process
 interceptors. They are not AWS credentials. No AWS endpoint is contacted and
 no real EC2 instance, EBS volume, CloudTrail trail, or account is created.
 
+Moto currently leaves the `MultiAttachEnabled` field unset on the default
+`gp2` root volume it creates for a simulated instance. The test-only
+`MotoEc2ClientCompatibility` shim maps that known non-Multi-Attach volume type
+to the AWS-documented value `false`; it does not change the GHOSTCAP adapter's
+fail-closed handling of an unknown value. All other EC2 and STS calls continue
+through Boto3 and Moto.
+
 ## What Moto validates
 
 - Boto3 client construction and the adapter's EC2/STS API request/response path.
