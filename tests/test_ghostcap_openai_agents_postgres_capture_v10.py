@@ -238,6 +238,15 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
                 "order_id": order_id,
                 "amount_minor": amount_minor,
             }
+            # Verify that the separate signer has already durably received the
+            # model request, model response and dispatch before any business
+            # database transaction is opened.
+            signed_before_effect = gateway_client.load_events(gateway.run_id)
+            self.assertEqual(
+                [item["event_type"] for item in signed_before_effect],
+                ["model_request", "model_response", "tool_dispatch"],
+            )
+            self.assertEqual(signed_before_effect[-1]["payload"]["call_id"], call_id)
             with postgres_fixture.begin_postgres_source_transaction(
                 fixture.config.app_dsn, fixture.schema, dispatch
             ) as transaction:
@@ -330,6 +339,17 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
         }
 
         evidence = gateway.build_evidence(source_receipts)
+        self.assertEqual(
+            [item["event_type"] for item in evidence["audit_events"]],
+            [
+                "model_request",
+                "model_response",
+                "tool_dispatch",
+                "tool_result",
+                "model_request",
+                "model_response",
+            ],
+        )
         policy = gateway.trust_policy(fixture._policy())
         verdict = evaluate_capture_v10(
             contract,
@@ -426,6 +446,8 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
             "gateway_audit_event_count": len(evidence["audit_events"]),
             "separate_gateway_process": True,
             "gateway_private_key_passed_to_agent_client": False,
+            "gateway_events_streamed_during_execution": True,
+            "signed_events_visible_before_business_mutation": 3,
             "gateway_restart_recovered_event_count": len(recovered_events),
             "gateway_checkpoint_sequence": evidence["recovery_checkpoint"]["sequence"],
             "source_effect_receipt_count": len(evidence["source_effect_receipts"]),
@@ -442,7 +464,8 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
             "limitations": [
                 "actual OpenAI Agents SDK Runner and FunctionTool pipeline; ScriptedModel avoids provider API calls",
                 "synthetic order data only",
-                "model request is fully captured at SDK Model.get_response invocation, not provider HTTP wire bytes or internal provider logs",
+                "model requests/responses and tool dispatches are signed at their execution boundaries; tool results are signed before the next model request",
+                "SDK-boundary capture is not provider HTTP wire capture or proof against a compromised client process holding the gateway credential",
                 "gateway signer and journal run in a separate CI process, but still share the same runner host and operator trust domain",
                 "source observer and evidence PostgreSQL endpoints are separate CI containers on one host",
                 "this is integration evidence, not independent organizational control or production certification",
