@@ -100,9 +100,9 @@ export GHOSTCAP_MTLS_SERVER_CA="$AGENT_DIR/server-ca.crt"
 export GHOSTCAP_MTLS_CLIENT_CERT="$AGENT_DIR/agent-client.crt"
 export GHOSTCAP_MTLS_CLIENT_KEY="$AGENT_DIR/agent-client.key"
 export GHOSTCAP_MTLS_GATEWAY_PUBLIC_KEY
-GHOSTCAP_MTLS_GATEWAY_PUBLIC_KEY="$(cat "$GATEWAY_DIR/gateway-public-key.b64")"
+GHOSTCAP_MTLS_GATEWAY_PUBLIC_KEY="$(tr -d '\r\n' < "$GATEWAY_DIR/gateway-public-key.b64")"
 export GHOSTCAP_MTLS_TOKEN
-GHOSTCAP_MTLS_TOKEN="$(cat "$GATEWAY_DIR/client-token")"
+GHOSTCAP_MTLS_TOKEN="$(tr -d '\r\n' < "$GATEWAY_DIR/client-token")"
 
 python - <<'PY'
 import os
@@ -171,6 +171,8 @@ server_only_context = ssl.create_default_context(cafile=server_ca)
 try:
     with urlopen(url + "/healthz", context=server_only_context, timeout=5):
         raise AssertionError("mTLS ingress accepted a client without a certificate")
+except ssl.SSLError:
+    pass
 except URLError as exc:
     if not isinstance(exc.reason, ssl.SSLError):
         raise
