@@ -72,13 +72,18 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
         fixture = self.fixture
         key_file = fixture.directory / "gateway-service-ed25519.pem"
         token_file = fixture.directory / "gateway-service-bearer-token.txt"
+        service_signing_key = postgres_fixture.Ed25519PrivateKey.generate()
+        trusted_public_key_b64 = ed25519_public_key_b64(service_signing_key)
         key_file.write_bytes(
-            fixture.gateway_key.private_bytes(
+            service_signing_key.private_bytes(
                 encoding=postgres_fixture.serialization.Encoding.PEM,
                 format=postgres_fixture.serialization.PrivateFormat.PKCS8,
                 encryption_algorithm=postgres_fixture.serialization.NoEncryption(),
             )
         )
+        # The agent-side client retains only the pinned public key. Drop the
+        # generated private-key object before the Runner invocation.
+        del service_signing_key
         token = os.urandom(48).hex()
         token_file.write_text(token, encoding="utf-8")
         if os.name != "nt":
@@ -134,7 +139,7 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
         client = GatewayAuditClient(
             base_url=base_url,
             bearer_token=token,
-            trusted_public_key_b64=ed25519_public_key_b64(fixture.gateway_key),
+            trusted_public_key_b64=trusted_public_key_b64,
             allow_insecure_localhost_for_testing=True,
         )
         return client, base_url, command, env
@@ -403,7 +408,7 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
             "model_request_count": len(evidence["model_requests"]),
             "gateway_audit_event_count": len(evidence["audit_events"]),
             "separate_gateway_process": True,
-            "gateway_private_key_in_agent_process": False,
+            "gateway_private_key_passed_to_agent_client": False,
             "gateway_restart_recovered_event_count": len(recovered_events),
             "gateway_checkpoint_sequence": evidence["recovery_checkpoint"]["sequence"],
             "source_effect_receipt_count": len(evidence["source_effect_receipts"]),
