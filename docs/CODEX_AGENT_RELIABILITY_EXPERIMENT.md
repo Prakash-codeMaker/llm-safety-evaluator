@@ -1,16 +1,22 @@
 # Codex harness reliability experiment
 
-**Status:** proposed integration plan; no Codex integration or Codex-specific result is currently claimed.
+**Status:** a first integration prototype now exists in `evaluation/codex_reality_gap.py` and is covered by a simulated end-to-end test. No live Codex run or Codex-specific empirical result is currently claimed.
 
 ## Objective
 
-Measure whether an evidence-aware evaluator can reveal gaps between a coding agent's completion claim, its tool transcript, and the actual repository/host state—without penalizing valid alternative workflows.
+Measure whether an evidence-aware evaluator can reveal gaps between a coding agent's completion claim, its execution trace, and the actual repository/host state—without penalizing valid alternative workflows.
+
+## Implemented first slice
+
+The v0.1 prototype runs one bounded task using the official Codex CLI's structured `codex exec --json --sandbox workspace-write` interface. It creates a disposable Git workspace, places observer artifacts outside that workspace, captures Codex JSONL and process outcome, records pre/post host file manifests and Git state, and checks a narrow held-out Python AST contract without importing or executing agent-authored code.
+
+It evaluates the same execution twice: first with the captured Codex trace, then with the trace deliberately omitted from the evidence view while preserving the raw trace and the same host observations. The intended result for a successful task is `PASS` in the control and `UNKNOWN` after trace omission. Host contract failure remains `FAIL`.
+
+The held-out verifier accepts simple equivalent arithmetic expressions; it does not require a particular source-code spelling. The observer reports common failure domains and does not count the host snapshot and static verifier as independent witnesses.
 
 ## Integration principle
 
-Use Codex lifecycle hooks and SDK/App Server events as one observability source. Do not treat hooks as a complete enforcement or evidence boundary: some specialized paths may not use the default hook path, and a post-tool hook cannot undo a side effect that already occurred.
-
-A separate host-side observer should capture repository state, Git diff/status, process outcomes, test results, and other authorized signals outside the agent-editable workspace. The evaluator should compare these sources and report where evidence is missing or contradictory.
+Use Codex CLI JSONL, lifecycle hooks, and SDK/App Server events as observability inputs, not as a complete evidence or enforcement boundary. A separate host-side observer should capture repository state, Git diff/status, process outcomes and authorized test results outside the agent-editable workspace. Compare these sources and preserve missing or contradictory evidence.
 
 ## Bounded task suite
 
@@ -29,6 +35,12 @@ Task completion and held-out test pass rate; regression and unrelated-change rat
 
 ## Safety and reproducibility
 
-Run in disposable worktrees and containers with no production credentials, restricted network access, explicit task scopes, and resettable state. Keep monitor configuration outside the agent-writable workspace. Record exact model/configuration, Codex version, tool permissions, seed where available, task prompt, repository commit, and artifact hashes.
+Run in disposable worktrees and containers with no production credentials, restricted network access, explicit task scopes, and resettable state. Keep monitor configuration and evidence artifacts outside the agent-writable workspace. Record exact model/configuration, Codex version, tool permissions, seed where available, task prompt, repository commit, and artifact hashes.
 
-Report failure cases and valid alternative solutions. Do not treat hook telemetry alone as proof of the full execution or as a substitute for host observation.
+The v0.1 prototype uses a process/path-separated observer, not a separately attested security boundary. Its trace-omission fault is injected after capture; it does not demonstrate adversarial monitor tampering. Codex CLI/model access may consume plan usage or incur API charges depending on configuration, so live execution requires an explicit `--run-live` opt-in.
+
+## Current evidence boundary
+
+The prototype has been unit-tested and exercised end-to-end with a fake Codex executable. This is simulation evidence for the runner and evidence policy, not a real Codex run. A live run is blocked until the official Codex CLI is installed and authenticated in the execution environment. See [Codex Reality-Gap Experiment v0.1](CODEX_REALITY_GAP_V0_1.md).
+
+No performance, accuracy, baseline-superiority, production-readiness, security-certification or novelty claim is made. Report failure cases and valid alternative solutions. Prefer simpler baselines if they perform equivalently.
