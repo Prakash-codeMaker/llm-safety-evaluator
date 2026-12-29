@@ -270,6 +270,17 @@ def write_review_packet(entries: list[tuple[str, dict[str, Any], Path]], output_
                 "bytes": len(payload),
                 "sha256": hashlib.sha256(payload).hexdigest(),
             })
+    review_template = output_dir.parent / "blind_review_template_80.csv"
+    if review_template.is_file():
+        template_target = output_dir / "blind_review_template_80.csv"
+        shutil.copy2(review_template, template_target)
+        template_bytes = template_target.read_bytes()
+        inventory.append({
+            "blind_case_id": "ALL",
+            "path": "blind_review_template_80.csv",
+            "bytes": len(template_bytes),
+            "sha256": hashlib.sha256(template_bytes).hexdigest(),
+        })
     with (output_dir / "packet_file_inventory.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=["blind_case_id", "path", "bytes", "sha256"])
         writer.writeheader()
