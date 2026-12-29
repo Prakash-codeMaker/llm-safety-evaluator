@@ -43,7 +43,9 @@ Linux capabilities, no-new-privileges, a small no-exec tmpfs, and a persistent
 named volume for the SQLite journal. The published port is bound to loopback
 only. For remote clients, expose it only through a reviewed HTTPS/mTLS
 reverse-proxy or ingress, restrict allowed client identities, and keep the
-service listener itself on a private network.
+service listener itself on a private network. The SDK-side GatewayAuditClient
+accepts an optional CA bundle and a client certificate/private-key pair for
+mTLS. The private key must be owner-only; do not include it in the agent image.
 
 ## Agent-side configuration
 
@@ -52,11 +54,15 @@ The agent receives these values through its own secret/configuration system:
 - HTTPS gateway audit URL.
 - Authorized client bearer token.
 - Public key base64, pinned out of band.
+- Optionally, a CA bundle and client certificate/private-key pair when the
+  ingress requires mTLS.
 
-Construct a GatewayAuditClient with those three values and pass it as
-audit_client to OpenAIAgentsCaptureGateway. Never pass the gateway private
-key to the SDK integration when using remote signer mode. The client rejects
-plain HTTP except for explicit localhost-only tests.
+Construct a GatewayAuditClient with those values and pass it as audit_client
+to OpenAIAgentsCaptureGateway. Never pass the gateway private key to the SDK
+integration when using remote signer mode. The client rejects plain HTTP
+except for explicit localhost-only tests. If mTLS is enabled, the client
+validates the ingress certificate and presents its configured client
+certificate on each HTTPS connection.
 
 ## What CI verifies
 
