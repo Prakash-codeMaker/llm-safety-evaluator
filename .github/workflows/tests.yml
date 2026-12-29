@@ -35,6 +35,10 @@ jobs:
         run: python -m compileall -q backend frontend evaluation ghostcap_v06 tests
       - name: Run unit and API contract tests
         run: python -m unittest discover -s tests -v
+      - name: Compile TraceTrial post-hoc ingest
+        run: python -m compileall -q benchmarks/tracetrial_posthoc
+      - name: Run TraceTrial post-hoc ingest tests
+        run: python -m unittest discover -s benchmarks/tracetrial_posthoc/tests -v
       - name: Verify CLI fails closed on unsigned calendar effect evidence
         run: |
           set +e
