@@ -88,11 +88,25 @@ jobs:
             --sample-model qwen3.8-max \
             --sample-dir-name review_sample_qwen
 
+      - name: Export diagnostic score-free sample for Claude Code missing-result cases
+        run: |
+          python benchmarks/tracetrial_posthoc/export_review_sample.py \
+            --manifest artifacts/tracetrial_posthoc/posthoc_ingest_manifest.json \
+            --output-dir artifacts/tracetrial_posthoc \
+            --sample-model opus5 \
+            --sample-dir-name review_sample_opus
+
       - name: Adapt score-free traces and validate GHOSTCAP trace structure
         run: |
           python benchmarks/tracetrial_posthoc/adapt_trace.py \
             --input-dir artifacts/tracetrial_posthoc/review_sample \
             --output-dir artifacts/tracetrial_posthoc/ghostcap_adapter
+
+      - name: Adapt Opus diagnostic sample traces
+        run: |
+          python benchmarks/tracetrial_posthoc/adapt_trace.py \
+            --input-dir artifacts/tracetrial_posthoc/review_sample_opus \
+            --output-dir artifacts/tracetrial_posthoc/ghostcap_adapter_opus
 
       - name: Adapt Grok diagnostic sample traces
         run: |
@@ -120,6 +134,7 @@ jobs:
               artifacts/tracetrial_posthoc/review_sample \
               artifacts/tracetrial_posthoc/review_sample_grok \
               artifacts/tracetrial_posthoc/review_sample_qwen \
+              artifacts/tracetrial_posthoc/review_sample_opus \
             --output artifacts/tracetrial_posthoc/native_session_reconciliation.json
 
       - name: Prepare compact report artifact
@@ -134,6 +149,8 @@ jobs:
           cp -R artifacts/tracetrial_posthoc/review_sample_qwen artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_grok artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_qwen artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/review_sample_opus artifacts/tracetrial_posthoc_report/
+          cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_opus artifacts/tracetrial_posthoc_report/
           cp artifacts/tracetrial_posthoc/native_session_reconciliation.json artifacts/tracetrial_posthoc_report/
           python - <<'PY'
           import json
