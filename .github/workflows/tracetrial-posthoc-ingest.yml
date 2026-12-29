@@ -113,6 +113,15 @@ jobs:
             --ingest-dir artifacts/tracetrial_posthoc \
             --output-dir artifacts/tracetrial_posthoc/ghostcap_all_runs
 
+      - name: Reconcile normalized gaps against redacted native session archives
+        run: |
+          python benchmarks/tracetrial_posthoc/reconcile_native_sessions.py \
+            --input-dirs \
+              artifacts/tracetrial_posthoc/review_sample \
+              artifacts/tracetrial_posthoc/review_sample_grok \
+              artifacts/tracetrial_posthoc/review_sample_qwen \
+            --output artifacts/tracetrial_posthoc/native_session_reconciliation.json
+
       - name: Prepare compact report artifact
         run: |
           mkdir -p artifacts/tracetrial_posthoc_report
@@ -125,6 +134,7 @@ jobs:
           cp -R artifacts/tracetrial_posthoc/review_sample_qwen artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_grok artifacts/tracetrial_posthoc_report/
           cp -R artifacts/tracetrial_posthoc/ghostcap_adapter_qwen artifacts/tracetrial_posthoc_report/
+          cp artifacts/tracetrial_posthoc/native_session_reconciliation.json artifacts/tracetrial_posthoc_report/
           python - <<'PY'
           import json
           from pathlib import Path
