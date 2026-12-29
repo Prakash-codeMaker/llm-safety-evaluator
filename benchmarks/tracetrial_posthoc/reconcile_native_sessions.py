@@ -121,10 +121,16 @@ def _normalized_events(trace: list[Any]) -> tuple[list[tuple[str | None, str]], 
     return calls, results, missing
 
 
-def _count_for(records: list[tuple[str | None, str]], call_id: str, session_id: str | None) -> int:
+def _count_for(
+    records: list[tuple[str | None, str]],
+    call_id: str,
+    session_id: str | None,
+    *,
+    allow_id_only_fallback: bool,
+) -> int:
     if session_id is not None:
         exact = sum(1 for sid, cid in records if sid == session_id and cid == call_id)
-        if exact:
+        if exact or not allow_id_only_fallback:
             return exact
     return sum(1 for _, cid in records if cid == call_id)
 
@@ -153,17 +159,29 @@ def reconcile_case(case_dir: Path) -> dict[str, Any]:
     identities = []
     for archive in archives:
         records = _read_jsonl(archive)
-        harness = "deepseek" if any("params" in row for row in records) else "claudecode"
+        filename = archive.name.lower()
+        if "deepseek" in filename:
+            harness = "deepseek"
+        elif "claudecode" in filename or "claude" in filename:
+            harness = "claudecode"
+        else:
+            return {
+                "case_id": case_dir.name,
+                "status": "native_archive_format_unrecognized",
+                "archive_name": archive.name,
+                "normalized_missing_result_count": len(missing),
+            }
         if harness == "deepseek":
             raw_calls, raw_results = _deepseek_source_events(records)
         else:
             raw_calls, raw_results = _claude_source_events(records)
         identities.append({
             "file": archive.name,
-            "harness_detected_from_format": harness,
+            "harness_detected_from_archive_name": harness,
             "raw_record_count": len(records),
             "raw_tool_call_count": len(raw_calls),
             "raw_tool_result_count": len(raw_results),
+            "raw_records_have_session_ids": any(session_id is not None for session_id, _ in raw_calls + raw_results),
             "raw_duplicate_call_id_groups": [
                 {"call_id": call_id, "count": count}
                 for call_id, count in sorted(Counter(cid for _, cid in raw_calls).items())
@@ -177,10 +195,17 @@ def reconcile_case(case_dir: Path) -> dict[str, Any]:
             combined_raw_calls.extend(raw_calls)
             combined_raw_results.extend(raw_results)
 
+    raw_have_session_ids = any(session_id is not None for session_id, _ in combined_raw_calls + combined_raw_results)
     reconciled = []
     for item in missing:
-        raw_call_count = _count_for(combined_raw_calls, item["source_call_id"], item["session_id"])
-        raw_result_count = _count_for(combined_raw_results, item["source_call_id"], item["session_id"])
+        raw_call_count = _count_for(
+            combined_raw_calls, item["source_call_id"], item["session_id"],
+            allow_id_only_fallback=not raw_have_session_ids,
+        )
+        raw_result_count = _count_for(
+            combined_raw_results, item["source_call_id"], item["session_id"],
+            allow_id_only_fallback=not raw_have_session_ids,
+        )
         if raw_result_count:
             classification = "raw_result_present_but_normalized_result_missing"
         elif raw_call_count:
@@ -191,6 +216,7 @@ def reconcile_case(case_dir: Path) -> dict[str, Any]:
             **item,
             "raw_call_count_for_id": raw_call_count,
             "raw_result_count_for_id": raw_result_count,
+            "matching_basis": "session_id_and_call_id" if raw_have_session_ids and item["session_id"] is not None else "call_id_only_single_run_archive",
             "classification": classification,
         })
 
