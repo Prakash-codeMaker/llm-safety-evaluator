@@ -16,6 +16,9 @@ on:
       - "integrations/source_observer/aws_ec2_fencing.py"
       - "tests/test_aws_ec2_fencing.py"
       - "docs/GHOSTCAP_AWS_EC2_FENCING_V17.md"
+      - "docs/GHOSTCAP_AWS_EC2_LIVE_FENCE_DRILL_V18.md"
+      - "tests/test_aws_ec2_live_fence_drill.py"
+      - "tools/ghostcap_aws_ec2_live_fence_drill.py"
       - "requirements-aws-ha-adapter.txt"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
@@ -145,6 +148,8 @@ jobs:
         run: python -m unittest tests.test_ghostcap_ha_recovery_controller -v
       - name: Run deterministic AWS EC2 fencing adapter tests
         run: python -m unittest tests.test_aws_ec2_fencing -v
+      - name: Run guarded AWS EC2 live-drill harness tests
+        run: python -m unittest tests.test_aws_ec2_live_fence_drill -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
       - name: Run real evidence pg_dump/pg_restore recovery drill
