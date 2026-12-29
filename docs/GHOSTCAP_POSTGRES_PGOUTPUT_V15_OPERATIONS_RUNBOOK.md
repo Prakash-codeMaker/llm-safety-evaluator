@@ -22,7 +22,7 @@ Anchored mode requires all of the following:
 
 The DSN address/port comparison is a guardrail, not proof of independent control. A proxy, pooler, DNS alias, shared administrator, shared backup account, or shared host can undermine the intended separation. Production owners must review the actual infrastructure and trust boundaries.
 
-**Not supported as an automatic recovery promise:** transparent primary failover, logical-slot synchronization across replicas, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, or multi-observer active/active operation. Persistent-slot ordered draining is sequential per observe() call, not an automatic background worker or a multi-XID batch receipt. PostgreSQL 16/17/18 CI success covers the tested single-primary integration fixtures only.
+**Failover assurance boundary:** CI now exercises one bounded, disposable two-node primary/standby promotion path. PostgreSQL 17/18 prove logical-slot continuity only when the standby slot is `failover=true`, `synced=true`, `temporary=false`, not invalidated, and WAL-valid before promotion. PostgreSQL 16 performs the physical promotion but correctly fails closed because that native logical failover-slot synchronization path is unavailable. This does not turn the observer into a failover controller and is not a production HA guarantee. Production orchestration, fencing/split-brain prevention, DNS/connection switching, WAL-loss reconstruction, key-loss recovery, evidence-database disaster recovery, and multi-observer active/active operation remain outside the automatic recovery contract. Persistent-slot ordered draining is sequential per `observe()` call, not an automatic background worker or a multi-XID batch receipt.
 
 ## 2. Provisioning and controlled startup
 
@@ -173,12 +173,20 @@ The CI suite now includes a real WAL-retention exhaustion drill on an isolated P
 
 ### C. Primary restart, promotion, failover, or restore
 
+The CI suite now performs a real two-node exercise on disposable PostgreSQL 16/17/18 containers: it streams a physical standby, creates a failover-enabled logical slot on the primary, consumes two source transactions through signed receipts, hard-kills the primary container, and promotes the standby with `pg_promote(false)`. Before promotion, the test waits for the standby WAL replay position to reach the primary and checks the synchronized slot state.
+
+For PostgreSQL 17/18, the test also establishes a temporary logical catalog-pin slot on the standby so `hot_standby_feedback` protects the standby's required `catalog_xmin` while the primary slot is synchronized. It requires the standby copy to be `failover=true`, `synced=true`, `temporary=false`, `invalidation_reason IS NULL`, and WAL-valid (`reserved` or `extended`). After promotion, it verifies that the slot remains persistent and logical, normal anchored initialization recovers the exact generation-two signed checkpoint and receipt, a retry returns the same receipt, and a new source transaction on the promoted primary gets a new signed receipt and archive generation. Both PG17 and PG18 reported `logical_continuity_verified`.
+
+PostgreSQL 16 runs the physical promotion but has no native synchronized logical failover-slot continuity in this harness. The observer is expected to fail closed, leave the signed checkpoint unchanged, and not create a replacement slot. The test reports `promoted_but_observer_failed_closed`.
+
+These are focused single-standby CI exercises. They do not validate quorum selection, split-brain fencing, network partitions, orchestrator/DNS changes, synchronous durability guarantees, or multi-standby production operations.
+
 1. Keep the observer paused while the DBA establishes which server is authoritative.
-2. Confirm the new primary's database identity, source metadata, publication definition, logical slot identity/state, WAL retention and replication-slot synchronization. Do not infer slot continuity solely from matching hostnames or database names.
+2. Confirm the new primary's database identity, source metadata, publication definition, logical slot identity/state, WAL retention and replication-slot synchronization. For a PostgreSQL 17+ synchronized logical failover slot, require `failover=true`, `synced=true`, `temporary=false`, `invalidation_reason IS NULL`, and a valid `wal_status`; also verify the slot cursor and source identity. Do not infer slot continuity solely from matching hostnames or database names.
 3. Compare the new primary's slot cursor with the externally anchored acknowledged LSN and signed watermark.
 4. If the slot is missing, lost, behind in an unexplained way, ahead of the signed watermark, or attached to a different source identity, stop. Treat it using procedure B or E as appropriate.
 5. Resume only after a reviewed failover procedure demonstrates that the exact source lineage and required WAL interval remain available.
-6. The v1.5 integration matrix tests a single primary; it does not certify transparent failover or logical-slot HA.
+6. The v1.5 matrix tests a single hard-primary-kill/standby-promotion case on PostgreSQL 17/18 and a fail-closed promotion case on PostgreSQL 16. This is not transparent failover orchestration or production logical-slot HA certification.
 
 ### D. Evidence database unavailable or anchor transaction fails
 
@@ -274,6 +282,6 @@ Never use these actions as generic recovery:
 
 ## 8. Version and assurance statement
 
-The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary integration scenarios. The current suite includes real subprocess exits after the external evidence transaction commits and immediately before local atomic checkpoint replacement, two independent processes racing to observe the same call through a shared checkpoint lock, ordered per-XID WAL draining, and an isolated real WAL-retention exhaustion drill that verifies a lost slot is detected and never silently recreated. Recovery checks verify the exact archived receipt is returned and the WAL slot is not advanced ahead of durable evidence. These tests validate the selected failure boundaries; they do not prove production HA, organizational separation, backup independence, host-level durability under every storage failure, all process-kill boundaries, or independent security certification.
+The branch's PostgreSQL 16/17/18 CI matrix validates the covered single-primary and selected two-node failover scenarios. The suite includes real subprocess exits after the external evidence transaction commits and immediately before local atomic checkpoint replacement, two processes racing to observe the same call through a shared checkpoint lock, ordered per-XID WAL draining, an isolated real WAL-retention exhaustion drill, a real same-cluster evidence database backup/restore drill, and a hard-primary-kill/standby-promotion exercise. On PostgreSQL 17/18, the promoted standby retained a persistent synchronized logical failover slot; anchored initialization recovered the exact signed checkpoint and receipt, retry was idempotent, and a new transaction was receipted on the promoted primary. On PostgreSQL 16, the physical promotion occurred but the observer failed closed without recreating a slot or altering signed evidence. These tests validate selected failure boundaries; they do not prove production HA, fencing or split-brain prevention, network-partition recovery, orchestration, organizational separation, backup independence, host-level durability under every storage failure, all process-kill boundaries, or independent security certification.
 
 Operators must validate this runbook against their actual PostgreSQL topology, WAL settings, backup/restore design, secret management, data-retention rules and incident-response policy before production use.
