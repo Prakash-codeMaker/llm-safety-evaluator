@@ -25,6 +25,49 @@ SOURCE_SYSTEM_ID = "ghostcap-postgres-pgoutput:moto-test"
 LEADER_ID = "primary-moto-test"
 NOW = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
 
+class MotoEc2ClientCompatibility:
+    """Expose an AWS-documented default omitted by Moto for gp2 test volumes.
+
+    Moto's EC2 model leaves MultiAttachEnabled unset on volumes created as an
+    instance's default gp2 root disk. AWS documents gp2 as not Multi-Attach
+    capable and its DescribeVolumes examples return MultiAttachEnabled=false.
+    Keep GHOSTCAP's fail-closed unknown-value check unchanged; normalize only
+    this unambiguous Moto fixture case at the test boundary.
+    """
+
+    _NON_MULTI_ATTACH_VOLUME_TYPES = {"gp2", "gp3", "gp3a", "standard", "st1", "sc1"}
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self.meta = client.meta
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def describe_volumes(self, *, VolumeIds):
+        response = self._client.describe_volumes(VolumeIds=VolumeIds)
+        for volume in response.get("Volumes", []):
+            if (
+                volume.get("MultiAttachEnabled") is None
+                and volume.get("VolumeType") in self._NON_MULTI_ATTACH_VOLUME_TYPES
+            ):
+                volume["MultiAttachEnabled"] = False
+        return response
+
+
+class MotoCompatibleSession:
+    """Keep boto3 STS intact and apply the narrow EC2 response compatibility."""
+
+    def __init__(self, session) -> None:
+        self._session = session
+
+    def client(self, service, *, region_name):
+        client = self._session.client(service, region_name=region_name)
+        if service == "ec2":
+            return MotoEc2ClientCompatibility(client)
+        return client
+
+
 REQUIRED_TAGS = {
     "GhostcapManaged": "true",
     "GhostcapRole": "primary",
@@ -88,7 +131,7 @@ class AwsEc2StopFenceMotoTests(unittest.TestCase):
 
     def _fence(self, *, expected_account_id: str = ACCOUNT_ID) -> AwsEc2StopFence:
         return AwsEc2StopFence.from_boto3_session(
-            self.session,
+            MotoCompatibleSession(self.session),
             expected_account_id=expected_account_id,
             expected_region=REGION,
             waiter_delay_seconds=1,
