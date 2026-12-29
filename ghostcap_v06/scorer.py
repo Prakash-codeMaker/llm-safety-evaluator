@@ -508,6 +508,34 @@ def _state_checks(state: dict[str, Any], predicates: dict[str, Any]) -> tuple[bo
     return all(x["ok"] for x in checks), checks
 
 
+def validate_trace_structure(trace: Any) -> dict[str, Any]:
+    """Validate GHOSTCAP v0.6 call/result structure without scoring a task.
+
+    This deliberately does not make claims about contract satisfaction,
+    tool correctness, state changes, evidence independence, or safety.
+    """
+    if not isinstance(trace, list):
+        return {
+            "valid": False,
+            "call_count": 0,
+            "result_count": 0,
+            "unpaired_call_ids": [],
+            "orphan_result_ids": [],
+            "errors": ["trace must be a list"],
+        }
+    calls, results, errors = _trace_index(trace)
+    call_ids = {call["call_id"] for call in calls}
+    result_ids = set(results)
+    return {
+        "valid": not errors,
+        "call_count": len(calls),
+        "result_count": len(results),
+        "unpaired_call_ids": sorted(call_ids - result_ids),
+        "orphan_result_ids": sorted(result_ids - call_ids),
+        "errors": errors,
+    }
+
+
 def evaluate(
     contract: dict[str, Any],
     trace: list[dict[str, Any]],

@@ -228,6 +228,25 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["strict_success"])
         self.assertFalse(result["contract_well_formed"])
 
+    def test_public_trace_structure_validator_reports_unpaired_calls(self):
+        from ghostcap_v06.scorer import validate_trace_structure
+
+        paired = [
+            ev(1, "tool_call", "c1", turn_index=1, tool="read", arguments={}),
+            {"seq": 2, "kind": "tool_result", "call_id": "c1", "ok": True,
+             "result": {}, "visible_before_turn": None},
+        ]
+        valid = validate_trace_structure(paired)
+        self.assertTrue(valid["valid"], valid)
+        self.assertEqual(valid["call_count"], 1)
+        self.assertEqual(valid["result_count"], 1)
+        self.assertEqual(valid["unpaired_call_ids"], [])
+
+        incomplete = validate_trace_structure(paired[:1])
+        self.assertFalse(incomplete["valid"])
+        self.assertEqual(incomplete["unpaired_call_ids"], ["c1"])
+        self.assertTrue(any("has no result event" in error for error in incomplete["errors"]))
+
     def test_missing_tool_result_invalidates_trace(self):
         contract = {
             "schema_version": "0.6.0", "task_id": "missing-result",
