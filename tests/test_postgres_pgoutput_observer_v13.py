@@ -147,7 +147,10 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             evidence_role = getattr(self, "evidence_role", None)
             if evidence_database or evidence_role:
                 from psycopg import sql
-                with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+                evidence_cleanup_dsn = (
+                    getattr(self, "evidence_cleanup_dsn", None) or ADMIN_DSN
+                )
+                with psycopg.connect(evidence_cleanup_dsn, autocommit=True) as connection:
                     if evidence_database:
                         connection.execute(
                             sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
@@ -744,7 +747,12 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
 
 
 
-    def _anchored_observer(self, *, failover_slot: bool = False):
+    def _anchored_observer(
+        self,
+        *,
+        failover_slot: bool = False,
+        external_evidence_admin_dsn: str | None = None,
+    ):
         from psycopg import sql
         from psycopg.conninfo import make_conninfo
         from integrations.source_observer.postgres_pgoutput_evidence import (
@@ -759,7 +767,12 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
         self.evidence_role = "gcap_evw_" + suffix
         self.evidence_database = "gcap_edb_" + suffix
         evidence_password = "evidence-" + uuid.uuid4().hex
-        with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+        evidence_root_dsn = external_evidence_admin_dsn or ADMIN_DSN
+        if external_evidence_admin_dsn is not None:
+            # Keep this test's evidence anchor outside the source primary's
+            # physical-replication failure domain.
+            self.evidence_cleanup_dsn = external_evidence_admin_dsn
+        with psycopg.connect(evidence_root_dsn, autocommit=True) as connection:
             connection.execute(
                 sql.SQL(
                     "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
@@ -775,7 +788,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 )
             )
         self.evidence_admin_dsn = make_conninfo(
-            ADMIN_DSN, dbname=self.evidence_database
+            evidence_root_dsn, dbname=self.evidence_database
         )
         with psycopg.connect(self.evidence_admin_dsn, autocommit=True) as connection:
             for statement in render_evidence_schema_sql(
@@ -784,7 +797,7 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
                 if statement.strip():
                     connection.execute(statement)
         self.evidence_dsn = make_conninfo(
-            ADMIN_DSN,
+            evidence_root_dsn,
             dbname=self.evidence_database,
             user=self.evidence_role,
             password=evidence_password,
@@ -800,7 +813,9 @@ class PostgresPgoutputObserverV13Tests(unittest.TestCase):
             slot_name,
             evidence_dsn=self.evidence_dsn,
             evidence_schema=self.evidence_schema,
-            allow_same_evidence_server_for_testing=True,
+            allow_same_evidence_server_for_testing=(
+                external_evidence_admin_dsn is None
+            ),
             failover_slot=failover_slot,
         )
 
@@ -1690,8 +1705,16 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         else:
             standby_feedback_settings = {"failover_slots_supported": False}
 
+        evidence_admin_dsn = os.environ.get(
+            "GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN"
+        )
+        if not evidence_admin_dsn:
+            self.fail(
+                "primary-promotion drill requires a separate evidence PostgreSQL server"
+            )
         observer = self._anchored_observer(
-            failover_slot=failover_slots_supported
+            failover_slot=failover_slots_supported,
+            external_evidence_admin_dsn=evidence_admin_dsn,
         )
         observer.initialize(bootstrap_evidence_anchor=True)
 
@@ -1903,9 +1926,10 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         promoted_app_dsn = make_conninfo(
             self.config.app_dsn, host="127.0.0.1", port=5434
         )
-        promoted_evidence_dsn = make_conninfo(
-            self.evidence_dsn, host="127.0.0.1", port=5434
-        )
+        # The evidence database is intentionally not promoted or redirected:
+        # it runs in a separate container and remains available across source
+        # primary failure.
+        promoted_evidence_dsn = self.evidence_dsn
         promoted_observer = DurablePostgresPgoutputObserver(
             promoted_observer_dsn,
             self.schema,
