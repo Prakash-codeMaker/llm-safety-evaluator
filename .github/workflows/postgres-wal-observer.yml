@@ -9,6 +9,7 @@ on:
       - "tests/test_postgres_pgoutput_observer_v13.py"
       - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
       - "tests/test_postgres_pgoutput_evidence.py"
@@ -28,6 +29,7 @@ on:
       - "ghostcap_v06/openai_agents_capture_v10.py"
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
   pull_request:
     paths:
       - "integrations/source_observer/postgres_*.py"
@@ -37,6 +39,7 @@ on:
       - "tests/test_postgres_pgoutput_observer_v13.py"
       - "tests/test_ghostcap_postgres_capture_to_wal_v10.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
       - "tests/test_postgres_pgoutput_evidence.py"
@@ -54,6 +57,7 @@ on:
       - "ghostcap_v06/openai_agents_capture_v10.py"
       - "ghostcap_v06/effect_observation.py"
       - "tests/test_ghostcap_openai_agents_postgres_capture_v10.py"
+      - "tests/test_ghostcap_capture_validation_v07_sdk_literals.py"
   workflow_dispatch:
 
 permissions:
@@ -172,6 +176,7 @@ jobs:
           python -m unittest \
             tests.test_ghostcap_postgres_capture_to_wal_v10 \
             tests.test_ghostcap_openai_agents_postgres_capture_v10 \
+            tests.test_ghostcap_capture_validation_v07_sdk_literals \
             -v
       - name: Upload full GHOSTCAP capture-to-WAL v1.0 report
         if: always()
