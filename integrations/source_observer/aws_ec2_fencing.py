@@ -258,6 +258,7 @@ class AwsEc2StopFence:
         idempotency_key: str,
     ) -> FencingEvidence:
         """Stop the exact former primary; retries detect the already-stopped state."""
+        plan.validate()
         if control != self.CONTROL:
             raise ValueError("unsupported_aws_ec2_fencing_control")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip():
@@ -321,6 +322,10 @@ class AwsEc2StopFence:
         evidence: FencingEvidence,
     ) -> bool:
         """Re-query AWS; do not trust the cached StopInstances response."""
+        try:
+            plan.validate()
+        except (AttributeError, TypeError, ValueError):
+            return False
         if control != self.CONTROL or not isinstance(evidence, FencingEvidence):
             return False
         if (
@@ -338,7 +343,9 @@ class AwsEc2StopFence:
             not isinstance(evidence.operation_id, str)
             or not evidence.operation_id.strip()
             or not isinstance(evidence.proof_sha256, str)
-            or len(evidence.proof_sha256) != 64
+            or not re.fullmatch(r"[0-9a-f]{64}", evidence.proof_sha256)
+            or not isinstance(evidence.valid_until, datetime)
+            or evidence.valid_until.tzinfo is None
         ):
             return False
         now = self._now()
