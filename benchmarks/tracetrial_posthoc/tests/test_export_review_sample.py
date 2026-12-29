@@ -81,7 +81,7 @@ class ExportReviewSampleTests(unittest.TestCase):
             self.assertFalse((exported / "result.json").exists())
             sample_text = (output / "review_sample/review_sample_manifest.json").read_text()
             self.assertNotIn('"status": "fail"', sample_text)
-            self.assertIn(hashlib.sha256(b"[]\n").hexdigest(), sample_text)
+            self.assertIn(hashlib.sha256(json.dumps(events_payload).encode("utf-8")).hexdigest(), sample_text)
 
     def test_custom_sample_directory_name(self):
         with tempfile.TemporaryDirectory() as temp:
