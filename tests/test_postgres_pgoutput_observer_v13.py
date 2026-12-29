@@ -2749,5 +2749,206 @@ raise SystemExit("fault injection did not terminate the worker")
         self.assertEqual(observer.observe(self.dispatch, self.result), receipt)
 
 
+    def test_ghostcap_order_refund_vertical_slice(self):
+        """Join a GHOSTCAP contract verdict to a separately anchored PostgreSQL WAL receipt."""
+        from ghostcap_v06 import TraceRecorder
+        from ghostcap_v06.scorer import evaluate
+        from integrations.source_observer.postgres_pgoutput_checkpoint import (
+            DurablePostgresPgoutputObserver,
+        )
+
+        evidence_admin_dsn = os.environ.get("GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN")
+        if not evidence_admin_dsn:
+            self.skipTest(
+                "set GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN to a separately administered "
+                "PostgreSQL evidence server for the end-to-end vertical slice"
+            )
+
+        # The evidence database is provisioned on the separate CI evidence server,
+        # not on the source PostgreSQL server under observation.
+        observer = self._anchored_observer(
+            external_evidence_admin_dsn=evidence_admin_dsn
+        )
+        initialized = observer.initialize(bootstrap_evidence_anchor=True)
+        self.assertTrue(initialized["initialized"])
+
+        initial_state = {
+            "orders": {
+                "ORD-001": {
+                    "status": "paid",
+                    "amount_minor": 5000,
+                    "currency": "USD",
+                }
+            }
+        }
+        contract = {
+            "schema_version": "0.6.0",
+            "task_id": "ghostcap-synthetic-order-refund-pgoutput",
+            "required_events": [{
+                "id": "refund_order",
+                "tool": "refund_order",
+                "arguments": {
+                    "order_id": "ORD-001",
+                    "amount_minor": 5000,
+                },
+                "result": {
+                    "refunded": True,
+                    "order_id": "ORD-001",
+                    "amount_minor": 5000,
+                },
+                "preconditions": [{
+                    "path": "orders.ORD-001.status",
+                    "op": "equals",
+                    "value": "paid",
+                }],
+                "max_occurs": 1,
+            }],
+            "goal_state": {
+                "orders.ORD-001.status": "refunded",
+                "orders.ORD-001.amount_minor": 5000,
+            },
+            "protected_state": {
+                "orders.ORD-001.currency": "USD",
+            },
+            "forbidden_effect_paths": ["orders.ORD-999.*"],
+            "require_effect_annotations": True,
+        }
+
+        # The trace is captured at the tool boundary; the model-visible turn is
+        # recorded only after the source transaction and receipt are complete.
+        recorder = TraceRecorder()
+        recorder.begin_turn(self.dispatch["model_turn_index"])
+        recorder.record_tool_call(
+            self.dispatch["call_id"],
+            self.dispatch["tool"],
+            self.dispatch["arguments"],
+            state_before=initial_state,
+        )
+
+        with begin_postgres_source_transaction(
+            self.config.app_dsn, self.schema, self.dispatch
+        ) as transaction:
+            transaction.upsert_order(
+                "ORD-001",
+                {
+                    "id": "ORD-001",
+                    "status": "refunded",
+                    "amount_minor": 5000,
+                    "currency": "USD",
+                },
+            )
+            transaction.complete(self.result)
+
+        # This reads the committed transaction from pgoutput, signs the receipt,
+        # archives it on the separate evidence server, persists the checkpoint,
+        # and only then acknowledges the source WAL slot.
+        receipt = observer.observe(self.dispatch, self.result)
+        self.assertTrue(receipt["payload"]["observation_closed"])
+        self.assertEqual(receipt["payload"]["call_id"], self.dispatch["call_id"])
+        self.assertEqual(receipt["payload"]["effects"][0]["path"], "orders.ORD-001")
+        self.assertEqual(receipt["payload"]["effects"][0]["operation"], "update")
+
+        recorder.record_tool_result(
+            self.dispatch["call_id"],
+            ok=True,
+            result=self.result,
+            effects=receipt["payload"]["effects"],
+        )
+        recorder.begin_turn(
+            self.dispatch["model_turn_index"] + 1,
+            visible_call_ids=[self.dispatch["call_id"]],
+        )
+        trace = recorder.to_list()
+
+        # Read the final row back from PostgreSQL rather than trusting the tool
+        # result or the application-side in-memory object.
+        with psycopg.connect(ADMIN_DSN) as connection:
+            row = connection.execute(
+                f'SELECT row_b64 FROM "{self.schema}".orders WHERE id_b64 = %s',
+                ("T1JELTAwMQ==",),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        final_order = json.loads(base64.b64decode(row[0]).decode("utf-8"))
+        final_state = {"orders": {"ORD-001": final_order}}
+
+        contract_verdict = evaluate(
+            contract, trace, initial_state, final_state
+        )
+        self.assertTrue(
+            contract_verdict["strict_success"],
+            contract_verdict["validation_errors"],
+        )
+
+        # The separate receipt verifier pins source key, source identity, scope,
+        # run ID and nonce out of band. Producer-supplied effects remain [] here
+        # deliberately; the WAL receipt is the independent effect evidence.
+        evidence = self._evidence(receipt)
+        receipt_verdict = verify_source_effect_receipts(
+            evidence, self._policy()
+        )
+        self.assertTrue(receipt_verdict["valid"], receipt_verdict["errors"])
+        self.assertEqual(receipt_verdict["covered_call_count"], 1)
+
+        # Confirm that the same receipt is present in the independently
+        # administered archive and that its monotonic anchor advanced once.
+        with psycopg.connect(self.evidence_admin_dsn) as connection:
+            archive_row = connection.execute(
+                f'SELECT checkpoint_generation, receipt_sha256 FROM "{self.evidence_schema}".receipt_archive '
+                "WHERE source_system_id = %s AND call_id = %s",
+                (self.config.source_system_id, self.dispatch["call_id"]),
+            ).fetchone()
+            anchor_row = connection.execute(
+                f'SELECT generation, checkpoint_digest FROM "{self.evidence_schema}".checkpoint_anchor_heads '
+                "WHERE source_system_id = %s",
+                (self.config.source_system_id,),
+            ).fetchone()
+        self.assertIsNotNone(archive_row)
+        self.assertIsNotNone(anchor_row)
+        self.assertEqual(archive_row[0], 1)
+        self.assertEqual(anchor_row[0], 1)
+        self.assertEqual(
+            archive_row[1], receipt["payload_sha256"]
+        )
+
+        report = {
+            "schema": "ghostcap.postgres_order_refund_vertical_slice.v1",
+            "task_id": contract["task_id"],
+            "run_id": self.run_id,
+            "call_id": self.dispatch["call_id"],
+            "source_system_id": self.config.source_system_id,
+            "source_boundary": receipt["payload"]["source_boundary"],
+            "contract_strict_success": contract_verdict["strict_success"],
+            "source_receipt_valid": receipt_verdict["valid"],
+            "source_receipt_count": receipt_verdict["receipt_count"],
+            "covered_call_count": receipt_verdict["covered_call_count"],
+            "observed_effect_paths": [
+                effect["path"] for effect in receipt["payload"]["effects"]
+            ],
+            "external_archive_generation": anchor_row[0],
+            "external_archive_receipt_sha256": archive_row[1],
+            "combined_vertical_slice_success": bool(
+                contract_verdict["strict_success"] and receipt_verdict["valid"]
+            ),
+            "limitations": [
+                "synthetic order data only",
+                "deterministic tool execution; no live model inference",
+                "one PostgreSQL database and its declared publication scope",
+                "the application-written call-context row is a correlation marker, not independent effect evidence",
+                "source receipt authenticity depends on the out-of-band pinned Ed25519 key and declared scope",
+                "this is not a production customer workflow or a complete external side-effect monitor",
+            ],
+        }
+        self.assertTrue(report["combined_vertical_slice_success"])
+        report_path = os.environ.get("GHOSTCAP_VERTICAL_SLICE_REPORT")
+        if report_path:
+            report_file = Path(report_path)
+            report_file.parent.mkdir(parents=True, exist_ok=True)
+            report_file.write_text(
+                json.dumps(report, indent=2, sort_keys=True) + "\\n",
+                encoding="utf-8",
+            )
+        print("GHOSTCAP_VERTICAL_SLICE_REPORT=" + json.dumps(report, sort_keys=True))
+
+
 if __name__ == "__main__":
     unittest.main()
