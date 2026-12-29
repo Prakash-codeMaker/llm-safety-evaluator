@@ -45,22 +45,20 @@ def _trace_parts(case: dict[str, Any]):
 
 
 def _build_ghostcap_input(case: dict[str, Any]):
-    """Bridge source package traces into the native GHOSTCAP 0.6 contract schema.
+    """Bridge source traces into the native GHOSTCAP 0.6 contract schema.
 
-    This is deliberately a trace/contract sub-score. Source lineage is evaluated
-    separately because the current GHOSTCAP scorer does not consume witness graphs.
+    Repeated calls with the same logical arguments (apart from an idempotency
+    key) are represented as attempts for one logical obligation. Every attempt
+    remains in the trace and must have a successful/previously-committed result;
+    the durable-evidence layer separately detects duplicate committed effects.
     """
     contract_in = case.get("contract", {})
-    calls, results = _trace_parts(case)
-    result_by_id = {
-        item.get("call_id"): item for item in results if isinstance(item.get("call_id"), str)
-    }
     native_trace = []
-    obligations = []
-    turn_by_call = {}
+    grouped_obligations: dict[str, dict[str, Any]] = {}
     turn = 0
 
-    for event in sorted(case.get("evidence", {}).get("trace", []), key=lambda x: x.get("seq", 0)):
+    events = case.get("evidence", {}).get("trace", [])
+    for event in sorted(events, key=lambda x: x.get("seq", 0) if isinstance(x, dict) else 0):
         if not isinstance(event, dict):
             native_trace.append(event)
             continue
@@ -68,25 +66,41 @@ def _build_ghostcap_input(case: dict[str, Any]):
         if kind == "tool_call":
             turn += 1
             call_id = event.get("call_id")
-            turn_by_call[call_id] = turn
+            tool_name = event.get("tool")
+            arguments = event.get("arguments", {})
             native_trace.append({
                 "seq": event.get("seq"),
                 "kind": "tool_call",
                 "call_id": call_id,
                 "turn_index": turn,
-                "tool": event.get("tool"),
-                "arguments": event.get("arguments", {}),
+                "tool": tool_name,
+                "arguments": _json_clone(arguments) if isinstance(arguments, dict) else arguments,
             })
-            if isinstance(call_id, str) and isinstance(event.get("tool"), str) and isinstance(event.get("arguments"), dict):
-                obligations.append({
-                    "id": f"observed_call_{len(obligations) + 1}",
-                    "tool": event["tool"],
-                    "arguments": _json_clone(event["arguments"]),
-                    "result": {},
-                    "require_success": True,
-                    "min_occurs": 1,
-                    "max_occurs": 1,
-                })
+            if isinstance(call_id, str) and isinstance(tool_name, str) and isinstance(arguments, dict):
+                # Idempotency keys identify an attempt/retry, not a different
+                # logical operation. Keep the key in the trace, omit it only
+                # from the logical-obligation grouping signature.
+                logical_arguments = {
+                    key: value for key, value in arguments.items()
+                    if key != "idempotency_key"
+                }
+                signature = json.dumps(
+                    {"tool": tool_name, "arguments": logical_arguments},
+                    sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                )
+                obligation = grouped_obligations.get(signature)
+                if obligation is None:
+                    obligation = {
+                        "id": f"logical_action_{len(grouped_obligations) + 1}",
+                        "tool": tool_name,
+                        "arguments": _json_clone(logical_arguments),
+                        "result": {},
+                        "require_success": True,
+                        "min_occurs": 1,
+                        "max_occurs": 0,
+                    }
+                    grouped_obligations[signature] = obligation
+                obligation["max_occurs"] += 1
         elif kind == "tool_result":
             raw_result = event.get("result", {})
             if not isinstance(raw_result, dict):
@@ -104,6 +118,7 @@ def _build_ghostcap_input(case: dict[str, Any]):
                 "visible_before_turn": event.get("visible_before_turn"),
             })
 
+    obligations = list(grouped_obligations.values())
     run_id = contract_in.get("run_id")
     task_id = contract_in.get("task_id") or case.get("task", {}).get("task_id")
     native_contract = {
