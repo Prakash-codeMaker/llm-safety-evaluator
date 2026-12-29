@@ -525,7 +525,7 @@ class PostgresEvidenceStore:
                     archive = connection.execute(
                         f'SELECT source_system_id, call_id, dispatch_sha256, '
                         f'tool_result_sha256, receipt_sha256, commit_lsn, watermark_lsn, '
-                        f'checkpoint_generation, receipt_json '
+                        f'checkpoint_generation, leadership_epoch, leader_id, receipt_json '
                         f'FROM "{self.schema}".receipt_archive '
                         "WHERE source_system_id = %s AND call_id = %s",
                         (head["source_system_id"], head["last_call_id"]),
