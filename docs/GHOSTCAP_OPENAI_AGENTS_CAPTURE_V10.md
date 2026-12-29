@@ -97,6 +97,9 @@ audit_client = GatewayAuditClient(
     base_url=os.environ["GHOSTCAP_GATEWAY_AUDIT_URL"],
     bearer_token=os.environ["GHOSTCAP_GATEWAY_AUDIT_TOKEN"],
     trusted_public_key_b64=os.environ["GHOSTCAP_GATEWAY_PUBLIC_KEY_B64"],
+    ca_bundle_file=os.environ.get("GHOSTCAP_GATEWAY_CA_BUNDLE"),
+    client_certificate_file=os.environ.get("GHOSTCAP_GATEWAY_CLIENT_CERT"),
+    client_private_key_file=os.environ.get("GHOSTCAP_GATEWAY_CLIENT_KEY"),
 )
 gateway = OpenAIAgentsCaptureGateway(
     adapter=adapter,
