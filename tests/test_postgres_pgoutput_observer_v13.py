@@ -1672,11 +1672,10 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         # advance. synchronized_standby_slots gates that acknowledgement.
         self._commit()
         first_receipt = observer.observe(self.dispatch, self.result)
-        # Release the bootstrap snapshot only after the primary's failover
-        # slot and first signed receipt have been created while the feedback
-        # horizon was pinned on the standby.
-        standby_pin.commit()
-        standby_pin.close()
+        # Keep the standby's older catalog horizon pinned through the second
+        # signed receipt and the checkpoint that follows it. Releasing this
+        # snapshot earlier can let the standby advance catalog_xmin just beyond
+        # the primary failover slot's required catalog horizon.
         self.assertEqual(observer.store.load()["checkpoint_generation"], 1)
         self.assertEqual(
             observer.store.load()["slot_failover_enabled"],
@@ -1725,6 +1724,12 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
         )
         with psycopg.connect(ADMIN_DSN, autocommit=True) as primary:
             primary.execute("CHECKPOINT")
+
+        # The primary slot now includes the post-snapshot transaction and
+        # checkpoint. Release the standby feedback pin only after that
+        # evidence-backed advancement has completed.
+        standby_pin.commit()
+        standby_pin.close()
 
         deadline = time.monotonic() + 90
         last_standby_state = None
