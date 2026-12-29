@@ -425,26 +425,67 @@ class PostgresPgoutputObservation:
             }),
         }
 
-    def _decode_transaction(self, rows, dispatch, tool_result):
+    def _decode_transaction(
+        self,
+        rows,
+        dispatch,
+        tool_result,
+        *,
+        first_transaction_only: bool = False,
+    ):
+        """Decode one source call, optionally stopping at the first committed XID.
+
+        Persistent slots are peeked, not consumed, so the durable observer may
+        safely process only the first complete transaction and leave later XIDs
+        for subsequent observe() calls. Temporary one-shot slots retain the
+        strict whole-window/one-XID rule because their read consumes the window.
+        """
         if not rows:
             raise SourceObserverError("no committed pgoutput transaction in observation window")
         decoder = Decoder(strict_relations=True)
         decoded = []
         xids: set[int] = set()
+        first_xid = None
+        found_first_commit = False
         for lsn_text, xid_text, payload in rows:
             try:
                 xid = int(xid_text)
-                lsn = parse_lsn(str(lsn_text))
+                parse_lsn(str(lsn_text))
                 message = decoder.decode(bytes(payload))
             except Exception as exc:
                 raise SourceObserverError(
                     f"pgoutput message decode failed: {type(exc).__name__}: {exc}"
                 ) from exc
+
+            if first_transaction_only:
+                if not decoded:
+                    if not isinstance(message, Begin):
+                        raise SourceObserverError(
+                            "first pgoutput record is not the beginning of a transaction"
+                        )
+                    first_xid = xid
+                elif xid != first_xid:
+                    raise SourceObserverError(
+                        "pgoutput XID changed before the first transaction COMMIT"
+                    )
+
             xids.add(xid)
             decoded.append((str(lsn_text), xid, message))
-        if len(xids) != 1:
-            raise SourceObserverError("pgoutput window contains zero or multiple XIDs")
-        xid = next(iter(xids))
+            if first_transaction_only and isinstance(message, Commit):
+                found_first_commit = True
+                break
+
+        if first_transaction_only:
+            if not found_first_commit or first_xid is None:
+                raise SourceObserverError(
+                    "first pgoutput transaction has no complete COMMIT in the observation window"
+                )
+            xid = first_xid
+        else:
+            if len(xids) != 1:
+                raise SourceObserverError("pgoutput window contains zero or multiple XIDs")
+            xid = next(iter(xids))
+
         begins = [item for item in decoded if isinstance(item[2], Begin)]
         commits = [item for item in decoded if isinstance(item[2], Commit)]
         if len(begins) != 1 or len(commits) != 1:
@@ -545,7 +586,10 @@ class PostgresPgoutputObservation:
         ).fetchone()[0])
         rows = self._read_binary_changes(watermark)
         effects, xid, commit_lsn, begin_lsn = self._decode_transaction(
-            rows, dispatch, tool_result
+            rows,
+            dispatch,
+            tool_result,
+            first_transaction_only=self.persistent,
         )
         inventory_after = self._verify_publication()
         if inventory_after != self.expected_inventory:
@@ -553,11 +597,16 @@ class PostgresPgoutputObservation:
 
         slot_lsn = parse_lsn(self.source_cursor_before)
         commit_end = parse_lsn(commit_lsn)
-        watermark_lsn = parse_lsn(watermark)
+        window_watermark_lsn = parse_lsn(watermark)
         if begin_lsn < slot_lsn:
             raise SourceObserverError("source transaction begins before slot cursor")
-        if not slot_lsn < commit_end <= watermark_lsn:
+        if not slot_lsn < commit_end <= window_watermark_lsn:
             raise SourceObserverError("commit is outside the closed WAL observation window")
+
+        # A persistent-slot receipt is bounded to this transaction's commit,
+        # not the broader pg_current_wal_lsn() peek limit. That prevents a
+        # later queued XID from becoming an implicitly trusted cursor ceiling.
+        receipt_watermark = commit_lsn if self.persistent else watermark
 
         payload = {
             "schema_version": "1.0.0",
@@ -580,7 +629,7 @@ class PostgresPgoutputObservation:
             "source_cursor_before": f"pg-lsn:{self.source_cursor_before}",
             "source_cursor_after": f"pg-lsn:{commit_lsn}",
             "source_transaction_id": f"postgres-xid:{xid}",
-            "source_watermark": f"pg-lsn:{watermark}",
+            "source_watermark": f"pg-lsn:{receipt_watermark}",
             "observation_closed": True,
             "observation_started_utc": self.observation_started_utc,
             "observation_ended_utc": utc_now(),
