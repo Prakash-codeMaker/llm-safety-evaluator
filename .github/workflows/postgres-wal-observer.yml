@@ -105,6 +105,25 @@ jobs:
           done
           docker logs ghostcap-postgres
           exit 1
+      - name: Start separately administered evidence PostgreSQL
+        run: |
+          docker run --detach --name ghostcap-postgres-evidence \
+            --network ghostcap-ha \
+            --network-alias ghostcap-evidence \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD=postgres \
+            --env POSTGRES_DB=postgres \
+            --publish 5435:5432 \
+            postgres:${{ matrix.postgres }}
+          for attempt in $(seq 1 60); do
+            if docker exec ghostcap-postgres-evidence \
+              pg_isready -h 127.0.0.1 -U postgres -d postgres; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ghostcap-postgres-evidence
+          exit 1
       - name: Run deterministic evidence, WAL-health and checkpoint fault tests
         run: |
           python -m unittest tests.test_postgres_pgoutput_evidence -v
@@ -124,6 +143,7 @@ jobs:
         env:
           GHOSTCAP_RUN_PRIMARY_PROMOTION_DRILL: "1"
           GHOSTCAP_POSTGRES_STANDBY_DSN: postgresql://postgres:postgres@127.0.0.1:5434/ghostcap_test
+          GHOSTCAP_POSTGRES_EVIDENCE_ADMIN_DSN: postgresql://postgres:postgres@127.0.0.1:5435/postgres
           GHOSTCAP_POSTGRES_PRIMARY_CONTAINER: ghostcap-postgres
           GHOSTCAP_POSTGRES_STANDBY_CONTAINER: ghostcap-postgres-standby
         run: |
@@ -134,11 +154,12 @@ jobs:
         if: failure()
         run: |
           docker logs ghostcap-postgres || true
+          docker logs ghostcap-postgres-evidence || true
           docker exec ghostcap-postgres-standby bash -lc \
             'cat /tmp/ghostcap-standby.log || true; ps aux; ls -ld "$PGDATA"' || true
       - name: Stop primary/standby before isolated retention drill
         run: |
-          docker rm -f ghostcap-postgres ghostcap-postgres-standby || true
+          docker rm -f ghostcap-postgres ghostcap-postgres-standby ghostcap-postgres-evidence || true
           docker network rm ghostcap-ha || true
       - name: Start isolated low-retention PostgreSQL
         run: |
