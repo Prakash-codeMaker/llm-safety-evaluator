@@ -472,6 +472,13 @@ class PostgresEvidenceStore:
             epoch, leader, _ = self._leadership_values(
                 leadership_epoch, leader_id, leadership_token
             )
+            if (
+                payload.get("leadership_epoch", 0) != epoch
+                or payload.get("leader_id") != leader
+            ):
+                raise EvidenceStoreError(
+                    "initial checkpoint leadership fields differ from the active authorization"
+                )
             with self._connect() as connection:
                 source_id = payload["source_system_id"]
                 if epoch > 0:
@@ -628,6 +635,13 @@ class PostgresEvidenceStore:
             epoch, leader, auth_token_hash = self._leadership_values(
                 leadership_epoch, leader_id, leadership_token
             )
+            if (
+                payload.get("leadership_epoch", 0) != epoch
+                or payload.get("leader_id") != leader
+            ):
+                raise EvidenceStoreError(
+                    "checkpoint leadership fields differ from the active authorization"
+                )
             with self._connect() as connection:
                 if epoch > 0:
                     self._lock_leadership_authorization(
