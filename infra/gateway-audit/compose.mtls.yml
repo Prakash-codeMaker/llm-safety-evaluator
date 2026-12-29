@@ -92,8 +92,9 @@ services:
       retries: 4
       start_period: 5s
     networks:
-      - gateway-private
+      # Prefer the routed provider-egress network for the fixed upstream only.
       - provider-egress
+      - gateway-private
 
   gateway-ingress:
     image: ${NGINX_IMAGE:?Set NGINX_IMAGE to a pinned nginx-unprivileged image}
