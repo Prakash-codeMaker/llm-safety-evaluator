@@ -45,6 +45,13 @@ _EVENT_INPUT_FIELDS = {
 }
 _RUN_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")
 _MAX_BODY_BYTES = 8 * 1024 * 1024
+SDK_CAPTURE_EVENT_TYPES = frozenset({
+    "model_request", "model_response", "tool_dispatch", "tool_result",
+})
+PROVIDER_API_EVENT_TYPES = frozenset({
+    "provider_http_request", "provider_http_response", "provider_http_error",
+})
+ALL_GATEWAY_EVENT_TYPES = SDK_CAPTURE_EVENT_TYPES | PROVIDER_API_EVENT_TYPES
 
 
 class GatewayAuditServiceError(RuntimeError):
@@ -77,11 +84,21 @@ class GatewayAuditCollector:
         self,
         journal: DurableAuditJournal,
         signing_key: Ed25519PrivateKey,
+        *,
+        allowed_event_types: set[str] | frozenset[str] | None = None,
     ) -> None:
         if not isinstance(journal, DurableAuditJournal):
             raise TypeError("journal must be a DurableAuditJournal")
         if not isinstance(signing_key, Ed25519PrivateKey):
             raise TypeError("signing_key must be an Ed25519PrivateKey")
+        selected_event_types = (
+            SDK_CAPTURE_EVENT_TYPES
+            if allowed_event_types is None
+            else frozenset(allowed_event_types)
+        )
+        if not selected_event_types or not selected_event_types.issubset(ALL_GATEWAY_EVENT_TYPES):
+            raise ValueError("collector allowed_event_types contains an unsupported event type")
+        self.allowed_event_types = selected_event_types
         self.journal = journal
         self.signing_key = signing_key
         self.public_key_b64 = _public_key_b64(signing_key)
@@ -110,10 +127,7 @@ class GatewayAuditCollector:
             or sequence < 1
         ):
             raise GatewayAuditServiceError("sequence must be a positive integer")
-        if event_type not in {
-            "model_request", "model_response", "tool_dispatch", "tool_result",
-            "provider_http_request", "provider_http_response", "provider_http_error",
-        }:
+        if event_type not in self.allowed_event_types:
             raise GatewayAuditServiceError("event_type is unsupported")
         if not isinstance(payload, dict):
             raise GatewayAuditServiceError("event payload must be an object")
