@@ -7,7 +7,11 @@ from integrations.source_observer.aws_ec2_fencing import (
     AwsEc2FencingError,
     AwsEc2StopFence,
 )
-from integrations.source_observer.ha_recovery_controller import RecoveryPlan
+from integrations.source_observer.ha_recovery_controller import (
+    FencingRecoveryController,
+    RecoveryBlocked,
+    RecoveryPlan,
+)
 
 
 NOW = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
@@ -279,6 +283,52 @@ class AwsEc2StopFenceTests(unittest.TestCase):
                 evidence,
             )
         )
+
+    def test_aws_control_plane_partition_blocks_controller_before_promotion(self):
+        class PartitionedEc2(FakeEC2):
+            def describe_instances(self, *, InstanceIds):
+                raise TimeoutError("simulated AWS control-plane network partition")
+
+        class Audit:
+            def __init__(self):
+                self.events = []
+            def append(self, event):
+                self.events.append(event)
+
+        class Promotion:
+            def __init__(self):
+                self.calls = 0
+            def promote_standby(self, *args, **kwargs):
+                self.calls += 1
+                raise AssertionError("promotion must not run without a verified fence")
+            def verify_promoted_primary(self, *args, **kwargs):
+                return False
+
+        class GrantIssuer:
+            def issue_grant(self, *args, **kwargs):
+                raise AssertionError("grant must not run")
+        class WriteGate:
+            def open_writes(self, *args, **kwargs):
+                raise AssertionError("write gate must not open")
+            def verify_writes_open(self, *args, **kwargs):
+                return False
+
+        promotion = Promotion()
+        audit = Audit()
+        adapter_instance = adapter(PartitionedEc2())
+        controller = FencingRecoveryController(clock=lambda: NOW)
+        with self.assertRaises(RecoveryBlocked) as caught:
+            controller.execute(
+                make_plan(),
+                fencing_adapters={AWS_EC2_STOP_INSTANCE: adapter_instance},
+                promotion=promotion,
+                grant_issuer=GrantIssuer(),
+                write_gate=WriteGate(),
+                audit=audit,
+            )
+        self.assertEqual(caught.exception.phase, "fencing")
+        self.assertEqual(promotion.calls, 0)
+        self.assertEqual(audit.events[-1].event_type, "recovery_blocked")
 
     def test_constructor_rejects_region_mismatch(self):
         ec2 = FakeEC2()
