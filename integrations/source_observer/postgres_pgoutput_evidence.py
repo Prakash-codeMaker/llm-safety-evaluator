@@ -371,6 +371,31 @@ class PostgresEvidenceStore:
                     f"evidence writer must not own {name}"
                 )
 
+        leadership = self._table("leadership_authorizations")
+        leadership_privileges = connection.execute(
+            "SELECT has_table_privilege(current_user, %s, 'SELECT'), "
+            "has_table_privilege(current_user, %s, 'INSERT'), "
+            "has_table_privilege(current_user, %s, 'UPDATE'), "
+            "has_table_privilege(current_user, %s, 'DELETE'), "
+            "has_table_privilege(current_user, %s, 'TRUNCATE')",
+            (leadership,) * 5,
+        ).fetchone()
+        if leadership_privileges is None or tuple(leadership_privileges) != (
+            True, False, False, False, False
+        ):
+            raise EvidenceStoreError(
+                "leadership authorization privileges must be SELECT only"
+            )
+        leadership_owner = connection.execute(
+            "SELECT pg_get_userbyid(c.relowner) = current_user "
+            "FROM pg_class c WHERE c.oid = to_regclass(%s)",
+            (leadership,),
+        ).fetchone()
+        if leadership_owner is None or leadership_owner[0]:
+            raise EvidenceStoreError(
+                "evidence writer must not own leadership_authorizations"
+            )
+
         anchor = self._table("checkpoint_anchor_heads")
         privileges = connection.execute(
             "SELECT has_table_privilege(current_user, %s, 'SELECT'), "
