@@ -78,13 +78,13 @@ class RecoveryPlan:
             or not self.required_fencing_controls
         ):
             raise ValueError("at_least_one_fencing_control_required")
+        for control in self.required_fencing_controls:
+            if not isinstance(control, str) or not _CONTROL_RE.fullmatch(control):
+                raise ValueError("invalid_fencing_control")
         if len(set(self.required_fencing_controls)) != len(
             self.required_fencing_controls
         ):
             raise ValueError("duplicate_fencing_control")
-        for control in self.required_fencing_controls:
-            if not isinstance(control, str) or not _CONTROL_RE.fullmatch(control):
-                raise ValueError("invalid_fencing_control")
 
     def canonical_dict(self) -> dict[str, object]:
         self.validate()
@@ -350,6 +350,8 @@ class FencingRecoveryController:
         )
         if not expected:
             raise ValueError("fencing_evidence_scope_mismatch")
+        if isinstance(evidence.next_epoch, bool) or not isinstance(evidence.next_epoch, int):
+            raise ValueError("invalid_fencing_evidence_epoch")
         for value, label in (
             (evidence.provider, "fencing_provider"),
             (evidence.operation_id, "fencing_operation_id"),
@@ -379,6 +381,8 @@ class FencingRecoveryController:
         )
         if not expected:
             raise ValueError("promotion_evidence_scope_or_write_gate_mismatch")
+        if isinstance(evidence.epoch, bool) or not isinstance(evidence.epoch, int):
+            raise ValueError("invalid_promotion_evidence_epoch")
         _require_text(evidence.provider, "promotion_provider")
         _require_text(evidence.operation_id, "promotion_operation_id")
         _require_sha256(evidence.proof_sha256, "promotion_proof_sha256")
@@ -458,6 +462,7 @@ class FencingRecoveryController:
         phase = "fencing"
         try:
             fence_digests: list[tuple[str, str]] = []
+            fence_evidence_by_control: dict[str, FencingEvidence] = {}
             for control in sorted(plan.required_fencing_controls):
                 adapter = fencing_adapters[control]
                 self._emit(
@@ -496,6 +501,40 @@ class FencingRecoveryController:
                     scope=control,
                 )
                 fence_digests.append((control, evidence.proof_sha256))
+                fence_evidence_by_control[control] = evidence
+
+            def reverify_fences(stage: str, phase_name: str) -> None:
+                for fence_control in sorted(fence_evidence_by_control):
+                    fence_evidence = fence_evidence_by_control[fence_control]
+                    check_time = self._now()
+                    self._validate_fencing_evidence(
+                        plan, fence_control, fence_evidence, check_time
+                    )
+                    fence_adapter = fencing_adapters[fence_control]
+                    if fence_adapter.verify_fence(
+                        plan, fence_control, fence_evidence
+                    ) is not True:
+                        raise ValueError(
+                            "live_fencing_reverification_failed:" + fence_control
+                        )
+                    if _aware_utc(
+                        fence_evidence.valid_until, "fencing_valid_until"
+                    ) <= self._now():
+                        raise ValueError(
+                            "fencing_evidence_expired_during_reverification"
+                        )
+                self._emit(
+                    audit, plan, "fencing_reverified", phase_name,
+                    {
+                        "stage": stage,
+                        "controls": sorted(fence_evidence_by_control),
+                        "fencing_sha256": _canonical_sha256(
+                            [{"control": name, "proof_sha256": digest}
+                             for name, digest in fence_digests]
+                        ),
+                    },
+                    scope=stage,
+                )
 
             fencing_sha256 = _canonical_sha256(
                 [{"control": name, "proof_sha256": digest}
@@ -538,6 +577,7 @@ class FencingRecoveryController:
             )
 
             phase = "leadership_authorization"
+            reverify_fences("before_grant", phase)
             self._emit(
                 audit, plan, "leadership_grant_requested", phase,
                 {
@@ -568,6 +608,7 @@ class FencingRecoveryController:
             )
 
             phase = "write_gate"
+            reverify_fences("before_write_gate", phase)
             self._emit(
                 audit, plan, "write_gate_open_requested", phase,
                 {
