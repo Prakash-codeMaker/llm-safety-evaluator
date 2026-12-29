@@ -425,6 +425,10 @@ class PostgresEvidenceStore:
         self,
         payload: dict[str, Any],
         signature_b64: str,
+        *,
+        leadership_epoch: int | None = None,
+        leader_id: str | None = None,
+        leadership_token: str | None = None,
     ) -> None:
         if payload.get("checkpoint_generation") != 0:
             raise EvidenceStoreError("initial anchor must use checkpoint generation zero")
@@ -434,8 +438,19 @@ class PostgresEvidenceStore:
             raise EvidenceStoreError("initial checkpoint digest does not match its payload")
         try:
             from psycopg.types.json import Jsonb
+            epoch, leader, _ = self._leadership_values(
+                leadership_epoch, leader_id, leadership_token
+            )
             with self._connect() as connection:
                 source_id = payload["source_system_id"]
+                if epoch > 0:
+                    self._lock_leadership_authorization(
+                        connection,
+                        source_system_id=source_id,
+                        leadership_epoch=epoch,
+                        leader_id=leader,
+                        leadership_token=leadership_token,
+                    )
                 existing = connection.execute(
                     f'SELECT generation, checkpoint_digest FROM "{self.schema}".checkpoint_anchor_heads '
                     "WHERE source_system_id = %s FOR UPDATE",
@@ -460,9 +475,10 @@ class PostgresEvidenceStore:
                     "(source_system_id, database_name, slot_name, schema_name, "
                     "publication_name, observer_id, observer_version, generation, "
                     "checkpoint_digest, acknowledged_lsn, watermark_lsn, last_call_id, "
-                    "receipt_digest, updated_utc) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                    self._head_values(payload, None),
+                    "receipt_digest, leadership_epoch, leader_id, updated_utc) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    self._head_values(payload, None)[:-1]
+                    + (epoch, leader, self._head_values(payload, None)[-1]),
                 )
         except EvidenceStoreError:
             raise
