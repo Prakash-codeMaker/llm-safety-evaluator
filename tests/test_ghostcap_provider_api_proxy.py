@@ -11,7 +11,11 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.durable_audit_v09 import DurableAuditJournal
-from ghostcap_v06.gateway_audit_service import GatewayAuditCollector
+from ghostcap_v06.gateway_audit_service import (
+    GatewayAuditCollector,
+    GatewayAuditServiceError,
+    PROVIDER_API_EVENT_TYPES,
+)
 from ghostcap_v06.provider_api_proxy import (
     ProviderAPIProxy,
     ProviderAPIProxyError,
@@ -29,7 +33,11 @@ class ProviderAPIProxyCaptureTests(unittest.TestCase):
             self.root / "provider-audit.sqlite3",
             self.signing_key,
         )
-        self.collector = GatewayAuditCollector(self.journal, self.signing_key)
+        self.collector = GatewayAuditCollector(
+            self.journal,
+            self.signing_key,
+            allowed_event_types=PROVIDER_API_EVENT_TYPES,
+        )
         self.encryption_key = b"e" * 32
         self.proxy = ProviderAPIProxy(
             collector=self.collector,
@@ -159,6 +167,18 @@ class ProviderAPIProxyCaptureTests(unittest.TestCase):
                 direction="response",
                 encryption_key=self.encryption_key,
             )
+
+    def test_default_sdk_signer_rejects_provider_http_event_types(self):
+        sdk_collector = GatewayAuditCollector(self.journal, self.signing_key)
+        with self.assertRaisesRegex(GatewayAuditServiceError, "event_type is unsupported"):
+            sdk_collector.append_event({
+                "sequence": 1,
+                "event_type": "provider_http_request",
+                "run_id": self.run_id,
+                "run_nonce": self.run_nonce,
+                "payload": {"must_not_enter_sdk_journal": True},
+                "previous_hash": "0" * 64,
+            })
 
     def test_run_lock_entry_is_reclaimed_after_request(self):
         run_id = "short-lived-provider-run"
