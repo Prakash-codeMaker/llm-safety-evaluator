@@ -33,8 +33,17 @@ infrastructure metadata.
 ## Create a narrowly scoped read-only IAM role
 
 Use the AWS account ID of the disposable test account in the provider ARN.
-Restrict the trust policy to this repository and this exact branch. For
-repositories created before the immutable-subject change, the subject is:
+GitHub can issue either the legacy repository-name subject or the newer
+immutable owner/repository-ID subject. The newer format applies to repositories
+created after July 15, 2026, repositories that opted in, and some rename or
+transfer cases. GitHub reports the identifiers for this repository as:
+
+- Owner ID: `192812176`
+- Repository ID: `1100274539`
+
+Use the following exact allowlist. It accepts either supported format, but both
+values are pinned to this repository and the exact v1.8 branch; it does not
+allow other branches or repositories:
 
 ```json
 {
@@ -48,16 +57,22 @@ repositories created before the immutable-subject change, the subject is:
     "Condition": {
       "StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:Prakash-codeMaker/llm-safety-evaluator:ref:refs/heads/ghostcap/v1.8-aws-live-fence-drill"
+        "token.actions.githubusercontent.com:sub": [
+          "repo:Prakash-codeMaker/llm-safety-evaluator:ref:refs/heads/ghostcap/v1.8-aws-live-fence-drill",
+          "repo:Prakash-codeMaker@192812176/llm-safety-evaluator@1100274539:ref:refs/heads/ghostcap/v1.8-aws-live-fence-drill"
+        ]
       }
     }
   }]
 }
 ```
 
-If AWS rejects the subject claim, inspect the actual GitHub OIDC `sub` claim
-for this repository and use its exact value. Do not broaden the condition to
-`*`. AWS documents scoping the subject to a specific repository or branch.
+Replace only `<AWS_ACCOUNT_ID>` with the 12-digit disposable test account ID.
+Do not broaden the subject condition to a wildcard. The array is an exact
+two-value allowlist for this repository and branch. If GitHub later changes
+the owner/repository identity or the trust policy still rejects the token,
+inspect the actual OIDC subject and update the condition to the single exact
+subject in use; do not relax it to `*`.
 
 Attach only this permissions policy to the role:
 
