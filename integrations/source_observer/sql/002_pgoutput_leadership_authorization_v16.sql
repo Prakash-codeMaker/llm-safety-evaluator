@@ -51,7 +51,7 @@ RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
-AS $
+AS $$
 DECLARE
     authorization_row record;
 BEGIN
@@ -70,7 +70,7 @@ BEGIN
        AND authorization_row.token_sha256 = p_token_sha256
        AND authorization_row.expires_at > clock_timestamp();
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION ghostcap_evidence.lock_leadership_authorization(
     text, bigint, text, text
