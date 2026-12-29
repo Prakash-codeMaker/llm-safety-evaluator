@@ -81,10 +81,11 @@ For this bounded synthetic workflow, the run establishes that:
 - A valid receipt authenticates the configured observer key and declared
   observation scope. It does not prove the observer host or signing key is
   uncompromised, nor that all effects outside PostgreSQL were observed.
-- This does not yet combine the full v0.7 capture-validation and v0.8/v0.9
-  gateway signed/durable audit chain into a single final `evaluate_capture_v10`
-  call. It joins the v0.6 contract scorer and independently verified v1.0
-  PostgreSQL source receipt. The remaining gateway-chain integration is a
-  distinct next step.
+- This focused v0.6 slice still evaluates the contract scorer and v1.0
+  source receipt separately. The companion
+  [full v0.7→v1.0 capture-to-WAL verification](GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md)
+  adds the complete v0.7 capture, v0.8 signed gateway chain, v0.9 durable
+  checkpoint, and v1.0 independently signed source receipt into one real
+  `evaluate_capture_v10` call, with tamper-rejection checks.
 - It is not a production customer deployment, complete side-effect monitor,
   HA certification, or independent security audit.
