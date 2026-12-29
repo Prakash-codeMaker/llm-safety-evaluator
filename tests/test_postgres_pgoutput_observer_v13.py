@@ -1494,6 +1494,28 @@ tool_result = json.loads(os.environ["GHOSTCAP_WORKER_RESULT_JSON"])
                 "SELECT system_identifier::text FROM pg_control_system()"
             ).fetchone()[0]
         failover_slots_supported = server_version_num >= 170000
+        if failover_slots_supported:
+            synchronized_slots = connection.execute(
+                "SHOW synchronized_standby_slots"
+            ).fetchone()[0]
+            self.assertIn(
+                "ghostcap_physical",
+                synchronized_slots,
+                "logical failover slot advancement must wait for the physical standby",
+            )
+
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            with psycopg.connect(ADMIN_DSN) as connection:
+                replication_state = connection.execute(
+                    "SELECT state FROM pg_stat_replication "
+                    "WHERE slot_name = 'ghostcap_physical'"
+                ).fetchone()
+            if replication_state is not None and replication_state[0] == "streaming":
+                break
+            time.sleep(1)
+        else:
+            self.fail("physical standby did not reach streaming state")
 
         observer = self._anchored_observer(
             failover_slot=failover_slots_supported
