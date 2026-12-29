@@ -554,7 +554,7 @@ class OpenAIAgentsCaptureGateway:
         self,
         source_effect_receipts: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Build v0.7-v1.0 evidence and persist a signed v0.8/v0.9 gateway chain."""
+        """Build evidence and verify the event-time signed v0.8/v0.9 gateway chain."""
         if not isinstance(source_effect_receipts, list):
             raise TypeError("source_effect_receipts must be a list")
         self._flush_pending_tool_results(require_complete=True)
