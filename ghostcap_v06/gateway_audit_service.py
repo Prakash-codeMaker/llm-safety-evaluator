@@ -17,6 +17,7 @@ import json
 import os
 import re
 import stat
+import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -285,6 +286,9 @@ class GatewayAuditClient:
         bearer_token: str,
         trusted_public_key_b64: str,
         timeout_seconds: float = 15.0,
+        ca_bundle_file: str | os.PathLike[str] | None = None,
+        client_certificate_file: str | os.PathLike[str] | None = None,
+        client_private_key_file: str | os.PathLike[str] | None = None,
         allow_insecure_localhost_for_testing: bool = False,
     ) -> None:
         parsed = urlsplit(base_url)
@@ -309,6 +313,27 @@ class GatewayAuditClient:
         self.base_url = base_url.rstrip("/")
         self.bearer_token = bearer_token
         self.timeout_seconds = timeout_seconds
+        if (client_certificate_file is None) != (client_private_key_file is None):
+            raise ValueError(
+                "client_certificate_file and client_private_key_file must be supplied together"
+            )
+        self._ssl_context = ssl.create_default_context(cafile=ca_bundle_file)
+        if client_certificate_file is not None and client_private_key_file is not None:
+            certificate_path = Path(client_certificate_file)
+            private_key_path = Path(client_private_key_file)
+            if not certificate_path.is_file() or certificate_path.is_symlink():
+                raise ValueError("client certificate must be a regular, non-symlink file")
+            if not private_key_path.is_file() or private_key_path.is_symlink():
+                raise ValueError("client private key must be a regular, non-symlink file")
+            if (
+                os.name != "nt"
+                and stat.S_IMODE(private_key_path.stat().st_mode) & 0o077
+            ):
+                raise PermissionError("client private key file must be owner-only (0600)")
+            self._ssl_context.load_cert_chain(
+                certfile=str(certificate_path),
+                keyfile=str(private_key_path),
+            )
 
     def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if body is None else json.dumps(
@@ -329,7 +354,15 @@ class GatewayAuditClient:
             },
         )
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
+            if self.base_url.startswith("https://"):
+                response_context = self._ssl_context
+            else:
+                response_context = None
+            with urlopen(
+                request,
+                timeout=self.timeout_seconds,
+                context=response_context,
+            ) as response:
                 payload = json.loads(response.read())
         except HTTPError as exc:
             if exc.code in {400, 401, 403, 404, 409, 413}:
