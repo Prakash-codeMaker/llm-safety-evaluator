@@ -126,6 +126,8 @@ GRANT USAGE ON SCHEMA {qschema} TO {qrole};
 GRANT SELECT, INSERT ON {qschema}.checkpoint_snapshots TO {qrole};
 GRANT SELECT, INSERT ON {qschema}.receipt_archive TO {qrole};
 GRANT SELECT, INSERT, UPDATE ON {qschema}.checkpoint_anchor_heads TO {qrole};
+REVOKE ALL ON {qschema}.leadership_authorizations FROM PUBLIC;
+REVOKE ALL ON {qschema}.leadership_authorizations FROM {qrole};
 GRANT SELECT ON {qschema}.leadership_authorizations TO {qrole};
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON {qschema}.leadership_authorizations FROM {qrole};
 REVOKE UPDATE, DELETE, TRUNCATE ON {qschema}.checkpoint_snapshots FROM {qrole};
