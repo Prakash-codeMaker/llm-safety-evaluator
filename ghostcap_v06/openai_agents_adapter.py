@@ -24,6 +24,7 @@ EffectObserver = Callable[
     [str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]],
     list[dict[str, Any]] | None,
 ]
+CaptureEventCallback = Callable[[str, dict[str, Any]], None]
 
 
 def _get_field(value: Any, name: str) -> Any:
@@ -125,6 +126,9 @@ class OpenAIAgentsAdapter:
         self._state_lock = threading.RLock()
         self._diagnostics: list[dict[str, str]] = []
         self._completed_state_observations: list[dict[str, Any]] = []
+        self._capture_event_callback: CaptureEventCallback | None = None
+        self._capture_events_started = False
+        self._capture_event_lock = threading.RLock()
 
         @tool_input_guardrail(name="ghostcap_pre_execution")
         async def ghostcap_pre_execution(data: Any) -> Any:
@@ -156,6 +160,17 @@ class OpenAIAgentsAdapter:
                 adapter._on_tool_end(context, result)
 
         return GHOSTCAPRunHooks()
+
+    def set_capture_event_callback(self, callback: CaptureEventCallback | None) -> None:
+        """Install a synchronous durable event sink before the first tool call."""
+        if callback is not None and not callable(callback):
+            raise TypeError("capture event callback must be callable")
+        with self._state_lock:
+            if self._capture_events_started:
+                raise RuntimeError("capture event callback must be installed before tool execution")
+            if self._capture_event_callback is not None and callback is not self._capture_event_callback:
+                raise RuntimeError("a capture event callback is already installed")
+            self._capture_event_callback = callback
 
     def _diagnose(self, stage: str, call_id: str | None, error: BaseException) -> None:
         """Retain non-sensitive instrumentation diagnostics without leaking payloads."""
@@ -294,26 +309,44 @@ class OpenAIAgentsAdapter:
                 # running; missing state evidence remains missing, never empty.
                 self._diagnose("state_snapshot_before", call_id, error)
 
-        # TraceRecorder rejects a repeated call ID. The exception intentionally
-        # fails closed before the second function body can execute.
-        try:
-            self.recorder.record_tool_call(
-                call_id,
-                tool_name,
-                recorded_arguments,
-                state_before=state_before,
-            )
-        except Exception:
-            if self.state_snapshot is not None:
-                self._effect_observation.abort(call_id)
-            raise
-        with self._state_lock:
-            self._pending_call_ids.add(call_id)
-            self._call_evidence[call_id] = {
-                "tool": tool_name,
-                "arguments": dict(recorded_arguments),
-                "state_before": state_before,
-            }
+        # Serialize call recording and the durable dispatch acknowledgement.
+        # A sink failure stops execution before the business function is called.
+        with self._capture_event_lock:
+            try:
+                self.recorder.record_tool_call(
+                    call_id,
+                    tool_name,
+                    recorded_arguments,
+                    state_before=state_before,
+                )
+            except Exception:
+                if self.state_snapshot is not None:
+                    self._effect_observation.abort(call_id)
+                raise
+            with self._state_lock:
+                self._pending_call_ids.add(call_id)
+                self._call_evidence[call_id] = {
+                    "tool": tool_name,
+                    "arguments": dict(recorded_arguments),
+                    "state_before": state_before,
+                }
+                self._capture_events_started = True
+                callback = self._capture_event_callback
+                turn_index = self._turn_index
+            if callback is not None:
+                try:
+                    callback("tool_dispatch", {
+                        "call_id": call_id,
+                        "tool": tool_name,
+                        "arguments": dict(recorded_arguments),
+                        "turn_index": turn_index,
+                    })
+                except Exception as error:
+                    self._diagnose("durable_tool_dispatch", call_id, error)
+                    raise RuntimeError(
+                        "GHOSTCAP could not durably record the tool dispatch; "
+                        "the business tool was not executed"
+                    ) from error
 
         if self.pre_execution_guard is None:
             return self._tool_guardrail_output.allow()
