@@ -444,7 +444,11 @@ def main() -> int:
     parser.add_argument("--provider-api-key-file", type=Path, required=True)
     parser.add_argument("--upstream-base-url", required=True)
     parser.add_argument("--timeout-seconds", type=float, default=90.0)
-    parser.add_argument("--allow-insecure-upstream-for-testing", action="store_true")
+    parser.add_argument(
+        "--allow-insecure-upstream-for-testing",
+        action="store_true",
+        default=os.environ.get("GHOSTCAP_PROVIDER_ALLOW_INSECURE_UPSTREAM_FOR_TESTING") == "1",
+    )
     args = parser.parse_args()
 
     signing_key = _load_gateway_private_key(args.signing_key_file)
