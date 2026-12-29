@@ -54,6 +54,7 @@ on:
       - "tests/test_ghostcap_gateway_audit_client_tls.py"
       - "infra/gateway-audit/**"
       - "tools/bootstrap_ghostcap_gateway_audit_secrets.py"
+      - "tools/ci/test_gateway_mtls_ingress.sh"
       - "docs/GHOSTCAP_GATEWAY_AUDIT_SERVICE_DEPLOYMENT.md"
       - "docs/GHOSTCAP_CAPTURE_TO_WAL_VERIFICATION_V10.md"
       - "docs/GHOSTCAP_OPENAI_AGENTS_CAPTURE_V10.md"
