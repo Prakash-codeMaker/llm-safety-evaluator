@@ -25,6 +25,16 @@ the event chain retroactively. The source observer receipt uses the same
 dispatch binding, so runtime capture and independently decoded PostgreSQL WAL
 evidence join on the exact call ID, request ID and turn.
 
+There is a deliberate recovery boundary: tool-result signing waits until the
+next SDK request establishes whether the result was included in that request.
+If the agent process terminates after a tool completes but before another
+model request begins, the dispatch remains durable but the tool-result event
+does not. That run remains incomplete and must not receive a strict-success
+verdict; the independently stored PostgreSQL receipt remains separate evidence.
+Automatic replay of an interrupted agent turn is not claimed here. A dispatch
+event records an attempted call; a pre-execution guardrail may still block the
+function body, which is represented by its subsequent tool result.
+
 The capture gateway can use either a local signer for development or
 GatewayAuditClient for a separate gateway process. In remote mode, the SDK
 wrapper sends unsigned event fields at each execution boundary over an
