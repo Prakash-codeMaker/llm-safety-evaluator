@@ -10,6 +10,9 @@ on:
       - "tests/test_postgres_pgoutput_evidence.py"
       - "tests/test_postgres_pgoutput_checkpoint_faults.py"
       - "tests/test_postgres_pgoutput_wal_health.py"
+      - "integrations/source_observer/ha_recovery_controller.py"
+      - "tests/test_ghostcap_ha_recovery_controller.py"
+      - "docs/GHOSTCAP_HA_RECOVERY_CONTROLLER_V16.md"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
@@ -29,6 +32,9 @@ on:
       - "tests/test_postgres_pgoutput_evidence.py"
       - "tests/test_postgres_pgoutput_checkpoint_faults.py"
       - "tests/test_postgres_pgoutput_wal_health.py"
+      - "integrations/source_observer/ha_recovery_controller.py"
+      - "tests/test_ghostcap_ha_recovery_controller.py"
+      - "docs/GHOSTCAP_HA_RECOVERY_CONTROLLER_V16.md"
       - "docs/GHOSTCAP_POSTGRES_WAL_OBSERVER_V12.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_OBSERVER_V13.md"
       - "docs/GHOSTCAP_POSTGRES_PGOUTPUT_CHECKPOINT_V14.md"
@@ -129,6 +135,8 @@ jobs:
           python -m unittest tests.test_postgres_pgoutput_evidence -v
           python -m unittest tests.test_postgres_pgoutput_wal_health -v
           python -m unittest tests.test_postgres_pgoutput_checkpoint_faults -v
+      - name: Run deterministic HA recovery controller tests
+        run: python -m unittest tests.test_ghostcap_ha_recovery_controller -v
       - name: Run PostgreSQL WAL source-observer adversarial tests
         run: python -m unittest tests.test_postgres_pgoutput_observer_v13 -v
       - name: Run real evidence pg_dump/pg_restore recovery drill
