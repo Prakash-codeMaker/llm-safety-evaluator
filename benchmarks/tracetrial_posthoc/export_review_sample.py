@@ -56,6 +56,38 @@ def _copy_file(*, run_dir: Path, value: object, destination: Path, label: str,
         "sha256": sha256_file(destination),
     })
 
+def _inspect_native_archive_path(run_dir: Path, value: object) -> dict[str, str]:
+    label = "native_session_archive"
+    try:
+        relative = safe_relative(value, label)
+    except AuditError:
+        return {"path_status": "invalid_or_unsafe_relative_path"}
+    candidate = run_dir.joinpath(*relative.parts)
+    # Reject symlinks at any point in the referenced path, even when their
+    # current target happens to remain inside the run directory.
+    current = run_dir
+    for part in relative.parts:
+        current = current / part
+        try:
+            if current.is_symlink():
+                return {"path_status": "symlink_component"}
+        except OSError:
+            return {"path_status": "path_inspection_error"}
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError:
+        return {"path_status": "referenced_path_not_found"}
+    except OSError:
+        return {"path_status": "path_resolution_error"}
+    try:
+        resolved.relative_to(run_dir.resolve(strict=True))
+    except (OSError, ValueError):
+        return {"path_status": "resolved_outside_run"}
+    if not resolved.is_file():
+        return {"path_status": "not_a_regular_file"}
+    return {"path_status": "exportable_regular_file"}
+
+
 def export_review_sample(*, manifest_path: Path, output_dir: Path,
                          sample_model: str = DEFAULT_SAMPLE_MODEL,
                          sample_dir_name: str = "review_sample") -> dict[str, Any]:
@@ -97,6 +129,7 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
             raise AuditError(f"result.json is not an object: {run_dir}")
         artifacts = result.get("artifacts") if isinstance(result.get("artifacts"), dict) else {}
         copied, missing = [], []
+        native_archive_path_audit: list[dict[str, Any]] = []
         _copy_file(run_dir=run_dir, value="agent/prompt.md",
                    destination=case_dir / "task_prompt.md", label="task_prompt",
                    copied=copied, missing=missing, packet_root=review_root)
@@ -144,6 +177,23 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
                         raise AuditError(
                             f"native session archive has no valid published SHA-256 for {task}/{harness}"
                         )
+                    path_audit = _inspect_native_archive_path(
+                        run_dir, source_event.get("artifact")
+                    )
+                    audit_entry = {
+                        "event_index": archive_index,
+                        "path": source_event.get("artifact"),
+                        "event_status": source_event.get("status"),
+                        "redacted": source_event.get("redacted"),
+                        "published_sha256": expected_hash,
+                        **path_audit,
+                    }
+                    native_archive_path_audit.append(audit_entry)
+                    if path_audit["path_status"] != "exportable_regular_file":
+                        missing.append(
+                            f"native_session_archive[{archive_index}]:{path_audit['path_status']}"
+                        )
+                        continue
                     artifact_name = Path(source_event["artifact"]).name
                     destination = (
                         case_dir / "evidence" / "native_session_archives"
@@ -196,6 +246,7 @@ def export_review_sample(*, manifest_path: Path, output_dir: Path,
             "archive": record.get("archive"), "archive_sha256": record.get("archive_sha256"),
             "trace_event_count": record.get("trace_event_count"),
             "copied_artifacts": copied, "missing_artifacts": sorted(set(missing)),
+            "native_archive_path_audit": native_archive_path_audit,
             "excluded": [
                 "result.json and historical result status",
                 "verifier scores and verifier stdout/stderr",
