@@ -207,14 +207,6 @@ class OpenAIAgentsPostgresCaptureV10Tests(unittest.TestCase):
 
         evidence = gateway.build_evidence(source_receipts)
         policy = gateway.trust_policy(fixture._policy())
-        visible_outputs = [
-            item for item in evidence["model_requests"][1]["payload"]["input"]
-            if isinstance(item, dict) and item.get("type") == "function_call_output"
-        ]
-        trace_tool_result = next(
-            item["result"] for item in trace if item.get("kind") == "tool_result"
-        )
-        print("GHOSTCAP_SDK_OUTPUT_DIAGNOSTIC=" + repr((visible_outputs, trace_tool_result)))
         verdict = evaluate_capture_v10(
             contract,
             trace,
