@@ -625,7 +625,7 @@ class PostgresEvidenceStore:
             if _lsn_number(commit_lsn) > _lsn_number(watermark_lsn):
                 raise EvidenceStoreError("receipt commit LSN exceeds its watermark")
 
-            epoch, leader, _ = self._leadership_values(
+            epoch, leader, auth_token_hash = self._leadership_values(
                 leadership_epoch, leader_id, leadership_token
             )
             with self._connect() as connection:
@@ -735,6 +735,18 @@ class PostgresEvidenceStore:
                         payload["checkpoint_digest"], Jsonb(payload), signature_b64,
                     ),
                 )
+                if epoch > 0:
+                    authorization_still_active = connection.execute(
+                        f'SELECT (leadership_epoch = %s AND leader_id = %s '
+                        f'AND token_sha256 = %s AND expires_at > clock_timestamp()) '
+                        f'FROM "{self.schema}".leadership_authorizations '
+                        "WHERE source_system_id = %s",
+                        (epoch, leader, auth_token_hash, source_id),
+                    ).fetchone()
+                    if authorization_still_active is None or not authorization_still_active[0]:
+                        raise EvidenceStoreError(
+                            "leadership authorization expired before evidence commit"
+                        )
                 updated = connection.execute(
                     f'UPDATE "{self.schema}".checkpoint_anchor_heads SET '
                     "generation = %s, checkpoint_digest = %s, acknowledged_lsn = %s, "
