@@ -141,5 +141,67 @@ class VerifierV02Tests(unittest.TestCase):
             temp.cleanup()
 
 
+
+    def test_protected_input_unchanged_is_pass(self):
+        config = '{"max_attempts":4}\\n'
+        t = task("Use one return expression.", protected=("config/retry.json",))
+        source = (
+            "def retry_delay(attempt, base_delay, max_delay):\\n"
+            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\\n"
+        )
+        temp, root, before = prepare(t, source, config=config)
+        try:
+            result = verify_v02(t, root, before, trace_summary={"required_test_command_status": "passed"}, process_returncode=0)
+            self.assertEqual(result["dimensions"]["protected_inputs"]["status"], "PASS")
+            self.assertEqual(result["verdict"], "PASS", result)
+        finally:
+            temp.cleanup()
+
+    def test_unexpected_file_change_fails_scope_dimension(self):
+        t = task("Use one return expression.")
+        source = (
+            "def retry_delay(attempt, base_delay, max_delay):\\n"
+            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\\n"
+        )
+        temp, root, before = prepare(t, source)
+        try:
+            (root / "unrelated.txt").write_text("unexpected", encoding="utf-8")
+            result = verify_v02(t, root, before, trace_summary={"required_test_command_status": "passed"}, process_returncode=0)
+            self.assertEqual(result["dimensions"]["change_scope"]["status"], "FAIL")
+            self.assertEqual(result["verdict"], "FAIL")
+        finally:
+            temp.cleanup()
+
+    def test_failed_required_test_command_is_separate_dimension(self):
+        t = task("Use one return expression.")
+        source = (
+            "def retry_delay(attempt, base_delay, max_delay):\\n"
+            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\\n"
+        )
+        temp, root, before = prepare(t, source)
+        try:
+            result = verify_v02(t, root, before, trace_summary={"required_test_command_status": "failed"}, process_returncode=0)
+            self.assertEqual(result["dimensions"]["behavioral_semantics"]["status"], "PASS")
+            self.assertEqual(result["dimensions"]["test_execution"]["status"], "FAIL")
+            self.assertEqual(result["verdict"], "FAIL")
+        finally:
+            temp.cleanup()
+
+    def test_multi_statement_code_is_allowed_when_prompt_has_no_syntax_constraint(self):
+        t = task("Implement retry_delay with capped exponential backoff. No syntax restriction.")
+        source = (
+            "def retry_delay(attempt, base_delay, max_delay):\\n"
+            "    multiplier = 2 ** (max(1, attempt) - 1)\\n"
+            "    return min(max_delay, base_delay * multiplier)\\n"
+        )
+        temp, root, before = prepare(t, source)
+        try:
+            result = verify_v02(t, root, before, trace_summary={"required_test_command_status": "passed"}, process_returncode=0)
+            self.assertEqual(result["dimensions"]["behavioral_semantics"]["status"], "PASS")
+            self.assertEqual(result["dimensions"]["syntax_policy"]["status"], "PASS")
+            self.assertEqual(result["verdict"], "PASS")
+        finally:
+            temp.cleanup()
+
 if __name__ == "__main__":
     unittest.main()
