@@ -75,3 +75,29 @@ The Qwen 3.5 4B baseline remains a positive control for the wider harness: it pr
 The raw model tool-call arguments are not present in the captured Codex JSONL. The next diagnostic step is to capture the local /v1/responses exchange at the provider boundary, then compare raw and normalized tool-call argument objects before proposing any schema repair. Until then, no guessed coercion or relaxation of the sandbox is justified.
 
 This remains a prototype on one runner and one local model/provider path. It is not a statistical benchmark, a production security boundary, or an evaluation of an OpenAI-hosted Codex model.
+
+## Attempt 3 — raw Responses payload captured (30 December 2026)
+
+GitHub Actions run: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755333114
+Artifact: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755333114/artifacts/18243400914
+Artifact ZIP SHA-256: `6232839424cf833cd819f029f6e2ceb366184f07df550ef593d0438fae106a25`.
+
+A loopback-only proxy captured the request tool schemas and the model-generated function-call argument payloads. It did not persist the prompt, ordinary assistant text, authorization header, or full model response body.
+
+Result: FAIL. Codex CLI `0.180.0` with Ollama `0.40.26` and `llama3.2:3b` completed its turn with process exit 0, but the JSONL trace had two tool-call records and zero completed command-execution events. The marker was absent and no workspace path changed. The coding task, canary probe and multi-family suite were skipped.
+
+The captured `exec_command` schema defines `sandbox_permissions` as a string enum with only `use_default` and `require_escalated`. Its description says the default is `use_default` and that `require_escalated` is for an unsandboxed execution. The first tool call instead supplied `sandbox_permissions: "never"`. Codex rejected it with:
+
+`unknown variant \`never\`, expected one of \`use_default\`, \`require_escalated\`, \`with_additional_permissions\``
+
+The second tool call repeated the same invalid value. After the errors, the model emitted an assistant message proposing `sandbox_permissions: "managed"` and printed JSON snippets as text; it did not issue another function call or execute either command. `managed` is also absent from the tool schema enum.
+
+The captured `max_output_tokens` was the JSON number `10000`, matching the declared `number` type in this attempt. The shell commands themselves were valid strings and pointed at the disposable workspace. Therefore, the demonstrated failure in this run is the invalid `sandbox_permissions` enum value—not an absent tool definition or a malformed shell command.
+
+An earlier uncaptured Llama run reported a string-typed numeric argument error (`"10000"` where an integer-like value was expected). This third attempt does not reproduce that particular error; the current capture records a numeric `10000`. It should remain a separate, unresolved observation rather than being conflated with the enum failure.
+
+### Prompt correction for Attempt 4
+
+The initial no-escalation wording stated that the CLI approval policy was `never` and said not to set `sandbox_permissions`. The captured arguments show the model copied `never` into that per-command enum despite that instruction. The next prompt now explicitly distinguishes the global CLI `approval_policy` from the per-call `sandbox_permissions` property, lists the two schema enum values, says to omit the property entirely for both calls, and prohibits using `never` as a tool argument.
+
+Attempt 4 is a diagnostic retry of the preflight only. It will keep the same `workspace-write` sandbox and external `approval_policy=never`. No permission boundary will be relaxed. The capture proxy is also being changed to stream SSE events through immediately while recording only the schema and function-call arguments, to avoid buffering delays.
