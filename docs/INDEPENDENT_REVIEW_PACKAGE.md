@@ -173,6 +173,10 @@ This review target does not claim:
 - independent external audit, certification, or model-safety guarantee;
 - that a valid capture signature alone proves event truth or completeness.
 
+## Focused run-finalization review brief
+
+A second, narrow brief for an independent challenge of the new run-finalization protocol is available at [docs/INDEPENDENT_RUN_FINALIZATION_REVIEW_BRIEF.md](INDEPENDENT_RUN_FINALIZATION_REVIEW_BRIEF.md). It pins the code-bearing commit and asks reviewers to try to break the transaction finalization boundary, audit-clock/trigger coverage, observer-state rollback protection, and exact trace-to-receipt completeness. It is a request for criticism and reproducible counterexamples, not an endorsement or certification request.
+
 ## 9. Requested review output
 
 A useful review would provide:
