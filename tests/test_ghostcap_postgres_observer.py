@@ -1127,6 +1127,9 @@ class PostgresObserverProcessTests(unittest.TestCase):
             db.execute(f"DROP ROLE IF EXISTS {elevated_role}")
             db.execute(f"CREATE ROLE {elevated_role} NOLOGIN")
             db.execute(
+                f"GRANT SELECT ON public.orders TO {elevated_role}"
+            )
+            db.execute(
                 f"GRANT UPDATE (status) ON public.orders TO {elevated_role}"
             )
             db.execute(
