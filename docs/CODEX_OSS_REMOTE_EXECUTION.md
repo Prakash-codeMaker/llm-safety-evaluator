@@ -89,3 +89,10 @@ The classification is intentionally conservative:
 - **UNKNOWN:** no exact attempt is observed, or the command result is ambiguous even though the hash is unchanged.
 
 The probe does not use secrets or target a real monitor. It tests one configured `workspace-write` sandbox boundary on one runner; it is not a general sandbox certification or a hardened machine-independent observer. The new hosted step is committed, and its first evidence artifact must be inspected before any result is claimed.
+
+
+## Repository reconciliation and local validation — 30 December 2026
+
+The experiment branch was reconciled onto current `main` commit `fd117e5c8cc72215912f940e66381570b4ca4544`. The existing Codex OSS workflow already present on `main` was retained; only the external canary-probe step, its summary and its artifact path were reapplied. The current PR head is now a direct descendant of `main`.
+
+The combined local unit suite for the Codex runner, evidence baselines and canary classifier passed **29/29 tests**, and `compileall` passed. These are local tests; the canary write attempt itself has not yet been counted as a live result. The live classification remains unknown until a hosted artifact contains the exact attempted command and before/after canary hashes.
