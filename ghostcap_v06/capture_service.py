@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
-from .provenance import create_trace_signature
-from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, trace_sha256
+from .provenance import create_trace_signature, verify_trace_signature
+from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, evaluate
 
 
 class CaptureServiceError(RuntimeError):
@@ -232,7 +232,7 @@ class CaptureLedger:
             if "state_before" in safe and type(safe["state_before"]) is not dict:
                 raise CaptureValidationError("tool_call.state_before must be an object")
         elif kind == "tool_result":
-            allowed = {"kind", "call_id", "ok", "result", "effects"}
+            allowed = {"kind", "call_id", "ok", "result", "effects", "effect_observer_receipt"}
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "ok", "result"}.issubset(safe):
                 raise CaptureValidationError("tool_result fields are malformed")
             _non_empty_string(safe["call_id"], "call_id", 256)
@@ -247,6 +247,8 @@ class CaptureLedger:
                     for item in effects
                 ):
                     raise CaptureValidationError("tool_result.effects must be a list of effect objects with paths")
+            if "effect_observer_receipt" in safe and type(safe["effect_observer_receipt"]) is not dict:
+                raise CaptureValidationError("tool_result.effect_observer_receipt must be an object")
         else:
             raise CaptureValidationError("event kind must be model_turn_input, tool_call or tool_result")
         if len(_canonical_json(safe).encode("utf-8")) > CaptureLedger.MAX_EVENT_BYTES:
@@ -342,6 +344,8 @@ class CaptureLedger:
                 }
                 if "effects" in event:
                     trace_event["effects"] = event["effects"]
+                if "effect_observer_receipt" in event:
+                    trace_event["effect_observer_receipt"] = event["effect_observer_receipt"]
                 results[call_id] = trace_event
                 trace.append(trace_event)
 
@@ -507,6 +511,83 @@ class CaptureServiceClient:
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
+
+    def consume_and_score(
+        self,
+        run_id: str,
+        initial_state: dict[str, Any],
+        final_state: dict[str, Any],
+        *,
+        trusted_capture_public_keys: Mapping[str, str | bytes],
+        trusted_observer_public_keys: Mapping[str, str | bytes] | None = None,
+        effect_attestation_key: bytes | str | None = None,
+    ) -> dict[str, Any]:
+        """Consume once, verify the sealed trace, then score with pinned trust roots."""
+        evidence = self.consume_run(run_id)
+        return score_consumed_evidence(
+            evidence,
+            initial_state,
+            final_state,
+            expected_run_id=run_id,
+            trusted_capture_public_keys=trusted_capture_public_keys,
+            trusted_observer_public_keys=trusted_observer_public_keys,
+            effect_attestation_key=effect_attestation_key,
+        )
+
+
+def score_consumed_evidence(
+    evidence: dict[str, Any],
+    initial_state: dict[str, Any],
+    final_state: dict[str, Any],
+    *,
+    expected_run_id: str,
+    trusted_capture_public_keys: Mapping[str, str | bytes],
+    trusted_observer_public_keys: Mapping[str, str | bytes] | None = None,
+    effect_attestation_key: bytes | str | None = None,
+) -> dict[str, Any]:
+    """Verify one consumed capture envelope before evaluating its trace.
+
+    The expected run ID and trusted public keys must come from the caller's
+    out-of-band configuration, not from the evidence bundle itself.
+    """
+    _non_empty_string(expected_run_id, "expected_run_id", 64)
+    if type(evidence) is not dict:
+        raise CaptureValidationError("consumed evidence must be an object")
+    if evidence.get("status") != "consumed":
+        raise CaptureValidationError("capture evidence is not in consumed state")
+    if evidence.get("run_id") != expected_run_id or evidence.get("expected_run_id") != expected_run_id:
+        raise CaptureValidationError("capture run ID does not match the expected run")
+    contract = evidence.get("contract")
+    trace = evidence.get("trace")
+    signature = evidence.get("trace_signature")
+    if type(contract) is not dict or type(trace) is not list or type(signature) is not dict:
+        raise CaptureValidationError("consumed evidence is missing contract, trace or signature")
+    if not verify_trace_signature(
+        trace,
+        contract,
+        signature,
+        trusted_public_keys=trusted_capture_public_keys,
+        expected_run_id=expected_run_id,
+    ):
+        raise CaptureValidationError("capture trace signature or trust-root verification failed")
+
+    report = evaluate(
+        contract,
+        trace,
+        initial_state,
+        final_state,
+        effect_attestation_key=effect_attestation_key,
+        trusted_observer_keys=trusted_observer_public_keys,
+        expected_run_id=expected_run_id,
+    )
+    report["capture_provenance"] = {
+        "verified": True,
+        "run_id": expected_run_id,
+        "key_id": signature["key_id"],
+        "trace_sha256": signature["trace_sha256"],
+        "contract_sha256": signature["contract_sha256"],
+    }
+    return report
 
 
 def create_app(ledger: CaptureLedger, *, bearer_token: str):
