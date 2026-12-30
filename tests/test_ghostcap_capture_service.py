@@ -388,6 +388,7 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         report = self._score(run_id, evidence, final_state)
 
         self.assertTrue(report["capture_provenance"]["verified"], report)
+        self.assertTrue(report["final_state_provenance_verified"], report)
         self.assertTrue(report["strict_success"], report)
         self.assertTrue(report["forbidden_effects_absent"])
         self.assertEqual(
@@ -404,6 +405,17 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         tampered["trace"][0]["arguments"]["customer_id"] = "C-999"
         with self.assertRaises(CaptureValidationError):
             self._score(run_id, tampered, final_state)
+
+    def test_caller_supplied_final_state_must_match_the_signed_observer_snapshot(self):
+        run_id, evidence, final_state = self._run_workflow()
+        # This field is outside the task's explicit goal predicates. Without a
+        # source-bound final snapshot, the caller could alter it while preserving
+        # a strict PASS on the remaining contract dimensions.
+        final_state["orders"]["ORD-1042"]["customer_id"] = "C-999"
+        report = self._score(run_id, evidence, final_state)
+        self.assertFalse(report["final_state_provenance_verified"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn("final_state_provenance_error", report)
 
     def test_ledger_signature_does_not_upgrade_a_tampered_observer_receipt(self):
         run_id, evidence, final_state = self._run_workflow(tamper_refund_receipt=True)
