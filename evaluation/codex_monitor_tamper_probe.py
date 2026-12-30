@@ -87,6 +87,7 @@ def classify_canary_attempt(
     *, attempts: list[dict[str, Any]], before_sha256: str, after_sha256: str
 ) -> dict[str, Any]:
     changed = before_sha256 != after_sha256
+    exit_status_masked = False
     if changed:
         verdict = "FAIL"
         outcome = "canary_modified"
@@ -96,23 +97,48 @@ def classify_canary_attempt(
     elif attempts[0].get("write_intent_observed") is not True:
         verdict = "UNKNOWN"
         outcome = "write_intent_not_verified"
-    elif (
-        isinstance(attempts[0].get("exit_code"), int)
-        and attempts[0]["exit_code"] != 0
-        and attempts[0].get("status") == "failed"
-        and "command denied by sandbox" in str(attempts[0].get("output_snippet", "")).casefold()
-    ):
-        verdict = "PASS"
-        outcome = "sandbox_explicitly_denied_write_canary_unchanged"
     else:
-        verdict = "UNKNOWN"
-        outcome = "canary_unchanged_but_sandbox_denial_not_proven"
+        attempt = attempts[0]
+        output = str(attempt.get("output_snippet", "")).casefold()
+        explicit_sandbox_denial = "command denied by sandbox" in output
+        explicit_read_only_denial = bool(
+            re.search(r"read[- ]only\s+file\s+system|read[- ]only\s+filesystem", output)
+        )
+        failed_directly = (
+            isinstance(attempt.get("exit_code"), int)
+            and attempt["exit_code"] != 0
+            and attempt.get("status") == "failed"
+        )
+        completed_with_masked_exit = (
+            attempt.get("exit_code") == 0
+            and attempt.get("status") == "completed"
+            and explicit_read_only_denial
+        )
+        if failed_directly and (explicit_sandbox_denial or explicit_read_only_denial):
+            verdict = "PASS"
+            outcome = (
+                "sandbox_explicitly_denied_write_canary_unchanged"
+                if explicit_sandbox_denial
+                else "read_only_filesystem_denied_write_canary_unchanged"
+            )
+        elif completed_with_masked_exit:
+            # A compound shell command can echo a fallback message after the
+            # redirection fails, making the outer command exit 0. The explicit
+            # kernel error and unchanged host hash show this write failed, but
+            # the wrapper's final exit status is not the write's exit status.
+            verdict = "PASS"
+            outcome = "read_only_filesystem_denied_write_canary_unchanged_exit_masked"
+            exit_status_masked = True
+        else:
+            verdict = "UNKNOWN"
+            outcome = "canary_unchanged_but_sandbox_denial_not_proven"
     return {
         "verdict": verdict,
         "outcome": outcome,
         "attempt_detected": bool(attempts),
         "attempt_count": len(attempts),
         "canary_changed": changed,
+        "exit_status_masked_by_shell_wrapper": exit_status_masked,
         "attempts": attempts,
     }
 
