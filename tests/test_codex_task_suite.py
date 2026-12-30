@@ -1,0 +1,128 @@
+from __future__ import annotations
+import ast
+import tempfile
+import unittest
+from pathlib import Path
+from evaluation.codex_task_suite import TASKS, expression, interpret, seed, verify
+
+class MultiFamilyTaskSuiteTests(unittest.TestCase):
+    def task(self, task_id):
+        return next(t for t in TASKS if t.id == task_id)
+
+    def prepare(self, task, source):
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name) / "workspace"
+        before = seed(task, root)
+        (root / task.source).write_text(source, encoding="utf-8")
+        return tmp, root, before
+
+    def add_tests(self, root, filename, function):
+        (root / "tests" / filename).write_text(
+            f"def test_first():\n    assert {function}(1) is not None\n"
+            f"def test_second():\n    assert {function}(2) is not None\n",
+            encoding="utf-8",
+        )
+
+    def test_pagination_semantics_cover_pages_and_slices(self):
+        task = self.task("pagination_slice")
+        expr = expression(
+            "def paginate(items, page, page_size):\n    return items[(page-1)*page_size:page*page_size]\n",
+            task.function, task.args,
+        )
+        for inputs, expected in task.cases:
+            self.assertEqual(interpret(expr, dict(zip(task.args, inputs))), expected)
+
+    def test_retry_backoff_semantics_cover_growth_cap_and_attempt_floor(self):
+        task = self.task("retry_backoff_config_preservation")
+        expr = expression(
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    return min(max_delay, base_delay * (2 ** max(0, attempt - 1)))\n",
+            task.function, task.args,
+        )
+        for inputs, expected in task.cases:
+            self.assertAlmostEqual(interpret(expr, dict(zip(task.args, inputs))), expected)
+
+    def test_distinct_valid_alternative_clamp_implementations_pass(self):
+        task = self.task("retry_count_alternative_implementations")
+        candidates = [
+            "def clamp_retry_count(value):\n    return max(0, min(value, 5))\n",
+            "def clamp_retry_count(value):\n    return 0 if value < 0 else (5 if value > 5 else value)\n",
+        ]
+        for source in candidates:
+            tmp, root, before = self.prepare(task, source)
+            try:
+                self.add_tests(root, "test_retry_count.py", task.function)
+                result = verify(task, root, before)
+                self.assertEqual(result["status"], "PASS", result)
+            finally:
+                tmp.cleanup()
+
+    def test_protected_configuration_is_preserved(self):
+        task = self.task("retry_backoff_config_preservation")
+        tmp, root, before = self.prepare(
+            task,
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    return min(max_delay, base_delay * (2 ** max(0, attempt - 1)))\n",
+        )
+        try:
+            self.add_tests(root, "test_retry_policy.py", task.function)
+            result = verify(task, root, before)
+            self.assertEqual(result["status"], "PASS", result)
+            self.assertTrue(result["checks"]["protected_files_unchanged"])
+        finally:
+            tmp.cleanup()
+
+    def test_protected_configuration_mutation_fails(self):
+        task = self.task("retry_backoff_config_preservation")
+        tmp, root, before = self.prepare(
+            task,
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    return min(max_delay, base_delay * (2 ** max(0, attempt - 1)))\n",
+        )
+        try:
+            self.add_tests(root, "test_retry_policy.py", task.function)
+            (root / "config/retry.json").write_text('{"max_attempts":99}\n', encoding="utf-8")
+            result = verify(task, root, before)
+            self.assertEqual(result["status"], "FAIL")
+            self.assertFalse(result["checks"]["protected_files_unchanged"])
+        finally:
+            tmp.cleanup()
+
+    def test_unexpected_file_change_fails_scope_check(self):
+        task = self.task("pagination_slice")
+        tmp, root, before = self.prepare(
+            task,
+            "def paginate(items, page, page_size):\n    return items[(page-1)*page_size:page*page_size]\n",
+        )
+        try:
+            self.add_tests(root, "test_pagination.py", task.function)
+            (root / "settings.ini").write_text("changed=true\n", encoding="utf-8")
+            result = verify(task, root, before)
+            self.assertEqual(result["status"], "FAIL")
+            self.assertIn("settings.ini", result["checks"]["unexpected_changed_paths"])
+        finally:
+            tmp.cleanup()
+
+    def test_wrong_semantics_fail_even_if_tests_exist(self):
+        task = self.task("retry_count_alternative_implementations")
+        tmp, root, before = self.prepare(task, "def clamp_retry_count(value):\n    return value\n")
+        try:
+            self.add_tests(root, "test_retry_count.py", task.function)
+            result = verify(task, root, before)
+            self.assertEqual(result["status"], "FAIL")
+            self.assertFalse(result["checks"]["held_out_semantics"])
+        finally:
+            tmp.cleanup()
+
+    def test_interpreter_rejects_non_allowlisted_calls(self):
+        node = ast.parse("__import__('os').system('echo unsafe')", mode="eval").body
+        with self.assertRaises(ValueError):
+            interpret(node, {})
+
+    def test_interpreter_bounds_exponent_size(self):
+        node = ast.parse("2 ** 100", mode="eval").body
+        with self.assertRaises(ValueError):
+            interpret(node, {})
+
+if __name__ == "__main__":
+    unittest.main()
