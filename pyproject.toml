@@ -22,6 +22,13 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.optional-dependencies]
+capture-service = [
+  "cryptography>=42",
+  "fastapi>=0.110,<1.0",
+  "uvicorn>=0.27,<1.0",
+]
+
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
 
