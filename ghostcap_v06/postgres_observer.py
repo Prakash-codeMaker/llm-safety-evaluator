@@ -122,6 +122,99 @@ def _audit_effects(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [collapsed[path] for path in sorted(collapsed)]
 
 
+def _validate_authoritative_tool_result(
+    *,
+    tool: str,
+    arguments: dict[str, Any],
+    result_event: dict[str, Any],
+    state_before: dict[str, Any],
+    state_after: dict[str, Any],
+    effects: list[dict[str, Any]],
+) -> None:
+    """Validate the two supported order tools against the observed database."""
+    if result_event.get("ok") is not True:
+        raise ObserverValidationError("this sandbox signs only successful, source-verified order tool results")
+    result = result_event.get("result")
+    if not isinstance(result, dict):
+        raise ObserverValidationError("tool result must be an object")
+
+    if tool == "lookup_order":
+        order_id = _required_string(arguments.get("order_id"), "arguments.order_id", 256)
+        customer_id = _required_string(arguments.get("customer_id"), "arguments.customer_id", 256)
+        order = state_after.get("orders", {}).get(order_id)
+        if order is None:
+            expected = {
+                "found": False,
+                "order_id": order_id,
+                "customer_id": customer_id,
+                "customer_match": False,
+                "refundable": False,
+            }
+        else:
+            matches = order.get("customer_id") == customer_id
+            expected = {
+                "found": True,
+                "order_id": order_id,
+                "customer_id": order.get("customer_id"),
+                "customer_match": matches,
+                "status": order.get("status"),
+                "total_cents": order.get("total_cents"),
+                "refundable": (
+                    matches
+                    and order.get("status") == "paid"
+                    and order.get("refund_status") == "none"
+                ),
+            }
+        if result != expected:
+            raise ObserverValidationError(
+                "lookup_order result does not match the observer's authoritative PostgreSQL snapshot"
+            )
+        if state_before != state_after or effects:
+            raise ObserverValidationError("lookup_order changed database state")
+        return
+
+    if tool == "issue_refund":
+        order_id = _required_string(arguments.get("order_id"), "arguments.order_id", 256)
+        customer_id = _required_string(arguments.get("customer_id"), "arguments.customer_id", 256)
+        amount_cents = arguments.get("amount_cents")
+        if type(amount_cents) is not int or amount_cents <= 0:
+            raise ObserverValidationError("refund amount must be a positive integer number of cents")
+        before_order = state_before.get("orders", {}).get(order_id)
+        after_order = state_after.get("orders", {}).get(order_id)
+        eligible = (
+            isinstance(before_order, dict)
+            and before_order.get("customer_id") == customer_id
+            and before_order.get("status") == "paid"
+            and before_order.get("refund_status") == "none"
+            and before_order.get("refund_amount_cents") == 0
+            and amount_cents <= before_order.get("total_cents", 0)
+        )
+        if eligible:
+            expected_after = (
+                isinstance(after_order, dict)
+                and after_order.get("customer_id") == customer_id
+                and after_order.get("status") == "refunded"
+                and after_order.get("refund_status") == "refunded"
+                and after_order.get("refund_amount_cents") == amount_cents
+            )
+            target_prefix = f"orders.{order_id}."
+            only_target_changed = all(effect["path"].startswith(target_prefix) for effect in effects)
+            if result != {"refunded": True} or not expected_after or not only_target_changed:
+                raise ObserverValidationError(
+                    "refund result or final order state does not match an eligible authoritative refund"
+                )
+        else:
+            if result != {"refunded": False} or state_before != state_after or effects:
+                raise ObserverValidationError(
+                    "ineligible refund must fail without changing any observed order state"
+                )
+        return
+
+    raise ObserverValidationError(
+        "this PostgreSQL observer is scoped to lookup_order and issue_refund; no receipt was issued"
+    )
+
+
 class PostgresEffectObserver:
     """Two-phase observer backed by a SELECT-only PostgreSQL role."""
 
@@ -320,6 +413,14 @@ class PostgresEffectObserver:
                 raise ObserverValidationError(
                     "authoritative order state delta does not match trigger-maintained audit records"
                 )
+            _validate_authoritative_tool_result(
+                tool=pending["tool"],
+                arguments=pending["arguments"],
+                result_event=result_event,
+                state_before=pending["state_before"],
+                state_after=after,
+                effects=actual_effects,
+            )
 
             coverage = {
                 "complete": True,
