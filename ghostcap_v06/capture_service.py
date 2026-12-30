@@ -579,6 +579,7 @@ def score_consumed_evidence(
         effect_attestation_key=effect_attestation_key,
         trusted_observer_keys=trusted_observer_public_keys,
         expected_run_id=expected_run_id,
+        require_independent_observer=True,
     )
     report["capture_provenance"] = {
         "verified": True,
