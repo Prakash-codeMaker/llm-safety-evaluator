@@ -53,10 +53,10 @@ The program currently offers contributed credits for AI code audits and pull-req
 
 Apply page: https://enclave.ai/open-source
 
-### Alpha-Omega Q1 2027 — possible, but candid fit risk
-The Q1 window is January 1–31, 2027. Alpha-Omega accepts standalone open-source projects but prioritizes the concrete security impact on critical open-source software. GHOSTCAP currently has no demonstrated production adoption or downstream dependency, so it should not claim to be critical infrastructure. An initial inquiry could ask whether an early-stage agent-action evidence tool fits their remit before writing a full SOW.
+### Alpha-Omega Q1 2027 — low fit; do not submit as an audit request
+The submission window is January 1–31, 2027, but Alpha-Omega's official proposal guidance prioritizes shovel-ready security improvements with measurable downstream ecosystem impact. It explicitly says the programme is not designed to certify or validate an audit and is skeptical of new AI-generated projects without human community engagement or traction. GHOSTCAP has no production adoption or downstream dependency yet, and its immediate need is an independent review. Recommendation: do not submit this cycle unless a real downstream integration and human maintainer group emerge before the window closes.
 
-Application form: https://docs.google.com/forms/d/e/1FAIpQLSe67DC5VP-a2lr_6dfYX4krX0tifg20VUG5SzZ49J7FsEuk3w/viewform
+Official guidance: https://alpha-omega.dev/grants/how-to-apply/ and https://alpha-omega.dev/blog/what-makes-a-good-alpha-omega-grant-proposal/
 
 ### OSTIF — defer until usage/adoption is stronger
 OSTIF says third-party-funded audits require evidence of use/adoption, either widespread or by critical infrastructure, and estimates initial audits can range from roughly $30k to $200k. With no customer pilot or downstream adoption evidenced yet, a full OSTIF audit request is premature. Use its scope preparation guidance later.
