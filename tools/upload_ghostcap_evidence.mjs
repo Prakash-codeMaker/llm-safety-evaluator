@@ -13,7 +13,7 @@ function sha256(data) {
 }
 
 function safeSegment(value, label) {
-  const segment = String(value ?? "").trim();
+  const segment = String(value ?? "").trim().replace(/[^A-Za-z0-9._-]+/g, "-");
   if (!/^[A-Za-z0-9._-]{1,120}$/.test(segment) || segment === "." || segment === "..") {
     throw new Error(`Invalid ${label} in evidence metadata`);
   }
@@ -82,19 +82,41 @@ async function main() {
   if (!ARCHIVE || !path.isAbsolute(ARCHIVE)) throw new Error("GHOSTCAP_EVIDENCE_ARCHIVE must be an absolute path");
 
   const { manifestHash, manifest } = await verifyEvidenceManifest();
-  const modelManifest = JSON.parse(await readFile(path.join(ROOT, "model-manifest.json"), "utf8"));
-  const pairId = safeSegment(modelManifest.pair_id, "pair ID");
-  const modelTag = safeSegment(modelManifest.model_tag, "model tag");
-  const modelDigest = String(modelManifest.model_digest ?? "");
-  if (!/^sha256:[a-f0-9]{64}$/i.test(modelDigest)) {
-    throw new Error("Model digest is missing or malformed");
-  }
   const runId = safeSegment(process.env.GITHUB_RUN_ID, "workflow run ID");
   const attempt = safeSegment(process.env.GITHUB_RUN_ATTEMPT ?? "1", "workflow attempt");
+  let modelManifest = {};
+  try {
+    modelManifest = JSON.parse(await readFile(path.join(ROOT, "model-manifest.json"), "utf8"));
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw new Error("Model manifest exists but is unreadable");
+  }
+
+  let commitMessage = "";
+  if (process.env.GITHUB_EVENT_PATH) {
+    try {
+      const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
+      commitMessage = event?.head_commit?.message ?? "";
+    } catch {
+      commitMessage = "";
+    }
+  }
+  const pairMatch = commitMessage.match(/\\[ghostcap-pair:([A-Za-z0-9._-]+)\\]/);
+  const inferredModel = commitMessage.includes("[ghostcap-run:llama]")
+    ? "llama3.2:3b"
+    : commitMessage.includes("[ghostcap-run:qwen]")
+      ? "qwen3.5:4b"
+      : "unknown";
+  const pairId = safeSegment(modelManifest.pair_id ?? pairMatch?.[1] ?? `unpaired-${runId}`, "pair ID");
+  const modelTag = String(modelManifest.model_tag ?? inferredModel);
+  const modelTagPath = safeSegment(modelTag, "model tag");
+  const modelDigest = modelManifest.model_digest ?? null;
+  if (modelDigest !== null && !/^sha256:[a-f0-9]{64}$/i.test(String(modelDigest))) {
+    throw new Error("Model digest is malformed");
+  }
 
   const archiveBytes = await readFile(ARCHIVE);
   const archiveHash = sha256(archiveBytes);
-  const basePath = `runs/${pairId}/${modelTag}/${runId}/attempt-${attempt}`;
+  const basePath = `runs/${pairId}/${modelTagPath}/${runId}/attempt-${attempt}`;
   const archivePath = `${basePath}/${archiveHash}.zip`;
   const archiveBlob = await put(archivePath, archiveBytes, {
     access: "private",
