@@ -90,6 +90,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "GHOSTCAP_OBSERVER_KEY_ID": cls.observer_key_id,
             "GHOSTCAP_OBSERVER_ID": cls.observer_id,
             "GHOSTCAP_OBSERVER_BEARER_TOKEN": cls.token,
+            "GHOSTCAP_OBSERVER_STATE_DB": str(Path(cls.temp_dir.name) / "observer-state.sqlite3"),
         })
         cls.observer_log_path = Path(cls.temp_dir.name) / "observer-service.log"
         with cls.observer_log_path.open("w", encoding="utf-8") as observer_log:
@@ -402,6 +403,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
     def _run_refund(self, *, tamper_receipt: bool = False, omit_receipt: bool = False):
         created = self.ledger.create_run(self.contract)
         run_id = created["run_id"]
+        self.observer_client.begin_run(run_id=run_id)
         self.ledger.append_event(
             run_id,
             {
@@ -451,11 +453,21 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 "function_call_output_ids": ["refund-1"],
             },
         )
-        self.ledger.seal_run(run_id)
+        sealed = self.ledger.seal_run(run_id)
+        finalization = self.observer_client.finalize_run(
+            run_id=run_id,
+            trace_sha256=sealed["trace_sha256"],
+        )
         evidence = self.ledger.consume_run(run_id)
-        return run_id, evidence, self._snapshot(ADMIN_DSN)
+        return run_id, evidence, finalization["state_snapshot"], finalization["receipt"]
 
-    def _score(self, run_id: str, evidence: dict[str, Any], final_state: dict[str, Any]):
+    def _score(
+        self,
+        run_id: str,
+        evidence: dict[str, Any],
+        final_state: dict[str, Any],
+        run_finalization_receipt: dict[str, Any] | None,
+    ):
         return score_consumed_evidence(
             evidence,
             self.initial_state,
@@ -467,6 +479,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             trusted_observer_public_keys={
                 self.observer_key_id: self.observer_public_key,
             },
+            run_finalization_receipt=run_finalization_receipt,
         )
 
     def test_observer_role_is_read_only_and_does_not_own_trigger(self):
@@ -481,8 +494,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 db.execute("SELECT * FROM public.ghostcap_effect_audit")
 
     def test_separate_observer_process_verifies_real_postgres_refund(self):
-        run_id, evidence, final_state = self._run_refund()
-        report = self._score(run_id, evidence, final_state)
+        run_id, evidence, final_state, finalization_receipt = self._run_refund()
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
 
         self.assertTrue(report["capture_provenance"]["verified"], report)
         self.assertTrue(report["final_state_provenance_verified"], report)
@@ -496,19 +509,19 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertEqual(final_state["orders"]["ORD-2042"]["refund_amount_cents"], 0)
 
     def test_caller_supplied_final_state_must_match_the_signed_observer_snapshot(self):
-        run_id, evidence, final_state = self._run_refund()
+        run_id, evidence, final_state, finalization_receipt = self._run_refund()
         # Customer identity is not one of this task contract's terminal
         # predicates. A caller must still not be able to alter it while
         # reusing observer receipts for the actual PostgreSQL state.
         final_state["orders"]["ORD-1042"]["customer_id"] = "C-999"
-        report = self._score(run_id, evidence, final_state)
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertFalse(report["final_state_provenance_verified"])
         self.assertFalse(report["strict_success"])
         self.assertIn("final_state_provenance_error", report)
 
     def test_tampering_with_signed_observer_effects_is_not_repaired_by_capture_signature(self):
-        run_id, evidence, final_state = self._run_refund(tamper_receipt=True)
-        report = self._score(run_id, evidence, final_state)
+        run_id, evidence, final_state, finalization_receipt = self._run_refund(tamper_receipt=True)
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertTrue(report["capture_provenance"]["verified"])
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
@@ -518,8 +531,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
         )
 
     def test_missing_observer_receipt_cannot_fall_back_to_local_hmac(self):
-        run_id, evidence, final_state = self._run_refund(omit_receipt=True)
-        report = self._score(run_id, evidence, final_state)
+        run_id, evidence, final_state, finalization_receipt = self._run_refund(omit_receipt=True)
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
         self.assertEqual(
@@ -528,6 +541,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         )
 
     def test_observer_rejects_fabricated_lookup_result(self):
+        self.observer_client.begin_run(run_id="fabricated-lookup-test")
         begin = self.observer_client.begin_call(
             run_id="fabricated-lookup-test",
             call_id="lookup-fake",
@@ -577,6 +591,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "amount_cents": 5000,
             "reason": "customer_request",
         }
+        self.observer_client.begin_run(run_id=run_id)
         begin = self.observer_client.begin_call(
             run_id=run_id,
             call_id=call_id,
@@ -605,6 +620,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 )
 
     def test_observer_checkpoint_is_one_time_and_bound_to_call_arguments(self):
+        self.observer_client.begin_run(run_id="observer-replay-test")
         begin = self.observer_client.begin_call(
             run_id="observer-replay-test",
             call_id="read-1",
