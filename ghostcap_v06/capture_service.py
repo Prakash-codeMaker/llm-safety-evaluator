@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
-from .provenance import create_trace_signature, verify_trace_signature
+from .provenance import create_trace_signature, snapshot_sha256, verify_trace_signature
 from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, evaluate
 
 
@@ -581,6 +581,59 @@ def score_consumed_evidence(
         expected_run_id=expected_run_id,
         require_independent_observer=True,
     )
+    effect_coverage_required = (
+        bool(contract.get("require_effect_annotations", False))
+        or bool(contract.get("forbidden_effect_paths"))
+    )
+    final_state_verified: bool | None = None
+    if effect_coverage_required:
+        final_state_verified = False
+        last_result = next(
+            (event for event in reversed(trace)
+             if isinstance(event, dict) and event.get("kind") == "tool_result"),
+            None,
+        )
+        verified_call_ids = set(report.get("effect_observer_receipts_verified_call_ids", []))
+        if (
+            isinstance(last_result, dict)
+            and last_result.get("call_id") in verified_call_ids
+            and isinstance(trusted_observer_public_keys, Mapping)
+        ):
+            receipt = last_result.get("effect_observer_receipt")
+            coverage = receipt.get("coverage") if isinstance(receipt, dict) else None
+            state_path = coverage.get("state_path") if isinstance(coverage, dict) else None
+            if isinstance(state_path, str) and state_path and isinstance(final_state, dict):
+                parts = state_path.split(".")
+                observed_value: Any = final_state
+                for part in parts:
+                    if not isinstance(observed_value, dict) or part not in observed_value:
+                        observed_value = _MISSING
+                        break
+                    observed_value = observed_value[part]
+                if observed_value is not _MISSING:
+                    scoped_snapshot: dict[str, Any] = observed_value
+                    for part in reversed(parts):
+                        scoped_snapshot = {part: scoped_snapshot}
+                    try:
+                        final_state_verified = (
+                            receipt.get("state_after_sha256")
+                            == snapshot_sha256(scoped_snapshot)
+                        )
+                    except (TypeError, ValueError, UnicodeError):
+                        final_state_verified = False
+
+        report["final_state_provenance_verified"] = final_state_verified
+        if not final_state_verified:
+            # The scorer may have evaluated caller-provided final_state
+            # predicates, but those predicates are not authoritative unless
+            # the last independently signed observer snapshot matches them.
+            report["strict_success"] = False
+            report["final_state_provenance_error"] = (
+                "caller-supplied final_state does not match the last verified observer snapshot"
+            )
+    else:
+        report["final_state_provenance_verified"] = None
+
     report["capture_provenance"] = {
         "verified": True,
         "run_id": expected_run_id,
