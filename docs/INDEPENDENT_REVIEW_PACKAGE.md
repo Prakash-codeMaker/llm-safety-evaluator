@@ -192,3 +192,17 @@ A useful review would provide:
 5. confirmation of the exact immutable commit reviewed.
 
 Reviewers should not need private credentials. The included CI sandbox uses synthetic data and ephemeral keys. If a reviewer wants to test additional scenarios, they can generate fresh local test keys and use a disposable database.
+
+
+## Latest validation update — 30 December 2026
+
+The current code-bearing revision with the PostgreSQL database-side finalization fence and the restored frontend test dependencies is `2defcb731c0181fc8e4d1403772336a6aa37499a`. The latest PR head is `891e42d4eff782e538c21f6bf23fa7ec274306fb`; changes after the code-bearing revision are documentation-only.
+
+Exact code-bearing revision validation:
+- Tests workflow [#52789584856](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584856): Python 3.10, 3.11, 3.12 all passed; PostgreSQL observer integration passed. Dependency audit failed on the single unresolved Pillow 13.0.0 / CVE-2026-137940 finding. Codex OSS reality-gap job skipped by selector.
+- Dedicated run-end challenge [#52789584861](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584861): passed, including delayed same-run writes, REPEATABLE READ stale-snapshot writes, and a writer already holding the audit-clock lock.
+- CodeQL [#52789584969](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584969), secret scan [#52789584940](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584940), and SBOM [#52789584986](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584986): passed.
+
+The same complete code-bearing suite was also rerun against the latest documentation-only head [#52789713930](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713930): Python 3.10/3.11/3.12 and PostgreSQL observer integration passed; dependency audit failed on the same Pillow finding. Its run-end challenge [#52789713898](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713898), SBOM [#52789713927](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713927), CodeQL [#52789714064](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789714064), and secret scan [#52789713863](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713863) passed.
+
+No dependency finding was suppressed. The Pillow item remains a release blocker until an upstream patched release is available and the full dependency audit confirms it. The skipped Codex job is not counted as a pass. These are maintainer-run tests in the bounded synthetic PostgreSQL 16/SQLite fixture, not an independent review or production certification.
