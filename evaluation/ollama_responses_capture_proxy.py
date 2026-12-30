@@ -269,7 +269,7 @@ class CaptureProxyHandler(BaseHTTPRequestHandler):
         client_disconnected = False
         try:
             while True:
-                chunk = upstream_response.read(64 * 1024)
+                chunk = upstream_response.read1(64 * 1024)
                 if not chunk:
                     break
                 if capture and not capture_truncated:
