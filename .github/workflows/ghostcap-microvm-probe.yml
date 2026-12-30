@@ -19,6 +19,7 @@ concurrency:
 jobs:
   microvm-observer-probe:
     if: ${{ inputs.run_microvm_probe }}
+    environment: ghostcap-observer
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -99,6 +100,7 @@ jobs:
     name: Remote private evidence escrow (separate runner)
     needs: microvm-observer-probe
     if: ${{ always() && needs.microvm-observer-probe.result != 'skipped' }}
+    environment: ghostcap-evidence-escrow
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
