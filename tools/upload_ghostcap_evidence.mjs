@@ -128,9 +128,31 @@ async function main() {
     multipart: archiveBytes.length > 5 * 1024 * 1024,
   });
 
+  let observerVerification = { status: "NOT_PRESENT" };
+  const verificationPath = process.env.GHOSTCAP_OBSERVER_VERIFICATION_PATH;
+  if (verificationPath) {
+    try {
+      const candidate = JSON.parse(await readFile(verificationPath, "utf8"));
+      if (candidate.status !== "PASS") {
+        throw new Error("Observer verification was not a PASS");
+      }
+      observerVerification = {
+        status: "PASS",
+        verified_event_count: candidate.verified_event_count ?? null,
+        signer_key_id: candidate.signer_key_id ?? null,
+        last_event_hash: candidate.last_event_hash ?? null,
+        run_id: candidate.run_id ?? null,
+        trust_anchor: candidate.trust_anchor ?? null,
+      };
+    } catch {
+      throw new Error("Observer verification receipt is missing or invalid");
+    }
+  }
+
   const receipt = {
     schema_version: "ghostcap-remote-escrow-receipt-0.1",
     created_at_utc: new Date().toISOString(),
+    observer_verification: observerVerification,
     pair_id: pairId,
     model_tag: modelTag,
     model_digest: modelDigest,
