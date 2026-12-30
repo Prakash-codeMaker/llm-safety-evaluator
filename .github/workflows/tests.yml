@@ -556,6 +556,9 @@ jobs:
             exit 0
           fi
           npm install --no-save --ignore-scripts --no-package-lock @vercel/blob@3.0.1
+          if [ -f "${RUNNER_TEMP}/observer-verification.json" ]; then
+            export GHOSTCAP_OBSERVER_VERIFICATION_PATH="${RUNNER_TEMP}/observer-verification.json"
+          fi
           node tools/upload_ghostcap_evidence.mjs
       - name: Preserve remote escrow receipt as a GitHub artifact
         if: always()
