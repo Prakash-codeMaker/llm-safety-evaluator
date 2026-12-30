@@ -18,14 +18,18 @@ import stat
 import sys
 import threading
 import json
+import sqlite3
+import hashlib
+import re
 import urllib.error
 import urllib.request
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .provenance import create_effect_observer_receipt
+from .provenance import create_effect_observer_receipt, create_run_finalization_receipt
 
 
 class ObserverError(RuntimeError):
@@ -231,6 +235,7 @@ class PostgresEffectObserver:
         private_key_pem: bytes,
         key_id: str,
         observer_id: str,
+        state_database_path: str | Path = "var/ghostcap-observer-state.sqlite3",
     ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("observer database DSN must be a non-empty PostgreSQL connection string")
@@ -241,9 +246,44 @@ class PostgresEffectObserver:
         self.private_key_pem = private_key_pem
         self.key_id = _required_string(key_id, "key_id", 128)
         self.observer_id = _required_string(observer_id, "observer_id", 128)
+        self.state_database_path = Path(state_database_path)
+        self.state_database_path.parent.mkdir(parents=True, exist_ok=True)
         self._pending: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
+        self._initialize_state_database()
         self._validate_driver()
+
+    def _state_connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(str(self.state_database_path), timeout=15.0, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 15000")
+        connection.execute("PRAGMA synchronous = FULL")
+        return connection
+
+    def _initialize_state_database(self) -> None:
+        with self._state_connect() as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS observer_runs (
+                    run_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'finalized')),
+                    last_audit_watermark INTEGER NOT NULL,
+                    database_name TEXT NOT NULL,
+                    database_role TEXT NOT NULL,
+                    initial_state_sha256 TEXT NOT NULL,
+                    call_count INTEGER NOT NULL DEFAULT 0,
+                    trace_sha256 TEXT,
+                    receipt_json TEXT,
+                    state_snapshot_json TEXT
+                )
+                """
+            )
+        if os.name == "posix":
+            try:
+                os.chmod(self.state_database_path, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass
 
     @staticmethod
     def _driver():
@@ -339,6 +379,45 @@ class PostgresEffectObserver:
         except Exception as exc:
             raise ObserverValidationError("read-only PostgreSQL observation failed") from exc
 
+    def begin_run(self, *, run_id: str) -> dict[str, Any]:
+        """Pin the initial observer watermark before any tool side effects."""
+        run_id = _required_string(run_id, "run_id", 64)
+        before, watermark, _, identity = self._read_snapshot_and_audit()
+        with self._lock:
+            with self._state_connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute(
+                    "SELECT status FROM observer_runs WHERE run_id = ?", (run_id,)
+                ).fetchone()
+                if existing is not None:
+                    db.rollback()
+                    raise ObserverConflict("observer run has already been opened or finalized")
+                db.execute(
+                    """
+                    INSERT INTO observer_runs
+                        (run_id, status, last_audit_watermark, database_name,
+                         database_role, initial_state_sha256, call_count)
+                    VALUES (?, 'active', ?, ?, ?, ?, 0)
+                    """,
+                    (
+                        run_id,
+                        watermark,
+                        identity["database"],
+                        identity["database_role"],
+                        hashlib.sha256(
+                            json.dumps(before, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                        ).hexdigest(),
+                    ),
+                )
+                db.commit()
+        return {
+            "run_id": run_id,
+            "status": "active",
+            "state_before": deepcopy(before),
+            "audit_watermark": watermark,
+            "observer_id": self.observer_id,
+        }
+
     def begin_call(
         self,
         *,
@@ -365,6 +444,22 @@ class PostgresEffectObserver:
             "database_role": identity["database_role"],
         }
         with self._lock:
+            with self._state_connect() as db:
+                run = db.execute(
+                    "SELECT * FROM observer_runs WHERE run_id = ?", (run_id,)
+                ).fetchone()
+            if run is None:
+                raise ObserverConflict("observer run must be opened before its first call")
+            if run["status"] != "active":
+                raise ObserverConflict("observer run is finalized; new calls are not accepted")
+            if int(run["last_audit_watermark"]) != watermark:
+                raise ObserverValidationError(
+                    "unobserved in-scope writes occurred since the prior run checkpoint"
+                )
+            if run["database_name"] != identity["database"]:
+                raise ObserverValidationError("database identity changed during the observer run")
+            if any(item["run_id"] == run_id for item in self._pending.values()):
+                raise ObserverConflict("concurrent calls within one observer run are not supported")
             key = (run_id, call_id)
             if any(
                 item["run_id"] == run_id and item["call_id"] == call_id
@@ -458,6 +553,28 @@ class PostgresEffectObserver:
                 coverage=coverage,
                 state_after=after,
             )
+            with self._state_connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                run = db.execute(
+                    "SELECT status, last_audit_watermark FROM observer_runs WHERE run_id = ?",
+                    (pending["run_id"],),
+                ).fetchone()
+                if (
+                    run is None
+                    or run["status"] != "active"
+                    or int(run["last_audit_watermark"]) != int(pending["audit_watermark"])
+                ):
+                    db.rollback()
+                    raise ObserverConflict("observer run state changed while completing the call")
+                db.execute(
+                    """
+                    UPDATE observer_runs
+                       SET last_audit_watermark = ?, call_count = call_count + 1
+                     WHERE run_id = ? AND status = 'active'
+                    """,
+                    (watermark_after, pending["run_id"]),
+                )
+                db.commit()
             del self._pending[checkpoint_id]
         return {
             "receipt": receipt,
@@ -466,6 +583,104 @@ class PostgresEffectObserver:
             "coverage": coverage,
         }
 
+
+
+    def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
+        """Seal the authoritative run-end snapshot against an immutable capture trace."""
+        run_id = _required_string(run_id, "run_id", 64)
+        trace_sha256 = _required_string(trace_sha256, "trace_sha256", 64)
+        if not re.fullmatch(r"[0-9a-f]{64}", trace_sha256):
+            raise ObserverValidationError("trace_sha256 must be a lowercase SHA-256 digest")
+
+        with self._lock:
+            with self._state_connect() as db:
+                run = db.execute(
+                    "SELECT * FROM observer_runs WHERE run_id = ?", (run_id,)
+                ).fetchone()
+            if run is None:
+                raise ObserverConflict("observer run has not been opened")
+            if run["status"] == "finalized":
+                if run["trace_sha256"] != trace_sha256:
+                    raise ObserverConflict("observer run was finalized against a different capture trace")
+                return {
+                    "run_id": run_id,
+                    "receipt": json.loads(run["receipt_json"]),
+                    "state_snapshot": json.loads(run["state_snapshot_json"]),
+                    "status": "finalized",
+                }
+            if any(item["run_id"] == run_id for item in self._pending.values()):
+                raise ObserverConflict("observer run has an incomplete tool-call checkpoint")
+
+            snapshot, watermark, audit_rows, identity = self._read_snapshot_and_audit(
+                int(run["last_audit_watermark"])
+            )
+            if identity["database"] != run["database_name"]:
+                raise ObserverValidationError("database identity changed before run finalization")
+            if watermark != int(run["last_audit_watermark"]) or audit_rows:
+                raise ObserverValidationError(
+                    "unobserved in-scope writes occurred after the last completed tool call; run cannot be finalized"
+                )
+
+            coverage = {
+                "complete": True,
+                "source": "postgresql.public.ghostcap_effect_audit",
+                "scope": "public.orders.*",
+                "state_path": "orders",
+                "database": identity["database"],
+                "observer_database_role": identity["database_role"],
+                "audit_watermark_before": int(run["last_audit_watermark"]),
+                "audit_watermark_after": watermark,
+                "audit_row_ids": [],
+                "snapshot_method": "repeatable_read_read_only",
+                "snapshot_boundary": "observer_run_finalization",
+                "all_calls_completed": True,
+                "no_unobserved_audit_rows_since_last_call": True,
+            }
+            finalized_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            receipt = create_run_finalization_receipt(
+                self.private_key_pem,
+                observer_id=self.observer_id,
+                key_id=self.key_id,
+                run_id=run_id,
+                trace_sha256_value=trace_sha256,
+                state_snapshot=snapshot,
+                coverage=coverage,
+                finalized_at=finalized_at,
+            )
+            with self._state_connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute(
+                    "SELECT status, last_audit_watermark FROM observer_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if (
+                    current is None
+                    or current["status"] != "active"
+                    or int(current["last_audit_watermark"]) != watermark
+                ):
+                    db.rollback()
+                    raise ObserverConflict("observer run changed during finalization")
+                db.execute(
+                    """
+                    UPDATE observer_runs
+                       SET status = 'finalized', trace_sha256 = ?,
+                           receipt_json = ?, state_snapshot_json = ?
+                     WHERE run_id = ? AND status = 'active'
+                    """,
+                    (
+                        trace_sha256,
+                        json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                        json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                        run_id,
+                    ),
+                )
+                db.commit()
+            return {
+                "run_id": run_id,
+                "receipt": receipt,
+                "state_snapshot": snapshot,
+                "status": "finalized",
+            }
 
 def create_app(
     observer: PostgresEffectObserver,
@@ -497,6 +712,25 @@ def create_app(
     @app.get("/healthz")
     def healthz():
         return {"status": "ok", "service": "ghostcap-postgres-observer"}
+
+    @app.post("/v1/runs/begin")
+    def begin_run(body: dict[str, Any], authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        try:
+            return observer.begin_run(run_id=body.get("run_id"))
+        except ObserverError as exc:
+            translate_error(exc)
+
+    @app.post("/v1/runs/finalize")
+    def finalize_run(body: dict[str, Any], authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        try:
+            return observer.finalize_run(
+                run_id=body.get("run_id"),
+                trace_sha256=body.get("trace_sha256"),
+            )
+        except ObserverError as exc:
+            translate_error(exc)
 
     @app.post("/v1/calls/begin")
     def begin_call(body: dict[str, Any], authorization: str | None = Header(default=None)):
@@ -565,6 +799,15 @@ class PostgresObserverClient:
             raise ObserverError("observer service response must be an object")
         return result
 
+    def begin_run(self, *, run_id: str) -> dict[str, Any]:
+        return self._request("/v1/runs/begin", {"run_id": run_id})
+
+    def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
+        return self._request(
+            "/v1/runs/finalize",
+            {"run_id": run_id, "trace_sha256": trace_sha256},
+        )
+
     def begin_call(
         self,
         *,
@@ -606,6 +849,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key-id", default=os.getenv("GHOSTCAP_OBSERVER_KEY_ID"))
     parser.add_argument("--observer-id", default=os.getenv("GHOSTCAP_OBSERVER_ID", "postgres-orders-observer"))
     parser.add_argument("--database-url", default=os.getenv("GHOSTCAP_OBSERVER_DATABASE_URL"))
+    parser.add_argument(
+        "--state-database",
+        type=Path,
+        default=os.getenv("GHOSTCAP_OBSERVER_STATE_DB", "var/ghostcap-observer-state.sqlite3"),
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--allow-remote-bind", action="store_true")
@@ -626,6 +874,7 @@ def main(argv: list[str] | None = None) -> int:
             private_key_pem=_load_private_key(args.private_key_file),
             key_id=args.key_id,
             observer_id=args.observer_id,
+            state_database_path=args.state_database,
         )
         app = create_app(observer, bearer_token=token)
     except (RuntimeError, ObserverError, ValueError) as exc:
