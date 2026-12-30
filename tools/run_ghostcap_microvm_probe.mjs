@@ -218,6 +218,12 @@ async function main() {
           error_name: stopError?.name ?? "Error",
           error_message: String(stopError?.message ?? "unknown").slice(0, 300),
         });
+        resultRecord = {
+          ...resultRecord,
+          status: "FAILED",
+          failure_type: stopError?.name ?? "StopError",
+          failure_message: "Sandbox stop could not be confirmed",
+        };
         if (!finalError) finalError = stopError;
       }
     }
