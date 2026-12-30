@@ -322,6 +322,10 @@ class PostgresEffectObserver:
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'UPDATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'INSERT')
+                        OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'UPDATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'DELETE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'TRUNCATE')
                         AS can_write
                     """
                 ).fetchone()["can_write"]
