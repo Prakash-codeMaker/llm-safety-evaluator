@@ -4,7 +4,7 @@
 **Form:** https://docs.google.com/forms/d/e/1FAIpQLSe67DC5VP-a2lr_6dfYX4krX0tifg20VUG5SzZ49J7FsEuk3w/viewform  
 **Status:** Draft only. No application has been submitted.
 
-The current Alpha-Omega guidance accepts standalone open-source projects, but its mission is improving security of critical open-source software and selection weighs explicit security impact. GHOSTCAP should be candid that it is an early-stage alpha with no production adoption or downstream dependency yet.
+The current Alpha-Omega seasonal guidance accepts standalone open-source projects, but the programme prioritizes shovel-ready security improvements with measurable downstream impact. Its published proposal guidance says it is not intended to validate an audit or provide a security "seal of approval", and is skeptical of brand-new AI-generated projects without community traction. GHOSTCAP is an early-stage alpha with no production adoption or downstream dependency. **Recommendation: do not submit this cycle as an independent-audit funding request.** Keep this form draft only as a planning artifact; revisit only after there is a human-maintained contributor base, a credible downstream use case, and a security improvement that measurably benefits a wider OSS ecosystem.
 
 ## Form fields
 
@@ -46,9 +46,13 @@ The work would be delivered in staged milestones:
 
 **Potential external dependency:** a provider sandbox account and documented authoritative event/audit source would be needed for a provider-specific integration. This is not currently available and is not assumed to exist.
 
-## Fit question to ask before a full proposal
+## Fit assessment and decision
 
-GHOSTCAP is a standalone Apache-2.0 project addressing trustworthiness of evidence for AI-agent actions, but it is early-stage and does not yet have production adoption. Would Alpha-Omega consider this within its remit for a focused security-hardening grant, or does the programme require demonstrated ecosystem criticality/adoption before an application is competitive?
+Current fit is weak. Alpha-Omega's public guidance says its grants are aimed at shovel-ready projects that can improve the security posture of existing open-source projects with large downstream impact. It also says the programme is not designed to certify or validate an audit, and it is skeptical of new AI-generated projects without human community engagement or traction.
+
+GHOSTCAP currently has no production adoption, downstream dependency, or established contributor community. Its immediate need is an independent review, which is not itself the programme's intended deliverable. Do not submit this draft in Q1 2027 unless a real downstream integration and human maintainer group emerge before the application window closes.
+
+Official guidance: https://alpha-omega.dev/grants/how-to-apply/ and https://alpha-omega.dev/blog/what-makes-a-good-alpha-omega-grant-proposal/
 
 ## Budget and legal applicant details
 
