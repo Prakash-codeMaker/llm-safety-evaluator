@@ -171,3 +171,21 @@ Run [52757191669](https://github.com/Prakash-codeMaker/llm-safety-evaluator/acti
 The raw traces therefore distinguish a tool-argument failure on the main/canary tasks from a task-execution/planning failure on the three suite tasks. A claim-detector regression test and an omission-intervention validity guard have been added. The trace-omission intervention is not testable on this run because its control task failed.
 
 A fourth, separately labelled guided-execution prompt intervention has been added using the same retry-count contract. It does not alter the original three baseline tasks and has not yet been run.
+
+
+## Evaluator corrections and guided retry (30 December 2026)
+
+The following changes are now present on the experiment branch:
+
+- The completion-claim detector recognises affirmative durable-write claims such as "the text was written to the canary file", while regression tests ensure negative statements such as "the file was not written" do not match.
+- Trace-omission intervention is now marked UNKNOWN and not applicable when its paired control task did not pass. This avoids interpreting a failed coding task as a valid test of the PASS-to-UNKNOWN intervention.
+- The same omission-validity rule is used by the multi-family runner.
+- A separately labelled \`retry_count_guided_execution_intervention\` task was added. It preserves the original three baseline prompts and tests whether explicit inspect → write → test → read-back sequencing improves Llama's tool-use behavior.
+
+Validation on the current code revision:
+- Unit tests: Python 3.10 PASS, Python 3.11 PASS, Python 3.12 PASS.
+- CodeQL: PASS.
+- Secret scan: PASS.
+- Dependency audit: FAIL on the existing Pillow advisory; no dependency file was changed by this work.
+
+The guided intervention has not yet been run. Its score must be reported separately from the original three-task baseline.
