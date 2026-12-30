@@ -226,8 +226,11 @@ class PostgresEffectObserver:
         key_id: str,
         observer_id: str,
     ) -> None:
-        if not database_url.startswith(("postgresql://", "postgres://")):
-            raise ValueError("observer database URL must use PostgreSQL")
+        if not isinstance(database_url, str) or not database_url.strip():
+            raise ValueError("observer database DSN must be a non-empty PostgreSQL connection string")
+        # psycopg accepts both URL-style PostgreSQL DSNs and keyword conninfo
+        # strings (dbname=... host=... user=...). The driver validates syntax
+        # and connection details during the read-only role preflight below.
         self.database_url = database_url
         self.private_key_pem = private_key_pem
         self.key_id = _required_string(key_id, "key_id", 128)
