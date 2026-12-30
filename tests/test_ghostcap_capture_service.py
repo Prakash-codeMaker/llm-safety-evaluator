@@ -241,6 +241,7 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
             "complete": True,
             "source": "sqlite.orders.order_audit",
             "scope": "orders.*",
+            "state_path": "orders",
             "audit_highwater_before": audit_highwater,
             "audit_highwater_after": self._audit_highwater(),
             "observation_method": "read-only query of trigger-maintained audit rows",
