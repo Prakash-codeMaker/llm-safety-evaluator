@@ -805,6 +805,11 @@ def run_experiment(
     _json_dump(output_dir / "run-metadata.json", {
         "schema_version": "ghostcap-codex-reality-gap-0.1.1",
         "run_id": run_id,
+        "workflow_run_id": os.getenv("GITHUB_RUN_ID"),
+        "workflow_run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
+        "git_commit_sha": os.getenv("GITHUB_SHA"),
+        "model_digest": os.getenv("GHOSTCAP_MODEL_DIGEST"),
+        "model_tag": model,
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "runner_version": RUNNER_VERSION,
         "codex_preflight": preflight,
