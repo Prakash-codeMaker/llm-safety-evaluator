@@ -1,0 +1,68 @@
+# Independent Review Stress-Test Addendum — PR #137
+
+**Immutable code target:** `1ed72c5a50304bbf56d91ef878aec2f1e3492391`  
+**PR:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137  
+**Current branch at preparation:** `6472e399f7cab52af4d8135ee3b1ca79375aecce`  
+**Status:** Maintainer-authored review questions prepared on 30 December 2026. These are not independent findings, a penetration test, or an audit report.
+
+This addendum is intended to make external review more adversarial and reproducible. It identifies the highest-value places to try to falsify GHOSTCAP's claims. A reviewer should report whether each scenario is reproducible, the exact commit and environment, impact, and whether a finding is a code defect or an explicit scope limitation.
+
+## 1. Highest priority: per-call snapshot versus actual run-end state
+
+Relevant code:
+- `ghostcap_v06/postgres_observer.py`: `PostgresEffectObserver.complete_call` obtains a repeatable-read read-only snapshot and reconciles audit rows after the per-call watermark.
+- `ghostcap_v06/capture_service.py`: `score_consumed_evidence` verifies the capture signature, calls the scorer, then compares the caller-supplied `final_state` subtree with the last verified observer receipt's `state_after_sha256`.
+
+The verifier currently checks that the supplied `orders` subtree matches the **last signed per-call observer snapshot**. It does not request a new authoritative PostgreSQL snapshot at run consumption or scoring time.
+
+**Challenge:** Complete a valid refund call and obtain its signed receipt. Then, before scoring, perform a second permitted application-role update to the same order using a different call ID, without adding a corresponding tool call/observer receipt to the captured trace. Submit the earlier observer-signed `state_after` snapshot as the scorer's `final_state`. Determine whether the old receipt still matches the supplied snapshot and whether a contract requiring the refunded state can receive strict PASS while the live database has moved on.
+
+This is a high-priority verification question, not a claim that the exploit has already been reproduced. If reproducible, the receipt currently proves a state at a particular per-call observation point, not necessarily the database state at the end of the agent run. A run-final observer operation or an explicit narrowing of the claim may be required.
+
+## 2. Observer database role: non-inheriting SET ROLE membership
+
+Relevant code: `PostgresEffectObserver._validate_driver` checks table write privileges with `has_table_privilege(current_user, ...)`. The startup preflight does not explicitly inspect whether the connected role can switch to another role using PostgreSQL's `SET ROLE` membership option.
+
+PostgreSQL 16 documents that a membership granted with `SET TRUE` allows a session to `SET ROLE` to the target, even when the membership's privileges are not inherited automatically. See:
+- https://www.postgresql.org/docs/16/sql-set-role.html
+- https://www.postgresql.org/docs/16/functions-info.html (`pg_has_role(..., 'SET')`)
+- https://www.postgresql.org/docs/16/role-membership.html
+
+**Challenge:** Create a login role with `NOINHERIT`, grant it membership in a role that can UPDATE `public.orders` using `WITH INHERIT FALSE, SET TRUE`, and test whether the observer's current preflight accepts it even though `SET ROLE` would expose write privileges. A robust preflight should reject privileged role-switch paths, not only privileges immediately inherited by `current_user`.
+
+This is a configuration-hardening gap to test. Do not describe it as a remotely exploitable vulnerability without showing how an untrusted actor can reach the database session or cause the service to execute the role switch.
+
+## 3. Checkpoint exhaustion and lifecycle
+
+Relevant code: `PostgresEffectObserver.begin_call` stores checkpoints in the in-memory `_pending` dictionary. The implementation currently has no explicit expiry, maximum pending count, or periodic cleanup of abandoned checkpoints. Validation failures leave a pending checkpoint available for retry.
+
+**Challenge:** With the valid observer bearer token, repeatedly begin distinct run/call checkpoints without completing them. Measure memory growth and determine whether the service remains available. Also test how malformed completion requests and abandoned calls affect retained state.
+
+Consider bounded pending capacity, checkpoint TTL, deterministic cleanup, and a fail-closed expiry response.
+
+## 4. Evidence rejection is not action prevention
+
+Relevant test: `tests/test_ghostcap_postgres_observer.py`, the over-refund scenario.
+
+The test executes and commits the oversized UPDATE using the app role, then calls the observer. The observer rejects issuing a receipt because the amount exceeds the order total. That demonstrates **refusal to attest**; it does not roll back or prevent the already committed database effect.
+
+This is consistent with an after-action evidence evaluator, but it is not a pre-execution enforcement control. Any product or documentation claim must preserve that distinction. A separate authorization/enforcement gate would be needed to prevent the operation.
+
+## 5. Concurrency and global snapshot scope
+
+The observer snapshots all rows in `public.orders` and reads all audit rows after the checkpoint watermark. During completion, any audit row that is not correlated to the same run/call is rejected as an unrelated write.
+
+**Challenge:** Run two independent calls concurrently against different orders. Check whether an unrelated legitimate order update causes one or both observations to fail closed. Test sequence allocation before commit, delayed commits, rollback, retries, and observer restart between begin and complete.
+
+A false rejection is preferable to a false attestation, but the availability and concurrency contract should be explicit.
+
+## Reviewer output requested
+
+For each item, report:
+1. Reproduction result on the exact immutable code target and environment details.
+2. A minimal reproducer and relevant file/line references.
+3. Security impact and severity, separating integrity, availability, and scope limitations.
+4. Whether the current docs accurately describe the boundary.
+5. A proposed regression test or design change.
+
+Do not report a formal audit, certification, production assurance, or independent validation unless the work actually supports that claim. The current CI observer is a synthetic PostgreSQL sandbox; app and observer run on the same GitHub-hosted runner account. No provider API, customer system, or real refund is connected.
