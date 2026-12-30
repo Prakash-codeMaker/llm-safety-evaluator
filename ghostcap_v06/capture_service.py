@@ -27,6 +27,9 @@ from .provenance import create_trace_signature, snapshot_sha256, verify_trace_si
 from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, evaluate
 
 
+_MISSING = object()
+
+
 class CaptureServiceError(RuntimeError):
     """Base error for capture-service operations."""
 
