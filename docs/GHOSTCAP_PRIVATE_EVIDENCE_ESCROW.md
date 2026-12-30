@@ -22,8 +22,8 @@ The Vercel project has a store-specific read/write token exposed to its runtime 
 
 1. Open the Vercel team project **ghostcap-agentic-web-2027**.
 2. Open **Settings → Environment Variables** and locate `BLOB_READ_WRITE_TOKEN` for the private evidence store. Use the dashboard's reveal/copy control if available. If the value is not revealable, create/rotate a dedicated read/write token for the `ghostcap-evidence-escrow` store in Vercel Blob settings and update the project environment variable.
-3. In GitHub, open **Prakash-codeMaker/llm-safety-evaluator → Settings → Secrets and variables → Actions**.
-4. Create a repository secret named exactly `GHOSTCAP_BLOB_READ_WRITE_TOKEN` and paste the token value. Do not paste it into chat, commit it, or print it in logs.
+3. In GitHub, open **Prakash-codeMaker/llm-safety-evaluator → Settings → Environments** and create the protected environment `ghostcap-evidence-escrow`. Configure required reviewers before adding any credential.
+4. Add an environment secret named exactly `GHOSTCAP_BLOB_READ_WRITE_TOKEN` and paste the token value. Both the normal experiment-archive job and the manual microVM evidence-escrow job use this environment. Do not paste the token into chat, commit it, or print it in logs.
 
 The secret is optional in CI. Until it exists, the private escrow job records a clear **NOT CONFIGURED** summary and preserves the existing GitHub Actions artifact as the fallback. No evidence is silently discarded.
 
