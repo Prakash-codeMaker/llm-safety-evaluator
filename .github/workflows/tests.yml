@@ -5,6 +5,7 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       run_codex_oss_experiment:
@@ -116,7 +117,7 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true }}
+    if: ${{ github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' && ((github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-codex-oss')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
