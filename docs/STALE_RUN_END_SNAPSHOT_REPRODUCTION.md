@@ -1,7 +1,7 @@
 # Finding: stale per-call snapshot could survive a later write
 
 **Original status:** Confirmed by a maintainer-authored PostgreSQL 16 characterization test on 30 December 2026.  
-**Current remediation status:** A separate observer-signed run-finalization protocol has been implemented on draft PR #137. The fail-closed regression and standard test suite passed on code-bearing commit `b67f9c5489309bbff185643cee0fe3ff0e82c16b`; the current PR head `c06b2e9ea0a441a7339a659f34a1174d80fb4539` adds only a clarifying test comment. The dependency audit still fails on the known Pillow CVE. This is not an independent review or formal audit.
+**Current remediation status:** A separate observer-signed run-finalization protocol has been implemented on draft PR #137. The fail-closed regression and standard test suite passed on code-bearing commit `b67f9c5489309bbff185643cee0fe3ff0e82c16b`. Subsequent branch commits are limited to a clarifying test comment and documentation updates; production code has not changed since the tested code-bearing commit. The dependency audit still fails on the known Pillow CVE. This is not an independent review or formal audit.
 
 - PR: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 - Immutable code-bearing review target: `1ed72c5a50304bbf56d91ef878aec2f1e3492391`
