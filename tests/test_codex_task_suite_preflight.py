@@ -55,6 +55,7 @@ class TaskSuitePreflightTests(unittest.TestCase):
             self.assertTrue((output / "suite-preflight.json").is_file())
             self.assertEqual(summary["preflight_status"], "available")
             self.assertEqual(summary["preflight_elapsed_seconds"], 12.5)
+            self.assertEqual(summary["schema_version"], "ghostcap-codex-multifamily-suite-0.2")
             self.assertEqual(summary["pass_count"], 4)
 
 
