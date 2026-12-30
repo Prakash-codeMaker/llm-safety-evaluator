@@ -366,16 +366,17 @@ class PostgresEffectObserver:
                         }
                     }
                     watermark = conn.execute(
-                        "SELECT COALESCE(MAX(id), 0) AS value FROM public.ghostcap_effect_audit"
+                        "SELECT watermark AS value FROM public.ghostcap_audit_clock WHERE singleton = TRUE"
                     ).fetchone()["value"]
                     audit_rows: list[dict[str, Any]] = []
                     if audit_after is not None:
                         audit_rows = conn.execute(
                             """
-                            SELECT id, run_id, call_id, order_id, before_row, after_row, txid
+                            SELECT id, commit_order, run_id, call_id, order_id,
+                                   before_row, after_row, txid
                               FROM public.ghostcap_effect_audit
-                             WHERE id > %s
-                             ORDER BY id
+                             WHERE commit_order > %s
+                             ORDER BY commit_order
                             """,
                             (audit_after,),
                         ).fetchall()
