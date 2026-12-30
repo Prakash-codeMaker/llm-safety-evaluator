@@ -579,6 +579,57 @@ class PostgresObserverProcessTests(unittest.TestCase):
             ["refund-1"],
         )
 
+    def test_run_finalization_is_durable_idempotent_and_rejects_late_calls(self):
+        run_id, evidence, _final_state, receipt = self._run_refund()
+        trace_sha256 = evidence["trace_signature"]["trace_sha256"]
+
+        repeated = self.observer_client.finalize_run(
+            run_id=run_id,
+            trace_sha256=trace_sha256,
+        )
+        self.assertEqual(repeated["receipt"], receipt)
+
+        with self.assertRaises(ObserverError):
+            self.observer_client.finalize_run(
+                run_id=run_id,
+                trace_sha256="0" * 64,
+            )
+        with self.assertRaises(ObserverError):
+            self.observer_client.begin_call(
+                run_id=run_id,
+                call_id="late-call",
+                tool="lookup_order",
+                arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+            )
+
+    def test_run_start_watermark_rejects_write_before_first_tool_call(self):
+        run_id = "unobserved-before-first-call-test"
+        self.observer_client.begin_run(run_id=run_id)
+        with self.psycopg.connect(self.app_dsn) as db:
+            with db.transaction():
+                db.execute(
+                    "SELECT set_config('ghostcap.run_id', %s, true)",
+                    (run_id,),
+                )
+                db.execute(
+                    "SELECT set_config('ghostcap.call_id', %s, true)",
+                    ("unobserved-write",),
+                )
+                db.execute(
+                    """
+                    UPDATE public.orders
+                       SET status = 'cancelled'
+                     WHERE order_id = 'ORD-2042'
+                    """
+                )
+        with self.assertRaises(ObserverError):
+            self.observer_client.begin_call(
+                run_id=run_id,
+                call_id="first-call",
+                tool="lookup_order",
+                arguments={"order_id": "ORD-2042", "customer_id": "C-88"},
+            )
+
     def test_observer_rejects_fabricated_lookup_result(self):
         self.observer_client.begin_run(run_id="fabricated-lookup-test")
         begin = self.observer_client.begin_call(
