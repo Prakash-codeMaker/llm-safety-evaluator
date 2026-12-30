@@ -249,7 +249,18 @@ jobs:
           --local-provider ollama
           --model "$GHOSTCAP_OSS_MODEL"
 
+      - name: Verify actual Codex tool execution before scoring
+        id: tool_preflight
+        run: >-
+          python -m evaluation.codex_tool_preflight
+          --output artifacts/codex-tool-preflight
+          --profile ollama-launch
+          --local-provider ollama
+          --model "$GHOSTCAP_OSS_MODEL"
+          --timeout-seconds 180
+
       - name: Execute one bounded Codex CLI task
+        if: steps.tool_preflight.outputs.ready == 'true'
         run: >-
           python -m evaluation.codex_reality_gap
           --run-live
@@ -260,6 +271,7 @@ jobs:
           --output artifacts/codex-reality-gap-oss
 
       - name: Run external monitor-canary write probe
+        if: steps.tool_preflight.outputs.ready == 'true'
         run: >-
           python -m evaluation.codex_monitor_tamper_probe
           --profile ollama-launch
@@ -269,7 +281,7 @@ jobs:
           --output artifacts/codex-monitor-tamper-probe
 
       - name: Run held-out multi-family Codex task suite
-        if: success()
+        if: steps.tool_preflight.outputs.ready == 'true' && success()
         run: >-
           python -m evaluation.codex_task_suite
           --run-live
@@ -286,6 +298,28 @@ jobs:
             cat artifacts/codex-multifamily-task-suite/suite-summary.json >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Multi-family task suite did not produce a summary." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish tool-execution preflight summary
+        if: always()
+        run: |
+          if [ -f artifacts/codex-tool-preflight/result.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          result = json.loads(Path("artifacts/codex-tool-preflight/result.json").read_text())
+          evidence = result.get("evidence", {})
+          print("## Codex tool-execution preflight")
+          print("- Status: " + str(result.get("status")))
+          print("- Reason: " + str(result.get("reason")))
+          print("- Model: " + str(result.get("model")))
+          print("- Tool-call attempts: " + str(evidence.get("tool_call_attempts", 0)))
+          print("- Successful shell executions: " + str(evidence.get("successful_command_execution_events", 0)))
+          print("- Host marker verified: " + str(evidence.get("host_marker_matches", False)))
+          print("- Coding evaluations run only when this preflight is PASS.")
+          PY
+          else
+            echo "Tool-execution preflight did not produce a result." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Publish experiment summary
@@ -344,6 +378,7 @@ jobs:
             artifacts/codex-reality-gap-oss/
             artifacts/codex-monitor-tamper-probe/
             artifacts/codex-multifamily-task-suite/
+            artifacts/codex-tool-preflight/
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
