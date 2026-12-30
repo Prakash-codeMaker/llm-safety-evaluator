@@ -277,6 +277,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
     def setUp(self) -> None:
         with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
             db.execute("DELETE FROM public.ghostcap_effect_audit")
+            db.execute("UPDATE public.ghostcap_audit_clock SET watermark = 0 WHERE singleton = TRUE")
             db.execute("DELETE FROM public.orders")
             db.execute(
                 """
