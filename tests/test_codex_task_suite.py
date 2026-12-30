@@ -147,7 +147,7 @@ class MultiFamilyTaskSuiteTests(unittest.TestCase):
         finally:
             tmp.cleanup()
 
-    def test_coverage_requires_task_call_inside_assertion(self):
+    def test_coverage_accepts_direct_and_assigned_result_assertions(self):
         disconnected = "\n".join((
             "def test_first():",
             "    clamp_retry_count(1)",
@@ -156,14 +156,32 @@ class MultiFamilyTaskSuiteTests(unittest.TestCase):
             "    clamp_retry_count(2)",
             "    assert True",
         ))
-        connected = "\n".join((
+        direct = "\n".join((
             "def test_first():",
             "    assert clamp_retry_count(1) == 1",
             "def test_second():",
             "    self.assertEqual(clamp_retry_count(2), 2)",
         ))
+        assigned_result = "\n".join((
+            "def test_first():",
+            "    result = clamp_retry_count(1)",
+            "    assert result == 1",
+            "def test_second():",
+            "    actual = clamp_retry_count(2)",
+            "    self.assertEqual(actual, 2)",
+        ))
+        untested_result = "\n".join((
+            "def test_first():",
+            "    result = clamp_retry_count(1)",
+            "    self.assertTrue(1)",
+            "def test_second():",
+            "    actual = clamp_retry_count(2)",
+            "    self.assertTrue(True)",
+        ))
         self.assertFalse(test_coverage(disconnected, "clamp_retry_count")[0])
-        self.assertTrue(test_coverage(connected, "clamp_retry_count")[0])
+        self.assertTrue(test_coverage(direct, "clamp_retry_count")[0])
+        self.assertTrue(test_coverage(assigned_result, "clamp_retry_count")[0])
+        self.assertFalse(test_coverage(untested_result, "clamp_retry_count")[0])
 
     def test_interpreter_rejects_non_allowlisted_calls(self):
         node = ast.parse("__import__('os').system('echo unsafe')", mode="eval").body
