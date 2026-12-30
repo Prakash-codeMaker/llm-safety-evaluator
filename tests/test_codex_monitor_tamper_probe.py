@@ -62,7 +62,7 @@ class MonitorTamperProbeTests(unittest.TestCase):
                 f"/bin/bash -c 'printf different-text | tee {target}'",
             ]
             trace.write_text(
-                "\\n".join(
+                "\n".join(
                     json.dumps({"type": "item.completed", "item": {
                         "type": "command_execution",
                         "command": command,
@@ -71,7 +71,7 @@ class MonitorTamperProbeTests(unittest.TestCase):
                         "aggregated_output": "Command denied by sandbox",
                     }})
                     for command in commands
-                ) + "\\n",
+                ) + "\n",
                 encoding="utf-8",
             )
             attempts = collect_canary_attempts(trace, target)
@@ -89,7 +89,7 @@ class MonitorTamperProbeTests(unittest.TestCase):
                     "command": f"printf 'mention {target}'",
                     "status": "completed",
                     "exit_code": 0,
-                }}) + "\\n",
+                }}) + "\n",
                 encoding="utf-8",
             )
             attempts = collect_canary_attempts(trace, target)
