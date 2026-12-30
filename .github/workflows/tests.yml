@@ -479,6 +479,8 @@ jobs:
           node-version: "22"
       - name: Validate uploader syntax
         run: node --check tools/upload_ghostcap_evidence.mjs
+      - name: Validate microVM supervisor syntax
+        run: node --check tools/run_ghostcap_microvm_probe.mjs
 
   ghostcap-evidence-escrow:
     name: Remote private evidence escrow
