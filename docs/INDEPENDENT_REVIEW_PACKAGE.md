@@ -78,7 +78,7 @@ The PostgreSQL integration and focused run-end challenge cover:
 10. run-start and between-call audit-watermark continuity;
 11. durable one-time finalization, trace-hash binding, and rejection of late calls;
 12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization;
-13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test.
+13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test;\n14. the signed finalization call count must match the number of verified per-call receipts in the sealed trace.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
@@ -127,7 +127,7 @@ The dependency finding has not been suppressed or described as fixed. The skippe
 
 ## Final-state provenance and run boundary
 
-Per-call observer receipts are retained as evidence about each tool call, but they are no longer treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt signed after the capture ledger seals the trace. The receipt binds the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, and finalization timestamp. The scorer checks it against the out-of-band observer key, the last verified per-call receipt's scope, and the supplied final-state subtree. Missing, invalid, stale, wrong-run, wrong-trace, or out-of-scope final evidence prevents strict PASS.
+Per-call observer receipts are retained as evidence about each tool call, but they are no longer treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt signed after the capture ledger seals the trace. The receipt binds the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, completed observer-call count, and finalization timestamp. The scorer checks it against the out-of-band observer key, the last verified per-call receipt's scope, and the supplied final-state subtree. Missing, invalid, stale, wrong-run, wrong-trace, or out-of-scope final evidence prevents strict PASS.
 
 The observer records a run-start audit watermark and advances it only after a verified call. Unattributed writes between calls or before finalization make the next call/finalization fail closed. The finalization record is persisted in a local SQLite lifecycle database. See [`docs/RUN_FINALIZATION_PROTOCOL.md`](RUN_FINALIZATION_PROTOCOL.md) and [`docs/POSTGRES_OBSERVER_SANDBOX.md`](POSTGRES_OBSERVER_SANDBOX.md).
 
