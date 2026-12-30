@@ -41,8 +41,32 @@ _REQUIRED_FIELDS = {
 }
 
 
+def _validate_canonical_value(value: Any, path: str = "$") -> None:
+    """Restrict values to a cross-language-stable JSON subset."""
+    if value is None or isinstance(value, (str, bool)):
+        return
+    if isinstance(value, int) and not isinstance(value, bool):
+        if abs(value) > (2**53 - 1):
+            raise ValueError(f"integer outside JavaScript safe range at {path}")
+        return
+    if isinstance(value, float):
+        raise ValueError(f"floating-point values are not permitted in observer events at {path}")
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_canonical_value(item, f"{path}[{index}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str) or not key.isascii():
+                raise ValueError(f"observer event object keys must be ASCII strings at {path}")
+            _validate_canonical_value(item, f"{path}.{key}")
+        return
+    raise ValueError(f"unsupported JSON value at {path}: {type(value).__name__}")
+
+
 def canonical_json(value: Any) -> bytes:
-    """Serialize JSON deterministically and reject non-standard numeric values."""
+    """Serialize the shared Python/JavaScript canonical JSON subset."""
+    _validate_canonical_value(value)
     return json.dumps(
         value,
         sort_keys=True,
