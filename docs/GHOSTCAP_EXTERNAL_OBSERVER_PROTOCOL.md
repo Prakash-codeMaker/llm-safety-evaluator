@@ -149,12 +149,13 @@ Configuration required before dispatch:
 | Actions secret `VERCEL_TOKEN` | A Vercel access token with access to the selected team/project and Sandbox API | Supervisor step only |
 | Actions secret `GHOSTCAP_OBSERVER_PRIVATE_KEY_B64` | Base64-encoded 32-byte raw Ed25519 private key | Supervisor step only |
 | Actions variable `GHOSTCAP_OBSERVER_PUBLIC_KEY` | Base64-encoded 32-byte raw Ed25519 public key matching the private key | Verifier step |
+| Actions secret `GHOSTCAP_BLOB_READ_WRITE_TOKEN` | Private Vercel Blob store read/write token | Separate escrow runner only |
 | Vercel team | `team_r2Q0q8xANuY0Ghdk7DmF0Pg9` | Fixed in workflow |
 | Vercel project | `prj_vSX4JGppFMmJQxumYchpMTMqIQes` | Fixed in workflow |
 
 Generate a key pair inside a trusted local environment with `generate_observer_keypair_b64()`. Store the private value in a managed secret store before adding it as a GitHub Actions secret. Add only the public value as the repository Actions variable. Do not paste the private key into chat, commit it or include it in artifacts. The script derives the public key from the private key and checks that it matches the configured public key before creating a sandbox.
 
-The host-side supervisor step uses `@vercel/sandbox@5.4.1`, Node.js 24, region `bom1`, 1 vCPU, a 180-second timeout, `persistent: false`, and `networkPolicy: { mode: "deny-all" }`. The guest receives `env: {}`; neither `VERCEL_TOKEN` nor the observer private key is passed to it. The supervisor records a signed chain containing sandbox creation, command start/completion, a post-run file hash and stop outcome. The workflow then verifies the chain against the separately configured public key, creates a content-addressed manifest and uploads the artifact to GitHub Actions.
+The host-side supervisor step uses `@vercel/sandbox@5.4.1`, Node.js 24, region `bom1`, 1 vCPU, a 180-second timeout, `persistent: false`, and `networkPolicy: { mode: "deny-all" }`. The guest receives `env: {}`; neither `VERCEL_TOKEN` nor the observer private key is passed to it. The supervisor records a signed chain containing sandbox creation, command start/completion, a post-run file hash and stop outcome. The workflow then verifies the chain against the separately configured public key, creates a content-addressed manifest and uploads the artifact to GitHub Actions. A separate `remote-private-evidence-escrow` job runs on a fresh GitHub runner, downloads the artifact, verifies the manifest and signed event chain again, then uploads the private archive and receipt to Vercel Blob. Only this second job receives `GHOSTCAP_BLOB_READ_WRITE_TOKEN`; the supervisor and guest do not receive it.
 
 The probe is **not** an AI-agent benchmark run. It tests the microVM/supervisor/signature boundary only. A passing probe will not prove that a coding agent cannot escape the VM or that the host observer captures every possible effect. Those claims require further adversarial tests and broader instrumentation.
 
@@ -173,7 +174,7 @@ The exact live integration state is therefore: protocol + supervisor code + manu
 3. Run the coding agent inside the microVM; keep the supervisor and Ed25519 key outside.
 4. Have the supervisor sign provider-observed command lifecycle and workspace-manifest events.
 5. Verify the chain on a separate fresh runner with the public key pinned outside the evidence artifact.
-6. Persist the signed chain and verifier receipt in the private evidence escrow, with anti-replay state in a separate collector.
+6. Confirm `GHOSTCAP_BLOB_READ_WRITE_TOKEN` is configured in the `ghostcap-evidence-escrow` environment, then verify the separate runner stores the signed chain and receipt. Add anti-replay state in a separate collector.
 7. Conduct tamper tests: alter one event, remove one event, reorder records, replay a prior run and attempt agent access to observer credentials. All must be rejected or blocked.
 
 ## Dependency provenance
