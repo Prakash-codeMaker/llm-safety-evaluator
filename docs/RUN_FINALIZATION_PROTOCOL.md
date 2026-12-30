@@ -1,6 +1,6 @@
 # GHOSTCAP run-finalization protocol
 
-**Status:** Implemented and maintainer-tested on draft PR #137. The run-end challenge passed 15 PostgreSQL tests; the standard workflow passed Python 3.10/3.11/3.12 and the 14-test PostgreSQL observer integration suite on code-bearing commit `b67f9c5489309bbff185643cee0fe3ff0e82c16b`. Follow-up commits are limited to a clarifying test comment and documentation updates; production code has not changed since that tested code-bearing commit. The dependency audit remains failed on Pillow 13.0.0 / CVE-2026-137940. This is a bounded reference protocol, not a production certification.
+**Status:** Draft PR #137 now adds a database-side finalization fence and two new PostgreSQL race regressions. Validation of the updated code is pending on the current branch head. Earlier versions passed the PostgreSQL and Python CI suites, with the dependency audit failing on the unresolved Pillow 13.0.0 / CVE-2026-137940 advisory. This is a bounded reference protocol, not a production certification.
 
 ## Why a second observer receipt is necessary
 
@@ -13,7 +13,7 @@ The run-finalization protocol makes the final snapshot a separate signed object.
 1. **Open the observer run before any tool side effects.** Call `PostgresObserverClient.begin_run(run_id=...)`. The observer takes a repeatable-read, read-only snapshot, records the initial audit watermark, and persists an active run record in its local state database.
 2. **Observe calls serially.** Each call must use `begin_call` then `complete_call`. The observer checks the audit watermark has not changed since the previous completed call, reconciles audit rows to the authoritative before/after state, and advances the durable watermark only after successful verification. Concurrent calls within one run are rejected.
 3. **Seal the capture trace.** After the agent/tool execution has ended and all captured events have been appended, call `CaptureLedger.seal_run(run_id)`. This freezes and signs the trace; retain the returned `trace_sha256`.
-4. **Finalize with the observer.** Call `PostgresObserverClient.finalize_run(run_id=..., trace_sha256=...)`. Finalization is rejected if a checkpoint is still pending, if there was an in-scope audit write since the last completed call, or if the run is not active. On success the observer reads a fresh authoritative snapshot and signs a run-finalization receipt bound to that exact trace hash.
+4. **Finalize with the observer.** Call `PostgresObserverClient.finalize_run(run_id=..., trace_sha256=...)`. Finalization is rejected if a checkpoint is pending or the audit watermark changed. The observer holds its SQLite lifecycle write reservation while invoking a narrowly scoped `SECURITY DEFINER` PostgreSQL function. That function locks the same audit-clock row used by the write trigger, verifies the expected watermark, stores the immutable run ID / trace hash / final snapshot / call count marker, and returns the snapshot. The observer then signs the run-finalization receipt. The trigger checks the marker after acquiring the clock row, so a delayed write tagged with that run ID is rejected.
 5. **Consume and score once.** Consume the sealed trace, then call `score_consumed_evidence(..., run_finalization_receipt=finalization["receipt"])`. Strict effect PASS requires both valid per-call receipts and a valid run-finalization receipt whose signed coverage and state digest match the supplied final-state subtree.
 
 Example orchestration:
@@ -68,9 +68,11 @@ The observer stores the final receipt and snapshot in a local SQLite state datab
 
 For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. The trigger increments a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit insert. That row lock is held until commit, serializing watermark allocation in commit order so a later-committing transaction cannot reveal an audit entry behind a previously observed `BIGSERIAL` maximum. The observer persists the clock watermark at run start and after each verified call. A change outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.
 
-The finalization receipt defines a **point-in-time run boundary**. It does not freeze PostgreSQL, prevent an independent database writer from changing data after that boundary, or prove that no transaction was already in flight when the snapshot was taken. The orchestrator must stop and await all in-scope writers before requesting finalization. This reference adapter does not implement a database-wide write lock or a cooperative writer gate, so concurrent/in-flight commit behavior remains an explicit deployment assumption and an independent-review question.
+The finalization operation is serialized with the trigger on the singleton audit-clock row. A write that has already entered the trigger holds that row lock until commit; finalization waits, then sees the changed watermark and fails. A transaction that was opened earlier but reaches the trigger only after finalization obtains the lock, sees the durable marker for that run ID, and its write is rejected. The operation is therefore stronger than a read-only snapshot followed by an unrelated local write.
 
-The durable SQLite lifecycle record prevents accidental reuse across ordinary observer restarts, but it is not tamper-proof against an attacker who can alter the observer host or its state volume. The in-flight checkpoint map remains process memory, so run the observer as one service process for this adapter; a restart during a call causes that checkpoint to be lost and the run must not be treated as successfully finalized.
+This is **not** a database-wide freeze. The marker blocks later writes tagged with the finalized run ID, but does not block a writer using a different run ID, a privileged administrator, disabled/replaced triggers, replication/maintenance paths, or writes outside `public.orders.*`. The orchestrator must still quiesce unrelated in-scope writers and protect schema ownership, trigger integrity, and the marker table. These residual boundaries remain independent-review questions.
+
+The PostgreSQL finalization marker is the durable fence against a delayed same-run write and stores the snapshot, trace hash, database identity, timestamp, and completed-call count. The SQLite lifecycle record stores the signed receipt for ordinary observer restart/idempotence. SQLite is not tamper-proof against an attacker who can alter the observer host or its state volume; the in-flight checkpoint map remains process memory, so run one observer process for this adapter. A restart during a call loses that checkpoint and the run must not be treated as successfully finalized.
 
 The app and observer run as separate processes in CI but under the same GitHub-hosted runner account. This is not isolation against host/root compromise. No payment provider, customer system, production database, or live refund is involved.
 
@@ -82,6 +84,8 @@ The PostgreSQL 16 integration suite covers:
 - invalid or missing per-call receipts;
 - stale per-call snapshot after an unobserved pre-finalization write (finalization must fail and strict PASS must be false);
 - idempotent finalization, trace mismatch, and calls after finalization;
+- a delayed transaction tagged with the finalized run ID is rejected by the database trigger;
+- a write already holding the audit-clock lock makes finalization wait and then fail closed after the watermark advances;
 - a write after run start but before the first call;
 - fabricated lookup result, over-refund, role privileges, trigger attribution, and checkpoint replay;
 - the SQLite capture-service test fixture creating a trace-bound test run-final receipt and rejecting missing or tampered per-call receipts.
