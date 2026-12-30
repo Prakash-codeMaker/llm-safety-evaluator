@@ -1,1 +1,2 @@
 litellm>=1.113.0,<2.0
+cryptography>=51.0.1,<52.0
