@@ -310,7 +310,63 @@ class PostgresEffectObserver:
         psycopg, dict_row = self._driver()
         try:
             with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
-                user = conn.execute("SELECT current_user AS name").fetchone()["name"]
+                identity = conn.execute(
+                    """
+                    SELECT
+                        session_user AS login_role,
+                        current_user AS effective_role,
+                        role.rolsuper,
+                        role.rolcreaterole,
+                        role.rolcreatedb,
+                        role.rolreplication,
+                        role.rolbypassrls
+                    FROM pg_catalog.pg_roles AS role
+                    WHERE role.rolname = session_user
+                    """
+                ).fetchone()
+                if identity is None:
+                    raise ObserverValidationError("observer database login role is unavailable")
+                if identity["login_role"] != identity["effective_role"]:
+                    raise ObserverValidationError(
+                        "observer must connect directly as its dedicated login role; role overrides are not allowed"
+                    )
+                if any(
+                    bool(identity[field])
+                    for field in (
+                        "rolsuper",
+                        "rolcreaterole",
+                        "rolcreatedb",
+                        "rolreplication",
+                        "rolbypassrls",
+                    )
+                ):
+                    raise ObserverValidationError(
+                        "observer login role must not have superuser, role-administration, database-creation, "
+                        "replication, or row-security-bypass attributes"
+                    )
+
+                # The observer uses explicit grants, not group roles. Reject every
+                # membership (including NOINHERIT memberships with SET TRUE and
+                # memberships carrying ADMIN OPTION) so the login cannot acquire
+                # broader privileges through SET ROLE or later membership changes.
+                membership = conn.execute(
+                    """
+                    SELECT candidate.rolname AS role_name
+                      FROM pg_catalog.pg_roles AS candidate
+                     WHERE candidate.rolname <> session_user
+                       AND pg_catalog.pg_has_role(
+                           session_user, candidate.oid, 'MEMBER'
+                       )
+                     ORDER BY candidate.rolname
+                     LIMIT 1
+                    """
+                ).fetchone()
+                if membership is not None:
+                    raise ObserverValidationError(
+                        "observer login role must have no membership in other PostgreSQL roles; "
+                        f"found {membership['role_name']!r}"
+                    )
+
                 privileges = conn.execute(
                     """
                     SELECT
@@ -318,27 +374,57 @@ class PostgresEffectObserver:
                         OR has_table_privilege(current_user, 'public.orders', 'UPDATE')
                         OR has_table_privilege(current_user, 'public.orders', 'DELETE')
                         OR has_table_privilege(current_user, 'public.orders', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.orders', 'TRIGGER')
+                        OR has_table_privilege(current_user, 'public.orders', 'REFERENCES')
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'INSERT')
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'UPDATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'TRIGGER')
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'INSERT')
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'UPDATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'TRIGGER')
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'INSERT')
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'UPDATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'TRUNCATE')
-                        AS can_write
+                        OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'TRIGGER')
+                        OR has_schema_privilege(current_user, 'public', 'CREATE')
+                        OR EXISTS (
+                            SELECT 1
+                              FROM pg_catalog.pg_proc AS routine
+                              JOIN pg_catalog.pg_namespace AS namespace
+                                ON namespace.oid = routine.pronamespace
+                             WHERE namespace.nspname = 'public'
+                               AND routine.proname IN (
+                                   'ghostcap_audit_order_changes',
+                                   'ghostcap_finalize_run'
+                               )
+                               AND routine.proowner = current_user::regrole
+                        )
+                        OR EXISTS (
+                            SELECT 1
+                              FROM pg_catalog.pg_namespace AS namespace
+                             WHERE namespace.nspname = 'public'
+                               AND namespace.nspowner = current_user::regrole
+                        )
+                        AS can_mutate_observer_boundary
                     """
-                ).fetchone()["can_write"]
+                ).fetchone()["can_mutate_observer_boundary"]
+                user = identity["effective_role"]
+        except ObserverError:
+            raise
         except Exception as exc:
             raise ObserverValidationError(
                 "cannot validate observer database access; check the observer role and required tables"
             ) from exc
         if privileges:
-            raise ObserverValidationError("observer database identity must be read-only")
+            raise ObserverValidationError(
+                "observer database identity must have direct read-only access and must not own or alter "
+                "the observed schema, audit routines, or observer boundary"
+            )
         if not user:
             raise ObserverValidationError("observer database identity is unavailable")
 
