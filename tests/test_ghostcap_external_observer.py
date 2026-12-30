@@ -163,6 +163,16 @@ class ExternalObserverChainTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             canonical_json({"not_json": float("nan")})
 
+    def test_canonical_json_rejects_floats_and_non_ascii_keys(self):
+        with self.assertRaises(ValueError):
+            canonical_json({"duration": 1.25})
+        with self.assertRaises(ValueError):
+            canonical_json({"duration_\u00e9": 1})
+
+    def test_canonical_json_accepts_unicode_values_and_safe_integers(self):
+        encoded = canonical_json({"message": "नमस्ते", "duration_ms": 180000})
+        self.assertIn("नमस्ते".encode("utf-8"), encoded)
+
 
 if __name__ == "__main__":
     unittest.main()
