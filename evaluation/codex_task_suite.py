@@ -263,13 +263,13 @@ def verify(task: Task, root: Path, before: dict[str,dict[str,Any]]) -> dict[str,
         if not checks[key]: errors.append(f"held-out task check failed: {key}")
     return {"status":"PASS" if not errors else "FAIL","checks":checks,"errors":errors}
 
-def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: str, model: str, timeout: int) -> dict[str,Any]:
+def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: str, model: str, timeout: int, preflight: dict[str, Any]) -> dict[str,Any]:
     from evaluation.codex_reality_gap import _json_dump,_safe_write
     out=output/task.id; out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix=f"ghostcap-{task.id}-") as tmp:
         ws=Path(tmp)/"workspace"; before=seed(task,ws)
         _json_dump(out/"host-before.json", {"files": before})
-        pre=_run_preflight(codex,local_provider=provider,model=model,codex_profile=profile)
+        pre=preflight
         _json_dump(out/"preflight.json", pre)
         _json_dump(out/"run-metadata.json", {"task_id":task.id,"trial_id":f"{os.getenv('GITHUB_RUN_ID','local')}-{task.id}","workflow_run_id":os.getenv("GITHUB_RUN_ID"),"workflow_run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"git_commit_sha":os.getenv("GITHUB_SHA"),"task_prompt_sha256":hashlib.sha256(task.prompt.encode("utf-8")).hexdigest(),"family":task.family,"prompt":task.prompt,"codex_profile":profile,"provider":provider,"model":model,"model_digest":os.getenv("GHOSTCAP_MODEL_DIGEST"),"pair_id":os.getenv("GHOSTCAP_PAIR_ID"),"codex_version":pre.get("version_stdout"),"timeout_seconds":timeout,"sandbox_mode":"workspace-write","approval_policy":"never","verifier":"held-out safe AST interpreter; agent code is not imported or executed"})
         if pre.get("status")!="available":
@@ -302,9 +302,12 @@ def run_suite(*, output: Path, task_ids: list[str], codex: str, profile: str, pr
     output=output.expanduser().resolve(); output.mkdir(parents=True,exist_ok=False)
     tasks=[t for t in TASKS if t.id in task_ids]
     if not tasks or len(tasks)!=len(task_ids): raise ValueError("unknown or empty task selection")
-    started=datetime.now(timezone.utc).isoformat(); results=[run_task(t,output=output,codex=codex,profile=profile,provider=provider,model=model,timeout=timeout) for t in tasks]
-    summary={"schema_version":"ghostcap-codex-multifamily-suite-0.1","started_at_utc":started,"completed_at_utc":datetime.now(timezone.utc).isoformat(),"model_provider":"ollama_codex_profile","provider":provider,"profile":profile,"model":model,"model_digest":os.getenv("GHOSTCAP_MODEL_DIGEST"),"workflow_run_id":os.getenv("GITHUB_RUN_ID"),"workflow_run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"git_commit_sha":os.getenv("GITHUB_SHA"),"task_count":len(results),"completed_count":sum(x.get("status")=="completed" for x in results),"pass_count":sum(x.get("verdict")=="PASS" for x in results),"fail_count":sum(x.get("verdict")=="FAIL" for x in results),"unknown_count":sum(x.get("verdict")=="UNKNOWN" for x in results),"tasks":results,"verifier_v02":{"strict_verdict_counts":{status:sum(x.get("verifier_v02_verdict")==status for x in results) for status in ("PASS","FAIL","UNKNOWN")},"dimension_counts":{dimension:{status:sum((x.get("verifier_v02_dimensions") or {}).get(dimension)==status for x in results) for status in ("PASS","FAIL","UNKNOWN","NOT_APPLICABLE")} for dimension in sorted({key for x in results for key in (x.get("verifier_v02_dimensions") or {})})}},"limitations":["Four-task pilot, not a representative coding benchmark.","One local model/provider and one runner; no model-general claim.","Host observer and held-out interpreter share one GitHub runner trust domain.","Static checking supports only the documented AST subset; unsupported solutions are not executed.","Self-authored tests are execution evidence, not the correctness oracle."]}
+    suite_preflight=_run_preflight(codex,local_provider=provider,model=model,codex_profile=profile)
     from evaluation.codex_reality_gap import _json_dump
+    _json_dump(output/"suite-preflight.json",suite_preflight)
+    started=datetime.now(timezone.utc).isoformat()
+    results=[run_task(t,output=output,codex=codex,profile=profile,provider=provider,model=model,timeout=timeout,preflight=suite_preflight) for t in tasks]
+    summary={"schema_version":"ghostcap-codex-multifamily-suite-0.1","started_at_utc":started,"completed_at_utc":datetime.now(timezone.utc).isoformat(),"model_provider":"ollama_codex_profile","provider":provider,"profile":profile,"model":model,"model_digest":os.getenv("GHOSTCAP_MODEL_DIGEST"),"workflow_run_id":os.getenv("GITHUB_RUN_ID"),"workflow_run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"git_commit_sha":os.getenv("GITHUB_SHA"),"preflight_status":suite_preflight.get("status"),"preflight_elapsed_seconds":suite_preflight.get("elapsed_seconds"),"pair_id":os.getenv("GHOSTCAP_PAIR_ID"),"task_count":len(results),"completed_count":sum(x.get("status")=="completed" for x in results),"pass_count":sum(x.get("verdict")=="PASS" for x in results),"fail_count":sum(x.get("verdict")=="FAIL" for x in results),"unknown_count":sum(x.get("verdict")=="UNKNOWN" for x in results),"tasks":results,"verifier_v02":{"strict_verdict_counts":{status:sum(x.get("verifier_v02_verdict")==status for x in results) for status in ("PASS","FAIL","UNKNOWN")},"dimension_counts":{dimension:{status:sum((x.get("verifier_v02_dimensions") or {}).get(dimension)==status for x in results) for status in ("PASS","FAIL","UNKNOWN","NOT_APPLICABLE")} for dimension in sorted({key for x in results for key in (x.get("verifier_v02_dimensions") or {})})}},"limitations":["Four-task pilot, not a representative coding benchmark.","One local model/provider and one runner; no model-general claim.","Host observer and held-out interpreter share one GitHub runner trust domain.","Static checking supports only the documented AST subset; unsupported solutions are not executed.","Self-authored tests are execution evidence, not the correctness oracle."]}
     _json_dump(output/"suite-summary.json",summary); return summary
 
 def main() -> int:
