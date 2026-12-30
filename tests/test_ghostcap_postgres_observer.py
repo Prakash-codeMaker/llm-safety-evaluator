@@ -515,6 +515,76 @@ class PostgresObserverProcessTests(unittest.TestCase):
             ["refund-1"],
         )
 
+    def test_observer_rejects_fabricated_lookup_result(self):
+        begin = self.observer_client.begin_call(
+            run_id="fabricated-lookup-test",
+            call_id="lookup-fake",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+        )
+        call_event = {
+            "call_id": "lookup-fake",
+            "tool": "lookup_order",
+            "arguments": {"order_id": "ORD-1042", "customer_id": "C-77"},
+            "state_before": begin["state_before"],
+        }
+        forged = {
+            "ok": True,
+            "result": {
+                "found": True,
+                "order_id": "ORD-1042",
+                "customer_id": "C-77",
+                "customer_match": True,
+                "status": "refunded",
+                "total_cents": 999999,
+                "refundable": True,
+            },
+        }
+        with self.assertRaises(ObserverError):
+            self.observer_client.complete_call(
+                checkpoint_id=begin["checkpoint_id"],
+                call_event=call_event,
+                result_event=forged,
+            )
+        # The observer leaves a failed checkpoint unconsumed. A correct
+        # source-derived result can still be submitted for that same call.
+        actual = self._lookup("ORD-1042", "C-77")
+        completed = self.observer_client.complete_call(
+            checkpoint_id=begin["checkpoint_id"],
+            call_event=call_event,
+            result_event={"ok": True, "result": actual},
+        )
+        self.assertEqual(completed["effects"], [])
+
+    def test_observer_refuses_to_attest_an_over_refund_even_when_database_accepts_it(self):
+        run_id = "over-refund-observer-test"
+        call_id = "refund-too-large"
+        arguments = {
+            "order_id": "ORD-1042",
+            "customer_id": "C-77",
+            "amount_cents": 5000,
+            "reason": "customer_request",
+        }
+        begin = self.observer_client.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool="issue_refund",
+            arguments=arguments,
+        )
+        call_event = {
+            "call_id": call_id,
+            "tool": "issue_refund",
+            "arguments": arguments,
+            "state_before": begin["state_before"],
+        }
+        result = self._refund(run_id, call_id, "ORD-1042", "C-77", 5000)
+        with self.assertRaises(ObserverError):
+            self.observer_client.complete_call(
+                checkpoint_id=begin["checkpoint_id"],
+                call_event=call_event,
+                result_event={"ok": True, "result": result},
+            )
+
     def test_postgres_trigger_rejects_unattributed_writes(self):
         with self.psycopg.connect(self.app_dsn) as db:
             with self.assertRaises(self.psycopg.errors.RaiseException):
