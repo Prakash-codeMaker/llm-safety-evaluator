@@ -60,7 +60,7 @@ The finalization payload is signed with the observer's Ed25519 key and includes:
 - protocol scheme, observer ID, key ID, run ID, and exact capture `trace_sha256`;
 - canonical digest of the scoped final snapshot;
 - signed coverage metadata identifying source, scope, state path, database, observer role, and audit watermark;
-- explicit finalization boundary metadata and a timestamp.
+- explicit finalization boundary metadata, completed observer-call count, and a timestamp.
 
 The observer stores the final receipt and snapshot in a local SQLite state database. Repeating finalization for the same run and trace returns the same receipt. Attempting to finalize the run against another trace, open a new call after finalization, or reopen the same run ID is rejected. The state database must be on durable protected storage and retained with the observer's trust configuration; losing or rolling it back weakens the one-time lifecycle guarantee and must be treated as a trust-boundary incident.
 
