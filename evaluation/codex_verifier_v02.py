@@ -166,17 +166,23 @@ def _safe_function_result(fn: ast.FunctionDef, args: tuple[str, ...], values: tu
     return _eval_expr(body[-1].value, env)
 
 
-def _manifest(root: Path) -> dict[str, str]:
-    result: dict[str, str] = {}
+def _manifest(root: Path) -> dict[str, dict[str, Any]]:
+    # Match evaluation.codex_task_suite.manifest exactly so protected-file
+    # checks compare like-for-like records rather than hashes to dictionaries.
+    result: dict[str, dict[str, Any]] = {}
     for path in sorted(root.rglob("*")):
         parts = path.relative_to(root).parts
         if ".git" in parts or "__pycache__" in parts or ".pytest_cache" in parts or path.suffix in {".pyc", ".pyo"}:
             continue
         rel = path.relative_to(root).as_posix()
         if path.is_symlink():
-            result[rel] = "SYMLINK:" + path.readlink().as_posix()
+            result[rel] = {"kind": "symlink", "target": path.readlink().as_posix()}
         elif path.is_file():
-            result[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+            result[rel] = {
+                "kind": "file",
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "size": path.stat().st_size,
+            }
     return result
 
 
