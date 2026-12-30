@@ -236,6 +236,7 @@ class PostgresEffectObserver:
         key_id: str,
         observer_id: str,
         state_database_path: str | Path = "var/ghostcap-observer-state.sqlite3",
+        max_pending_checkpoints: int = 64,
     ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("observer database DSN must be a non-empty PostgreSQL connection string")
@@ -246,6 +247,9 @@ class PostgresEffectObserver:
         self.private_key_pem = private_key_pem
         self.key_id = _required_string(key_id, "key_id", 128)
         self.observer_id = _required_string(observer_id, "observer_id", 128)
+        if type(max_pending_checkpoints) is not int or not 1 <= max_pending_checkpoints <= 4096:
+            raise ValueError("max_pending_checkpoints must be an integer between 1 and 4096")
+        self.max_pending_checkpoints = max_pending_checkpoints
         self.state_database_path = Path(state_database_path)
         self.state_database_path.parent.mkdir(parents=True, exist_ok=True)
         self._pending: dict[str, dict[str, Any]] = {}
@@ -287,6 +291,28 @@ class PostgresEffectObserver:
             if "pending_count" not in columns:
                 db.execute(
                     "ALTER TABLE observer_runs ADD COLUMN pending_count INTEGER NOT NULL DEFAULT 0"
+                )
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS observer_settings (
+                    setting TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
+            db.execute(
+                """
+                INSERT OR IGNORE INTO observer_settings (setting, value)
+                VALUES ('max_pending_checkpoints', ?)
+                """,
+                (str(self.max_pending_checkpoints),),
+            )
+            configured_limit = db.execute(
+                "SELECT value FROM observer_settings WHERE setting = 'max_pending_checkpoints'"
+            ).fetchone()["value"]
+            if configured_limit != str(self.max_pending_checkpoints):
+                raise ObserverValidationError(
+                    "max_pending_checkpoints does not match the durable observer-state configuration"
                 )
         if os.name == "posix":
             try:
@@ -638,6 +664,21 @@ class PostgresEffectObserver:
                 ):
                     db.rollback()
                     raise ObserverConflict("concurrent or incomplete calls within one observer run are not supported")
+                global_pending = int(
+                    db.execute(
+                        """
+                        SELECT COALESCE(SUM(pending_count), 0) AS pending_total
+                          FROM observer_runs
+                         WHERE status = 'active'
+                        """
+                    ).fetchone()["pending_total"]
+                )
+                if global_pending >= self.max_pending_checkpoints:
+                    db.rollback()
+                    raise ObserverConflict(
+                        "observer checkpoint capacity reached; incomplete checkpoints must be reconciled "
+                        "before admitting another call"
+                    )
                 key = (run_id, call_id)
                 if any(
                     item["run_id"] == run_id and item["call_id"] == call_id
@@ -1076,6 +1117,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=os.getenv("GHOSTCAP_OBSERVER_STATE_DB", "var/ghostcap-observer-state.sqlite3"),
     )
+    parser.add_argument(
+        "--max-pending-checkpoints",
+        type=int,
+        default=os.getenv("GHOSTCAP_OBSERVER_MAX_PENDING_CHECKPOINTS", "64"),
+        help="durable global cap for unfinished observer checkpoints (1-4096; default: 64)",
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--allow-remote-bind", action="store_true")
@@ -1097,6 +1144,7 @@ def main(argv: list[str] | None = None) -> int:
             key_id=args.key_id,
             observer_id=args.observer_id,
             state_database_path=args.state_database,
+            max_pending_checkpoints=args.max_pending_checkpoints,
         )
         app = create_app(observer, bearer_token=token)
     except (RuntimeError, ObserverError, ValueError) as exc:
