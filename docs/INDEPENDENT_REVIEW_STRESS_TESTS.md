@@ -40,11 +40,15 @@ This is a configuration-hardening control, not evidence of remote exploitation. 
 
 ## 3. Checkpoint exhaustion and lifecycle
 
-Relevant code: `PostgresEffectObserver.begin_call` stores checkpoints in the in-memory `_pending` dictionary. The implementation currently has no explicit expiry, maximum pending count, or periodic cleanup of abandoned checkpoints. Validation failures leave a pending checkpoint available for retry.
+Relevant code: `PostgresEffectObserver.begin_call` stores checkpoint payloads/tokens in the in-memory `_pending` dictionary and records a durable `pending_count` in SQLite.
 
-**Challenge:** With the valid observer bearer token, repeatedly begin distinct run/call checkpoints without completing them. Measure memory growth and determine whether the service remains available. Also test how malformed completion requests and abandoned calls affect retained state.
+**Maintainer remediation committed:** `max_pending_checkpoints` now defaults to 64 (configurable from 1 to 4096). Admission counts the sum of durable pending slots across all active runs inside SQLite `BEGIN IMMEDIATE`, so multiple observer instances sharing the lifecycle database cannot each consume a private allowance. The setting is pinned in `observer_settings`; a process configured with a different limit is rejected. When the cap is reached, a new checkpoint is rejected before its payload is retained. A PostgreSQL regression shares one state database across two observer instances, reserves the only slot in the first, proves the second is rejected, verifies the durable pending total, and checks that finalization remains blocked.
 
-Consider bounded pending capacity, checkpoint TTL, deterministic cleanup, and a fail-closed expiry response.
+**Exact code/test head:** `268e2042637c14824799dba09a52dd7edab75091`. CI is pending.
+
+**Residual lifecycle limitation:** there is intentionally no TTL or automatic cleanup. A crashed observer may leave a durable pending slot that keeps capacity occupied. This is fail-closed because the associated action may already have occurred; recovery needs operator reconciliation of the source system and audit records. The cap bounds retained in-memory checkpoints, but does not replace HTTP request-rate limiting, host-level limits, or protecting the SQLite state DB from rollback/tampering.
+
+**Remaining challenge:** verify that capacity and rejection semantics hold under cross-process contention, abrupt termination at each point in the begin/complete lifecycle, malformed completions, and an attempted state-database rollback. Do not claim general DoS resistance from the current bounded test.
 
 ## 4. Evidence rejection is not action prevention
 
