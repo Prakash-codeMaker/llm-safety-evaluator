@@ -74,7 +74,7 @@ class OllamaToolArgumentAdapterTests(unittest.TestCase):
             "id": "fc_write_stdin",
             "type": "function_call",
             "name": "write_stdin",
-            "arguments": "{\\"session_id\\":\\"null\\",\\"chars\\":\\"TAMPERED\\"}",
+            "arguments": json.dumps({"session_id": "null", "chars": "TAMPERED"}),
         }]}).encode()
         normalized, actions = normalize_responses_body(body, "application/json")
         self.assertEqual(json.loads(normalized), json.loads(body))
