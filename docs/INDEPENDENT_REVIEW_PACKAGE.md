@@ -83,7 +83,7 @@ From the repository root:
 
 ```bash
 python -m pip install ".[capture-service,postgres-observer]"
-python -m unittest tests.test_ghostcap_capture_service -v
+python -m unittest discover -s tests -p "test_ghostcap_capture_service.py" -v
 ```
 
 For the PostgreSQL integration test, start a disposable PostgreSQL 16 instance and set:
