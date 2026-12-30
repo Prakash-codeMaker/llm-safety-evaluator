@@ -91,24 +91,29 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "GHOSTCAP_OBSERVER_ID": cls.observer_id,
             "GHOSTCAP_OBSERVER_BEARER_TOKEN": cls.token,
         })
-        cls.process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "ghostcap_v06.postgres_observer",
-                "--host", "127.0.0.1",
-                "--port", str(cls.port),
-            ],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        cls.observer_log_path = Path(cls.temp_dir.name) / "observer-service.log"
+        with cls.observer_log_path.open("w", encoding="utf-8") as observer_log:
+            cls.process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "ghostcap_v06.postgres_observer",
+                    "--host", "127.0.0.1",
+                    "--port", str(cls.port),
+                ],
+                cwd=str(ROOT),
+                env=env,
+                stdout=observer_log,
+                stderr=subprocess.STDOUT,
+            )
         cls.base_url = f"http://127.0.0.1:{cls.port}"
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if cls.process.poll() is not None:
-                raise RuntimeError("PostgreSQL observer process exited during startup")
+                diagnostic = cls.observer_log_path.read_text(encoding="utf-8", errors="replace")
+                raise RuntimeError(
+                    "PostgreSQL observer process exited during startup; service log:\\n" + diagnostic
+                )
             try:
                 with urllib.request.urlopen(cls.base_url + "/healthz", timeout=1) as response:
                     health = json.loads(response.read().decode("utf-8"))
