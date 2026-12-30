@@ -621,18 +621,11 @@ class PostgresEffectObserver:
         tool = _required_string(tool, "tool", 256)
         if not isinstance(arguments, dict):
             raise ObserverValidationError("arguments must be an object")
-        before, watermark, _, identity = self._read_snapshot_and_audit()
-        checkpoint_id = secrets.token_urlsafe(32)
-        pending = {
-            "run_id": run_id,
-            "call_id": call_id,
-            "tool": tool,
-            "arguments": deepcopy(arguments),
-            "state_before": before,
-            "audit_watermark": watermark,
-            "database": identity["database"],
-            "database_role": identity["database_role"],
-        }
+
+        # Reserve a durable slot before reading the potentially large snapshot
+        # or retaining a copy of caller-controlled arguments. BEGIN IMMEDIATE
+        # makes the global capacity decision atomic across processes sharing
+        # this SQLite lifecycle database.
         with self._lock:
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -648,22 +641,13 @@ class PostgresEffectObserver:
                 if self._is_run_finalized(run_id):
                     db.rollback()
                     raise ObserverConflict("PostgreSQL run-finalization fence rejects new calls")
-                if int(run["last_audit_watermark"]) != watermark:
-                    db.rollback()
-                    raise ObserverValidationError(
-                        "unobserved in-scope writes occurred since the prior run checkpoint"
-                    )
-                if (
-                    run["database_name"] != identity["database"]
-                    or run["database_role"] != identity["database_role"]
-                ):
-                    db.rollback()
-                    raise ObserverValidationError("database identity or role changed during the observer run")
                 if int(run["pending_count"]) != 0 or any(
                     item["run_id"] == run_id for item in self._pending.values()
                 ):
                     db.rollback()
-                    raise ObserverConflict("concurrent or incomplete calls within one observer run are not supported")
+                    raise ObserverConflict(
+                        "concurrent or incomplete calls within one observer run are not supported"
+                    )
                 global_pending = int(
                     db.execute(
                         """
@@ -679,19 +663,88 @@ class PostgresEffectObserver:
                         "observer checkpoint capacity reached; incomplete checkpoints must be reconciled "
                         "before admitting another call"
                     )
-                key = (run_id, call_id)
-                if any(
-                    item["run_id"] == run_id and item["call_id"] == call_id
-                    for item in self._pending.values()
-                ):
-                    db.rollback()
-                    raise ObserverConflict("a checkpoint already exists for this run/call")
+                expected_watermark = int(run["last_audit_watermark"])
+                expected_database = run["database_name"]
+                expected_role = run["database_role"]
                 db.execute(
-                    "UPDATE observer_runs SET pending_count = 1 WHERE run_id = ? AND status = 'active'",
+                    """
+                    UPDATE observer_runs
+                       SET pending_count = 1
+                     WHERE run_id = ? AND status = 'active' AND pending_count = 0
+                    """,
                     (run_id,),
                 )
+                if db.execute("SELECT changes()").fetchone()[0] != 1:
+                    db.rollback()
+                    raise ObserverConflict("observer checkpoint slot could not be reserved")
                 db.commit()
-            self._pending[checkpoint_id] = pending
+
+            try:
+                # Snapshot work and argument copying happen only after the
+                # durable slot is reserved, so rejected calls do not fan out
+                # expensive retained state or concurrent snapshot reads.
+                before, watermark, _, identity = self._read_snapshot_and_audit()
+                if int(watermark) != expected_watermark:
+                    raise ObserverValidationError(
+                        "unobserved in-scope writes occurred since the prior run checkpoint"
+                    )
+                if (
+                    identity["database"] != expected_database
+                    or identity["database_role"] != expected_role
+                ):
+                    raise ObserverValidationError(
+                        "database identity or role changed during the observer run"
+                    )
+
+                checkpoint_id = secrets.token_urlsafe(32)
+                pending = {
+                    "run_id": run_id,
+                    "call_id": call_id,
+                    "tool": tool,
+                    "arguments": deepcopy(arguments),
+                    "state_before": before,
+                    "audit_watermark": watermark,
+                    "database": identity["database"],
+                    "database_role": identity["database_role"],
+                }
+                with self._state_connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    current = db.execute(
+                        "SELECT status, pending_count FROM observer_runs WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()
+                    if (
+                        current is None
+                        or current["status"] != "active"
+                        or int(current["pending_count"]) != 1
+                    ):
+                        db.rollback()
+                        raise ObserverConflict(
+                            "observer run state changed while preparing the checkpoint"
+                        )
+                    db.commit()
+                self._pending[checkpoint_id] = pending
+            except BaseException:
+                # No checkpoint token has been returned to the caller, so a
+                # snapshot/preparation failure can safely release its slot.
+                # If SQLite itself is unavailable, leave the durable count in
+                # place: stale capacity is safer than silently reopening it.
+                try:
+                    with self._state_connect() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        db.execute(
+                            """
+                            UPDATE observer_runs
+                               SET pending_count = 0
+                             WHERE run_id = ? AND status = 'active' AND pending_count = 1
+                            """,
+                            (run_id,),
+                        )
+                        db.commit()
+                except Exception:
+                    pass
+                raise
+
         return {
             "checkpoint_id": checkpoint_id,
             "state_before": deepcopy(before),
