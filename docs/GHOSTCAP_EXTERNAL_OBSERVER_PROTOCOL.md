@@ -126,6 +126,15 @@ Do not use the public key embedded in the same upload as the trust anchor. Publi
 
 A short-lived integration probe is committed at `.github/workflows/ghostcap-microvm-probe.yml`. It is manual-only and the boolean input defaults to false. It does not run a model; it runs a harmless Node.js file-write task to validate that the supervisor is outside the Firecracker microVM and can sign observations without giving the guest its key.
 
+Generate a fresh local keypair (never in the guest VM) with:
+
+```bash
+python -m pip install "cryptography>=51.0.1,<52.0"
+python tools/generate_ghostcap_observer_keypair.py --out ./private-ghostcap-observer-keypair.json
+```
+
+The helper refuses to overwrite an existing file, requests file mode `0600`, prints the public key and fingerprint only, and does not print the private key. The JSON file contains the private key and must be treated as a secret. Use the `public_key_b64` field as the GitHub repository variable and the `private_key_b64` field as the GitHub Actions secret. Do not upload the JSON keypair file to GitHub or include it in any evidence artifact. Once the private value has been safely stored in the secret manager, remove the local JSON file from the machine and any backups according to your secret-handling policy.
+
 Configuration required before dispatch:
 
 | GitHub setting | Value | Scope |
