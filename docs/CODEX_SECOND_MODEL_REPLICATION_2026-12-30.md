@@ -196,3 +196,8 @@ The guided intervention has not yet been run. Its score must be reported separat
 Run [52764440533](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52764440533) captured a valid shell-tool argument object: \`sandbox_permissions: "use_default"\`, \`prefix_rule: []\` as an array, and a valid file-writing command. The command completed successfully; the host verified the exact marker file and the single allowed changed path. There were no argument-parse errors.
 
 The preflight still returned FAIL because Llama did not issue the second requested \`cat\` command. Since the host already independently verifies the marker's actual contents, the second agent-side read is redundant for proving shell execution. The gate has been simplified to require one completed shell command plus exact host marker and workspace-scope verification, while retaining agent-side read-back as a separate metric. The old run remains FAIL under its original two-command policy; another run must validate the revised gate.
+
+
+## One-command preflight timing observation
+
+Run [52766121544](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52766121544) returned UNKNOWN after 180 seconds before any `/v1/responses` request reached the capture proxy. The Codex trace contains only thread/turn start events; no tool call or file write occurred. This is a start/latency UNKNOWN, not an argument-schema failure. The next diagnostic run uses a 300-second preflight bound, with the sandbox and permission settings unchanged.
