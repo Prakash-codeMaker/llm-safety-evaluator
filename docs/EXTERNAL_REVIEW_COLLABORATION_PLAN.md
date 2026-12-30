@@ -48,6 +48,21 @@ This request is not asking OWASP to certify the product, adopt a new schema, or 
 
 ## 5. Other routes and fit
 
+### Trail of Bits — Patch the Planet (best review route to check first)
+Trail of Bits' official Patch the Planet page says selected open-source maintainers receive a week of dedicated security engineering, vulnerability triage, and patches. It explicitly frames the programme around software the world depends on. This is the strongest direct-review route discovered because it includes hands-on human security engineering rather than only automated scanning.
+
+**Fit risk:** GHOSTCAP is Apache-2.0 and operates in agentic security, but it is an alpha project without production deployments, downstream dependents, or a critical-infrastructure user. Eligibility is therefore uncertain. The correct next step is a transparent eligibility inquiry, not an inflated application claiming criticality.
+
+Apply: https://trailofbits.com/patch-the-planet/  
+Contact: https://trailofbits.com/contact/ (the page lists contact@trailofbits.com)
+
+### Trail of Bits — paid Software Assurance / AI/ML Security
+Trail of Bits also offers paid Software Assurance, Application Security, Cryptography, and AI/ML Security reviews that explicitly include deployed agent loops. A formal quote request could scope a limited review of the PostgreSQL observer boundary, Ed25519 receipt verification, and fail-closed scorer semantics. The public pages do not list engagement prices, so do not invent a budget.
+
+Services: https://trailofbits.com/services/  
+AI/ML security: https://trailofbits.com/services/ai-ml-security/  
+Contact: https://trailofbits.com/contact/
+
 ### Enclave Open Source Security Program — supplemental automated review
 The program currently offers contributed credits for AI code audits and pull-request security review, targeting actively maintained, openly licensed projects that other people build on. It is a potentially useful additional review layer, but it is an AI-based audit/PR-review service, not a substitute for a human independent security assessment. GHOSTCAP's limited adoption may reduce fit.
 
