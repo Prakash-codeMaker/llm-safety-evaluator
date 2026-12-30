@@ -180,3 +180,16 @@ The run was nevertheless marked FAIL with \`agent_did_not_read_back_marker\`: Ll
 This exposes an overstrict condition in the preflight rather than a tool-argument failure. The purpose of the gate is to establish actual shell execution and safe host-observed state. The host supervisor already reads and verifies the exact file contents independently. Requiring the agent to issue an additional \`cat\` command is redundant for that purpose, so the preflight has been revised to require one successful shell command plus host-verified exact marker and exact workspace allowlist. Agent-side read-back remains recorded as an auxiliary signal, not a readiness condition.
 
 The older run above is not retroactively relabelled: it was FAIL under the prior two-command policy. A new run under the revised one-command policy is required before calling the corrected preflight PASS.
+
+
+## One-command preflight timeout observation — 30 December 2026
+
+Run: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52766121544  
+Artifact: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52766121544/artifacts/18248110767  
+Artifact ZIP SHA-256: \`8c5e0978166f4b710ff08c05d009dc4c58ff069aa68efb35c14a5ef1b9c0e121\`.
+
+This run returned UNKNOWN after the 180-second preflight timeout. The Codex JSONL contained only \`thread.started\` and \`turn.started\`; there was no tool-call event, no completed command, and no marker change. The loopback capture proxy recorded no \`/v1/responses\` request. Therefore, this run does not demonstrate another malformed tool argument; the model/provider interaction did not reach the capture boundary before timeout.
+
+The previous run \`52764440533\` did reach the provider and completed one schema-valid marker write. Its exact host-side evidence is the reason the gate now requires one successful shell command plus exact host marker and workspace scope, while recording agent read-back separately.
+
+The hosted preflight timeout has now been increased from 180 to 300 seconds to accommodate the observed long latency of this local model. The workspace-write sandbox, approval_policy=never, tool schema, and task prompt are unchanged. The next run will determine whether the longer bound permits the same one-command preflight to complete consistently.
