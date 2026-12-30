@@ -48,10 +48,15 @@ export GHOSTCAP_OBSERVER_KEY_ID='orders-observer-prod-v1'
 export GHOSTCAP_OBSERVER_ID='orders-db-observer'
 export GHOSTCAP_OBSERVER_BEARER_TOKEN='[random 32+ character token]'
 export GHOSTCAP_OBSERVER_STATE_DB='/var/lib/ghostcap/observer-state.sqlite3'
+export GHOSTCAP_OBSERVER_MAX_PENDING_CHECKPOINTS='64'
 python -m ghostcap_v06.postgres_observer --host 127.0.0.1 --port 8770
 ```
 
-The observer state database stores active/finalized run lifecycle, final receipts, and final snapshots. It must be on durable protected storage with restricted filesystem permissions. Do not discard, roll back, or clone it as an empty database while retaining the same observer key and claiming continuity. The current adapter also keeps in-flight checkpoint tokens in process memory; run one observer process for this adapter.
+The observer state database stores active/finalized run lifecycle, final receipts, final snapshots, the pinned capacity setting, and durable pending-call counts. It must be on durable protected storage with restricted filesystem permissions. Do not discard, roll back, or clone it as an empty database while retaining the same observer key and claiming continuity. The current adapter keeps in-flight checkpoint payloads/tokens in process memory; run one observer process for this adapter.
+
+Unfinished checkpoints are capped globally across all active runs sharing this SQLite state database. Configure `GHOSTCAP_OBSERVER_MAX_PENDING_CHECKPOINTS` (or `--max-pending-checkpoints`) to an integer from 1 to 4096; the default is 64. The chosen value is pinned in the state database, so another process cannot silently use a different limit against the same state. Admission is serialized by SQLite's `BEGIN IMMEDIATE` reservation and counts durable pending slots, not only this process's in-memory dictionary. When capacity is reached, new calls fail closed until existing checkpoints are completed or reconciled.
+
+There is deliberately **no automatic TTL or deletion of abandoned checkpoints**. A checkpoint may correspond to a tool action that already happened, so expiring it and reopening capacity could erase an unresolved side effect. If the observer crashes with a pending checkpoint, its durable slot remains occupied and the run cannot be finalized. An operator must reconcile the source-system state and audit records before using a separately documented recovery procedure; do not edit the SQLite database ad hoc. This bounds memory use but does not replace request-rate limiting, service-level concurrency limits, or protected host storage.
 
 The service binds to loopback by default. For remote deployment, put it behind authenticated TLS/mTLS ingress and pass `--allow-remote-bind` only after the network boundary is configured. The bearer token is additional endpoint authentication, not a substitute for TLS.
 
