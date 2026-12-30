@@ -504,6 +504,23 @@ jobs:
           path: evidence-raw
       - name: Verify downloaded evidence manifest
         run: python -m evaluation.ghostcap_evidence_manifest --root evidence-raw --verify
+      - name: Verify external observer chain when supplied
+        env:
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          if [ -f evidence-raw/observer-events.jsonl ]; then
+            if [ -z "${GHOSTCAP_OBSERVER_PUBLIC_KEY}" ]; then
+              echo "::error::Observer event chain exists but GHOSTCAP_OBSERVER_PUBLIC_KEY is not configured."
+              exit 1
+            fi
+            python -m tools.verify_ghostcap_observer_chain \\
+              --events evidence-raw/observer-events.jsonl \\
+              --expected-run-id "${GITHUB_RUN_ID}" \\
+              --out "${RUNNER_TEMP}/observer-verification.json"
+            cat "${RUNNER_TEMP}/observer-verification.json" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "Observer chain: NOT PRESENT (live external observer is not yet integrated)." >> "${GITHUB_STEP_SUMMARY}"
+          fi
       - name: Package immutable evidence archive
         env:
           GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-evidence-${{ github.run_id }}-${{ github.run_attempt }}.zip
