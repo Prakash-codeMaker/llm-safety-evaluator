@@ -156,6 +156,10 @@ For a bounded database-backed example, GHOSTCAP now includes a separate-process 
 
 See [the PostgreSQL observer sandbox guide](../docs/POSTGRES_OBSERVER_SANDBOX.md) for the trust model, two-phase checkpoint protocol, supported schema, CI evidence, and deployment limitations. The adapter covers only the declared `public.orders.*` effect surface; it is not a generic CDC implementation or a live payment-provider integration.
 
+### Final-state provenance in capture-service scoring
+
+In the standalone capture-service path, the scorer also compares the caller-supplied final-state subtree named by the last verified observer receipt's signed `coverage.state_path` against its signed `state_after_sha256`. For the PostgreSQL orders observer, this path is `orders`. A mismatch, missing receipt, or unverified receipt makes `final_state_provenance_verified` false and forces `strict_success` false. This authenticates only the observer's declared state scope, not arbitrary application state.
+
 ## Wrap actual Python tool calls
 
 For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.
