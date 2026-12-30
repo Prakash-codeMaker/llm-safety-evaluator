@@ -156,7 +156,7 @@ def verify_trace_signature(
         signature = base64.b64decode(padded, altchars=b"-_", validate=True)
         _load_public_key(trusted_public_keys[key_id]).verify(signature, _canonical(payload))
         return True
-    except (KeyError, TypeError, ValueError, UnicodeError, OverflowError, Exception):
+    except Exception:
         return False
 
 
@@ -294,6 +294,9 @@ def verify_effect_observer_receipt(
             r"[0-9a-f]{64}", payload["state_after_sha256"]
         ):
             return None
+        for field, expected in payload.items():
+            if receipt.get(field) != expected:
+                return None
         encoded = receipt.get("signature")
         if not isinstance(encoded, str) or not re.fullmatch(r"[A-Za-z0-9_-]{80,100}", encoded):
             return None
