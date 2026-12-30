@@ -138,3 +138,14 @@ This is a useful *failure-mode comparison*, not a statistically valid model rank
 6. Strengthen the trust boundary: the current observer and held-out verifier share the same GitHub runner host trust domain. One canary probe is not a security certification.
 
 The experiment is now more valuable because it has recorded both successful and failed agent behavior. The original ambition—to make agent reliability measurable from evidence rather than self-report—is demonstrated in a narrow prototype. General reliability, novel advantage over simpler baselines, and hardened monitor integrity remain unproven.
+
+
+## Tool-execution preflight follow-up — 30 December 2026
+
+A new preflight now gates coding scores on observed command execution, exact host marker state, marker read-back, and an exact workspace-change allowlist. Two additional Llama 3.2 3B attempts are documented in [the tool-preflight report](CODEX_TOOL_PREFLIGHT_2026-12-30.md).
+
+- Run 52752565896: UNKNOWN after timeout; three shell-tool attempts, zero completed shell executions; the model repeatedly requested escalation under approval_policy=never.
+- Run 52753749428: FAIL with a clean Codex process exit, but two tool-call records, zero completed shell executions, no marker or workspace changes. Stderr recorded argument type errors; the final agent message nevertheless claimed the commands had executed.
+- The coding task, external canary probe, and multi-family suite were correctly skipped in both attempts. These are tool-integration outcomes, not coding-quality scores.
+
+Python 3.10, 3.11 and 3.12 test jobs passed on the retry revision; CodeQL and secret scan passed. The repository-wide dependency audit continues to report the existing Pillow advisory.
