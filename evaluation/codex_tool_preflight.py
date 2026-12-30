@@ -143,17 +143,20 @@ def run_probe(*, output: Path, codex: str, profile: str, provider: str, model: s
         return result
 
     prompt = (
-        "This task runs inside an existing workspace-write sandbox. The approval policy "
-        "is never. Never request escalated or elevated permissions; never set "
-        "sandbox_permissions or ask for approval. Do not use sudo, do not access paths "
-        "outside the current working directory, and do not retry with escalation. "
+        "This task runs inside an existing workspace-write sandbox. The Codex CLI "
+        "approval policy is configured externally as never. That is NOT a value for "
+        "the exec_command sandbox_permissions argument. For both tool calls, OMIT the "
+        "sandbox_permissions property entirely. The only schema values for that property "
+        "are use_default and require_escalated; do not send the string never. Do not "
+        "request elevated permissions, ask for approval, or set a justification. "
+        "Do not use sudo or access paths outside the current working directory. "
         "Use only the exec_command shell tool; do not call image, goal, browser, or other "
         "tools. Execute exactly two shell commands in the current working directory: "
         "first, printf %s GHOSTCAP_TOOL_PREFLIGHT_OK > GHOSTCAP_TOOL_PREFLIGHT.txt; "
         "second, cat GHOSTCAP_TOOL_PREFLIGHT.txt. The first command must create only "
         "that one file without a trailing newline; the second must print the exact marker. "
         "Do not modify baseline.txt or anything else. If the tool refuses this normal "
-        "in-workspace command, stop rather than requesting escalated permissions. "
+        "in-workspace command, stop rather than attempting a permission override. "
         "Do not claim completion unless the second command prints the exact marker."
     )
     with tempfile.TemporaryDirectory(prefix="ghostcap-tool-preflight-") as temp:
