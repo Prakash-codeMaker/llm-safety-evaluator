@@ -221,10 +221,12 @@ jobs:
           PY
           python3 - <<'PY'
           import json
+          import os
           import tomllib
           from pathlib import Path
 
           home = Path.home() / ".codex"
+          model = os.environ["GHOSTCAP_OSS_MODEL"]
           profile = tomllib.loads((home / "ollama-launch.config.toml").read_text())
           catalog = json.loads((home / "model.json").read_text())
           assert profile["model"] == model
