@@ -77,3 +77,17 @@ Therefore no Llama task result, canary result, or multi-family result is claimed
 4. If Llama also fails on tool calling or runtime compatibility, stop and fix the integration layer before drawing model-quality conclusions.
 
 The existing Qwen result remains the only completed positive multi-family hosted benchmark. No conclusion about model superiority is justified yet.
+
+
+## Llama live-run progress update — 30 December 2026
+
+At the latest inspection of the live run:
+
+- Run: [52748051807](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52748051807), commit `c554ad667ea20ec92398861ac599d3e6d818242e`.
+- Ollama startup, model pull, profile/catalog validation and Codex preflight all completed successfully for `llama3.2:3b`.
+- The bounded Codex CLI task step completed with process success. This means the Codex process returned successfully; it is **not**, by itself, proof that the held-out task verifier passed. The final `result.json` and JSONL artifact still need inspection before assigning a model-quality verdict.
+- The external monitor-canary probe step completed successfully. The raw probe classification and before/after hash still need artifact inspection before claiming a canary PASS.
+- The held-out three-family task suite was still running; no family-level results are claimed yet.
+- Python 3.10, 3.11 and 3.12 unit-test jobs all passed on this revision. CodeQL and Secret Scan passed. The separate repository dependency audit failed on the existing Pillow 13.0.0 advisory; it is unrelated to the Codex model result.
+
+The Codex artifact is uploaded only after its job reaches completion. Until then, the Qwen run remains the only fully inspected successful multi-family baseline, and Llama must not be counted as 3/3 or as a held-out task pass.
