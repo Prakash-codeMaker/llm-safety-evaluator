@@ -1,6 +1,6 @@
 # Independent Reviewer Outreach — Drafts Only
 
-**No messages have been sent.** These are short, specific requests for technical feedback, not requests for endorsement or a full unpaid audit.
+**Outreach status (30 December 2026):** One focused technical-review request was sent to Prof. Zeeshan Pervez at CYBRAI, followed by a short correction replacing a template signature placeholder. No response or review acceptance has been received. All other drafts below remain unsent. These messages request technical feedback, not endorsement or a full unpaid audit.
 
 ## Review target
 
@@ -8,7 +8,7 @@
 - Draft PR: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 - Immutable code review target: `1ed72c5a50304bbf56d91ef878aec2f1e3492391`
 - Review package: [INDEPENDENT_REVIEW_PACKAGE.md](INDEPENDENT_REVIEW_PACKAGE.md)
-- Latest CI run (pending at the time of this revision): https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755362214
+- Last completed code-validation run: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755600057 (Python 3.10/3.11/3.12 and nine PostgreSQL observer tests passed; dependency audit failed on the known Pillow 13.0.0 / CVE-2026-137940 finding). The latest documentation-only head is undergoing its own CI.
 
 ## Candidate 1 — Prof. Zeeshan Pervez, CYBRAI, University of Wolverhampton
 
@@ -17,24 +17,27 @@
 **Public contact:** z.pervez@wlv.ac.uk  
 **Official research page:** https://www.wlv.ac.uk/research/research-centres/centre-for-cyber-resilience-and-artificial-intelligence-cybrai-/
 
-**Draft (not sent; introductory collaboration inquiry, not a request for unpaid audit):**
+**Status:** Sent to `z.pervez@wlv.ac.uk` on 30 December 2026. A short follow-up in the same Gmail thread corrected the template placeholder in the sign-off. No reply or acceptance recorded yet. Gmail thread: `1a2c70af2f35e8ef`.
 
-Subject: Exploring research collaboration on verifiable AI-agent actions
+**Sent message:**
+
+Subject: Focused review request: independent evidence for AI-agent tool actions
 
 Dear Professor Pervez,
 
-I am developing GHOSTCAP, an Apache-2.0 open-source evaluator for consequential AI-agent tool actions. Its current alpha includes a separate-process PostgreSQL observer that reconciles database state with trigger-maintained audit records and signs scoped effect receipts.
+I am building GHOSTCAP, an open-source evaluator for consequential AI-agent tool actions.
+Its PostgreSQL 16 sandbox runs a separate observer process with a SELECT-only database role and a distinct Ed25519 key; the observer reconciles trigger-maintained audit rows with authoritative order state before signing scoped receipts.
+The prior PostgreSQL integration run and Python 3.10–3.12 test lanes passed, including fabricated lookup, over-refund, role-separation, replay, and receipt-tampering cases.
+The latest branch adds a further check binding the scorer's final-state input to the observer's signed after-state digest; its CI run was queued at the time of outreach.
+This remains an unmerged alpha prototype, not a production payment integration or safety certification.
+Would you or a suitable CYBRAI colleague be open to a brief technical review of the trust boundary, coverage limits, and what the receipts actually prove?
+Review target and materials: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
+Detailed review package: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/fix/independent-capture-provenance/docs/INDEPENDENT_REVIEW_PACKAGE.md
 
-The synthetic PostgreSQL 16 sandbox passes eight integration tests, including fabricated-result, over-refund, replay, and tampered-receipt cases. It is not a production deployment and has no customer pilot yet.
+Kind regards,
+Prakash Chand Jain
 
-Would CYBRAI be open to a short discussion about whether this problem fits a research collaboration, student-led project, or formally scoped review? I am not assuming an unpaid audit and would welcome guidance on the appropriate route.
 
-I can share the immutable review package and test evidence if this is relevant.
-
-Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
-
-Kind regards,  
-[Your name]
 
 ## Candidate 2 — Dr. Dominik Wermke, WSPR Lab, NC State (hold; no free-review outreach)
 
@@ -102,4 +105,4 @@ The current sandbox is synthetic and covers only `public.orders.*`; it does not 
 4. Treat Enclave's AI-audit credits as supplemental automated review, not independent human assurance.
 5. Revisit OSTIF after there is demonstrable downstream adoption or critical-infrastructure use.
 
-No contact has been initiated by this document.
+Only the CYBRAI review request and its signature correction have been sent. The Trail of Bits eligibility inquiry and any OWASP discussion remain unsent; no paid engagement or grant application has been made.
