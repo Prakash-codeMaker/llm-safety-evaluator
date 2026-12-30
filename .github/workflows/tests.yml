@@ -512,10 +512,7 @@ jobs:
           GHOSTCAP_INTEROP_OUT: ${{ runner.temp }}/ghostcap-observer-interop
         run: |
           export GHOSTCAP_OBSERVER_PUBLIC_KEY="$(cat "${GHOSTCAP_INTEROP_OUT}.pub")"
-          python -m tools.verify_ghostcap_observer_chain \\
-            --events "${GHOSTCAP_INTEROP_OUT}.jsonl" \\
-            --expected-run-id "${GITHUB_RUN_ID}" \\
-            --out "${RUNNER_TEMP}/observer-interop-verification.json"
+          python -m tools.verify_ghostcap_observer_chain --events "${GHOSTCAP_INTEROP_OUT}.jsonl" --expected-run-id "${GITHUB_RUN_ID}" --out "${RUNNER_TEMP}/observer-interop-verification.json"
           cat "${RUNNER_TEMP}/observer-interop-verification.json" >> "$GITHUB_STEP_SUMMARY"
 
   ghostcap-evidence-escrow:
