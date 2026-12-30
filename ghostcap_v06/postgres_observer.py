@@ -193,13 +193,19 @@ def _validate_authoritative_tool_result(
             expected_after = (
                 isinstance(after_order, dict)
                 and after_order.get("customer_id") == customer_id
+                and after_order.get("total_cents") == before_order.get("total_cents")
                 and after_order.get("status") == "refunded"
                 and after_order.get("refund_status") == "refunded"
                 and after_order.get("refund_amount_cents") == amount_cents
             )
-            target_prefix = f"orders.{order_id}."
-            only_target_changed = all(effect["path"].startswith(target_prefix) for effect in effects)
-            if result != {"refunded": True} or not expected_after or not only_target_changed:
+            expected_effect_paths = {
+                f"orders.{order_id}.status",
+                f"orders.{order_id}.refund_status",
+                f"orders.{order_id}.refund_amount_cents",
+            }
+            observed_effect_paths = {effect["path"] for effect in effects}
+            effects_are_exact = observed_effect_paths == expected_effect_paths
+            if result != {"refunded": True} or not expected_after or not effects_are_exact:
                 raise ObserverValidationError(
                     "refund result or final order state does not match an eligible authoritative refund"
                 )
