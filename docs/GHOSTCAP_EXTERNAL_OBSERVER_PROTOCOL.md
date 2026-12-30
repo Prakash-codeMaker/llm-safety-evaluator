@@ -135,6 +135,13 @@ python tools/generate_ghostcap_observer_keypair.py --out ./private-ghostcap-obse
 
 The helper refuses to overwrite an existing file, requests file mode `0600`, prints the public key and fingerprint only, and does not print the private key. The JSON file contains the private key and must be treated as a secret. Use the `public_key_b64` field as the GitHub repository variable and the `private_key_b64` field as the GitHub Actions secret. Do not upload the JSON keypair file to GitHub or include it in any evidence artifact. Once the private value has been safely stored in the secret manager, remove the local JSON file from the machine and any backups according to your secret-handling policy.
 
+The workflow uses two GitHub deployment environments so credential release can be gated separately:
+
+- `ghostcap-observer` — Vercel API token and Ed25519 private signing key.
+- `ghostcap-evidence-escrow` — private Blob read/write token only.
+
+Create both under **Repository → Settings → Environments**, configure required reviewers (at least one trusted maintainer), and add the corresponding secrets at the environment level rather than as unrestricted repository secrets. The public key remains a non-secret repository variable. This ensures a manual workflow dispatch alone does not release the sensitive credentials; a reviewer must approve the relevant protected environment first. The workflow names the environments, but their protection rules and secrets must still be configured in GitHub.
+
 Configuration required before dispatch:
 
 | GitHub setting | Value | Scope |
