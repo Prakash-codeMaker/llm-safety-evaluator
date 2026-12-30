@@ -1119,7 +1119,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertTrue(finished.is_set())
         self.assertEqual(len(outcomes), 1)
         self.assertIsInstance(outcomes[0], ObserverError)
-        self.assertIn("audit watermark changed", str(outcomes[0]))
+        self.assertIn("atomic PostgreSQL run-finalization fence failed", str(outcomes[0]))
 
 
 if __name__ == "__main__":
