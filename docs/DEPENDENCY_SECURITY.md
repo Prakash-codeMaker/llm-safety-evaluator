@@ -12,7 +12,7 @@ Pillow's upstream release notes still list 13.1.0 as unreleased at the time of t
 ## GHOSTCAP handling
 
 - The finding remains visible in CI. No `pip-audit` ignore, vulnerability allowlist, risk acceptance, or false "fixed" claim has been added.
-- Core evaluator tests use `requirements-test.txt` without installing the Streamlit frontend dependency tree. This reduces unnecessary frontend package installation in the core test job; it does **not** remove the frontend runtime dependency or clear the full dependency audit.
+- The repository's main test discovery includes `tests/test_frontend_app.py`, so `requirements-test.txt` intentionally includes `frontend/requirements.txt` to keep that UI smoke test running. The core and frontend tests currently share the same CI environment; no dependency-isolation claim is made.
 - The dependency audit still explicitly evaluates `frontend/requirements.txt`, where Pillow is currently resolved transitively through the frontend dependency tree.
 - The published vulnerability trigger is specific to `ImageMath` integer divide/modulo on suitable attacker-controlled image data. Do not infer that GHOSTCAP is exploitable or not exploitable from the advisory alone. Confirm whether any application or transitive execution path calls those operators before making an exposure assessment.
 - Do not pin an unreviewed development commit, replace Pillow with an unsupported fork, or suppress the alert solely to make CI green.
