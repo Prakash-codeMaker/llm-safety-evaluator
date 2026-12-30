@@ -256,7 +256,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
                      WHERE run_id = p_run_id;
                     IF FOUND THEN
                         IF existing.trace_sha256 <> p_trace_sha256
-                           OR existing.database_name <> current_database()
+                           OR existing.database_name <> current_database()::TEXT
                            OR existing.database_role <> session_user THEN
                             RAISE EXCEPTION 'GHOSTCAP run finalization conflicts with existing marker';
                         END IF;
@@ -281,7 +281,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
                      WHERE run_id = p_run_id;
                     IF FOUND THEN
                         IF existing.trace_sha256 <> p_trace_sha256
-                           OR existing.database_name <> current_database()
+                           OR existing.database_name <> current_database()::TEXT
                            OR existing.database_role <> session_user THEN
                             RAISE EXCEPTION 'GHOSTCAP run finalization conflicts with existing marker';
                         END IF;
@@ -312,11 +312,11 @@ class PostgresObserverProcessTests(unittest.TestCase):
                         run_id, trace_sha256, audit_watermark, database_name, database_role,
                         state_snapshot, observed_call_count, finalized_at
                     ) VALUES (
-                        p_run_id, p_trace_sha256, current_watermark, current_database(),
+                        p_run_id, p_trace_sha256, current_watermark, current_database()::TEXT,
                         session_user, final_snapshot, p_observed_call_count, final_time
                     );
                     RETURN QUERY SELECT final_snapshot, current_watermark,
-                        current_database(), session_user::TEXT, final_time, p_observed_call_count;
+                        current_database()::TEXT, session_user::TEXT, final_time, p_observed_call_count;
                 END
                 $function$
                 """
