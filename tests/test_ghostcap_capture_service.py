@@ -443,9 +443,9 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
 
     def test_caller_supplied_final_state_must_match_the_signed_observer_snapshot(self):
         run_id, evidence, final_state, finalization_receipt = self._run_workflow()
-        # This field is outside the task's explicit goal predicates. Without a
-        # source-bound final snapshot, the caller could alter it while preserving
-        # a strict PASS on the remaining contract dimensions.
+        # This field is outside the task's explicit goal predicates. The
+        # source-bound run-final receipt must still prevent the caller from
+        # altering it while preserving a strict PASS on other dimensions.
         final_state["orders"]["ORD-1042"]["customer_id"] = "C-999"
         report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertFalse(report["final_state_provenance_verified"])
