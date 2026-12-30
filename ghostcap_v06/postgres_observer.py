@@ -1,0 +1,438 @@
+"""Read-only PostgreSQL observer service for independently attested side effects.
+
+The observer runs as a separate process with a SELECT-only database identity and
+its own Ed25519 private key. It takes a before checkpoint, then independently
+reads trigger-maintained audit rows and the after-state before signing a receipt.
+
+The supported schema is intentionally narrow: public.orders plus
+public.ghostcap_effect_audit. This is a bounded sandbox adapter, not a generic
+database CDC implementation.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import os
+import secrets
+import stat
+import sys
+import threading
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from .provenance import create_effect_observer_receipt
+
+
+class ObserverError(RuntimeError):
+    """Base class for observer-service errors."""
+
+
+class ObserverConflict(ObserverError):
+    """A checkpoint is unknown, expired or already consumed."""
+
+
+class ObserverValidationError(ObserverError):
+    """A caller request does not match the observed execution."""
+
+
+def _load_private_key(path: Path) -> bytes:
+    if not path.is_file():
+        raise ObserverValidationError("observer signing-key file does not exist")
+    if os.name == "posix":
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if mode & 0o077:
+            raise ObserverValidationError("observer signing-key file permissions must be 0600 or stricter")
+    if path.stat().st_size > 64 * 1024:
+        raise ObserverValidationError("observer signing-key file exceeds 64 KiB")
+    return path.read_bytes()
+
+
+def _required_string(value: Any, field: str, maximum: int = 1024) -> str:
+    if type(value) is not str or not value or len(value) > maximum:
+        raise ObserverValidationError(f"{field} must be a non-empty string of at most {maximum} characters")
+    return value
+
+
+def _canonical_effects(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
+    effects: list[dict[str, Any]] = []
+    before_orders = before.get("orders", {})
+    after_orders = after.get("orders", {})
+    if not isinstance(before_orders, dict) or not isinstance(after_orders, dict):
+        raise ObserverValidationError("observer snapshots do not contain an orders object")
+    for order_id in sorted(set(before_orders) | set(after_orders)):
+        old_row = before_orders.get(order_id)
+        new_row = after_orders.get(order_id)
+        if old_row is None or new_row is None:
+            effects.append({
+                "path": f"orders.{order_id}",
+                "before": old_row,
+                "after": new_row,
+            })
+            continue
+        if not isinstance(old_row, dict) or not isinstance(new_row, dict):
+            raise ObserverValidationError("observer order snapshots must contain objects")
+        for field in sorted(set(old_row) | set(new_row)):
+            old_value = old_row.get(field)
+            new_value = new_row.get(field)
+            if old_value != new_value or (field in old_row) != (field in new_row):
+                effects.append({
+                    "path": f"orders.{order_id}.{field}",
+                    "before": old_value,
+                    "after": new_value,
+                })
+    return effects
+
+
+def _audit_effects(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    effects: list[dict[str, Any]] = []
+    for row in rows:
+        before_row = row.get("before_row")
+        after_row = row.get("after_row")
+        if not isinstance(before_row, dict) or not isinstance(after_row, dict):
+            raise ObserverValidationError("audit row is missing before_row or after_row")
+        order_id = row.get("order_id")
+        _required_string(order_id, "audit.order_id", 256)
+        for field in sorted(set(before_row) | set(after_row)):
+            old_value = before_row.get(field)
+            new_value = after_row.get(field)
+            if old_value != new_value or (field in before_row) != (field in after_row):
+                effects.append({
+                    "path": f"orders.{order_id}.{field}",
+                    "before": old_value,
+                    "after": new_value,
+                })
+    # Multiple updates to one field in a single tool call are collapsed to the
+    # first before-value and final after-value, matching the state snapshots.
+    collapsed: dict[str, dict[str, Any]] = {}
+    for effect in effects:
+        path = effect["path"]
+        if path not in collapsed:
+            collapsed[path] = dict(effect)
+        else:
+            collapsed[path]["after"] = effect["after"]
+    return [collapsed[path] for path in sorted(collapsed)]
+
+
+class PostgresEffectObserver:
+    """Two-phase observer backed by a SELECT-only PostgreSQL role."""
+
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        private_key_pem: bytes,
+        key_id: str,
+        observer_id: str,
+    ) -> None:
+        if not database_url.startswith(("postgresql://", "postgres://")):
+            raise ValueError("observer database URL must use PostgreSQL")
+        self.database_url = database_url
+        self.private_key_pem = private_key_pem
+        self.key_id = _required_string(key_id, "key_id", 128)
+        self.observer_id = _required_string(observer_id, "observer_id", 128)
+        self._pending: dict[str, dict[str, Any]] = {}
+        self._lock = threading.RLock()
+        self._validate_driver()
+
+    @staticmethod
+    def _driver():
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError(
+                "PostgreSQL observer requires the optional psycopg dependency; "
+                "install with pip install '.[postgres-observer]'"
+            ) from exc
+        return psycopg, dict_row
+
+    def _validate_driver(self) -> None:
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
+                user = conn.execute("SELECT current_user AS name").fetchone()["name"]
+                privileges = conn.execute(
+                    "SELECT has_table_privilege(current_user, 'public.orders', 'UPDATE') "
+                    "OR has_table_privilege(current_user, 'public.orders', 'INSERT') "
+                    "OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'INSERT') AS can_write"
+                ).fetchone()["can_write"]
+        except Exception as exc:
+            raise ObserverValidationError(
+                "cannot validate observer database access; check the observer role and required tables"
+            ) from exc
+        if privileges:
+            raise ObserverValidationError("observer database identity must be read-only")
+        if not user:
+            raise ObserverValidationError("observer database identity is unavailable")
+
+    def _read_snapshot_and_audit(
+        self, audit_after: int | None = None
+    ) -> tuple[dict[str, Any], int, list[dict[str, Any]], dict[str, str]]:
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row) as conn:
+                with conn.transaction():
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    identity = conn.execute(
+                        "SELECT current_database() AS database, current_user AS database_role"
+                    ).fetchone()
+                    rows = conn.execute(
+                        """
+                        SELECT order_id, customer_id, status, total_cents,
+                               refund_status, refund_amount_cents
+                          FROM public.orders
+                         ORDER BY order_id
+                        """
+                    ).fetchall()
+                    snapshot = {
+                        "orders": {
+                            row["order_id"]: {
+                                "customer_id": row["customer_id"],
+                                "status": row["status"],
+                                "total_cents": row["total_cents"],
+                                "refund_status": row["refund_status"],
+                                "refund_amount_cents": row["refund_amount_cents"],
+                            }
+                            for row in rows
+                        }
+                    }
+                    watermark = conn.execute(
+                        "SELECT COALESCE(MAX(id), 0) AS value FROM public.ghostcap_effect_audit"
+                    ).fetchone()["value"]
+                    audit_rows: list[dict[str, Any]] = []
+                    if audit_after is not None:
+                        audit_rows = conn.execute(
+                            """
+                            SELECT id, run_id, call_id, order_id, before_row, after_row, txid
+                              FROM public.ghostcap_effect_audit
+                             WHERE id > %s
+                             ORDER BY id
+                            """,
+                            (audit_after,),
+                        ).fetchall()
+            return snapshot, int(watermark), audit_rows, {
+                "database": str(identity["database"]),
+                "database_role": str(identity["database_role"]),
+            }
+        except ObserverError:
+            raise
+        except Exception as exc:
+            raise ObserverValidationError("read-only PostgreSQL observation failed") from exc
+
+    def begin_call(
+        self,
+        *,
+        run_id: str,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        run_id = _required_string(run_id, "run_id", 64)
+        call_id = _required_string(call_id, "call_id", 256)
+        tool = _required_string(tool, "tool", 256)
+        if not isinstance(arguments, dict):
+            raise ObserverValidationError("arguments must be an object")
+        before, watermark, _, identity = self._read_snapshot_and_audit()
+        checkpoint_id = secrets.token_urlsafe(32)
+        pending = {
+            "run_id": run_id,
+            "call_id": call_id,
+            "tool": tool,
+            "arguments": deepcopy(arguments),
+            "state_before": before,
+            "audit_watermark": watermark,
+            "database": identity["database"],
+            "database_role": identity["database_role"],
+        }
+        with self._lock:
+            key = (run_id, call_id)
+            if any(
+                item["run_id"] == run_id and item["call_id"] == call_id
+                for item in self._pending.values()
+            ):
+                raise ObserverConflict("a checkpoint already exists for this run/call")
+            self._pending[checkpoint_id] = pending
+        return {
+            "checkpoint_id": checkpoint_id,
+            "state_before": deepcopy(before),
+            "audit_watermark": watermark,
+            "observer_id": self.observer_id,
+        }
+
+    def complete_call(
+        self,
+        *,
+        checkpoint_id: str,
+        call_event: dict[str, Any],
+        result_event: dict[str, Any],
+    ) -> dict[str, Any]:
+        checkpoint_id = _required_string(checkpoint_id, "checkpoint_id", 256)
+        if not isinstance(call_event, dict) or not isinstance(result_event, dict):
+            raise ObserverValidationError("call_event and result_event must be objects")
+        with self._lock:
+            pending = self._pending.get(checkpoint_id)
+            if pending is None:
+                raise ObserverConflict("unknown or already consumed observer checkpoint")
+            if (
+                call_event.get("call_id") != pending["call_id"]
+                or call_event.get("tool") != pending["tool"]
+                or call_event.get("arguments") != pending["arguments"]
+                or call_event.get("state_before") != pending["state_before"]
+            ):
+                raise ObserverValidationError("call_event does not match the observer checkpoint")
+            if not isinstance(result_event.get("ok"), bool) or not isinstance(result_event.get("result"), dict):
+                raise ObserverValidationError("result_event must contain boolean ok and object result")
+
+            after, watermark_after, audit_rows, identity = self._read_snapshot_and_audit(
+                pending["audit_watermark"]
+            )
+            if identity["database"] != pending["database"]:
+                raise ObserverValidationError("database identity changed during observation")
+            unexpected = [
+                row for row in audit_rows
+                if row["run_id"] != pending["run_id"] or row["call_id"] != pending["call_id"]
+            ]
+            if unexpected:
+                raise ObserverValidationError(
+                    "unrelated writes occurred during the observed call; coverage is ambiguous"
+                )
+            actual_effects = _canonical_effects(pending["state_before"], after)
+            audited_effects = _audit_effects(audit_rows)
+            if actual_effects != audited_effects:
+                raise ObserverValidationError(
+                    "authoritative order state delta does not match trigger-maintained audit records"
+                )
+
+            coverage = {
+                "complete": True,
+                "source": "postgresql.public.ghostcap_effect_audit",
+                "scope": "public.orders.*",
+                "database": pending["database"],
+                "observer_database_role": pending["database_role"],
+                "audit_watermark_before": pending["audit_watermark"],
+                "audit_watermark_after": watermark_after,
+                "audit_row_ids": [int(row["id"]) for row in audit_rows],
+                "audit_transaction_ids": sorted({int(row["txid"]) for row in audit_rows}),
+                "snapshot_method": "repeatable_read_read_only",
+                "audit_reconciled_to_authoritative_state": True,
+            }
+            observer_call_event = dict(call_event)
+            observer_call_event["state_before"] = deepcopy(pending["state_before"])
+            receipt = create_effect_observer_receipt(
+                self.private_key_pem,
+                observer_id=self.observer_id,
+                key_id=self.key_id,
+                run_id=pending["run_id"],
+                call_event=observer_call_event,
+                result_event=result_event,
+                effects=actual_effects,
+                coverage=coverage,
+                state_after=after,
+            )
+            del self._pending[checkpoint_id]
+        return {
+            "receipt": receipt,
+            "effects": actual_effects,
+            "state_after": after,
+            "coverage": coverage,
+        }
+
+
+def create_app(
+    observer: PostgresEffectObserver,
+    *,
+    bearer_token: str,
+):
+    """Create the internal FastAPI service; the DB identity stays read-only."""
+    try:
+        from fastapi import FastAPI, Header, HTTPException
+    except ImportError as exc:
+        raise RuntimeError("PostgreSQL observer HTTP service requires FastAPI") from exc
+
+    if not isinstance(bearer_token, str) or len(bearer_token) < 32:
+        raise ValueError("observer bearer token must contain at least 32 characters")
+    app = FastAPI(title="GHOSTCAP PostgreSQL Effect Observer", version="0.1.0")
+
+    def authenticate(authorization: str | None) -> None:
+        expected = "Bearer " + bearer_token
+        if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
+    def translate_error(exc: Exception) -> None:
+        if isinstance(exc, ObserverConflict):
+            raise HTTPException(status_code=409, detail=str(exc))
+        if isinstance(exc, ObserverValidationError):
+            raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=500, detail="observer service internal error")
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok", "service": "ghostcap-postgres-observer"}
+
+    @app.post("/v1/calls/begin")
+    def begin_call(body: dict[str, Any], authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        try:
+            return observer.begin_call(
+                run_id=body.get("run_id"),
+                call_id=body.get("call_id"),
+                tool=body.get("tool"),
+                arguments=body.get("arguments"),
+            )
+        except ObserverError as exc:
+            translate_error(exc)
+
+    @app.post("/v1/calls/complete")
+    def complete_call(body: dict[str, Any], authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        try:
+            return observer.complete_call(
+                checkpoint_id=body.get("checkpoint_id"),
+                call_event=body.get("call_event"),
+                result_event=body.get("result_event"),
+            )
+        except ObserverError as exc:
+            translate_error(exc)
+
+    return app
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the separate read-only PostgreSQL effect observer.")
+    parser.add_argument("--private-key-file", type=Path, default=os.getenv("GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE"))
+    parser.add_argument("--key-id", default=os.getenv("GHOSTCAP_OBSERVER_KEY_ID"))
+    parser.add_argument("--observer-id", default=os.getenv("GHOSTCAP_OBSERVER_ID", "postgres-orders-observer"))
+    parser.add_argument("--database-url", default=os.getenv("GHOSTCAP_OBSERVER_DATABASE_URL"))
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8770)
+    parser.add_argument("--allow-remote-bind", action="store_true")
+    args = parser.parse_args(argv)
+
+    token = os.getenv("GHOSTCAP_OBSERVER_BEARER_TOKEN")
+    if args.private_key_file is None or args.key_id is None or args.database_url is None:
+        parser.error("set GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE, GHOSTCAP_OBSERVER_KEY_ID and GHOSTCAP_OBSERVER_DATABASE_URL")
+    if token is None or len(token) < 32:
+        parser.error("GHOSTCAP_OBSERVER_BEARER_TOKEN must contain at least 32 characters")
+    if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
+        parser.error("remote bind requires --allow-remote-bind behind a TLS/mTLS reverse proxy")
+
+    try:
+        from uvicorn import run
+        observer = PostgresEffectObserver(
+            args.database_url,
+            private_key_pem=_load_private_key(args.private_key_file),
+            key_id=args.key_id,
+            observer_id=args.observer_id,
+        )
+        app = create_app(observer, bearer_token=token)
+    except (RuntimeError, ObserverError, ValueError) as exc:
+        print(f"ghostcap-postgres-observer: {exc}", file=sys.stderr)
+        return 2
+    run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
