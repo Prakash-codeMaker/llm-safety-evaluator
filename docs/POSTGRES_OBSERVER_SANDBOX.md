@@ -109,7 +109,8 @@ The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts 
 - altering a signed receipt after the capture ledger seals it does not yield PASS;
 - omitting the observer receipt cannot fall back to local HMAC mode;
 - observer checkpoints are bound to the exact call arguments and can only be consumed once;
-- fabricated lookup results and over-refunds are rejected even if the application process reports success.
+- fabricated lookup results and over-refunds are rejected even if the application process reports success;
+- caller-supplied final state must match the last independently signed observer snapshot for the declared `orders` scope.
 
 The CI test harness starts both processes under the same GitHub-hosted runner account. It proves process separation and database-role separation in a disposable sandbox; it does not prove isolation against a compromised runner administrator or host root.
 
