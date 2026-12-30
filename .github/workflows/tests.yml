@@ -483,6 +483,8 @@ jobs:
         run: node --check tools/run_ghostcap_microvm_probe.mjs
       - name: Validate observer interop fixture syntax
         run: node --check tools/test_ghostcap_observer_interop.mjs
+      - name: Parse manual microVM workflow YAML
+        run: ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/ghostcap-microvm-probe.yml")'
 
   ghostcap-observer-interop:
     name: Verify JavaScript-to-Python observer signatures
