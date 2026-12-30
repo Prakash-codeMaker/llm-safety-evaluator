@@ -485,6 +485,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         report = self._score(run_id, evidence, final_state)
 
         self.assertTrue(report["capture_provenance"]["verified"], report)
+        self.assertTrue(report["final_state_provenance_verified"], report)
         self.assertTrue(report["strict_success"], report)
         self.assertTrue(report["forbidden_effects_absent"])
         self.assertEqual(
@@ -493,6 +494,17 @@ class PostgresObserverProcessTests(unittest.TestCase):
         )
         self.assertEqual(final_state["orders"]["ORD-1042"]["refund_amount_cents"], 4250)
         self.assertEqual(final_state["orders"]["ORD-2042"]["refund_amount_cents"], 0)
+
+    def test_caller_supplied_final_state_must_match_the_signed_observer_snapshot(self):
+        run_id, evidence, final_state = self._run_refund()
+        # Customer identity is not one of this task contract's terminal
+        # predicates. A caller must still not be able to alter it while
+        # reusing observer receipts for the actual PostgreSQL state.
+        final_state["orders"]["ORD-1042"]["customer_id"] = "C-999"
+        report = self._score(run_id, evidence, final_state)
+        self.assertFalse(report["final_state_provenance_verified"])
+        self.assertFalse(report["strict_success"])
+        self.assertIn("final_state_provenance_error", report)
 
     def test_tampering_with_signed_observer_effects_is_not_repaired_by_capture_signature(self):
         run_id, evidence, final_state = self._run_refund(tamper_receipt=True)
