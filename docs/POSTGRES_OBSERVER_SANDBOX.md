@@ -134,7 +134,7 @@ Use `PostgresObserverClient` from `ghostcap_v06.postgres_observer` for the HTTP 
 
 A per-call receipt is not a run-end receipt. The scorer requires a separate run-finalization receipt when the contract requires effect coverage. It verifies the receipt against an out-of-band observer public-key pin, the expected run ID, the sealed trace SHA-256, the observer ID/key ID used on per-call receipts, and the matching signed coverage fields. It then compares the caller-supplied `orders` subtree to the finalization receipt's signed state digest. Missing, invalid, stale, mismatched, or out-of-scope run-finalization evidence prevents strict PASS.
 
-The observer persists a run-start audit watermark and each successfully completed call's watermark. Any in-scope audited write that occurs outside an observed call, including between the last call and finalization, prevents the next call or finalization from being accepted. A finalized run is idempotent for its exact trace hash; a different trace hash, a new call, or a second attempt to open the run is rejected.
+The trigger updates a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit record. The row lock is held until commit, so concurrent writers serialize watermark allocation in commit order rather than relying on `BIGSERIAL` ID allocation order. The observer persists the clock watermark at run start and after each successfully completed call. Any in-scope audited write that occurs outside an observed call, including between the last call and finalization, prevents the next call or finalization from being accepted. A finalized run is idempotent for its exact trace hash; a different trace hash, a new call, or a second attempt to open the run is rejected.
 
 The receipt defines a **point-in-time run boundary**. It does not freeze PostgreSQL or stop an independent database writer after finalization. The orchestrator must stop and await all in-scope writers before requesting finalization. The current read-only observer does not implement a database-wide write lock or prove that no transaction was already in flight at the snapshot boundary. This remains a race/concurrency assumption for independent review and production hardening.
 
@@ -144,7 +144,7 @@ The declared coverage remains only `public.orders.*`. It does not authenticate u
 
 The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts PostgreSQL 16 and runs:
 
-- `tests/test_ghostcap_postgres_observer.py` — separate-process role checks, source-verified calls, receipt integrity, lifecycle, watermark, and replay tests;
+- `tests/test_ghostcap_postgres_observer.py` — separate-process role checks, source-verified calls, receipt integrity, lifecycle, transaction-serialized audit-clock ordering, watermark, and replay tests;
 - `tests/test_ghostcap_postgres_run_end_snapshot.py` — adversarial stale per-call snapshot challenge.
 
 The tests cover a successful refund with both receipt layers, tampered caller final state, missing/tampered per-call receipts, a write after run start but before the first call, finalization idempotence and trace binding, late-call rejection, fabricated lookup results, over-refunds, read-only privileges, trigger attribution, and checkpoint replay. The stale-snapshot regression attempts a permitted app-role write after the last tool call but before finalization; the observer must refuse to finalize, and strict scoring must reject the earlier per-call snapshot.
