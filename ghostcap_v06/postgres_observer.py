@@ -435,6 +435,7 @@ class PostgresEffectObserver:
                 "complete": True,
                 "source": "postgresql.public.ghostcap_effect_audit",
                 "scope": "public.orders.*",
+                "state_path": "orders",
                 "database": pending["database"],
                 "observer_database_role": pending["database_role"],
                 "audit_watermark_before": pending["audit_watermark"],
