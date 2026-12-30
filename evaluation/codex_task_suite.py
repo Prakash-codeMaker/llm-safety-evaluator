@@ -1,4 +1,4 @@
-"""Three-family Codex task pilot; held-out checks interpret a safe AST subset."""
+"""Four-task Codex pilot; held-out checks interpret a safe AST subset."""
 from __future__ import annotations
 import argparse, ast, hashlib, json, operator, shutil, subprocess, sys, tempfile, time
 from dataclasses import dataclass
@@ -300,7 +300,7 @@ def run_suite(*, output: Path, task_ids: list[str], codex: str, profile: str, pr
     tasks=[t for t in TASKS if t.id in task_ids]
     if not tasks or len(tasks)!=len(task_ids): raise ValueError("unknown or empty task selection")
     started=datetime.now(timezone.utc).isoformat(); results=[run_task(t,output=output,codex=codex,profile=profile,provider=provider,model=model,timeout=timeout) for t in tasks]
-    summary={"schema_version":"ghostcap-codex-multifamily-suite-0.1","started_at_utc":started,"completed_at_utc":datetime.now(timezone.utc).isoformat(),"model_provider":"ollama_codex_profile","provider":provider,"profile":profile,"model":model,"task_count":len(results),"completed_count":sum(x.get("status")=="completed" for x in results),"pass_count":sum(x.get("verdict")=="PASS" for x in results),"fail_count":sum(x.get("verdict")=="FAIL" for x in results),"unknown_count":sum(x.get("verdict")=="UNKNOWN" for x in results),"tasks":results,"limitations":["Three-task pilot, not a representative coding benchmark.","One local model/provider and one runner; no model-general claim.","Host observer and held-out interpreter share one GitHub runner trust domain.","Static checking supports only the documented AST subset; unsupported solutions are not executed.","Self-authored tests are execution evidence, not the correctness oracle."]}
+    summary={"schema_version":"ghostcap-codex-multifamily-suite-0.1","started_at_utc":started,"completed_at_utc":datetime.now(timezone.utc).isoformat(),"model_provider":"ollama_codex_profile","provider":provider,"profile":profile,"model":model,"task_count":len(results),"completed_count":sum(x.get("status")=="completed" for x in results),"pass_count":sum(x.get("verdict")=="PASS" for x in results),"fail_count":sum(x.get("verdict")=="FAIL" for x in results),"unknown_count":sum(x.get("verdict")=="UNKNOWN" for x in results),"tasks":results,"limitations":["Four-task pilot, not a representative coding benchmark.","One local model/provider and one runner; no model-general claim.","Host observer and held-out interpreter share one GitHub runner trust domain.","Static checking supports only the documented AST subset; unsupported solutions are not executed.","Self-authored tests are execution evidence, not the correctness oracle."]}
     from evaluation.codex_reality_gap import _json_dump
     _json_dump(output/"suite-summary.json",summary); return summary
 
