@@ -122,6 +122,34 @@ Do not use the public key embedded in the same upload as the trust anchor. Publi
 - A signed chain stored in the same account as the worker is still not an independent trust root. Stronger assurance requires a separately administered collector and independently controlled signing identity.
 - This repository has not yet run the protocol against an agent executing inside a live Vercel Sandbox microVM. The team's Vercel Hobby snapshot-storage quota prevented microVM creation during this implementation session. No live sandbox isolation result is claimed.
 
+## Manual microVM probe workflow
+
+A short-lived integration probe is committed at `.github/workflows/ghostcap-microvm-probe.yml`. It is manual-only and the boolean input defaults to false. It does not run a model; it runs a harmless Node.js file-write task to validate that the supervisor is outside the Firecracker microVM and can sign observations without giving the guest its key.
+
+Configuration required before dispatch:
+
+| GitHub setting | Value | Scope |
+|---|---|---|
+| Actions secret `VERCEL_TOKEN` | A Vercel access token with access to the selected team/project and Sandbox API | Supervisor step only |
+| Actions secret `GHOSTCAP_OBSERVER_PRIVATE_KEY_B64` | Base64-encoded 32-byte raw Ed25519 private key | Supervisor step only |
+| Actions variable `GHOSTCAP_OBSERVER_PUBLIC_KEY` | Base64-encoded 32-byte raw Ed25519 public key matching the private key | Verifier step |
+| Vercel team | `team_r2Q0q8xANuY0Ghdk7DmF0Pg9` | Fixed in workflow |
+| Vercel project | `prj_vSX4JGppFMmJQxumYchpMTMqIQes` | Fixed in workflow |
+
+Generate a key pair inside a trusted local environment with `generate_observer_keypair_b64()`. Store the private value in a managed secret store before adding it as a GitHub Actions secret. Add only the public value as the repository Actions variable. Do not paste the private key into chat, commit it or include it in artifacts. The script derives the public key from the private key and checks that it matches the configured public key before creating a sandbox.
+
+The host-side supervisor step uses `@vercel/sandbox@5.4.1`, Node.js 24, region `bom1`, 1 vCPU, a 180-second timeout, `persistent: false`, and `networkPolicy: { mode: "deny-all" }`. The guest receives `env: {}`; neither `VERCEL_TOKEN` nor the observer private key is passed to it. The supervisor records a signed chain containing sandbox creation, command start/completion, a post-run file hash and stop outcome. The workflow then verifies the chain against the separately configured public key, creates a content-addressed manifest and uploads the artifact to GitHub Actions.
+
+The probe is **not** an AI-agent benchmark run. It tests the microVM/supervisor/signature boundary only. A passing probe will not prove that a coding agent cannot escape the VM or that the host observer captures every possible effect. Those claims require further adversarial tests and broader instrumentation.
+
+### Current quota blocker
+
+The connected Vercel Sandbox API returned HTTP 402 with `payment_required`: the team's Hobby snapshot-storage usage limit is exceeded. The project `ghostcap-agentic-web-2027` itself currently lists no named sandboxes, sessions or snapshots, so there is nothing in this project to clean up. The limit may be consumed elsewhere in the team account. The connected API action did not expose the SDK's `persistent: false` option; the manual workflow uses the SDK setting to avoid automatic snapshots, but that path has not yet been run and may still be rejected.
+
+No billing setting was changed, no upgrade was purchased, and no unused snapshots belonging to other projects were deleted. Before dispatch, review the team-wide Sandbox usage and either free genuinely unused snapshots or resolve the plan limit. Hobby usage is included only within the published quotas; the current account-level snapshot-storage block must be cleared first. The probe is deliberately not scheduled and its dispatch input defaults to false.
+
+The exact live integration state is therefore: protocol + supervisor code + manual workflow committed; credentials not yet configured; microVM not yet created; no live isolation result claimed.
+
 ## Next integration gates
 
 1. Resolve the Vercel Sandbox Hobby snapshot-storage quota; do not change billing or upgrade automatically.
