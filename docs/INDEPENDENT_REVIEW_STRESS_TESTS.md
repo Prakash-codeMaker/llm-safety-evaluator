@@ -28,9 +28,11 @@ PostgreSQL 16 documents that a membership granted with `SET TRUE` allows a sessi
 - https://www.postgresql.org/docs/16/functions-info.html (`pg_has_role(..., 'SET')`)
 - https://www.postgresql.org/docs/16/role-membership.html
 
-**Challenge:** Create a login role with `NOINHERIT`, grant it membership in a role that can UPDATE `public.orders` using `WITH INHERIT FALSE, SET TRUE`, and test whether the observer's current preflight accepts it even though `SET ROLE` would expose write privileges. A robust preflight should reject privileged role-switch paths, not only privileges immediately inherited by `current_user`.
+**Maintainer remediation committed:** `PostgresEffectObserver._validate_driver` now requires the observer to connect directly as its login role, rejects elevated role attributes, rejects membership in every other PostgreSQL role (including `NOINHERIT` / `SET TRUE` and ADMIN-OPTION memberships), and rejects direct table mutation/trigger privileges or ownership/CREATE access over the observer boundary.
 
-This is a configuration-hardening gap to test. Do not describe it as a remotely exploitable vulnerability without showing how an untrusted actor can reach the database session or cause the service to execute the role switch.
+Regression: `test_observer_preflight_rejects_non_inheriting_set_role_write_membership` creates a writer role with UPDATE on `public.orders`, grants it to `ghostcap_observer` with `INHERIT FALSE, SET TRUE`, proves that `SET ROLE` exposes the UPDATE privilege, and requires a new observer instance to fail startup. The code and regression are committed in PR #137; exact-head CI is pending.
+
+This is a configuration-hardening control, not evidence of remote exploitation. It does not protect against a database superuser or administrator who can alter the schema, triggers, roles, or grants after startup.
 
 ## 3. Checkpoint exhaustion and lifecycle
 
