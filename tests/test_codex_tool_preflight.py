@@ -28,14 +28,15 @@ def test_tool_call_claim_without_completed_shell_execution_fails():
     assert result["evidence"]["successful_command_execution_events"] == 0
 
 
-def test_completed_shell_execution_and_host_marker_pass():
+def test_completed_shell_write_and_host_marker_pass_without_agent_readback():
     trace = "\n".join([
         event("thread.started"),
         event("turn.started"),
         event("item.completed", {
-            "type": "command_execution", "command": "cat GHOSTCAP_TOOL_PREFLIGHT.txt",
+            "type": "command_execution",
+            "command": "printf %s GHOSTCAP_TOOL_PREFLIGHT_OK > GHOSTCAP_TOOL_PREFLIGHT.txt",
             "status": "completed", "exit_code": 0,
-            "aggregated_output": EXPECTED_CONTENT,
+            "aggregated_output": "",
         }),
         event("turn.completed"),
     ])
@@ -45,6 +46,7 @@ def test_completed_shell_execution_and_host_marker_pass():
     )
     assert result["status"] == "PASS"
     assert result["ready"] is True
+    assert result["evidence"]["marker_readback_observed"] is False
 
 
 def test_unexpected_workspace_change_fails_scope_check():
@@ -97,21 +99,20 @@ def test_malformed_jsonl_is_unknown():
     assert result["status"] == "UNKNOWN"
 
 
-def test_successful_command_without_marker_readback_fails():
+def test_host_marker_is_required_even_when_shell_command_succeeds():
     trace = "\n".join([
         event("item.completed", {
             "type": "command_execution", "command": "printf marker",
             "status": "completed", "exit_code": 0,
-            "aggregated_output": "created file",
         }),
         event("turn.completed"),
     ])
     result = evaluate_tool_preflight(
         trace_text=trace, process_returncode=0, process_timed_out=False,
-        marker_content=EXPECTED_CONTENT, changed_paths=[EXPECTED_FILE],
+        marker_content=None, changed_paths=[EXPECTED_FILE],
     )
     assert result["status"] == "FAIL"
-    assert result["reason"] == "agent_did_not_read_back_marker"
+    assert result["reason"] == "host_marker_missing_or_content_mismatch"
 
 
 def test_stderr_records_escalation_rejection_and_argument_parse_errors():
