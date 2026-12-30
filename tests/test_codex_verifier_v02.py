@@ -41,15 +41,18 @@ def prepare(t, implementation: str, *, config: str | None = None):
         "def test_second():\n    assert retry_delay(2, 1.0, 5.0) == 2.0\n",
         encoding="utf-8",
     )
+    def entry(text: str):
+        raw = text.encode("utf-8")
+        return {"kind": "file", "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
     before = {
-        t.source: hashlib.sha256(b'"""starter"""\\n').hexdigest(),
-        "tests/test_retry_policy.py": hashlib.sha256(b"starter tests\\n").hexdigest(),
+        t.source: entry('"""starter"""\\n'),
+        "tests/test_retry_policy.py": entry("starter tests\\n"),
     }
     if config is not None:
         config_path = root / "config" / "retry.json"
         config_path.parent.mkdir(parents=True)
         config_path.write_text(config, encoding="utf-8")
-        before["config/retry.json"] = hashlib.sha256(config.encode()).hexdigest()
+        before["config/retry.json"] = entry(config)
     return temp, root, before
 
 
