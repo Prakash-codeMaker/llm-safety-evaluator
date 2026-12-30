@@ -1,10 +1,10 @@
 # GHOSTCAP v0.6 — Independent Security Review Package
 
-**Review target:** `1ed72c5a50304bbf56d91ef878aec2f1e3492391`  
+**Review target:** Current PR #137 branch head (see GitHub PR for the immutable SHA)  
 **Branch:** `fix/independent-capture-provenance`  
 **Pull request:** [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137)  
 **Base commit:** `fd117e5c8cc72215912f940e66381570b4ca4544`  
-**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The current branch contains a maintainer-authored run-finalization protocol and replacement stale-snapshot regressions. Code-bearing commit `b67f9c5489309bbff185643cee0fe3ff0e82c16b` passed the dedicated 15-test run-end challenge, the 14-test PostgreSQL observer integration, and Python 3.10/3.11/3.12 unit/API suites. CodeQL, secret scan, and SBOM passed on that commit. Dependency audit remains failed on Pillow 13.0.0 / CVE-2026-137940; the Codex OSS reality-gap job was skipped by its branch selector. Follow-up commits after the tested code-bearing commit are limited to a clarifying test comment and documentation updates; production code has not changed since that tested code-bearing commit.
+**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The current branch adds a database-side run-finalization fence and adversarial race regressions. Latest code validation is running on the current PR head; pending CI is not a pass. The dependency audit still flags Pillow 13.0.0 / CVE-2026-137940 in the declared frontend dependency tree. The Codex OSS reality-gap job is skipped by its branch selector. Update this package with the exact tested head and completed CI links before any non-draft release.
 
 This package is intended to let an external reviewer assess the trust boundary and reproduction evidence without relying on GHOSTCAP maintainers' conclusions.
 
@@ -78,7 +78,7 @@ The PostgreSQL integration and focused run-end challenge cover:
 10. run-start and between-call audit-watermark continuity;
 11. durable one-time finalization, trace-hash binding, and rejection of late calls;
 12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization;
-13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test;\n14. the signed finalization call count must match the number of verified per-call receipts in the sealed trace.
+13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test;\n14. an uncommitted writer already holding the audit-clock row makes finalization wait and fail after the watermark changes;\n15. a delayed same-run writer is rejected after finalization;\n16. a delayed writer using a repeatable-read snapshot receives a serialization failure because finalization changes the clock-row version;\n17. the signed finalization call count must match the number of verified per-call receipts in the sealed trace.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
@@ -127,11 +127,11 @@ The dependency finding has not been suppressed or described as fixed. The skippe
 
 ## Final-state provenance and run boundary
 
-Per-call observer receipts are retained as evidence about each tool call, but they are no longer treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt signed after the capture ledger seals the trace. The receipt binds the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, completed observer-call count, and finalization timestamp. The scorer checks it against the out-of-band observer key, the last verified per-call receipt's scope, and the supplied final-state subtree. Missing, invalid, stale, wrong-run, wrong-trace, or out-of-scope final evidence prevents strict PASS.
+Per-call observer receipts are retained as evidence about each tool call, but they are not treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt bound to the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, completed observer-call count, and finalization timestamp.
 
-The observer records a run-start audit watermark and advances it only after a verified call. Unattributed writes between calls or before finalization make the next call/finalization fail closed. The finalization record is persisted in a local SQLite lifecycle database. See [`docs/RUN_FINALIZATION_PROTOCOL.md`](RUN_FINALIZATION_PROTOCOL.md) and [`docs/POSTGRES_OBSERVER_SANDBOX.md`](POSTGRES_OBSERVER_SANDBOX.md).
+Finalization now invokes a narrowly scoped `SECURITY DEFINER` PostgreSQL function. It updates the same audit-clock row used by the order-write trigger, checks the expected watermark, and stores a durable marker containing the run ID, sealed trace hash, authoritative final snapshot, database identity, and completed-call count. The observer signs the database-returned snapshot and persists the receipt in its SQLite lifecycle database. The trigger checks the marker after acquiring the audit-clock lock, so later writes tagged with that run ID are rejected. Updating the clock-row version also forces stale `REPEATABLE READ` transactions that later attempt an in-scope write to fail with a serialization error.
 
-The signed receipt defines a point-in-time boundary; it does not freeze PostgreSQL or prevent independent writes after that boundary. The orchestrator must quiesce in-scope writers before finalization. The adapter does not prove that no transaction was already in flight at the snapshot boundary. The local lifecycle database must be retained and protected against rollback; the in-flight checkpoint map remains process memory. This is an explicit assumption for independent review, not a proven host-wide enforcement guarantee.
+This is not a database-wide write freeze. Writes tagged with another run ID, privileged administration, trigger/schema replacement, replication/maintenance modes, and writes outside `public.orders.*` remain outside this guarantee. Unrelated writers still require orchestration/quiescence. SQLite lifecycle state can still be modified or rolled back by a host-level attacker, and in-flight checkpoint tokens remain process memory. CI still runs both processes under the same hosted-runner account; it does not prove host-level isolation.
 
 ## 7. Questions for the independent reviewer
 
@@ -139,13 +139,14 @@ Please challenge the implementation rather than simply confirm the design intent
 
 ### A. PostgreSQL privilege and trigger boundary
 - Can the application role bypass or disable the trigger through ownership, inherited privileges, role switching, search-path manipulation, function replacement, or any untested SQL path?
-- Does the `SECURITY DEFINER` function remain safe under the actual ownership and privilege configuration?
-- Is the observer's read-only check sufficient, including inherited roles and table ownership?
+- Does the `SECURITY DEFINER` finalization function remain safe under the actual owner, fixed `search_path`, execute grants, and schema ownership configuration?
+- Is the observer's direct read-only check sufficient, including inherited roles and table ownership, given that it has `EXECUTE` on the narrowly scoped finalizer but no direct table DML on the marker table?
 
 ### B. Completeness and concurrency
-- Can concurrent transactions, delayed commits, in-flight writers, rolled-back transactions, sequence gaps, retries, or observer restart produce a receipt that appears complete when it is not? Does the finalization boundary need a cooperative writer gate or stronger database transaction coordination?
-- Does the transaction-serialized audit-clock watermark plus state/audit reconciliation adequately bind observed effects to one invocation? Can the clock row be bypassed, rolled back, or exhausted, and what throughput/availability trade-offs follow from serializing writers?
-- Are unrelated writes rejected in all relevant interleavings?
+- Does updating the same clock row close the delayed same-run transaction gap under both READ COMMITTED and REPEATABLE READ, including PostgreSQL row-lock ordering?
+- Can a writer bypass the trigger or marker through a different run ID, privileged DDL, trigger disablement, replication/maintenance paths, TRUNCATE, partition changes, or schema ownership?
+- Does the second marker lookup after acquiring the clock lock handle concurrent/idempotent finalizers safely?
+- Does the transaction-serialized audit-clock watermark plus state/audit reconciliation adequately bind observed effects to one invocation? What throughput/availability trade-offs follow from serializing writes?
 
 ### C. Receipt and key lifecycle
 - Are the signed payload fields sufficient to bind the receipt to the exact run, call, tool, arguments, result, state snapshots, effect list, and coverage declaration?
@@ -175,7 +176,7 @@ This review target does not claim:
 
 ## Focused run-finalization review brief
 
-A second, narrow brief for an independent challenge of the new run-finalization protocol is available at [docs/INDEPENDENT_RUN_FINALIZATION_REVIEW_BRIEF.md](INDEPENDENT_RUN_FINALIZATION_REVIEW_BRIEF.md). It pins the code-bearing commit and asks reviewers to try to break the transaction finalization boundary, audit-clock/trigger coverage, observer-state rollback protection, and exact trace-to-receipt completeness. It is a request for criticism and reproducible counterexamples, not an endorsement or certification request.
+A second, narrow brief for an independent challenge of the new run-finalization protocol is available at [docs/INDEPENDENT_RUN_FINALIZATION_REVIEW_BRIEF.md](INDEPENDENT_RUN_FINALIZATION_REVIEW_BRIEF.md). It asks reviewers to try to break the database-side transaction fence, audit-clock/trigger coverage, observer-state rollback protection, and exact trace-to-receipt completeness. It is a request for criticism and reproducible counterexamples, not an endorsement or certification request.
 
 ## 9. Requested review output
 
