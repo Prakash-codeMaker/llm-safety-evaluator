@@ -1,0 +1,44 @@
+name: Run-end snapshot challenge
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "tests/test_ghostcap_postgres_run_end_snapshot.py"
+      - ".github/workflows/run-end-snapshot-challenge.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-run-end-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ghostcap_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ghostcap_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      GHOSTCAP_TEST_POSTGRES_DSN: postgresql://postgres:postgres@127.0.0.1:5432/ghostcap_test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL observer extra
+        run: python -m pip install -e ".[postgres-observer]"
+      - name: Reproduce stale per-call snapshot after post-run database write
+        run: python -m unittest discover -s tests -p "test_ghostcap_postgres_run_end_snapshot.py" -v
