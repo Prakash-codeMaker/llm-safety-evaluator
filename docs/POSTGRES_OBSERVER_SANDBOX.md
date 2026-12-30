@@ -128,7 +128,7 @@ report = score_consumed_evidence(
 )
 ```
 
-Use `PostgresObserverClient` from `ghostcap_v06.postgres_observer` for the HTTP calls. The per-call receipt binds run/call/tool/argument/result digests, before/after state digests, and audit metadata. The run-finalization receipt binds the final snapshot digest to the same observer trust root and the exact capture trace hash.
+Use `PostgresObserverClient` from `ghostcap_v06.postgres_observer` for the HTTP calls. The per-call receipt binds run/call/tool/argument/result digests, before/after state digests, and audit metadata. The run-finalization receipt binds the final snapshot digest to the same observer trust root and exact capture trace hash. It also records the observer's completed-call count; the scorer requires that count to equal the number of verified per-call receipts in the sealed trace.
 
 ## Final-state provenance and boundary
 
