@@ -1178,6 +1178,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
                 db.execute(f"REVOKE {elevated_role} FROM ghostcap_observer")
                 db.execute(f"REVOKE UPDATE (status) ON public.orders FROM {elevated_role}")
+                db.execute(f"REVOKE SELECT ON public.orders FROM {elevated_role}")
                 db.execute(f"DROP ROLE IF EXISTS {elevated_role}")
 
 
