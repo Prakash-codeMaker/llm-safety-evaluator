@@ -147,6 +147,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
     def _prepare_database(cls) -> None:
         with cls.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
             db.execute("DROP TABLE IF EXISTS public.ghostcap_effect_audit CASCADE")
+            db.execute("DROP TABLE IF EXISTS public.ghostcap_audit_clock CASCADE")
             db.execute("DROP TABLE IF EXISTS public.orders CASCADE")
             db.execute("DROP FUNCTION IF EXISTS public.ghostcap_audit_order_changes() CASCADE")
 
@@ -183,8 +184,20 @@ class PostgresObserverProcessTests(unittest.TestCase):
             )
             db.execute(
                 """
+                CREATE TABLE public.ghostcap_audit_clock (
+                    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+                    watermark BIGINT NOT NULL DEFAULT 0
+                )
+                """
+            )
+            db.execute(
+                "INSERT INTO public.ghostcap_audit_clock (singleton, watermark) VALUES (TRUE, 0)"
+            )
+            db.execute(
+                """
                 CREATE TABLE public.ghostcap_effect_audit (
                     id BIGSERIAL PRIMARY KEY,
+                    commit_order BIGINT NOT NULL UNIQUE,
                     run_id TEXT NOT NULL,
                     call_id TEXT NOT NULL,
                     order_id TEXT NOT NULL,
@@ -206,17 +219,28 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 DECLARE
                     observed_run_id TEXT;
                     observed_call_id TEXT;
+                    observed_commit_order BIGINT;
                 BEGIN
                     observed_run_id := NULLIF(current_setting('ghostcap.run_id', true), '');
                     observed_call_id := NULLIF(current_setting('ghostcap.call_id', true), '');
                     IF observed_run_id IS NULL OR observed_call_id IS NULL THEN
                         RAISE EXCEPTION 'order writes require GHOSTCAP run_id and call_id context';
                     END IF;
+                    -- Updating this singleton row holds a row lock until the
+                    -- transaction commits. This serializes watermark allocation
+                    -- in commit order rather than BIGSERIAL allocation order.
+                    UPDATE public.ghostcap_audit_clock
+                       SET watermark = watermark + 1
+                     WHERE singleton = TRUE
+                    RETURNING watermark INTO observed_commit_order;
+                    IF observed_commit_order IS NULL THEN
+                        RAISE EXCEPTION 'GHOSTCAP audit clock row is missing';
+                    END IF;
                     INSERT INTO public.ghostcap_effect_audit
-                        (run_id, call_id, order_id, before_row, after_row, txid)
+                        (commit_order, run_id, call_id, order_id, before_row, after_row, txid)
                     VALUES
-                        (observed_run_id, observed_call_id, OLD.order_id,
-                         to_jsonb(OLD), to_jsonb(NEW), txid_current());
+                        (observed_commit_order, observed_run_id, observed_call_id,
+                         OLD.order_id, to_jsonb(OLD), to_jsonb(NEW), txid_current());
                     RETURN NEW;
                 END
                 $function$
@@ -229,13 +253,17 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 FOR EACH ROW EXECUTE FUNCTION public.ghostcap_audit_order_changes()
                 """
             )
-            db.execute("REVOKE ALL ON public.orders, public.ghostcap_effect_audit FROM PUBLIC")
-            db.execute("REVOKE ALL ON public.ghostcap_effect_audit FROM ghostcap_app")
+            db.execute(
+                "REVOKE ALL ON public.orders, public.ghostcap_effect_audit, public.ghostcap_audit_clock FROM PUBLIC"
+            )
+            db.execute("REVOKE ALL ON public.ghostcap_effect_audit, public.ghostcap_audit_clock FROM ghostcap_app")
             db.execute("GRANT SELECT ON public.orders TO ghostcap_app, ghostcap_observer")
             db.execute(
                 "GRANT UPDATE (status, refund_status, refund_amount_cents) ON public.orders TO ghostcap_app"
             )
-            db.execute("GRANT SELECT ON public.ghostcap_effect_audit TO ghostcap_observer")
+            db.execute(
+                "GRANT SELECT ON public.ghostcap_effect_audit, public.ghostcap_audit_clock TO ghostcap_observer"
+            )
             db.execute("GRANT EXECUTE ON FUNCTION public.ghostcap_audit_order_changes() TO ghostcap_app")
             db.execute(
                 """
