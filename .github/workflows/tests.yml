@@ -171,8 +171,43 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:11434/api/version
 
-      - name: Pull local coding model
-        run: ollama pull "$GHOSTCAP_OSS_MODEL"
+      - name: Pull local coding model and record immutable digest
+        run: |
+          ollama pull "$GHOSTCAP_OSS_MODEL"
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          model = os.environ["GHOSTCAP_OSS_MODEL"]
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=15) as response:
+              payload = json.load(response)
+          entry = next(
+              (item for item in payload.get("models", [])
+               if item.get("name") == model or item.get("model") == model),
+              None,
+          )
+          if entry is None:
+              raise SystemExit(f"Pulled model {model!r} was not found in Ollama /api/tags")
+          digest = entry.get("digest")
+          if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit("Ollama did not return a full SHA-256 model digest")
+          manifest = {
+              "model_tag": model,
+              "model_digest": digest,
+              "ollama_version": payload.get("models", [{}])[0].get("details", {}).get("format") if not payload.get("version") else payload.get("version"),
+          }
+          Path("artifacts").mkdir(parents=True, exist_ok=True)
+          Path("artifacts/model-manifest.json").write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\\n",
+              encoding="utf-8",
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"GHOSTCAP_MODEL_DIGEST={digest}\\n")
+          print(json.dumps(manifest, indent=2))
+          PY
 
       - name: Start redacted Ollama Responses capture proxy
         run: |
