@@ -25,14 +25,11 @@ from urllib.parse import quote
 
 from .provenance import (
     create_trace_signature,
-    snapshot_sha256,
     verify_run_finalization_receipt,
     verify_trace_signature,
 )
 from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, evaluate
 
-
-_MISSING = object()
 
 
 class CaptureServiceError(RuntimeError):
