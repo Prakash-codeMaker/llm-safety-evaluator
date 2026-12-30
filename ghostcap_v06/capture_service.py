@@ -624,11 +624,21 @@ def score_consumed_evidence(
                 and isinstance(final_coverage, dict)
                 and all(
                     final_coverage.get(field) == per_call_coverage.get(field)
-                    for field in ("source", "scope", "state_path")
+                    for field in (
+                        "source",
+                        "scope",
+                        "state_path",
+                        "database",
+                        "observer_database_role",
+                    )
                 )
                 and final_coverage.get("snapshot_boundary") == "observer_run_finalization"
                 and final_coverage.get("all_calls_completed") is True
                 and final_coverage.get("no_unobserved_audit_rows_since_last_call") is True
+                and final_coverage.get("audit_watermark_before")
+                == per_call_coverage.get("audit_watermark_after")
+                and final_coverage.get("audit_watermark_after")
+                == final_coverage.get("audit_watermark_before")
                 and run_finalization_receipt.get("key_id") == per_call_receipt.get("key_id")
                 and run_finalization_receipt.get("observer_id") == per_call_receipt.get("observer_id")
             )
