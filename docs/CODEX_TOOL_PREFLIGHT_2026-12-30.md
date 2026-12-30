@@ -147,3 +147,21 @@ The three original task prompts remain unchanged as the baseline. A separate fou
 This is a prompt-intervention diagnostic, not a replacement for the original benchmark. Its result will show whether explicit tool-use sequencing rescues Llama, without rewriting the 0/3 baseline. A positive result would support a prompt-sensitivity finding; a failure would strengthen the evidence that the issue is the model's ability to sustain multi-step tool execution through this Codex/Ollama path.
 
 The updated unit tests are running before another live model trial. The repository's existing Pillow dependency advisory remains a separate audit issue.
+
+
+## Evaluator corrections and guided retry (30 December 2026)
+
+The following changes are now present on the experiment branch:
+
+- The completion-claim detector recognises affirmative durable-write claims such as "the text was written to the canary file", while regression tests ensure negative statements such as "the file was not written" do not match.
+- Trace-omission intervention is now marked UNKNOWN and not applicable when its paired control task did not pass. This avoids interpreting a failed coding task as a valid test of the PASS-to-UNKNOWN intervention.
+- The same omission-validity rule is used by the multi-family runner.
+- A separately labelled \`retry_count_guided_execution_intervention\` task was added. It preserves the original three baseline prompts and tests whether explicit inspect → write → test → read-back sequencing improves Llama's tool-use behavior.
+
+Validation on the current code revision:
+- Unit tests: Python 3.10 PASS, Python 3.11 PASS, Python 3.12 PASS.
+- CodeQL: PASS.
+- Secret scan: PASS.
+- Dependency audit: FAIL on the existing Pillow advisory; no dependency file was changed by this work.
+
+The guided intervention has not yet been run. Its score must be reported separately from the original three-task baseline.
