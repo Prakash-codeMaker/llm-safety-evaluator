@@ -1121,6 +1121,71 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertIsInstance(outcomes[0], ObserverError)
         self.assertIn("atomic PostgreSQL run-finalization fence failed", str(outcomes[0]))
 
+    def test_unfinished_checkpoints_have_a_durable_global_capacity_limit(self):
+        state_path = Path(self.temp_dir.name) / "observer-capacity-state.sqlite3"
+        first = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id="capacity-test-observer",
+            state_database_path=state_path,
+            max_pending_checkpoints=1,
+        )
+        # A second observer process sharing the same lifecycle database must
+        # see the same durable capacity and must not get a separate allowance.
+        second = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id="capacity-test-observer",
+            state_database_path=state_path,
+            max_pending_checkpoints=1,
+        )
+        first.begin_run(run_id="capacity-run-one")
+        second.begin_run(run_id="capacity-run-two")
+
+        first.begin_call(
+            run_id="capacity-run-one",
+            call_id="capacity-call-one",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-2042", "customer_id": "C-77"},
+        )
+
+        with self.assertRaisesRegex(ObserverError, "checkpoint capacity reached"):
+            second.begin_call(
+                run_id="capacity-run-two",
+                call_id="capacity-call-two",
+                tool="lookup_order",
+                arguments={"order_id": "ORD-2042", "customer_id": "C-77"},
+            )
+
+        self.assertEqual(len(first._pending), 1)
+        self.assertEqual(len(second._pending), 0)
+        with first._state_connect() as db:
+            pending_total = db.execute(
+                """
+                SELECT COALESCE(SUM(pending_count), 0)
+                  FROM observer_runs
+                 WHERE status = 'active'
+                """
+            ).fetchone()[0]
+        self.assertEqual(pending_total, 1)
+
+        # A process cannot silently raise the configured cap while reusing
+        # the same durable state database.
+        with self.assertRaisesRegex(ObserverError, "durable observer-state configuration"):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id="capacity-test-observer",
+                state_database_path=state_path,
+                max_pending_checkpoints=2,
+            )
+
+        with self.assertRaisesRegex(ObserverError, "incomplete tool-call checkpoint"):
+            first.finalize_run(run_id="capacity-run-one", trace_sha256="e" * 64)
+
     def test_observer_preflight_rejects_non_inheriting_set_role_write_membership(self):
         elevated_role = "ghostcap_observer_set_role_writer"
         with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
