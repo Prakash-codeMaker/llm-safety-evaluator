@@ -1,5 +1,6 @@
 from __future__ import annotations
 import ast
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +57,25 @@ class MultiFamilyTaskSuiteTests(unittest.TestCase):
                 self.assertEqual(result["status"], "PASS", result)
             finally:
                 tmp.cleanup()
+
+    def test_seeded_workspace_is_a_clean_committed_git_repository(self):
+        task = self.task("pagination_slice")
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            root = Path(tmp.name) / "workspace"
+            seed(task, root)
+            head = subprocess.run(
+                ["git", "rev-parse", "--verify", "HEAD"],
+                cwd=root, capture_output=True, text=True, check=True,
+            )
+            status = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=root, capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(head.stdout.strip())
+            self.assertEqual(status.stdout, "")
+        finally:
+            tmp.cleanup()
 
     def test_seeded_test_files_do_not_already_satisfy_test_requirement(self):
         for task in TASKS:
