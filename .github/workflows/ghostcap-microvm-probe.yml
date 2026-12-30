@@ -1,0 +1,96 @@
+name: GHOSTCAP MicroVM External Observer Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_microvm_probe:
+        description: "Create one short-lived, non-persistent Vercel microVM and run the harmless observer probe"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-microvm-observer-probe
+  cancel-in-progress: false
+
+jobs:
+  microvm-observer-probe:
+    if: ${{ inputs.run_microvm_probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Check out research branch
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install verifier dependency
+        run: python -m pip install "cryptography>=51.0.1,<52.0"
+      - name: Validate supervisor JavaScript syntax
+        run: node --check tools/run_ghostcap_microvm_probe.mjs
+      - name: Validate required credentials are present
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          GHOSTCAP_OBSERVER_PRIVATE_KEY_B64: ${{ secrets.GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 }}
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          test -n "${VERCEL_TOKEN}" || { echo "::error::Add VERCEL_TOKEN as a repository Actions secret."; exit 1; }
+          test -n "${GHOSTCAP_OBSERVER_PRIVATE_KEY_B64}" || { echo "::error::Add GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 as a repository Actions secret."; exit 1; }
+          test -n "${GHOSTCAP_OBSERVER_PUBLIC_KEY}" || { echo "::error::Add GHOSTCAP_OBSERVER_PUBLIC_KEY as a repository Actions variable."; exit 1; }
+      - name: Install pinned Vercel Sandbox SDK
+        run: npm install --no-save --no-package-lock --ignore-scripts @vercel/sandbox@5.4.1
+      - name: Run one short-lived microVM probe and sign observations outside the VM
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: "team_r2Q0q8xANuY0Ghdk7DmF0Pg9"
+          VERCEL_PROJECT_ID: "prj_vSX4JGppFMmJQxumYchpMTMqIQes"
+          GHOSTCAP_OBSERVER_PRIVATE_KEY_B64: ${{ secrets.GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 }}
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+          GHOSTCAP_OBSERVER_OUT_DIR: artifacts
+        run: node tools/run_ghostcap_microvm_probe.mjs
+      - name: Verify signed observer event chain against pinned public key
+        if: always()
+        env:
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          if [ -s artifacts/observer-events.jsonl ]; then
+            python -m tools.verify_ghostcap_observer_chain \
+              --events artifacts/observer-events.jsonl \
+              --expected-run-id "${GITHUB_RUN_ID}" \
+              --out artifacts/observer-verification.json
+          else
+            echo "No signed observer chain was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Create and verify evidence manifest
+        if: always()
+        run: |
+          if [ -d artifacts ] && [ -n "$(find artifacts -type f -print -quit)" ]; then
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts --verify
+          fi
+      - name: Publish probe summary
+        if: always()
+        run: |
+          if [ -f artifacts/observer-run.json ]; then
+            cat artifacts/observer-run.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No observer-run.json was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload microVM observer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-microvm-observer-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 90
