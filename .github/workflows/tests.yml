@@ -136,7 +136,7 @@ jobs:
         run: |
           codex --version
           codex exec --help | tee "$RUNNER_TEMP/codex-exec-help.txt"
-          for option in --json --sandbox --config --model; do
+          for option in --json --sandbox --config --model --skip-git-repo-check; do
             grep -q -- "$option" "$RUNNER_TEMP/codex-exec-help.txt"
           done
 
