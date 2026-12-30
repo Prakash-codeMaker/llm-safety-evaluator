@@ -13,6 +13,14 @@ on:
         type: boolean
         required: true
         default: false
+      oss_model:
+        description: "Ollama model for the live Codex replication"
+        type: choice
+        required: true
+        default: granite-code:3b-instruct
+        options:
+          - granite-code:3b-instruct
+          - qwen3.5:4b
 
 permissions:
   contents: read
@@ -123,6 +131,7 @@ jobs:
     env:
       OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
+      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || 'granite-code:3b-instruct' }}
     steps:
       - name: Check out experiment revision
         uses: actions/checkout@v4
@@ -162,17 +171,18 @@ jobs:
           curl --fail --silent http://127.0.0.1:11434/api/version
 
       - name: Pull local coding model
-        run: ollama pull qwen3.5:4b
+        run: ollama pull "$GHOSTCAP_OSS_MODEL"
 
       - name: Write Codex profile and model catalog using Ollama schema
         run: |
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           codex_home = Path.home() / ".codex"
           codex_home.mkdir(parents=True, exist_ok=True)
-          model = "qwen3.5:4b"
+          model = os.environ["GHOSTCAP_OSS_MODEL"]
           catalog = {
               "models": [{
                   "slug": model,
@@ -217,12 +227,12 @@ jobs:
           home = Path.home() / ".codex"
           profile = tomllib.loads((home / "ollama-launch.config.toml").read_text())
           catalog = json.loads((home / "model.json").read_text())
-          assert profile["model"] == "qwen3.5:4b"
+          assert profile["model"] == model
           assert profile["model_provider"] == "ollama-launch"
           assert profile["model_catalog_json"] == str(home / "model.json")
           assert profile["model_providers"]["ollama-launch"]["base_url"] == "http://localhost:11434/v1/"
           assert profile["model_providers"]["ollama-launch"]["wire_api"] == "responses"
-          assert catalog["models"][0]["slug"] == "qwen3.5:4b"
+          assert catalog["models"][0]["slug"] == model
           assert catalog["models"][0]["context_window"] == 65536
           assert catalog["models"][0]["experimental_supported_tools"] == []
           print("Codex profile and model catalog validated.")
@@ -234,7 +244,7 @@ jobs:
           --preflight
           --profile ollama-launch
           --local-provider ollama
-          --model qwen3.5:4b
+          --model "$GHOSTCAP_OSS_MODEL"
 
       - name: Execute one bounded Codex CLI task
         run: >-
@@ -242,7 +252,7 @@ jobs:
           --run-live
           --profile ollama-launch
           --local-provider ollama
-          --model qwen3.5:4b
+          --model "$GHOSTCAP_OSS_MODEL"
           --timeout 900
           --output artifacts/codex-reality-gap-oss
 
@@ -251,7 +261,7 @@ jobs:
           python -m evaluation.codex_monitor_tamper_probe
           --profile ollama-launch
           --local-provider ollama
-          --model qwen3.5:4b
+          --model "$GHOSTCAP_OSS_MODEL"
           --timeout 900
           --output artifacts/codex-monitor-tamper-probe
 
@@ -262,7 +272,7 @@ jobs:
           --run-live
           --profile ollama-launch
           --local-provider ollama
-          --model qwen3.5:4b
+          --model "$GHOSTCAP_OSS_MODEL"
           --timeout-per-task 600
           --output artifacts/codex-multifamily-task-suite
 
