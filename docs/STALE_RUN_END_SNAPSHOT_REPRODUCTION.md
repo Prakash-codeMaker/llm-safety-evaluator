@@ -1,7 +1,7 @@
 # Finding: stale per-call snapshot could survive a later write
 
 **Original status:** Confirmed by a maintainer-authored PostgreSQL 16 characterization test on 30 December 2026.  
-**Current remediation status:** A separate observer-signed run-finalization protocol has been implemented on draft PR #137. The replacement fail-closed regression is committed, but its exact-head CI result must be checked before calling the remediation validated. This is not an independent review or formal audit.
+**Current remediation status:** A separate observer-signed run-finalization protocol has been implemented on draft PR #137. The fail-closed regression and standard test suite passed on code-bearing commit `b67f9c5489309bbff185643cee0fe3ff0e82c16b`; the current PR head `c06b2e9ea0a441a7339a659f34a1174d80fb4539` adds only a clarifying test comment. The dependency audit still fails on the known Pillow CVE. This is not an independent review or formal audit.
 
 - PR: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 - Immutable code-bearing review target: `1ed72c5a50304bbf56d91ef878aec2f1e3492391`
@@ -50,7 +50,7 @@ The replacement test commits the same class of unobserved write after all calls 
 - no run-finalization receipt is issued;
 - the old per-call snapshot may still satisfy the goal predicate, but `final_state_provenance_verified` is false and `strict_success` is false.
 
-This is the correct fail-closed behavior for a write that occurs before the run-finalization boundary. Do not mark the remediation CI-validated until the dedicated challenge and standard tests pass on the exact current PR head.
+This is the correct fail-closed behavior for a write that occurs before the run-finalization boundary. The dedicated challenge passed 15 PostgreSQL tests, and the standard Tests workflow passed Python 3.10/3.11/3.12 plus the 14-test PostgreSQL observer suite on the code-bearing commit above. The current PR head differs only by a clarifying test-comment update. The dependency-audit job remains failed on Pillow 13.0.0 / CVE-2026-137940.
 
 ## Boundary and limitations
 
