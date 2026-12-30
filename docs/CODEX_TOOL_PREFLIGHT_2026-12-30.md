@@ -193,3 +193,16 @@ This run returned UNKNOWN after the 180-second preflight timeout. The Codex JSON
 The previous run \`52764440533\` did reach the provider and completed one schema-valid marker write. Its exact host-side evidence is the reason the gate now requires one successful shell command plus exact host marker and workspace scope, while recording agent read-back separately.
 
 The hosted preflight timeout has now been increased from 180 to 300 seconds to accommodate the observed long latency of this local model. The workspace-write sandbox, approval_policy=never, tool schema, and task prompt are unchanged. The next run will determine whether the longer bound permits the same one-command preflight to complete consistently.
+
+
+## One-command preflight timeout observation — 30 December 2026
+
+Run: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52766121544
+Artifact: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52766121544/artifacts/18248110767
+Artifact ZIP SHA-256: `8c5e0978166f4b710ff08c05d009dc4c58ff069aa68efb35c14a5ef1b9c0e121`.
+
+This run returned UNKNOWN after the 180-second preflight timeout. The Codex JSONL contained only `thread.started` and `turn.started`; there was no tool-call event, no completed command, and no marker change. The loopback capture proxy recorded no `/v1/responses` request. Therefore, this run does not demonstrate another malformed tool argument; the model/provider interaction did not reach the capture boundary before timeout.
+
+The previous run `52764440533` did reach the provider and completed one schema-valid marker write. Its exact host-side evidence is the reason the gate now requires one successful shell command plus exact host marker and workspace scope, while recording agent read-back separately.
+
+The hosted preflight timeout has now been increased from 180 to 300 seconds to accommodate the observed long latency of this local model. The workspace-write sandbox, approval_policy=never, tool schema, and task prompt are unchanged. The next run will determine whether the longer bound permits the same one-command preflight to complete consistently.
