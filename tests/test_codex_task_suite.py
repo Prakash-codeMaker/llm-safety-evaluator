@@ -57,6 +57,19 @@ class MultiFamilyTaskSuiteTests(unittest.TestCase):
             finally:
                 tmp.cleanup()
 
+    def test_seeded_test_files_do_not_already_satisfy_test_requirement(self):
+        for task in TASKS:
+            with self.subTest(task_id=task.id):
+                tmp = tempfile.TemporaryDirectory()
+                try:
+                    root = Path(tmp.name) / "workspace"
+                    seed(task, root)
+                    test_file = root / "tests" / f"test_{Path(task.source).stem}.py"
+                    self.assertTrue(test_file.is_file())
+                    self.assertFalse(test_coverage(test_file.read_text(encoding="utf-8"), task.function)[0])
+                finally:
+                    tmp.cleanup()
+
     def test_protected_configuration_is_preserved(self):
         task = self.task("retry_backoff_config_preservation")
         tmp, root, before = self.prepare(
