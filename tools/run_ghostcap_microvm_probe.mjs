@@ -19,15 +19,24 @@ function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function canonicalize(value) {
-  if (Array.isArray(value)) return value.map(canonicalize);
+function canonicalize(value, location = "$") {
+  if (Array.isArray(value)) {
+    return value.map((item, index) => canonicalize(item, `${location}[${index}]`));
+  }
   if (value && typeof value === "object") {
+    const keys = Object.keys(value);
+    if (keys.some((key) => !/^[\\x00-\\x7f]*$/.test(key))) {
+      throw new Error(`Observer event object keys must be ASCII at ${location}`);
+    }
     return Object.fromEntries(
-      Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]),
+      keys.sort().map((key) => [key, canonicalize(value[key], `${location}.${key}`)]),
     );
   }
-  if (typeof value === "number" && !Number.isFinite(value)) {
-    throw new Error("Non-finite numbers are not permitted in observer events");
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new Error(`Observer event numbers must be safe integers at ${location}`);
+  }
+  if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+    throw new Error(`Unsupported observer event value at ${location}`);
   }
   return value;
 }
