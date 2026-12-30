@@ -32,9 +32,11 @@ def _snapshot_files(root: Path) -> list[dict[str, Any]]:
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
             raise ValueError(f"symlink is not allowed in evidence bundle: {path.relative_to(root).as_posix()}")
-        if not path.is_file() or path.name in {MANIFEST_NAME, DIGEST_NAME}:
+        if not path.is_file():
             continue
         relative = path.relative_to(root).as_posix()
+        if relative in {MANIFEST_NAME, DIGEST_NAME}:
+            continue
         data = path.read_bytes()
         entries.append({
             "path": relative,
