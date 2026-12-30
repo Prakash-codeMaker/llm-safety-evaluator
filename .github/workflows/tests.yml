@@ -441,6 +441,7 @@ jobs:
             artifacts/codex-multifamily-task-suite/
             artifacts/codex-tool-preflight/
             artifacts/ollama-responses-capture/
+            artifacts/model-manifest.json
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
