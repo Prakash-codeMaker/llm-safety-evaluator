@@ -558,9 +558,14 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 db.execute(
                     "UPDATE public.orders SET status = 'cancelled' WHERE order_id = 'ORD-2042'"
                 )
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.observer_dsn) as db:
+                db.execute("UPDATE public.ghostcap_audit_clock SET watermark = watermark + 1")
         with self.psycopg.connect(self.app_dsn) as db:
             with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
                 db.execute("SELECT * FROM public.ghostcap_effect_audit")
+            with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                db.execute("UPDATE public.ghostcap_audit_clock SET watermark = watermark + 1")
 
     def test_audit_clock_serializes_concurrent_writers_in_commit_order(self):
         first_written = threading.Event()
