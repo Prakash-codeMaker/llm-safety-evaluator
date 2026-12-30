@@ -1,6 +1,6 @@
 # GHOSTCAP run-finalization protocol
 
-**Status:** Draft PR #137 now adds a database-side finalization fence and two new PostgreSQL race regressions. Validation of the updated code is pending on the current branch head. Earlier versions passed the PostgreSQL and Python CI suites, with the dependency audit failing on the unresolved Pillow 13.0.0 / CVE-2026-137940 advisory. This is a bounded reference protocol, not a production certification.
+**Status:** Draft PR #137 includes the database-side finalization fence and a direct-only observer-role preflight. The `SET ROLE` regression is committed; exact-head CI validation is pending. Earlier versions passed the PostgreSQL and Python CI suites, with the dependency audit failing on the unresolved Pillow 13.0.0 / CVE-2026-137940 advisory. This is a bounded reference protocol, not a production certification.
 
 ## Why a second observer receipt is necessary
 
@@ -64,6 +64,12 @@ The finalization payload is signed with the observer's Ed25519 key and includes:
 
 The observer stores the final receipt and snapshot in a local SQLite state database. Repeating finalization for the same run and trace returns the same receipt. Attempting to finalize the run against another trace, open a new call after finalization, or reopen the same run ID is rejected. The state database must be on durable protected storage and retained with the observer's trust configuration; losing or rolling it back weakens the one-time lifecycle guarantee and must be treated as a trust-boundary incident.
 
+## Observer login-role requirements
+
+The observer must connect directly as its dedicated login role (`session_user = current_user`). That login must have no membership in any other PostgreSQL role, including non-inheriting memberships with `SET TRUE` or memberships with `ADMIN OPTION`. It must not be superuser, have CREATEROLE/CREATEDB/REPLICATION/BYPASSRLS attributes, own the observer's security-definer routines or schema, or hold direct mutation/trigger privileges on the monitored and evidence tables. Grant only the explicit SELECT permissions and the narrowly scoped finalization-function EXECUTE permission.
+
+The preflight deliberately rejects all role memberships rather than attempting to infer whether a membership is harmless today. This prevents a role-switch path from becoming privileged after a later grant and keeps the observer's effective authority auditable. The PostgreSQL integration regression creates a `NOINHERIT, SET TRUE` membership, demonstrates that `SET ROLE` exposes UPDATE, and requires observer startup to reject that identity.
+
 ## What is guaranteed—and what is not
 
 For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. The trigger increments a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit insert. That row lock is held until commit, serializing watermark allocation in commit order so a later-committing transaction cannot reveal an audit entry behind a previously observed `BIGSERIAL` maximum. The observer persists the clock watermark at run start and after each verified call. A change outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.
@@ -88,6 +94,7 @@ The PostgreSQL 16 integration suite covers:
 - a write already holding the audit-clock lock makes finalization wait and then fail closed after the watermark advances;
 - a write after run start but before the first call;
 - fabricated lookup result, over-refund, role privileges, trigger attribution, and checkpoint replay;
+- observer startup rejection of a non-inheriting `SET ROLE` membership that exposes UPDATE privileges;
 - the SQLite capture-service test fixture creating a trace-bound test run-final receipt and rejecting missing or tampered per-call receipts.
 
 A green test run is maintainer-run evidence for this bounded fixture. It is not an independent security review.
