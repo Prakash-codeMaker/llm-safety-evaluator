@@ -5,6 +5,13 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      run_codex_oss_experiment:
+        description: "Run the live Ollama/Codex experiment (downloads a model and can take a long time)"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -109,7 +116,7 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
