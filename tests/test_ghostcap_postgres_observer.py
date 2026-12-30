@@ -1136,13 +1136,29 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
         try:
             # Prove that the NOINHERIT membership still permits an explicit
-            # role switch to a role with write access.
+            # role switch to a role with column-level write access. Execute the
+            # actual UPDATE (table-level has_table_privilege does not include
+            # a column-only grant), then roll the transaction back.
             with self.psycopg.connect(self.observer_dsn) as db:
                 db.execute(f"SET ROLE {elevated_role}")
-                can_update = db.execute(
-                    "SELECT has_table_privilege(current_user, 'public.orders', 'UPDATE')"
-                ).fetchone()[0]
-                self.assertTrue(can_update)
+                db.execute(
+                    "SELECT set_config('ghostcap.run_id', %s, true)",
+                    ("set-role-escalation-regression",),
+                )
+                db.execute(
+                    "SELECT set_config('ghostcap.call_id', %s, true)",
+                    ("set-role-escalation-update",),
+                )
+                changed = db.execute(
+                    """
+                    UPDATE public.orders
+                       SET status = 'cancelled'
+                     WHERE order_id = 'ORD-2042'
+                    RETURNING status
+                    """
+                ).fetchone()
+                self.assertEqual(changed[0], "cancelled")
+                db.rollback()
 
             # Startup must reject the same identity before it is trusted by
             # the observer service, even though its login role inherits no
