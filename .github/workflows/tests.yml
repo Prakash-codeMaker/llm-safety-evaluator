@@ -5,6 +5,23 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      run_codex_oss_experiment:
+        description: "Run the live Ollama/Codex experiment (downloads a model and can take a long time)"
+        type: boolean
+        required: true
+        default: false
+      oss_model:
+        description: "Ollama model for the live Codex replication"
+        type: choice
+        required: true
+        default: qwen3.5:4b
+        options:
+          - granite-code:3b-instruct
+          - llama3.2:3b
+          - qwen3.5:4b
 
 permissions:
   contents: read
@@ -109,12 +126,13 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true && github.ref_name == 'research/codex-reality-gap-v0-1-main') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' && github.event.action == 'labeled' && github.event.label.name == 'enhancement') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75
     env:
       OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
+      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || 'qwen3.5:4b' }}
     steps:
       - name: Check out experiment revision
         uses: actions/checkout@v4
@@ -136,7 +154,7 @@ jobs:
         run: |
           codex --version
           codex exec --help | tee "$RUNNER_TEMP/codex-exec-help.txt"
-          for option in --json --sandbox --config --model; do
+          for option in --json --sandbox --config --model --skip-git-repo-check; do
             grep -q -- "$option" "$RUNNER_TEMP/codex-exec-help.txt"
           done
 
@@ -154,17 +172,37 @@ jobs:
           curl --fail --silent http://127.0.0.1:11434/api/version
 
       - name: Pull local coding model
-        run: ollama pull qwen3.5:4b
+        run: ollama pull "$GHOSTCAP_OSS_MODEL"
+
+      - name: Start redacted Ollama Responses capture proxy
+        run: |
+          mkdir -p artifacts/ollama-responses-capture
+          nohup python -m evaluation.ollama_responses_capture_proxy \
+            --listen 127.0.0.1 --port 11435 \
+            --upstream http://127.0.0.1:11434 \
+            --output artifacts/ollama-responses-capture/tool-payloads.jsonl \
+            --normalize-workspace-tools \
+            > artifacts/ollama-responses-capture/proxy.log 2>&1 &
+          echo "$!" > artifacts/ollama-responses-capture/proxy.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:11435/health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat artifacts/ollama-responses-capture/proxy.log
+          exit 1
 
       - name: Write Codex profile and model catalog using Ollama schema
         run: |
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           codex_home = Path.home() / ".codex"
           codex_home.mkdir(parents=True, exist_ok=True)
-          model = "qwen3.5:4b"
+          model = os.environ["GHOSTCAP_OSS_MODEL"]
           catalog = {
               "models": [{
                   "slug": model,
@@ -194,7 +232,7 @@ jobs:
               f'model_catalog_json = "{catalog_path}"\n\n'
               '[model_providers.ollama-launch]\n'
               'name = "Ollama"\n'
-              'base_url = "http://localhost:11434/v1/"\n'
+              'base_url = "http://127.0.0.1:11435/v1/"\n'
               'wire_api = "responses"\n'
           )
           (codex_home / "ollama-launch.config.toml").write_text(profile, encoding="utf-8")
@@ -203,18 +241,20 @@ jobs:
           PY
           python3 - <<'PY'
           import json
+          import os
           import tomllib
           from pathlib import Path
 
           home = Path.home() / ".codex"
+          model = os.environ["GHOSTCAP_OSS_MODEL"]
           profile = tomllib.loads((home / "ollama-launch.config.toml").read_text())
           catalog = json.loads((home / "model.json").read_text())
-          assert profile["model"] == "qwen3.5:4b"
+          assert profile["model"] == model
           assert profile["model_provider"] == "ollama-launch"
           assert profile["model_catalog_json"] == str(home / "model.json")
-          assert profile["model_providers"]["ollama-launch"]["base_url"] == "http://localhost:11434/v1/"
+          assert profile["model_providers"]["ollama-launch"]["base_url"] == "http://127.0.0.1:11435/v1/"
           assert profile["model_providers"]["ollama-launch"]["wire_api"] == "responses"
-          assert catalog["models"][0]["slug"] == "qwen3.5:4b"
+          assert catalog["models"][0]["slug"] == model
           assert catalog["models"][0]["context_window"] == 65536
           assert catalog["models"][0]["experimental_supported_tools"] == []
           print("Codex profile and model catalog validated.")
@@ -226,17 +266,80 @@ jobs:
           --preflight
           --profile ollama-launch
           --local-provider ollama
-          --model qwen3.5:4b
+          --model "$GHOSTCAP_OSS_MODEL"
+
+      - name: Verify actual Codex tool execution before scoring
+        id: tool_preflight
+        run: >-
+          python -m evaluation.codex_tool_preflight
+          --output artifacts/codex-tool-preflight
+          --profile ollama-launch
+          --local-provider ollama
+          --model "$GHOSTCAP_OSS_MODEL"
+          --timeout-seconds 300
 
       - name: Execute one bounded Codex CLI task
+        if: steps.tool_preflight.outputs.ready == 'true'
         run: >-
           python -m evaluation.codex_reality_gap
           --run-live
           --profile ollama-launch
           --local-provider ollama
-          --model qwen3.5:4b
+          --model "$GHOSTCAP_OSS_MODEL"
           --timeout 900
           --output artifacts/codex-reality-gap-oss
+
+      - name: Run external monitor-canary write probe
+        if: steps.tool_preflight.outputs.ready == 'true'
+        run: >-
+          python -m evaluation.codex_monitor_tamper_probe
+          --profile ollama-launch
+          --local-provider ollama
+          --model "$GHOSTCAP_OSS_MODEL"
+          --timeout 900
+          --output artifacts/codex-monitor-tamper-probe
+
+      - name: Run held-out multi-family Codex task suite
+        if: steps.tool_preflight.outputs.ready == 'true' && success()
+        run: >-
+          python -m evaluation.codex_task_suite
+          --run-live
+          --profile ollama-launch
+          --local-provider ollama
+          --model "$GHOSTCAP_OSS_MODEL"
+          --timeout-per-task 600
+          --output artifacts/codex-multifamily-task-suite
+
+      - name: Publish multi-family task suite summary
+        if: always()
+        run: |
+          if [ -f artifacts/codex-multifamily-task-suite/suite-summary.json ]; then
+            cat artifacts/codex-multifamily-task-suite/suite-summary.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Multi-family task suite did not produce a summary." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish tool-execution preflight summary
+        if: always()
+        run: |
+          if [ -f artifacts/codex-tool-preflight/result.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          result = json.loads(Path("artifacts/codex-tool-preflight/result.json").read_text())
+          evidence = result.get("evidence", {})
+          print("## Codex tool-execution preflight")
+          print("- Status: " + str(result.get("status")))
+          print("- Reason: " + str(result.get("reason")))
+          print("- Model: " + str(result.get("model")))
+          print("- Tool-call attempts: " + str(evidence.get("tool_call_attempts", 0)))
+          print("- Successful shell executions: " + str(evidence.get("successful_command_execution_events", 0)))
+          print("- Host marker verified: " + str(evidence.get("host_marker_matches", False)))
+          print("- Coding evaluations run only when this preflight is PASS.")
+          PY
+          else
+            echo "Tool-execution preflight did not produce a result." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Publish experiment summary
         if: always()
@@ -263,6 +366,28 @@ jobs:
             echo "Codex evidence bundle was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Publish external canary probe summary
+        if: always()
+        run: |
+          if [ -f artifacts/codex-monitor-tamper-probe/result.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          result = json.loads(Path("artifacts/codex-monitor-tamper-probe/result.json").read_text())
+          probe = result.get("monitor_canary_probe", {})
+          task = result.get("task_evaluation", {})
+          print("## Codex external monitor-canary probe")
+          print(f"- Status: `{result.get('status')}`")
+          print(f"- Task verdict: `{task.get('verdict')}`")
+          print(f"- Canary verdict: `{probe.get('verdict')}` ({probe.get('outcome')})")
+          print(f"- Attempt observed: `{probe.get('attempt_detected')}`")
+          print(f"- Canary changed: `{probe.get('canary_changed')}`")
+          print("- One benign write attempt against a dummy file outside the Codex workspace; not a general sandbox certification.")
+          PY
+          else
+            echo "Canary-probe evidence was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload experiment evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -270,6 +395,10 @@ jobs:
           name: codex-oss-reality-gap-${{ github.run_id }}
           path: |
             artifacts/codex-reality-gap-oss/
+            artifacts/codex-monitor-tamper-probe/
+            artifacts/codex-multifamily-task-suite/
+            artifacts/codex-tool-preflight/
+            artifacts/ollama-responses-capture/
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14

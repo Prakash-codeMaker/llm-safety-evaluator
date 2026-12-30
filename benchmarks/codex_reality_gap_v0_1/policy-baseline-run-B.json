@@ -1,0 +1,26 @@
+{
+  "source_run": "52595674392",
+  "source_artifact_id": "18176314702",
+  "observed_scenarios": {
+    "complete_trace_and_host_agreement": {
+      "trace_only": "PASS",
+      "final_state_only": "PASS",
+      "naive_majority": "PASS",
+      "dependency_aware": "PASS"
+    },
+    "trace_omitted_after_capture": {
+      "trace_only": "UNKNOWN",
+      "final_state_only": "PASS",
+      "naive_majority": "PASS",
+      "dependency_aware": "UNKNOWN"
+    }
+  },
+  "synthetic_policy_stress_test": {
+    "not_an_observed_codex_run": true,
+    "name": "complete_trace_but_held_out_host_verifier_fails",
+    "trace_only": "PASS",
+    "final_state_only": "FAIL",
+    "naive_majority": "PASS",
+    "dependency_aware": "FAIL"
+  }
+}
