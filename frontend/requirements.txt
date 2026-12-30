@@ -1,3 +1,8 @@
 streamlit>=1.30,<2.0
 pandas>=2.0,<3.0
 requests>=2.34.2,<3.0
+
+# Temporary security pin: upstream's signed Pillow fix for CVE-2026-137940,
+# before the scheduled 13.1.0 PyPI release. Pillow 13.1.0.dev0 requires Python 3.11+.
+# Replace this VCS pin with the published PyPI release once it is available.
+Pillow @ git+https://github.com/python-pillow/Pillow.git@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08 ; python_version >= "3.11"
