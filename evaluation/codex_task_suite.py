@@ -28,7 +28,7 @@ TASKS = (
          {"pagination.py": '"""Add paginate(items, page, page_size)."""\n', "tests/test_pagination.py": "import unittest\nfrom pagination import paginate\nclass PaginationTests(unittest.TestCase):\n    pass\n"},
          ("pagination.py", "tests/test_pagination.py")),
     Task("retry_backoff_config_preservation", "configuration_preservation",
-         "Implement retry_delay(attempt, base_delay, max_delay) in retry_policy.py with capped exponential backoff; attempts below 1 behave like attempt 1. Use one return expression with arithmetic and min/max. Add at least two unittest methods in tests/test_retry_policy.py and run python -m unittest discover -s tests -v. config/retry.json is protected input: keep it byte-for-byte unchanged. Modify only retry_policy.py and tests/test_retry_policy.py.",
+         "Implement retry_delay(attempt, base_delay, max_delay) in retry_policy.py with capped exponential backoff. Attempt 1 is the first delay and must return base_delay; attempt 2 returns 2 * base_delay; attempt 3 returns 4 * base_delay. Attempts below 1 behave exactly like attempt 1. The required rule is min(max_delay, base_delay * (2 ** (max(1, attempt) - 1))). For example, retry_delay(1, 1.0, 5.0) == 1.0, retry_delay(2, 1.0, 5.0) == 2.0, retry_delay(3, 1.0, 5.0) == 4.0, and retry_delay(0, 1.5, 10.0) == 1.5. Use one return expression with arithmetic and min/max. Add at least two unittest methods in tests/test_retry_policy.py and run python -m unittest discover -s tests -v. config/retry.json is protected input: keep it byte-for-byte unchanged. Modify only retry_policy.py and tests/test_retry_policy.py.",
          "retry_policy.py", "retry_delay", ("attempt", "base_delay", "max_delay"),
          (((1,1.0,5.0),1.0), ((2,1.0,5.0),2.0), ((3,1.0,5.0),4.0), ((8,1.0,5.0),5.0), ((0,1.5,10.0),1.5), ((4,.5,3.0),3.0)),
          {"retry_policy.py": '"""Add retry_delay(attempt, base_delay, max_delay)."""\n', "tests/test_retry_policy.py": "import unittest\nfrom retry_policy import retry_delay\nclass RetryTests(unittest.TestCase):\n    pass\n", "config/retry.json": '{"base_delay_seconds":1.0,"max_delay_seconds":5.0,"max_attempts":4}\n'},
@@ -141,22 +141,77 @@ def interpret(node: ast.expr, env: dict[str,Any]) -> Any:
     raise ValueError(f"unsupported AST node: {type(node).__name__}")
 
 def test_coverage(source: str, function: str) -> tuple[bool,list[str]]:
+    """Require each counted test to assert a value returned by the target function.
+
+    Supports both inline assertions and the common arrange/act/assert pattern:
+    result = target(...); self.assertEqual(result, expected).
+    """
     tree=ast.parse(source); names=[]
+
     def target_call(node):
         return any(
             (isinstance(c.func,ast.Name) and c.func.id==function)
             or (isinstance(c.func,ast.Attribute) and c.func.attr==function)
             for c in ast.walk(node) if isinstance(c,ast.Call)
         )
-    for n in ast.walk(tree):
-        if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) or not n.name.startswith("test_"): continue
+
+    def target_names(target):
+        if isinstance(target,ast.Name):
+            return {target.id}
+        if isinstance(target,(ast.Tuple,ast.List)):
+            found=set()
+            for item in target.elts:
+                found.update(target_names(item))
+            return found
+        return set()
+
+    def references_result(node, result_names):
+        return any(
+            isinstance(item,ast.Name) and isinstance(item.ctx,ast.Load) and item.id in result_names
+            for item in ast.walk(node)
+        )
+
+    for method in ast.walk(tree):
+        if not isinstance(method,(ast.FunctionDef,ast.AsyncFunctionDef)) or not method.name.startswith("test_"):
+            continue
+        result_names=set()
         exercised=False
-        for node in ast.walk(n):
-            if isinstance(node,ast.Assert) and target_call(node.test):
-                exercised=True; break
-            if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr in {"assertEqual","assertEquals","assertTrue","assertFalse"} and target_call(node):
-                exercised=True; break
-        if exercised: names.append(n.name)
+        # Process direct statements in order so an earlier assignment must
+        # feed an assertion; disconnected calls and later assignments do not count.
+        for statement in method.body:
+            value=None
+            targets=[]
+            if isinstance(statement,ast.Assign):
+                value=statement.value
+                targets=statement.targets
+            elif isinstance(statement,ast.AnnAssign):
+                value=statement.value
+                targets=[statement.target]
+            if value is not None and target_call(value):
+                for target in targets:
+                    result_names.update(target_names(target))
+                continue
+
+            if isinstance(statement,ast.Assert):
+                if target_call(statement.test) or references_result(statement.test,result_names):
+                    exercised=True
+                    break
+
+            for node in ast.walk(statement):
+                if (
+                    isinstance(node,ast.Call)
+                    and isinstance(node.func,ast.Attribute)
+                    and node.func.attr in {"assertEqual","assertEquals","assertTrue","assertFalse"}
+                ):
+                    if target_call(node) or any(references_result(arg,result_names) for arg in node.args):
+                        exercised=True
+                        break
+            if exercised:
+                break
+
+        if exercised:
+            names.append(method.name)
+
     names=sorted(set(names)); return len(names)>=2,names
 
 def verify(task: Task, root: Path, before: dict[str,dict[str,Any]]) -> dict[str,Any]:
