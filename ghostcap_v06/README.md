@@ -150,6 +150,12 @@ Keep the capture-ledger signing key and observer signing key in separate trust d
 
 The repository test `tests/test_ghostcap_capture_service.py` exercises this path against a controlled SQLite orders database with trigger-maintained audit rows. It is a reproducible integration test, not a deployed independent-observer service, production database integration, customer pilot, or live commerce provider result.
 
+## Separate PostgreSQL observer sandbox
+
+For a bounded database-backed example, GHOSTCAP now includes a separate-process PostgreSQL observer. It uses a read-only PostgreSQL identity to reconcile before/after state against trigger-maintained audit rows, then signs the result with a distinct Ed25519 key. The sandbox integration test runs against an ephemeral PostgreSQL 16 service container and uses synthetic order data.
+
+See [the PostgreSQL observer sandbox guide](../docs/POSTGRES_OBSERVER_SANDBOX.md) for the trust model, two-phase checkpoint protocol, supported schema, CI evidence, and deployment limitations. The adapter covers only the declared `public.orders.*` effect surface; it is not a generic CDC implementation or a live payment-provider integration.
+
 ## Wrap actual Python tool calls
 
 For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.
