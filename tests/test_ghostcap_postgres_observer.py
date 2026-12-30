@@ -681,6 +681,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         run_id, evidence, final_state, finalization_receipt = self._run_refund(tamper_receipt=True)
         report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertTrue(report["capture_provenance"]["verified"])
+        self.assertFalse(report["final_state_provenance_verified"])
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
         self.assertEqual(
@@ -691,12 +692,22 @@ class PostgresObserverProcessTests(unittest.TestCase):
     def test_missing_observer_receipt_cannot_fall_back_to_local_hmac(self):
         run_id, evidence, final_state, finalization_receipt = self._run_refund(omit_receipt=True)
         report = self._score(run_id, evidence, final_state, finalization_receipt)
+        self.assertFalse(report["final_state_provenance_verified"])
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
         self.assertEqual(
             report["effect_observer_receipts_missing_call_ids"],
             ["refund-1"],
         )
+
+    def test_run_finalization_call_count_is_signed_and_must_match_verified_receipts(self):
+        run_id, evidence, final_state, finalization_receipt = self._run_refund()
+        self.assertEqual(finalization_receipt["coverage"]["observed_call_count"], 2)
+        finalization_receipt["coverage"]["observed_call_count"] = 1
+
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
+        self.assertFalse(report["final_state_provenance_verified"], report)
+        self.assertFalse(report["strict_success"], report)
 
     def test_run_finalization_is_durable_idempotent_and_rejects_late_calls(self):
         run_id, evidence, _final_state, receipt = self._run_refund()
