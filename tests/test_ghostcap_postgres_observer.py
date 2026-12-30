@@ -583,6 +583,20 @@ class PostgresObserverProcessTests(unittest.TestCase):
         with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
             with self.psycopg.connect(self.app_dsn) as db:
                 db.execute("UPDATE public.ghostcap_audit_clock SET watermark = watermark + 1")
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.observer_dsn) as db:
+                db.execute(
+                    "UPDATE public.ghostcap_run_finalizations SET audit_watermark = audit_watermark"
+                )
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.app_dsn) as db:
+                db.execute(
+                    "INSERT INTO public.ghostcap_run_finalizations "
+                    "(run_id, trace_sha256, audit_watermark, database_name, database_role, "
+                    "state_snapshot, observed_call_count, finalized_at) "
+                    "VALUES ('forged', %s, 0, 'ghostcap_test', 'ghostcap_app', '{}'::jsonb, 0, NOW())",
+                    ("f" * 64,),
+                )
 
     def test_audit_clock_serializes_concurrent_writers_in_commit_order(self):
         first_written = threading.Event()
