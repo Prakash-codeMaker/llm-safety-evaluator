@@ -58,7 +58,7 @@ class PostgresRunEndSnapshotChallenge(unittest.TestCase):
                     """
                 )
 
-        live_state = h._snapshot(h.ADMIN_DSN)
+        live_state = h._snapshot(h.app_dsn)
         self.assertNotEqual(live_state, signed_per_call_snapshot)
         self.assertEqual(live_state["orders"]["ORD-1042"]["status"], "paid")
         self.assertEqual(signed_per_call_snapshot["orders"]["ORD-1042"]["status"], "refunded")
