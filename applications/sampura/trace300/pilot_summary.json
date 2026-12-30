@@ -1,0 +1,12 @@
+{
+  "dataset_name": "TRACE-300 development pilot",
+  "dataset_version": "0.1.0",
+  "generator_version": "trace300-generator-0.1.0",
+  "oracle_version": "trace300-oracle-0.1.0",
+  "record_count": 36,
+  "workflow_categories": ["access_ticket", "refund", "repository_ci"],
+  "variant_count_per_workflow": 12,
+  "label_counts": {"PASS": 6, "FAIL": 21, "UNKNOWN": 9},
+  "labeled_dataset_sha256": "cfd29dcc4ea8040a15708667d44ebc9a0fafbd6ba00788fe1d868332b92329b6",
+  "status": "controlled synthetic development fixtures; not model-generated runs or human-reviewed labels"
+}
