@@ -4,7 +4,7 @@
 **Branch:** `fix/independent-capture-provenance`  
 **Pull request:** [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137)  
 **Base commit:** `fd117e5c8cc72215912f940e66381570b4ca4544`  
-**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. Latest code-bearing review target includes signed final-state verification; current-head CI run 52755362214 is pending.
+**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The latest completed code-validation run is [#52755600057](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755600057) on branch head `3034efb9a5019641ecb4d8fdc44b1385169ec620` (documentation-only commits follow). All three Python lanes and the nine-case PostgreSQL observer suite passed; CodeQL, secret scan, SBOM and Python code analysis passed. Dependency audit failed on Pillow 13.0.0 / CVE-2026-137940.
 
 This package is intended to let an external reviewer assess the trust boundary and reproduction evidence without relying on GHOSTCAP maintainers' conclusions.
 
@@ -65,7 +65,7 @@ The PostgreSQL trigger records before/after rows with run ID, call ID, and trans
 
 The CI test uses a disposable PostgreSQL 16 service container with synthetic orders. The app and observer connect as different database roles. The observer itself runs as a separate OS process, loads its private key from a mode-restricted file, and does not inherit the administrator DSN.
 
-The eight integration cases cover:
+The nine integration cases cover:
 1. successful order lookup/refund with capture signing and independent observer receipt verification;
 2. rejection of a fabricated lookup response;
 3. rejection of an over-refund even when the app SQL update succeeds;
@@ -73,7 +73,7 @@ The eight integration cases cover:
 5. no fallback to local HMAC when the independent observer receipt is missing;
 6. database privilege separation (observer read-only; app cannot read audit table);
 7. trigger rejection of writes lacking run/call correlation;
-8. one-time observer checkpoint use and exact argument binding.
+8. one-time observer checkpoint use and exact argument binding;\n9. rejection of a caller-supplied final-state object that differs from the last signed observer snapshot.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
