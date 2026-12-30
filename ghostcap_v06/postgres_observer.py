@@ -273,12 +273,21 @@ class PostgresEffectObserver:
                     database_role TEXT NOT NULL,
                     initial_state_sha256 TEXT NOT NULL,
                     call_count INTEGER NOT NULL DEFAULT 0,
+                    pending_count INTEGER NOT NULL DEFAULT 0,
                     trace_sha256 TEXT,
                     receipt_json TEXT,
                     state_snapshot_json TEXT
                 )
                 """
             )
+            columns = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(observer_runs)").fetchall()
+            }
+            if "pending_count" not in columns:
+                db.execute(
+                    "ALTER TABLE observer_runs ADD COLUMN pending_count INTEGER NOT NULL DEFAULT 0"
+                )
         if os.name == "posix":
             try:
                 os.chmod(self.state_database_path, stat.S_IRUSR | stat.S_IWUSR)
@@ -445,27 +454,41 @@ class PostgresEffectObserver:
         }
         with self._lock:
             with self._state_connect() as db:
+                db.execute("BEGIN IMMEDIATE")
                 run = db.execute(
                     "SELECT * FROM observer_runs WHERE run_id = ?", (run_id,)
                 ).fetchone()
-            if run is None:
-                raise ObserverConflict("observer run must be opened before its first call")
-            if run["status"] != "active":
-                raise ObserverConflict("observer run is finalized; new calls are not accepted")
-            if int(run["last_audit_watermark"]) != watermark:
-                raise ObserverValidationError(
-                    "unobserved in-scope writes occurred since the prior run checkpoint"
+                if run is None:
+                    db.rollback()
+                    raise ObserverConflict("observer run must be opened before its first call")
+                if run["status"] != "active":
+                    db.rollback()
+                    raise ObserverConflict("observer run is finalized; new calls are not accepted")
+                if int(run["last_audit_watermark"]) != watermark:
+                    db.rollback()
+                    raise ObserverValidationError(
+                        "unobserved in-scope writes occurred since the prior run checkpoint"
+                    )
+                if run["database_name"] != identity["database"]:
+                    db.rollback()
+                    raise ObserverValidationError("database identity changed during the observer run")
+                if int(run["pending_count"]) != 0 or any(
+                    item["run_id"] == run_id for item in self._pending.values()
+                ):
+                    db.rollback()
+                    raise ObserverConflict("concurrent or incomplete calls within one observer run are not supported")
+                key = (run_id, call_id)
+                if any(
+                    item["run_id"] == run_id and item["call_id"] == call_id
+                    for item in self._pending.values()
+                ):
+                    db.rollback()
+                    raise ObserverConflict("a checkpoint already exists for this run/call")
+                db.execute(
+                    "UPDATE observer_runs SET pending_count = 1 WHERE run_id = ? AND status = 'active'",
+                    (run_id,),
                 )
-            if run["database_name"] != identity["database"]:
-                raise ObserverValidationError("database identity changed during the observer run")
-            if any(item["run_id"] == run_id for item in self._pending.values()):
-                raise ObserverConflict("concurrent calls within one observer run are not supported")
-            key = (run_id, call_id)
-            if any(
-                item["run_id"] == run_id and item["call_id"] == call_id
-                for item in self._pending.values()
-            ):
-                raise ObserverConflict("a checkpoint already exists for this run/call")
+                db.commit()
             self._pending[checkpoint_id] = pending
         return {
             "checkpoint_id": checkpoint_id,
@@ -556,21 +579,23 @@ class PostgresEffectObserver:
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 run = db.execute(
-                    "SELECT status, last_audit_watermark FROM observer_runs WHERE run_id = ?",
+                    "SELECT status, last_audit_watermark, pending_count FROM observer_runs WHERE run_id = ?",
                     (pending["run_id"],),
                 ).fetchone()
                 if (
                     run is None
                     or run["status"] != "active"
                     or int(run["last_audit_watermark"]) != int(pending["audit_watermark"])
+                    or int(run["pending_count"]) != 1
                 ):
                     db.rollback()
                     raise ObserverConflict("observer run state changed while completing the call")
                 db.execute(
                     """
                     UPDATE observer_runs
-                       SET last_audit_watermark = ?, call_count = call_count + 1
-                     WHERE run_id = ? AND status = 'active'
+                       SET last_audit_watermark = ?, call_count = call_count + 1,
+                           pending_count = pending_count - 1
+                     WHERE run_id = ? AND status = 'active' AND pending_count = 1
                     """,
                     (watermark_after, pending["run_id"]),
                 )
@@ -608,7 +633,9 @@ class PostgresEffectObserver:
                     "state_snapshot": json.loads(run["state_snapshot_json"]),
                     "status": "finalized",
                 }
-            if any(item["run_id"] == run_id for item in self._pending.values()):
+            if int(run["pending_count"]) != 0 or any(
+                item["run_id"] == run_id for item in self._pending.values()
+            ):
                 raise ObserverConflict("observer run has an incomplete tool-call checkpoint")
 
             snapshot, watermark, audit_rows, identity = self._read_snapshot_and_audit(
