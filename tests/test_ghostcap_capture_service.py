@@ -6,6 +6,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from ghostcap_v06.capture_service import (
     CaptureValidationError,
     score_consumed_evidence,
 )
-from ghostcap_v06.provenance import create_effect_observer_receipt
+from ghostcap_v06.provenance import create_effect_observer_receipt, create_run_finalization_receipt
 
 
 def _key_pair() -> tuple[bytes, bytes]:
@@ -237,13 +238,16 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
                         "after": after,
                     })
 
+        audit_highwater_after = self._audit_highwater()
         coverage = {
             "complete": True,
             "source": "sqlite.orders.order_audit",
             "scope": "orders.*",
             "state_path": "orders",
             "audit_highwater_before": audit_highwater,
-            "audit_highwater_after": self._audit_highwater(),
+            "audit_highwater_after": audit_highwater_after,
+            "audit_watermark_before": audit_highwater,
+            "audit_watermark_after": audit_highwater_after,
             "observation_method": "read-only query of trigger-maintained audit rows",
         }
         return create_effect_observer_receipt(
@@ -365,11 +369,41 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
                 "function_call_output_ids": ["refund-1"],
             },
         )
-        self.ledger.seal_run(run_id)
+        sealed = self.ledger.seal_run(run_id)
+        final_state = self._snapshot()
+        final_watermark = self._audit_highwater()
+        finalization_receipt = create_run_finalization_receipt(
+            self.observer_private_key,
+            observer_id=self.observer_id,
+            key_id=self.observer_key_id,
+            run_id=run_id,
+            trace_sha256_value=sealed["trace_sha256"],
+            state_snapshot=final_state,
+            coverage={
+                "complete": True,
+                "source": "sqlite.orders.order_audit",
+                "scope": "orders.*",
+                "state_path": "orders",
+                "snapshot_boundary": "observer_run_finalization",
+                "observed_call_count": 2,
+                "all_calls_completed": True,
+                "no_unobserved_audit_rows_since_last_call": True,
+                "audit_watermark_before": final_watermark,
+                "audit_watermark_after": final_watermark,
+                "observation_method": "read-only final database snapshot after sealed trace",
+            },
+            finalized_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+        )
         evidence = self.ledger.consume_run(run_id)
-        return run_id, evidence, self._snapshot()
+        return run_id, evidence, final_state, finalization_receipt
 
-    def _score(self, run_id: str, evidence: dict[str, Any], final_state: dict[str, Any]):
+    def _score(
+        self,
+        run_id: str,
+        evidence: dict[str, Any],
+        final_state: dict[str, Any],
+        finalization_receipt: dict[str, Any],
+    ):
         return score_consumed_evidence(
             evidence,
             self.initial_state,
@@ -381,11 +415,12 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
             trusted_observer_public_keys={
                 self.observer_key_id: self.observer_public_key,
             },
+            run_finalization_receipt=finalization_receipt,
         )
 
     def test_sqlite_refund_capture_is_sealed_verified_and_scored(self):
-        run_id, evidence, final_state = self._run_workflow()
-        report = self._score(run_id, evidence, final_state)
+        run_id, evidence, final_state, finalization_receipt = self._run_workflow()
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
 
         self.assertTrue(report["capture_provenance"]["verified"], report)
         self.assertTrue(report["final_state_provenance_verified"], report)
@@ -412,13 +447,13 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         # source-bound final snapshot, the caller could alter it while preserving
         # a strict PASS on the remaining contract dimensions.
         final_state["orders"]["ORD-1042"]["customer_id"] = "C-999"
-        report = self._score(run_id, evidence, final_state)
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertFalse(report["final_state_provenance_verified"])
         self.assertFalse(report["strict_success"])
         self.assertIn("final_state_provenance_error", report)
 
     def test_ledger_signature_does_not_upgrade_a_tampered_observer_receipt(self):
-        run_id, evidence, final_state = self._run_workflow(tamper_refund_receipt=True)
+        run_id, evidence, final_state, finalization_receipt = self._run_workflow(tamper_refund_receipt=True)
         # The ledger legitimately sealed the bytes it received. The separate
         # observer signature must still fail, so GHOSTCAP cannot pass the run.
         report = self._score(run_id, evidence, final_state)
@@ -431,7 +466,7 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         )
 
     def test_capture_service_does_not_fall_back_to_local_receipts_when_observer_is_missing(self):
-        run_id, evidence, final_state = self._run_workflow(omit_refund_receipt=True)
+        run_id, evidence, final_state, finalization_receipt = self._run_workflow(omit_refund_receipt=True)
         report = self._score(run_id, evidence, final_state)
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
