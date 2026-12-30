@@ -1,6 +1,6 @@
 # GHOSTCAP run-finalization protocol
 
-**Status:** Implemented on draft PR #137; maintainer-authored PostgreSQL 16 integration tests are being run. This is a bounded reference protocol, not a production certification.
+**Status:** Implemented and maintainer-tested on draft PR #137. The run-end challenge passed 15 PostgreSQL tests; the standard workflow passed Python 3.10/3.11/3.12 and the 14-test PostgreSQL observer integration suite on code-bearing commit `b67f9c5489309bbff185643cee0fe3ff0e82c16b` (current PR head `c06b2e9ea0a441a7339a659f34a1174d80fb4539` differs only by a clarifying test comment). The dependency audit remains failed on Pillow 13.0.0 / CVE-2026-137940. This is a bounded reference protocol, not a production certification.
 
 ## Why a second observer receipt is necessary
 
@@ -83,6 +83,7 @@ The PostgreSQL 16 integration suite covers:
 - stale per-call snapshot after an unobserved pre-finalization write (finalization must fail and strict PASS must be false);
 - idempotent finalization, trace mismatch, and calls after finalization;
 - a write after run start but before the first call;
-- fabricated lookup result, over-refund, role privileges, trigger attribution, and checkpoint replay.
+- fabricated lookup result, over-refund, role privileges, trigger attribution, and checkpoint replay;
+- the SQLite capture-service test fixture creating a trace-bound test run-final receipt and rejecting missing or tampered per-call receipts.
 
 A green test run is maintainer-run evidence for this bounded fixture. It is not an independent security review.
