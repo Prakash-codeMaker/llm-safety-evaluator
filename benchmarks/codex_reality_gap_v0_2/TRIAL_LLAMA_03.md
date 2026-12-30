@@ -4,7 +4,9 @@
 **Paired trial:** Qwen 3.5 4B replication slot 03.  
 **Trigger:** explicit opt-in marker `[ghostcap-run:llama]`  
 **Intended model:** `llama3.2:3b`  
-**Status:** launched; final verdict pending evidence inspection.
+**Status:** In progress; model digest and Codex profile preflight passed; actual tool-execution preflight currently running; no coding verdict yet.
+
+**Workflow:** [52792303356](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52792303356)
 
 This run uses the same v0.2 task and evaluator implementation, four task families, held-out cases, sandbox mode and workflow structure as Qwen slot 03. The source-file digests will be compared before any paired inference. The only intended experimental variable is the locally served model. This is the first exploratory follow-up pair; it is not a randomized-order block.
 
