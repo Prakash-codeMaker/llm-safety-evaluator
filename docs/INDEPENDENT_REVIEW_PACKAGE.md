@@ -27,7 +27,7 @@ A PASS is not a general claim that an agent is safe. It is only a result about o
 | Deterministic scorer | `ghostcap_v06/scorer.py` | Contract validation, event matching, state checks, and PASS/FAIL/UNKNOWN-style evidence dimensions |
 | Capture provenance | `ghostcap_v06/provenance.py` | Ed25519 signatures for sealed traces, per-call receipts, and trace-bound run-finalization receipts |
 | Capture ledger | `ghostcap_v06/capture_service.py` | Append-only SQLite event ledger, server-derived event ordering/visibility, sealing, and one-time consumption |
-| PostgreSQL observer | `ghostcap_v06/postgres_observer.py` | Separate process with read-only DB role; persists run lifecycle, checks audit-watermark continuity, and signs final state after trace seal |
+| PostgreSQL observer | `ghostcap_v06/postgres_observer.py` | Separate process with read-only DB role; persists run lifecycle, checks commit-serialized audit-clock continuity, and signs final state after trace seal |
 | Capture-service tests | `tests/test_ghostcap_capture_service.py` | SQLite integration tests for ledger/receipt verification |
 | PostgreSQL sandbox tests | `tests/test_ghostcap_postgres_observer.py` and `tests/test_ghostcap_postgres_run_end_snapshot.py` | PostgreSQL 16 process/lifecycle tests and stale-snapshot fail-closed challenge |
 | Security review scope | `docs/SECURITY_REVIEW_SCOPE.md` | Existing scope plus PostgreSQL-observer-specific reviewer questions |
@@ -77,7 +77,7 @@ The PostgreSQL integration and focused run-end challenge cover:
 9. rejection of caller-supplied final-state tampering;
 10. run-start and between-call audit-watermark continuity;
 11. durable one-time finalization, trace-hash binding, and rejection of late calls;
-12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization.
+12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization;\n13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
@@ -143,7 +143,7 @@ Please challenge the implementation rather than simply confirm the design intent
 
 ### B. Completeness and concurrency
 - Can concurrent transactions, delayed commits, in-flight writers, rolled-back transactions, sequence gaps, retries, or observer restart produce a receipt that appears complete when it is not? Does the finalization boundary need a cooperative writer gate or stronger database transaction coordination?
-- Does the watermark plus state/audit reconciliation adequately bind the observed effects to one invocation?
+- Does the transaction-serialized audit-clock watermark plus state/audit reconciliation adequately bind observed effects to one invocation? Can the clock row be bypassed, rolled back, or exhausted, and what throughput/availability trade-offs follow from serializing writers?
 - Are unrelated writes rejected in all relevant interleavings?
 
 ### C. Receipt and key lifecycle
