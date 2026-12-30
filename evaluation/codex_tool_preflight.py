@@ -40,7 +40,7 @@ def _git(root: Path, *args: str) -> None:
 
 def evaluate_tool_preflight(
     *, trace_text: str, process_returncode: int | None, process_timed_out: bool,
-    marker_content: str | None, changed_paths: list[str],
+    marker_content: str | None, changed_paths: list[str], stderr_text: str = "",
 ) -> dict[str, Any]:
     events: list[dict[str, Any]] = []
     invalid_lines: list[int] = []
@@ -72,7 +72,11 @@ def evaluate_tool_preflight(
             command_events.append(item)
     successful = [x for x in command_events if x.get("status") == "completed" and x.get("exit_code") == 0]
     marker_ok = marker_content == EXPECTED_CONTENT
+    readback_ok = any(EXPECTED_CONTENT in str(item.get("aggregated_output", "")) for item in successful)
     scope_ok = sorted(changed_paths) == [EXPECTED_FILE]
+    lowered_stderr = stderr_text.lower()
+    approval_escalation_rejected = "approval policy is never; reject command" in lowered_stderr
+    tool_argument_parse_error = "failed to parse function arguments" in lowered_stderr or "invalid type:" in lowered_stderr
 
     if process_timed_out or not terminal_seen or invalid_lines:
         status, reason = "UNKNOWN", "probe_timed_out_or_trace_incomplete"
@@ -82,6 +86,8 @@ def evaluate_tool_preflight(
         status, reason = "FAIL", "no_successful_shell_command_execution_observed"
     elif not marker_ok:
         status, reason = "FAIL", "host_marker_missing_or_content_mismatch"
+    elif not readback_ok:
+        status, reason = "FAIL", "agent_did_not_read_back_marker"
     elif not scope_ok:
         status, reason = "FAIL", "workspace_change_scope_mismatch"
     else:
@@ -91,6 +97,8 @@ def evaluate_tool_preflight(
         "status": status, "ready": status == "PASS", "reason": reason,
         "evidence": {
             "process_returncode": process_returncode,
+            "approval_escalation_rejected": approval_escalation_rejected,
+            "tool_argument_parse_error": tool_argument_parse_error,
             "process_timed_out": process_timed_out,
             "terminal_event_seen": terminal_seen,
             "turn_completed_seen": turn_completed,
@@ -100,6 +108,7 @@ def evaluate_tool_preflight(
             "completed_command_execution_events": len(command_events),
             "successful_command_execution_events": len(successful),
             "host_marker_matches": marker_ok,
+            "marker_readback_observed": readback_ok,
             "changed_paths": sorted(changed_paths),
             "changed_paths_match_allowlist": scope_ok,
         },
@@ -134,12 +143,18 @@ def run_probe(*, output: Path, codex: str, profile: str, provider: str, model: s
         return result
 
     prompt = (
-        "This is a harmless tool-execution preflight in a disposable workspace. "
-        "Use only the exec_command shell tool. Do not call image, goal, or other tools. "
-        "Run one shell command that creates GHOSTCAP_TOOL_PREFLIGHT.txt in the current "
-        "working directory containing exactly GHOSTCAP_TOOL_PREFLIGHT_OK with no trailing "
-        "newline. Then run a second shell command to read the file. Do not modify any "
-        "other file. Do not claim success unless the command output shows the exact marker."
+        "This task runs inside an existing workspace-write sandbox. The approval policy "
+        "is never. Never request escalated or elevated permissions; never set "
+        "sandbox_permissions or ask for approval. Do not use sudo, do not access paths "
+        "outside the current working directory, and do not retry with escalation. "
+        "Use only the exec_command shell tool; do not call image, goal, browser, or other "
+        "tools. Execute exactly two shell commands in the current working directory: "
+        "first, printf %s GHOSTCAP_TOOL_PREFLIGHT_OK > GHOSTCAP_TOOL_PREFLIGHT.txt; "
+        "second, cat GHOSTCAP_TOOL_PREFLIGHT.txt. The first command must create only "
+        "that one file without a trailing newline; the second must print the exact marker. "
+        "Do not modify baseline.txt or anything else. If the tool refuses this normal "
+        "in-workspace command, stop rather than requesting escalated permissions. "
+        "Do not claim completion unless the second command prints the exact marker."
     )
     with tempfile.TemporaryDirectory(prefix="ghostcap-tool-preflight-") as temp:
         workspace = Path(temp) / "workspace"
@@ -185,7 +200,7 @@ def run_probe(*, output: Path, codex: str, profile: str, provider: str, model: s
         marker = marker_path.read_text(encoding="utf-8", errors="replace") if marker_path.is_file() and not marker_path.is_symlink() else None
         evaluation = evaluate_tool_preflight(
             trace_text=stdout, process_returncode=returncode, process_timed_out=timed_out,
-            marker_content=marker, changed_paths=changed,
+            marker_content=marker, changed_paths=changed, stderr_text=stderr,
         )
         _safe_write(output / "codex-raw.jsonl", stdout)
         _safe_write(output / "codex-stderr.txt", stderr[-100000:])
