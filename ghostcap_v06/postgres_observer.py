@@ -17,6 +17,9 @@ import secrets
 import stat
 import sys
 import threading
+import json
+import urllib.error
+import urllib.request
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -90,6 +93,10 @@ def _audit_effects(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for row in rows:
         before_row = row.get("before_row")
         after_row = row.get("after_row")
+        if isinstance(before_row, str):
+            before_row = json.loads(before_row)
+        if isinstance(after_row, str):
+            after_row = json.loads(after_row)
         if not isinstance(before_row, dict) or not isinstance(after_row, dict):
             raise ObserverValidationError("audit row is missing before_row or after_row")
         order_id = row.get("order_id")
@@ -397,6 +404,80 @@ def create_app(
             translate_error(exc)
 
     return app
+
+
+class PostgresObserverClient:
+    """Small stdlib HTTP client for the separately deployed observer service."""
+
+    def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.bearer_token = _required_string(bearer_token, "bearer_token", 4096)
+        if len(self.bearer_token) < 32:
+            raise ValueError("observer bearer token must contain at least 32 characters")
+        self.timeout = timeout
+
+    def _request(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        request = urllib.request.Request(
+            self.base_url + path,
+            data=json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + self.bearer_token,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read(2 * 1024 * 1024 + 1)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(2048).decode("utf-8", errors="replace")
+            raise ObserverError(f"observer service returned HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise ObserverError(f"observer service request failed: {exc}") from exc
+        if len(raw) > 2 * 1024 * 1024:
+            raise ObserverError("observer service response exceeds the 2 MiB limit")
+        try:
+            result = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ObserverError("observer service returned invalid JSON") from exc
+        if not isinstance(result, dict):
+            raise ObserverError("observer service response must be an object")
+        return result
+
+    def begin_call(
+        self,
+        *,
+        run_id: str,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._request(
+            "/v1/calls/begin",
+            {
+                "run_id": run_id,
+                "call_id": call_id,
+                "tool": tool,
+                "arguments": arguments,
+            },
+        )
+
+    def complete_call(
+        self,
+        *,
+        checkpoint_id: str,
+        call_event: dict[str, Any],
+        result_event: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._request(
+            "/v1/calls/complete",
+            {
+                "checkpoint_id": checkpoint_id,
+                "call_event": call_event,
+                "result_event": result_event,
+            },
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
