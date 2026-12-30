@@ -465,6 +465,21 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
+  ghostcap-escrow-code-check:
+    name: Validate private evidence uploader
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate uploader syntax
+        run: node --check tools/upload_ghostcap_evidence.mjs
+
   ghostcap-evidence-escrow:
     name: Remote private evidence escrow
     needs: codex-oss-reality-gap
