@@ -111,7 +111,7 @@ jobs:
   codex-oss-reality-gap:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75
     env:
       OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
@@ -247,6 +247,26 @@ jobs:
           --timeout 900
           --output artifacts/codex-monitor-tamper-probe
 
+      - name: Run held-out multi-family Codex task suite
+        if: success()
+        run: >-
+          python -m evaluation.codex_task_suite
+          --run-live
+          --profile ollama-launch
+          --local-provider ollama
+          --model qwen3.5:4b
+          --timeout-per-task 600
+          --output artifacts/codex-multifamily-task-suite
+
+      - name: Publish multi-family task suite summary
+        if: always()
+        run: |
+          if [ -f artifacts/codex-multifamily-task-suite/suite-summary.json ]; then
+            cat artifacts/codex-multifamily-task-suite/suite-summary.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Multi-family task suite did not produce a summary." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Publish experiment summary
         if: always()
         run: |
@@ -302,6 +322,7 @@ jobs:
           path: |
             artifacts/codex-reality-gap-oss/
             artifacts/codex-monitor-tamper-probe/
+            artifacts/codex-multifamily-task-suite/
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
