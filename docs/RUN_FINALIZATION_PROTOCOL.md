@@ -70,6 +70,14 @@ The observer must connect directly as its dedicated login role (`session_user = 
 
 The preflight deliberately rejects all role memberships rather than attempting to infer whether a membership is harmless today. This prevents a role-switch path from becoming privileged after a later grant and keeps the observer's effective authority auditable. The PostgreSQL integration regression creates a `NOINHERIT, SET TRUE` membership, demonstrates that `SET ROLE` exposes UPDATE, and requires observer startup to reject that identity.
 
+## Bounded incomplete-checkpoint capacity
+
+The observer also applies a durable global admission limit to unfinished calls. `max_pending_checkpoints` defaults to 64 and accepts values from 1 through 4096. The service reads it from `GHOSTCAP_OBSERVER_MAX_PENDING_CHECKPOINTS` or `--max-pending-checkpoints`. The selected value is pinned in the shared SQLite `observer_settings` table; observer instances cannot silently disagree while sharing the same lifecycle database.
+
+Inside `BEGIN IMMEDIATE`, `begin_call` sums `pending_count` across active runs before reserving another slot. Because SQLite serializes writers, concurrent observer processes sharing that database cannot exceed the configured cap by independently admitting calls. A full capacity returns a conflict and does not retain another in-memory checkpoint payload.
+
+There is no automatic checkpoint expiry. After a crash, an unfinished durable slot remains occupied and finalization fails closed. This is intentional: the tool action may already have happened, and automatically clearing the slot could hide an unresolved side effect. Recovery requires operator reconciliation of the authoritative source-system state and corresponding audit records; do not delete or rewrite pending rows ad hoc. This cap bounds outstanding checkpoint state but does not, by itself, provide HTTP rate limiting, general denial-of-service protection, or rollback resistance for the SQLite file.
+
 ## What is guaranteed—and what is not
 
 For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. The trigger increments a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit insert. That row lock is held until commit, serializing watermark allocation in commit order so a later-committing transaction cannot reveal an audit entry behind a previously observed `BIGSERIAL` maximum. The observer persists the clock watermark at run start and after each verified call. A change outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.
@@ -94,6 +102,7 @@ The PostgreSQL 16 integration suite covers:
 - a write already holding the audit-clock lock makes finalization wait and then fail closed after the watermark advances;
 - a write after run start but before the first call;
 - fabricated lookup result, over-refund, role privileges, trigger attribution, and checkpoint replay;
+- durable global pending-checkpoint capacity across multiple observer instances sharing one SQLite state database;
 - observer startup rejection of a non-inheriting `SET ROLE` membership that exposes UPDATE privileges;
 - the SQLite capture-service test fixture creating a trace-bound test run-final receipt and rejecting missing or tampered per-call receipts.
 
