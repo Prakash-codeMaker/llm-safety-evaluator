@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.capture_service import CaptureConflict, CaptureLedger, score_consumed_evidence
-from ghostcap_v06.postgres_observer import ObserverError, PostgresObserverClient
+from ghostcap_v06.postgres_observer import ObserverError, PostgresEffectObserver, PostgresObserverClient
 
 
 ADMIN_DSN = os.environ.get("GHOSTCAP_TEST_POSTGRES_DSN")
@@ -80,6 +80,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             listener.bind(("127.0.0.1", 0))
             cls.port = listener.getsockname()[1]
         cls.token = "observer-test-token-" + ("x" * 40)
+        cls.observer_state_db_path = Path(cls.temp_dir.name) / "observer-state.sqlite3"
         env = os.environ.copy()
         # The observer must never inherit the administrator DSN used by this
         # test harness. Its only database credential is the SELECT-only role.
@@ -90,7 +91,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "GHOSTCAP_OBSERVER_KEY_ID": cls.observer_key_id,
             "GHOSTCAP_OBSERVER_ID": cls.observer_id,
             "GHOSTCAP_OBSERVER_BEARER_TOKEN": cls.token,
-            "GHOSTCAP_OBSERVER_STATE_DB": str(Path(cls.temp_dir.name) / "observer-state.sqlite3"),
+            "GHOSTCAP_OBSERVER_STATE_DB": str(cls.observer_state_db_path),
         })
         cls.observer_log_path = Path(cls.temp_dir.name) / "observer-service.log"
         with cls.observer_log_path.open("w", encoding="utf-8") as observer_log:
@@ -629,6 +630,28 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 tool="lookup_order",
                 arguments={"order_id": "ORD-2042", "customer_id": "C-88"},
             )
+
+    def test_observer_restart_cannot_finalize_a_persisted_pending_call(self):
+        run_id = "pending-call-restart-test"
+        self.observer_client.begin_run(run_id=run_id)
+        self.observer_client.begin_call(
+            run_id=run_id,
+            call_id="read-in-flight",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+        )
+
+        # A fresh observer instance has no in-memory checkpoint map. The
+        # durable pending counter must still prevent a false "all calls done".
+        restarted = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=self.observer_state_db_path,
+        )
+        with self.assertRaises(ObserverError):
+            restarted.finalize_run(run_id=run_id, trace_sha256="a" * 64)
 
     def test_observer_rejects_fabricated_lookup_result(self):
         self.observer_client.begin_run(run_id="fabricated-lookup-test")
