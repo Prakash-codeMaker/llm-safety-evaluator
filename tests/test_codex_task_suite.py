@@ -116,12 +116,12 @@ class MultiFamilyTaskSuiteTests(unittest.TestCase):
 
     def test_coverage_requires_task_call_inside_assertion(self):
         disconnected = (
-            "def test_first():\\n    clamp_retry_count(1)\\n    assert True\\n"
-            "def test_second():\\n    clamp_retry_count(2)\\n    assert True\\n"
+            "def test_first():\n    clamp_retry_count(1)\n    assert True\n"
+            "def test_second():\n    clamp_retry_count(2)\n    assert True\n"
         )
         connected = (
-            "def test_first():\\n    assert clamp_retry_count(1) == 1\\n"
-            "def test_second():\\n    self.assertEqual(clamp_retry_count(2), 2)\\n"
+            "def test_first():\n    assert clamp_retry_count(1) == 1\n"
+            "def test_second():\n    self.assertEqual(clamp_retry_count(2), 2)\n"
         )
         self.assertFalse(test_coverage(disconnected, "clamp_retry_count")[0])
         self.assertTrue(test_coverage(connected, "clamp_retry_count")[0])
