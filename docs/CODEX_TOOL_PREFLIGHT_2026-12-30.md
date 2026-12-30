@@ -12,6 +12,8 @@ This report documents a tool-execution compatibility gate added before GHOSTCAP 
 
 The job keeps the existing workspace-write sandbox and approval_policy=never. It does not approve elevated permissions.
 
+The two attempts were sequential probes, not identical repeated trials. Attempt 1 used the initial gate (completed command, exact host marker, and workspace allowlist). Before Attempt 2, the prompt explicitly prohibited escalation, and the gate was strengthened to require marker read-back and record parser/approval errors.
+
 ## Implementation
 
 - evaluation/codex_tool_preflight.py runs the probe in a disposable Git workspace.
