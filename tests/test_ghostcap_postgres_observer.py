@@ -1131,7 +1131,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             state_database_path=state_path,
             max_pending_checkpoints=1,
         )
-        # A second observer process sharing the same lifecycle database must
+        # A second observer instance sharing the lifecycle database must
         # see the same durable capacity and must not get a separate allowance.
         second = PostgresEffectObserver(
             self.observer_dsn,
@@ -1151,6 +1151,10 @@ class PostgresObserverProcessTests(unittest.TestCase):
             arguments={"order_id": "ORD-2042", "customer_id": "C-77"},
         )
 
+        def unexpected_snapshot():
+            self.fail("capacity rejection must happen before reading another PostgreSQL snapshot")
+
+        second._read_snapshot_and_audit = unexpected_snapshot
         with self.assertRaisesRegex(ObserverError, "checkpoint capacity reached"):
             second.begin_call(
                 run_id="capacity-run-two",
