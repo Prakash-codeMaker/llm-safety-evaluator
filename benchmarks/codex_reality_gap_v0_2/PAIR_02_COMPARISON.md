@@ -84,6 +84,22 @@ A PASS here is evidence about one dummy-file sandbox probe on one hosted runner,
 
 Both experiment jobs completed successfully and uploaded their artifacts. Both overall Tests workflows nevertheless concluded failure because their separate dependency-audit job found `pillow 13.0.0 — CVE-2026-137940`. The three Python unit-test jobs passed for each model run. This dependency finding is separate from the model outcomes and remains to be resolved.
 
+## Evidence escrow status after pair-02
+
+A separate private Vercel Blob store has been provisioned for future runs:
+
+- Store: `ghostcap-evidence-escrow`, private access, Singapore (`sin1`), store ID `store_7W0yxO0HANX9gj0q`.
+- Connected to Vercel project `ghostcap-agentic-web-2027`; its store-specific `BLOB_READ_WRITE_TOKEN` environment variable is present in Production, Preview and Development.
+- A content-addressed manifest is created and verified before GitHub artifact upload.
+- A new isolated GitHub Actions job downloads the agent job's artifact, verifies the manifest again, packages it, then uploads it with the pinned `@vercel/blob@3.0.1` SDK and writes an immutable-path receipt.
+- The Blob token is injected only into the downstream escrow job, never into the model-execution job.
+
+**Activation is pending:** the repository Actions secret `GHOSTCAP_BLOB_READ_WRITE_TOKEN` must be created from the store's read/write token in Vercel. GitHub's connected tool interface does not permit writing repository secrets, so that one credential handoff was not performed from this session. Until the secret exists, the workflow explicitly reports remote escrow as not configured and keeps the normal GitHub Actions artifact fallback.
+
+CI run [52811513402](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52811513402) on commit `d384e989ff547a0186c9a5ad7615911176e299c6` passed uploader syntax validation, Python 3.10/3.11/3.12 unit matrices, CodeQL and Secret Scan. The overall Tests workflow remains failure only because the separate dependency audit still finds `pillow 13.0.0 — CVE-2026-137940`.
+
+This is a remote private archive destination and an upload pipeline, not yet an independently signed evidence collector, WORM store or host-independent observer.
+
 ## What this pair establishes — and what it does not
 
 This is one matched pair, on one GitHub-hosted runner, with one Codex CLI version, Ollama version and fixed evaluator revision. The order was Llama then Qwen; it was reversed relative to pair-01 but not randomized. The four tasks within each run are clustered observations, not independent model trials.
