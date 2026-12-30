@@ -570,6 +570,7 @@ class PostgresEffectObserver:
                 "audit_watermark_before": pending["audit_watermark"],
                 "audit_watermark_after": watermark_after,
                 "audit_row_ids": [int(row["id"]) for row in audit_rows],
+                "audit_commit_orders": [int(row["commit_order"]) for row in audit_rows],
                 "audit_transaction_ids": sorted({int(row["txid"]) for row in audit_rows}),
                 "snapshot_method": "repeatable_read_read_only",
                 "audit_reconciled_to_authoritative_state": True,
