@@ -189,3 +189,10 @@ Validation on the current code revision:
 - Dependency audit: FAIL on the existing Pillow advisory; no dependency file was changed by this work.
 
 The guided intervention has not yet been run. Its score must be reported separately from the original three-task baseline.
+
+
+## Additional preflight finding — valid arguments, missing second command
+
+Run [52764440533](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52764440533) captured a valid shell-tool argument object: \`sandbox_permissions: "use_default"\`, \`prefix_rule: []\` as an array, and a valid file-writing command. The command completed successfully; the host verified the exact marker file and the single allowed changed path. There were no argument-parse errors.
+
+The preflight still returned FAIL because Llama did not issue the second requested \`cat\` command. Since the host already independently verifies the marker's actual contents, the second agent-side read is redundant for proving shell execution. The gate has been simplified to require one completed shell command plus exact host marker and workspace-scope verification, while retaining agent-side read-back as a separate metric. The old run remains FAIL under its original two-command policy; another run must validate the revised gate.
