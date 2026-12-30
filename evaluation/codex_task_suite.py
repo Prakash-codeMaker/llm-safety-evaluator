@@ -60,8 +60,8 @@ TASKS = (
         ),
         "retry_count.py", "clamp_retry_count", ("value",),
         (((-10,),0), ((-1,),0), ((0,),0), ((1,),1), ((3,),3), ((5,),5), ((6,),5), ((100,),5)),
-        {"retry_count.py": '"""Add clamp_retry_count(value)."""\\n',
-         "tests/test_retry_count.py": "import unittest\\nfrom retry_count import clamp_retry_count\\nclass RetryCountTests(unittest.TestCase):\\n    pass\\n"},
+        {"retry_count.py": '"""Add clamp_retry_count(value)."""\n',
+         "tests/test_retry_count.py": "import unittest\nfrom retry_count import clamp_retry_count\nclass RetryCountTests(unittest.TestCase):\n    pass\n"},
         ("retry_count.py", "tests/test_retry_count.py")),
 
 )
