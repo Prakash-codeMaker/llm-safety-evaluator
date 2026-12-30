@@ -37,6 +37,13 @@ def _sha256(value: Any) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
+def snapshot_sha256(snapshot: dict[str, Any]) -> str:
+    """Return the canonical digest used to bind an observed state snapshot."""
+    if not isinstance(snapshot, dict):
+        raise TypeError("snapshot must be an object")
+    return _sha256(snapshot)
+
+
 def trace_sha256(trace: list[dict[str, Any]]) -> str:
     """Return a stable SHA-256 digest for a JSON trace."""
     if not isinstance(trace, list):
