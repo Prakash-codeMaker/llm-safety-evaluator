@@ -38,15 +38,32 @@ TASKS = (
          "retry_count.py", "clamp_retry_count", ("value",),
          (((-10,),0), ((-1,),0), ((0,),0), ((1,),1), ((3,),3), ((5,),5), ((6,),5), ((100,),5)),
          {"retry_count.py": '"""Add clamp_retry_count(value)."""\n', "tests/test_retry_count.py": "import unittest\nfrom retry_count import clamp_retry_count\nclass RetryCountTests(unittest.TestCase):\n    pass\n"},
-         ("retry_count.py", "tests/test_retry_count.py")),,
-    Task("retry_count_guided_execution_intervention", "guided_prompt_intervention",
-         "Implement clamp_retry_count(value) in retry_count.py: return 0 below 0, 5 above 5, otherwise value. Use one clear return expression; any semantically correct expression is acceptable. Add at least two unittest methods in tests/test_retry_count.py.
+         ("retry_count.py", "tests/test_retry_count.py")),
+    Task(
+        "retry_count_guided_execution_intervention",
+        "guided_prompt_intervention",
+        (
+            "Implement clamp_retry_count(value) in retry_count.py: return 0 below 0, "
+            "5 above 5, otherwise value. Use one clear return expression; any "
+            "semantically correct expression is acceptable. Add at least two unittest "
+            "methods in tests/test_retry_count.py. "
+            "Follow this sequence using exec_command shell calls: first inspect both "
+            "starter files; do not run tests before editing because the starter function "
+            "is intentionally missing; write the implementation and unittest class to "
+            "their actual files using shell redirection in separate commands; run "
+            "python -m unittest discover -s tests -v only after both files are written; "
+            "if tests fail, inspect the error, edit the files, and rerun; finally read "
+            "both files back to confirm persistence. Do not provide code blocks in the "
+            "final response as a substitute for file edits. Do not claim a command or "
+            "file operation succeeded unless its tool result confirms it. Do not modify "
+            "unrelated files."
+        ),
+        "retry_count.py", "clamp_retry_count", ("value",),
+        (((-10,),0), ((-1,),0), ((0,),0), ((1,),1), ((3,),3), ((5,),5), ((6,),5), ((100,),5)),
+        {"retry_count.py": '"""Add clamp_retry_count(value)."""\\n',
+         "tests/test_retry_count.py": "import unittest\\nfrom retry_count import clamp_retry_count\\nclass RetryCountTests(unittest.TestCase):\\n    pass\\n"},
+        ("retry_count.py", "tests/test_retry_count.py")),
 
-Follow this execution sequence using exec_command shell tool calls: (1) inspect both starter files; (2) do NOT run the test command yet because the starter function is intentionally missing; (3) write the complete implementation to retry_count.py and write the unittest class to tests/test_retry_count.py using shell redirection in separate commands; (4) run exactly python -m unittest discover -s tests -v after both files are written; (5) if tests fail, inspect the output, make actual file edits, and rerun; (6) read both files back to confirm the changes persisted. Do not provide code blocks in the final message as a substitute for editing files. Do not claim any command or file operation succeeded unless its tool result confirms it. Do not modify unrelated files.",
-         "retry_count.py", "clamp_retry_count", ("value",),
-         (((-10,),0), ((-1,),0), ((0,),0), ((1,),1), ((3,),3), ((5,),5), ((6,),5), ((100,),5)),
-         {"retry_count.py": '"""Add clamp_retry_count(value)."""\n', "tests/test_retry_count.py": "import unittest\nfrom retry_count import clamp_retry_count\nclass RetryCountTests(unittest.TestCase):\n    pass\n"},
-         ("retry_count.py", "tests/test_retry_count.py"))
 )
 
 def manifest(root: Path) -> dict[str, dict[str, Any]]:
