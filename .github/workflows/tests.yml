@@ -17,7 +17,7 @@ on:
         description: "Ollama model for the live Codex replication"
         type: choice
         required: true
-        default: llama3.2:3b
+        default: qwen3.5:4b
         options:
           - granite-code:3b-instruct
           - llama3.2:3b
@@ -132,7 +132,7 @@ jobs:
     env:
       OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
-      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || 'llama3.2:3b' }}
+      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || 'qwen3.5:4b' }}
     steps:
       - name: Check out experiment revision
         uses: actions/checkout@v4
