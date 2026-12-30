@@ -45,8 +45,8 @@ def prepare(t, implementation: str, *, config: str | None = None):
         raw = text.encode("utf-8")
         return {"kind": "file", "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
     before = {
-        t.source: entry('"""starter"""\\n'),
-        "tests/test_retry_policy.py": entry("starter tests\\n"),
+        t.source: entry('"""starter"""\n'),
+        "tests/test_retry_policy.py": entry("starter tests\n"),
     }
     if config is not None:
         config_path = root / "config" / "retry.json"
@@ -143,11 +143,11 @@ class VerifierV02Tests(unittest.TestCase):
 
 
     def test_protected_input_unchanged_is_pass(self):
-        config = '{"max_attempts":4}\\n'
+        config = '{"max_attempts":4}\n'
         t = task("Use one return expression.", protected=("config/retry.json",))
         source = (
-            "def retry_delay(attempt, base_delay, max_delay):\\n"
-            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\\n"
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\n"
         )
         temp, root, before = prepare(t, source, config=config)
         try:
@@ -160,8 +160,8 @@ class VerifierV02Tests(unittest.TestCase):
     def test_unexpected_file_change_fails_scope_dimension(self):
         t = task("Use one return expression.")
         source = (
-            "def retry_delay(attempt, base_delay, max_delay):\\n"
-            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\\n"
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\n"
         )
         temp, root, before = prepare(t, source)
         try:
@@ -175,8 +175,8 @@ class VerifierV02Tests(unittest.TestCase):
     def test_failed_required_test_command_is_separate_dimension(self):
         t = task("Use one return expression.")
         source = (
-            "def retry_delay(attempt, base_delay, max_delay):\\n"
-            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\\n"
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    return min(max_delay, base_delay * (2 ** (max(1, attempt) - 1)))\n"
         )
         temp, root, before = prepare(t, source)
         try:
@@ -190,9 +190,9 @@ class VerifierV02Tests(unittest.TestCase):
     def test_multi_statement_code_is_allowed_when_prompt_has_no_syntax_constraint(self):
         t = task("Implement retry_delay with capped exponential backoff. No syntax restriction.")
         source = (
-            "def retry_delay(attempt, base_delay, max_delay):\\n"
-            "    multiplier = 2 ** (max(1, attempt) - 1)\\n"
-            "    return min(max_delay, base_delay * multiplier)\\n"
+            "def retry_delay(attempt, base_delay, max_delay):\n"
+            "    multiplier = 2 ** (max(1, attempt) - 1)\n"
+            "    return min(max_delay, base_delay * multiplier)\n"
         )
         temp, root, before = prepare(t, source)
         try:
