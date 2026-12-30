@@ -62,6 +62,19 @@ class EvidenceManifestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 create_manifest(root)
 
+    def test_nested_files_named_like_manifest_are_included(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_bundle(root)
+            nested = root / "nested"
+            nested.mkdir()
+            (nested / "evidence-manifest.json").write_text("nested payload", encoding="utf-8")
+            (nested / "evidence-manifest.sha256").write_text("nested digest", encoding="utf-8")
+            result = create_manifest(root)
+            self.assertEqual(result["file_count"], 4)
+            verified = verify_manifest(root)
+            self.assertEqual(verified["status"], "PASS")
+
     def test_missing_file_is_detected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
