@@ -194,10 +194,12 @@ jobs:
           digest = entry.get("digest")
           if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
               raise SystemExit("Ollama did not return a full SHA-256 model digest")
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/version", timeout=15) as response:
+              version_payload = json.load(response)
           manifest = {
               "model_tag": model,
               "model_digest": digest,
-              "ollama_version": payload.get("models", [{}])[0].get("details", {}).get("format") if not payload.get("version") else payload.get("version"),
+              "ollama_version": version_payload.get("version"),
           }
           Path("artifacts").mkdir(parents=True, exist_ok=True)
           Path("artifacts/model-manifest.json").write_text(
