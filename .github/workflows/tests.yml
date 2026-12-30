@@ -137,7 +137,9 @@ jobs:
       - name: Install PostgreSQL observer extra
         run: python -m pip install ".[postgres-observer]"
       - name: Run separate-process PostgreSQL observer sandbox tests
-        run: python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
+        run: |
+          python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
+          python -m unittest discover -s tests -p "test_ghostcap_postgres_run_end_snapshot.py" -v
 
   codex-oss-reality-gap:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' }}
