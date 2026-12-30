@@ -9,6 +9,7 @@ on:
       - "tests/test_ghostcap_run_finalization_model.py"
       - "tools/ghostcap_run_finalization_model.py"
       - "docs/GHOSTCAP_RUN_FINALIZATION_MODEL.md"
+      - "docs/INDEPENDENT_MODEL_REPRODUCTION_CHALLENGE.md"
       - ".github/workflows/run-end-snapshot-challenge.yml"
   workflow_dispatch:
 
@@ -46,9 +47,44 @@ jobs:
         run: python -m pip install -e ".[postgres-observer]"
       - name: Explore run-finalization states and protocol mutants
         run: python tools/ghostcap_run_finalization_model.py
+      - name: Save machine-readable model evidence
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p artifacts/ghostcap-run-finalization-model
+          python tools/ghostcap_run_finalization_model.py --json > artifacts/ghostcap-run-finalization-model/result.json
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          result_path = Path("artifacts/ghostcap-run-finalization-model/result.json")
+          metadata = {
+              "pr_head_sha": os.environ["PR_HEAD_SHA"],
+              "checkout_sha": subprocess.check_output(
+                  ["git", "rev-parse", "HEAD"], text=True
+              ).strip(),
+              "result_sha256": hashlib.sha256(result_path.read_bytes()).hexdigest(),
+          }
+          (result_path.parent / "metadata.json").write_text(
+              json.dumps(metadata, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          print(json.dumps(metadata, indent=2, sort_keys=True))
+          PY
       - name: Verify model-to-PostgreSQL regression mapping
         run: python -m unittest discover -s tests -p "test_ghostcap_run_finalization_model.py" -v
       - name: Run PostgreSQL observer adversarial and lifecycle regressions
         run: |
           python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
           python -m unittest discover -s tests -p "test_ghostcap_postgres_run_end_snapshot.py" -v
+      - name: Upload bounded model evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-run-finalization-model-${{ github.run_id }}
+          path: artifacts/ghostcap-run-finalization-model/
+          if-no-files-found: warn
+          retention-days: 30
