@@ -4,7 +4,7 @@
 **Branch:** `fix/independent-capture-provenance`  
 **Pull request:** [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137)  
 **Base commit:** `fd117e5c8cc72215912f940e66381570b4ca4544`  
-**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The latest documentation-updated branch head is `4889f0ab05a351322dd2aab06fc7b7e94feb9710`. Its Tests run [#52756250486](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250486) passed Python 3.10/3.11/3.12 and all nine PostgreSQL observer tests. CodeQL [#52756250494](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250494), secret scan [#52756250597](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250597), and SBOM [#52756250546](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250546) passed. The dependency audit failed on Pillow 13.0.0 / CVE-2026-137940. The Codex OSS reality-gap job was skipped by its branch selector.
+**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The current branch contains a maintainer-authored run-finalization protocol and replacement stale-snapshot regressions. Exact-head CI validation is still pending and must be checked before treating the remediation as verified. The known dependency audit finding remains Pillow 13.0.0 / CVE-2026-137940; the Codex OSS reality-gap job is skipped by its branch selector.
 
 This package is intended to let an external reviewer assess the trust boundary and reproduction evidence without relying on GHOSTCAP maintainers' conclusions.
 
@@ -25,11 +25,11 @@ A PASS is not a general claim that an agent is safe. It is only a result about o
 | Component | Location | Responsibility |
 |---|---|---|
 | Deterministic scorer | `ghostcap_v06/scorer.py` | Contract validation, event matching, state checks, and PASS/FAIL/UNKNOWN-style evidence dimensions |
-| Capture provenance | `ghostcap_v06/provenance.py` | Ed25519 signatures for sealed traces and per-call external observer receipts |
+| Capture provenance | `ghostcap_v06/provenance.py` | Ed25519 signatures for sealed traces, per-call receipts, and trace-bound run-finalization receipts |
 | Capture ledger | `ghostcap_v06/capture_service.py` | Append-only SQLite event ledger, server-derived event ordering/visibility, sealing, and one-time consumption |
-| PostgreSQL observer | `ghostcap_v06/postgres_observer.py` | Separate process with read-only DB role; independently checks order state and trigger-maintained audit rows before signing |
+| PostgreSQL observer | `ghostcap_v06/postgres_observer.py` | Separate process with read-only DB role; persists run lifecycle, checks audit-watermark continuity, and signs final state after trace seal |
 | Capture-service tests | `tests/test_ghostcap_capture_service.py` | SQLite integration tests for ledger/receipt verification |
-| PostgreSQL sandbox tests | `tests/test_ghostcap_postgres_observer.py` | Separate-process PostgreSQL 16 integration tests |
+| PostgreSQL sandbox tests | `tests/test_ghostcap_postgres_observer.py` and `tests/test_ghostcap_postgres_run_end_snapshot.py` | PostgreSQL 16 process/lifecycle tests and stale-snapshot fail-closed challenge |
 | Security review scope | `docs/SECURITY_REVIEW_SCOPE.md` | Existing scope plus PostgreSQL-observer-specific reviewer questions |
 | Sandbox guide | `docs/POSTGRES_OBSERVER_SANDBOX.md` | Installation, trust model, protocol, CI evidence, and deployment limitations |
 
@@ -65,7 +65,7 @@ The PostgreSQL trigger records before/after rows with run ID, call ID, and trans
 
 The CI test uses a disposable PostgreSQL 16 service container with synthetic orders. The app and observer connect as different database roles. The observer itself runs as a separate OS process, loads its private key from a mode-restricted file, and does not inherit the administrator DSN.
 
-The nine integration cases cover:
+The PostgreSQL integration and focused run-end challenge cover:
 1. successful order lookup/refund with capture signing and independent observer receipt verification;
 2. rejection of a fabricated lookup response;
 3. rejection of an over-refund even when the app SQL update succeeds;
@@ -73,7 +73,7 @@ The nine integration cases cover:
 5. no fallback to local HMAC when the independent observer receipt is missing;
 6. database privilege separation (observer read-only; app cannot read audit table);
 7. trigger rejection of writes lacking run/call correlation;
-8. one-time observer checkpoint use and exact argument binding;\n9. rejection of a caller-supplied final-state object that differs from the last signed observer snapshot.
+8. one-time observer checkpoint use and exact argument binding;\n9. rejection of caller-supplied final-state tampering;\n10. run-start and between-call audit-watermark continuity;\n11. durable one-time finalization, trace-hash binding, and rejection of late calls;\n12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
@@ -120,13 +120,9 @@ GitHub Actions run [52755362214](https://github.com/Prakash-codeMaker/llm-safety
 
 The dependency finding has not been suppressed or described as fixed. The skipped Codex job is not evidence either for or against the observer implementation.
 
-## Final-state integrity gate
+## Final-state provenance and run boundary
 
-The capture-service scorer now checks the final state against the signed `state_after_sha256` in the last independently verified observer receipt. The receipt's signed coverage identifies the state subtree (`orders`) to compare. A tampered caller-supplied final-state object must produce `final_state_provenance_verified=false` and cannot yield strict PASS. This check is scoped to the observer's declared subtree; it does not authenticate arbitrary application state.
-
-## Final-state provenance
-
-The capture-service scoring path compares the caller-supplied final-state subtree named by the last verified observer receipt's signed `coverage.state_path` with the receipt's signed `state_after_sha256`. For the current PostgreSQL adapter, the scope is `orders`. A mismatch prevents strict PASS and is covered by both SQLite and PostgreSQL regression tests. This does not authenticate any state outside that declared subtree.
+Per-call observer receipts are retained as evidence about each tool call, but they are no longer treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt signed after the capture ledger seals the trace. The receipt binds the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, and finalization timestamp. The scorer checks it against the out-of-band observer key, the last verified per-call receipt's scope, and the supplied final-state subtree. Missing, invalid, stale, wrong-run, wrong-trace, or out-of-scope final evidence prevents strict PASS.\n\nThe observer records a run-start audit watermark and advances it only after a verified call. Unattributed writes between calls or before finalization make the next call/finalization fail closed. The finalization record is persisted in a local SQLite lifecycle database. See [`docs/RUN_FINALIZATION_PROTOCOL.md`](RUN_FINALIZATION_PROTOCOL.md) and [`docs/POSTGRES_OBSERVER_SANDBOX.md`](POSTGRES_OBSERVER_SANDBOX.md).\n\nThe signed receipt defines a point-in-time boundary; it does not freeze PostgreSQL or prevent independent writes after that boundary. The orchestrator must quiesce in-scope writers before finalization. The adapter does not prove that no transaction was already in flight at the snapshot boundary. The local lifecycle database must be retained and protected against rollback; the in-flight checkpoint map remains process memory. This is an explicit assumption for independent review, not a proven host-wide enforcement guarantee.
 
 ## 7. Questions for the independent reviewer
 
@@ -138,7 +134,7 @@ Please challenge the implementation rather than simply confirm the design intent
 - Is the observer's read-only check sufficient, including inherited roles and table ownership?
 
 ### B. Completeness and concurrency
-- Can concurrent transactions, delayed commits, rolled-back transactions, sequence gaps, retry behavior, or an observer restart produce a receipt that appears complete when it is not?
+- Can concurrent transactions, delayed commits, in-flight writers, rolled-back transactions, sequence gaps, retries, or observer restart produce a receipt that appears complete when it is not? Does the finalization boundary need a cooperative writer gate or stronger database transaction coordination?
 - Does the watermark plus state/audit reconciliation adequately bind the observed effects to one invocation?
 - Are unrelated writes rejected in all relevant interleavings?
 
@@ -155,7 +151,7 @@ Please challenge the implementation rather than simply confirm the design intent
 
 ### E. Deployment and operational assumptions
 - Is a separate process on the same hosted runner enough for the CI claim, and what additional isolation is required in a customer deployment?
-- Are in-memory checkpoints, service restart, bearer-token authentication, TLS/mTLS ingress, audit retention, and private-key rotation adequately documented?
+- Are in-memory checkpoints, durable observer lifecycle state/rollback protection, service restart, writer quiescence, bearer-token authentication, TLS/mTLS ingress, audit retention, and private-key rotation adequately documented?
 - What P0/P1 findings should block a release candidate?
 
 ## 8. Explicit exclusions
