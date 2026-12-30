@@ -480,6 +480,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Validate escrow uploader syntax
+        run: node --check tools/upload_ghostcap_evidence.mjs
       - name: Download evidence artifact from the completed agent job
         uses: actions/download-artifact@v4
         with:
