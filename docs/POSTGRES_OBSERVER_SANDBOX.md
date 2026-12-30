@@ -92,6 +92,12 @@ capture_ledger.append_event(run_id, {
 
 Use `PostgresObserverClient` from `ghostcap_v06.postgres_observer` for the HTTP calls. The observer receipt is tied to the run ID, call ID, tool and argument/result digests, before/after state digests, audit watermark, audit row IDs, and transaction IDs.
 
+## Binding the final state to the observer
+
+Each observer receipt includes a signed `state_after_sha256` and a signed coverage field `state_path` (currently `orders`). The capture-service scoring path compares the caller-supplied final-state subtree at that path with the digest in the last verified observer receipt. A caller cannot preserve a strict PASS by replacing or editing the final-state object after the observer has signed its snapshot. A missing receipt, missing state path, malformed final state, or digest mismatch makes final-state provenance unverified and forces strict success to false.
+
+This only authenticates the covered PostgreSQL orders subtree. It does not authenticate unrelated state fields or claim complete coverage outside `public.orders.*`.
+
 ## CI evidence
 
 The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts PostgreSQL 16 and runs `tests/test_ghostcap_postgres_observer.py`. The tests cover:
