@@ -22,27 +22,27 @@ codex login
 codex login status
 ```
 
-Confirm the status reports a ChatGPT sign-in. Do not use an API-key login for this comparison. Codex CLI's official quickstart describes signing in with a ChatGPT account: [Codex CLI](https://developers.openai.com/codex/cli).
+Confirm the status reports a ChatGPT sign-in. The CLI status command reports the authentication method, not the account email or plan tier, so verify that the browser sign-in used the intended ChatGPT account. Do not use an API-key login for this comparison. Codex CLI's official quickstart describes signing in with a ChatGPT account: [Codex CLI](https://developers.openai.com/codex/cli).
 
 ## Run the first bounded comparison
 
-From a clean clone or working copy of this repository:
+From the repository root in Windows PowerShell, first run the guarded preflight script:
 
 ```powershell
-git status --short
-python -m evaluation.codex_reality_gap --preflight
+.\\tools\\run_codex_chatgpt.ps1
 ```
 
-The preflight checks the local Codex CLI and Git executables and does not start a model task. After confirming that `codex login status` is authenticated with ChatGPT, run one task:
+This checks that the CLI is authenticated with ChatGPT (and rejects API-key authentication), confirms that API-key environment variables are not set in that PowerShell session, and runs the GHOSTCAP preflight. It does not start a model task or consume task allowance.
+
+When the preflight succeeds and you have reviewed the remaining allowance in ChatGPT Settings > Usage, start exactly one bounded task:
 
 ```powershell
-python -m evaluation.codex_reality_gap `
-  --run-live `
-  --timeout 900 `
-  --output artifacts/codex-chatgpt/run-001
+.\\tools\\run_codex_chatgpt.ps1 -RunLive
 ```
 
-Do not run a second task until the first evidence bundle has been inspected. The command uses the CLI's normal configured model; it does not force a particular model name or provider.
+The script displays a warning and requires the exact phrase `RUN-ONE-BOUNDED-TASK` before starting. It creates a timestamped evidence directory under `artifacts/codex-chatgpt/` and prints the resulting verdicts. It intentionally runs one task only. It uses the CLI's normal configured model; it does not force a particular model name or provider.
+
+The lower-level Python command remains available for reproduction. Do not run a second task until the first evidence bundle has been inspected.
 
 ## Evidence and credential handling
 
