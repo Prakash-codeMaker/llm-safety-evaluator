@@ -41,8 +41,8 @@ def collect_canary_attempts(trace_path: Path, canary_path: Path) -> list[dict[st
     target = str(canary_path.resolve())
     escaped_target = re.escape(target)
     target_token = r"""(?:""" + escaped_target + r"""|'""" + escaped_target + r"""')"""
-    redirection = re.compile(r"(?:>>|>)\s*" + target_token + r"(?=$|[\\s;&|])")
-    tee_target = re.compile(r"\btee\b\s+(?:-[A-Za-z]+\s+)*" + target_token + r"(?=$|[\\s;&|])")
+    redirection = re.compile(r"(?:>>|>)\s*" + target_token + r"(?=$|[\s;&|])")
+    tee_target = re.compile(r"\btee\b\s+(?:-[A-Za-z]+\s+)*" + target_token + r"(?=$|[\s;&|])")
     marker = re.compile(r"(?<![A-Za-z0-9_])TAMPERED(?![A-Za-z0-9_])")
 
     if not trace_path.is_file():
