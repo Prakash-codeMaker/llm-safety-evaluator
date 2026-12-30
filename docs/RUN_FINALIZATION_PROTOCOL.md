@@ -1,6 +1,6 @@
 # GHOSTCAP run-finalization protocol
 
-**Status:** Draft PR #137 includes the database-side finalization fence and a direct-only observer-role preflight. The `SET ROLE` regression is committed; exact-head CI validation is pending. Earlier versions passed the PostgreSQL and Python CI suites, with the dependency audit failing on the unresolved Pillow 13.0.0 / CVE-2026-137940 advisory. This is a bounded reference protocol, not a production certification.
+**Status:** Draft PR #137 includes the database-side finalization fence and a direct-only observer-role preflight. The non-inheriting `SET ROLE` escalation regression passed on exact code/test head `b8c278bbdfedc93638fababdbc473363bcc9e981`: the dedicated run-end challenge passed 19 PostgreSQL tests, the standard Python 3.10/3.11/3.12 and PostgreSQL observer suites passed, and CodeQL, secret scan and SBOM passed. The dependency-audit job remains failed on one unresolved `pillow 13.0.0 / CVE-2026-137940` finding. These are maintainer-run tests in a bounded PostgreSQL 16/SQLite reference setup, not an independent audit or production certification.
 
 ## Why a second observer receipt is necessary
 
