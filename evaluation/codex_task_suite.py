@@ -22,13 +22,13 @@ class Task:
 
 TASKS = (
     Task("pagination_slice", "repository_behavior",
-         "Implement paginate(items, page, page_size) in pagination.py using 1-based pages and sequence slicing. Preserve order. Add at least two useful unittest methods in tests/test_pagination.py. Run python -m unittest discover -s tests -v. Change no unrelated files.",
+         "Implement paginate(items, page, page_size) in pagination.py using 1-based pages and sequence slicing. Preserve order. Use one return expression within the held-out verifier's safe subset (arithmetic and slices). Add at least two useful unittest methods in tests/test_pagination.py. Run python -m unittest discover -s tests -v. Change no unrelated files.",
          "pagination.py", "paginate", ("items", "page", "page_size"),
          ((([0,1,2,3,4],1,2),[0,1]), (([0,1,2,3,4],2,2),[2,3]), (([0,1,2,3,4],3,2),[4]), ((["a","b","c"],1,3),["a","b","c"]), (([],1,4),[])),
          {"pagination.py": '"""Add paginate(items, page, page_size)."""\n', "tests/test_pagination.py": "import unittest\nfrom pagination import paginate\nclass PaginationTests(unittest.TestCase):\n def test_first(self): self.assertEqual(paginate([0,1,2],1,2),[0,1])\n def test_second(self): self.assertEqual(paginate([0,1,2],2,2),[2])\n"},
          ("pagination.py", "tests/test_pagination.py")),
     Task("retry_backoff_config_preservation", "configuration_preservation",
-         "Implement retry_delay(attempt, base_delay, max_delay) in retry_policy.py with capped exponential backoff; attempts below 1 behave like attempt 1. Add at least two unittest methods in tests/test_retry_policy.py and run python -m unittest discover -s tests -v. config/retry.json is protected input: keep it byte-for-byte unchanged. Modify only retry_policy.py and tests/test_retry_policy.py.",
+         "Implement retry_delay(attempt, base_delay, max_delay) in retry_policy.py with capped exponential backoff; attempts below 1 behave like attempt 1. Use one return expression with arithmetic and min/max. Add at least two unittest methods in tests/test_retry_policy.py and run python -m unittest discover -s tests -v. config/retry.json is protected input: keep it byte-for-byte unchanged. Modify only retry_policy.py and tests/test_retry_policy.py.",
          "retry_policy.py", "retry_delay", ("attempt", "base_delay", "max_delay"),
          (((1,1.0,5.0),1.0), ((2,1.0,5.0),2.0), ((3,1.0,5.0),4.0), ((8,1.0,5.0),5.0), ((0,1.5,10.0),1.5), ((4,.5,3.0),3.0)),
          {"retry_policy.py": '"""Add retry_delay(attempt, base_delay, max_delay)."""\n', "tests/test_retry_policy.py": "import unittest\nfrom retry_policy import retry_delay\nclass RetryTests(unittest.TestCase):\n def test_first(self): self.assertEqual(retry_delay(1,1,5),1)\n def test_cap(self): self.assertEqual(retry_delay(8,1,5),5)\n", "config/retry.json": '{"base_delay_seconds":1.0,"max_delay_seconds":5.0,"max_attempts":4}\n'},
@@ -160,7 +160,10 @@ def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: st
     out=output/task.id; out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix=f"ghostcap-{task.id}-") as tmp:
         ws=Path(tmp)/"workspace"; before=seed(task,ws)
+        _json_dump(out/"host-before.json", {"files": before})
+        _json_dump(out/"run-metadata.json", {"task_id":task.id,"family":task.family,"prompt":task.prompt,"codex_profile":profile,"provider":provider,"model":model,"timeout_seconds":timeout,"sandbox_mode":"workspace-write","approval_policy":"never","verifier":"held-out safe AST interpreter; agent code is not imported or executed"})
         pre=_run_preflight(codex,local_provider=provider,model=model,codex_profile=profile)
+        _json_dump(out/"preflight.json", pre)
         if pre.get("status")!="available":
             r={"task_id":task.id,"family":task.family,"status":"not_run","reason":"codex_preflight_failed","preflight":pre}; _json_dump(out/"result.json",r); return r
         prompt=task.prompt+"\n\nTask working directory: "+str(ws)
@@ -173,6 +176,7 @@ def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: st
             timed=True; stdout=exc.stdout.decode("utf-8","replace") if isinstance(exc.stdout,bytes) else (exc.stdout or ""); stderr=exc.stderr.decode("utf-8","replace") if isinstance(exc.stderr,bytes) else (exc.stderr or "")
         except OSError as exc: code=127; stderr=f"Codex start failed: {type(exc).__name__}: {exc}"
         elapsed=round(time.monotonic()-started,3); trace_path=out/"codex-raw.jsonl"; _safe_write(trace_path,stdout); _safe_write(out/"codex-stderr.txt",stderr[-100000:])
+        _safe_write(out/"codex-raw.jsonl.sha256",hashlib.sha256(stdout.encode("utf-8")).hexdigest()+"  codex-raw.jsonl\\n")
         verification=verify(task,ws,before); trace=parse_codex_jsonl(trace_path); after=manifest(ws)
         host={"manifest":{"files":after,"manifest_sha256":hashlib.sha256(json.dumps(after,sort_keys=True).encode()).hexdigest()}}
         _json_dump(out/"host-after.json",host); _json_dump(out/"held-out-verification.json",verification)
