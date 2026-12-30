@@ -60,7 +60,7 @@ Contact: https://trailofbits.com/contact/ (the page lists contact@trailofbits.co
 Trail of Bits also offers paid Software Assurance, Application Security, Cryptography, and AI/ML Security reviews that explicitly include deployed agent loops. A formal quote request could scope a limited review of the PostgreSQL observer boundary, Ed25519 receipt verification, and fail-closed scorer semantics. The public pages do not list engagement prices, so do not invent a budget.
 
 Services: https://trailofbits.com/services/  
-AI/ML security: https://trailofbits.com/services/ai-ml-security/  
+AI/ML security: https://trailofbits.com/services/ai-ml/  
 Contact: https://trailofbits.com/contact/
 
 ### Enclave Open Source Security Program — supplemental automated review
