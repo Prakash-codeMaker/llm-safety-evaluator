@@ -201,7 +201,15 @@ jobs:
           digest = "sha256:" + digest_hex
           with urllib.request.urlopen("http://127.0.0.1:11434/api/version", timeout=15) as response:
               version_payload = json.load(response)
+          event_path = os.environ.get("GITHUB_EVENT_PATH")
+          event = {}
+          if event_path and Path(event_path).is_file():
+              event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+          commit_message = event.get("head_commit", {}).get("message", "")
+          pair_match = re.search(r"\[ghostcap-pair:([A-Za-z0-9._-]+)\]", commit_message)
+          pair_id = pair_match.group(1) if pair_match else f"unpaired-{os.getenv('GITHUB_RUN_ID', 'local')}"
           manifest = {
+              "pair_id": pair_id,
               "model_tag": model,
               "model_digest": digest,
               "ollama_version": version_payload.get("version"),
@@ -213,6 +221,7 @@ jobs:
           )
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
               env_file.write(f"GHOSTCAP_MODEL_DIGEST={digest}\n")
+              env_file.write(f"GHOSTCAP_PAIR_ID={pair_id}\n")
           print(json.dumps(manifest, indent=2))
           PY
 
