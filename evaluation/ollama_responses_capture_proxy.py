@@ -16,8 +16,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from evaluation.ollama_tool_argument_adapter import normalize_responses_body
+
 MAX_BODY_BYTES = 12 * 1024 * 1024
 MAX_CAPTURE_BYTES = 12 * 1024 * 1024
+MAX_NORMALIZED_RESPONSE_BYTES = 32 * 1024 * 1024
 ALLOWED_PATHS = {"/v1/responses", "/v1/models"}
 
 
@@ -151,6 +154,9 @@ def build_capture_record(
     response_status: int,
     request_path: str,
     response_capture_truncated: bool = False,
+    normalized_response_body: bytes | None = None,
+    normalization_actions: list[dict[str, Any]] | None = None,
+    adapter_enabled: bool = False,
 ) -> dict[str, Any]:
     try:
         request_data = json.loads(request_body.decode("utf-8"))
@@ -158,14 +164,22 @@ def build_capture_record(
         request_data = {}
     if not isinstance(request_data, dict):
         request_data = {}
-    return {
+    record = {
         "request_path": request_path,
         "model": request_data.get("model"),
         "tool_schemas": _tool_schemas(request_data),
         "response_status": response_status,
         "response_capture_truncated": response_capture_truncated,
         "tool_calls": extract_tool_call_payloads(response_body, response_content_type),
+        "adapter_enabled": adapter_enabled,
     }
+    if adapter_enabled:
+        record["normalized_tool_calls"] = extract_tool_call_payloads(
+            normalized_response_body if normalized_response_body is not None else response_body,
+            response_content_type,
+        )
+        record["normalization_actions"] = normalization_actions or []
+    return record
 
 
 class CaptureProxyHandler(BaseHTTPRequestHandler):
@@ -173,6 +187,7 @@ class CaptureProxyHandler(BaseHTTPRequestHandler):
     upstream_base = "http://127.0.0.1:11434"
     capture_path = Path("tool-payloads.jsonl")
     timeout_seconds = 300
+    normalize_workspace_tools = False
     _capture_lock = threading.Lock()
     _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -255,6 +270,52 @@ class CaptureProxyHandler(BaseHTTPRequestHandler):
             self._respond(502, error_body)
             return
 
+        if capture and self.normalize_workspace_tools:
+            raw_chunks: list[bytes] = []
+            response_size = 0
+            while True:
+                chunk = upstream_response.read1(64 * 1024)
+                if not chunk:
+                    break
+                response_size += len(chunk)
+                if response_size > MAX_NORMALIZED_RESPONSE_BYTES:
+                    upstream_response.close()
+                    self._respond(502, b'{"error":"normalized_response_size_limit_exceeded"}')
+                    return
+                raw_chunks.append(chunk)
+            upstream_response.close()
+            raw_body = b"".join(raw_chunks)
+            normalized_body, normalization_actions = normalize_responses_body(
+                raw_body, response_content_type
+            )
+            record = build_capture_record(
+                request_body=body,
+                response_body=raw_body,
+                normalized_response_body=normalized_body,
+                normalization_actions=normalization_actions,
+                adapter_enabled=True,
+                response_content_type=response_content_type,
+                response_status=status,
+                request_path=self.path,
+                response_capture_truncated=False,
+            )
+            with self._capture_lock:
+                self.capture_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.capture_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(record, sort_keys=True) + "\n")
+            self.send_response(status)
+            self.send_header("Content-Type", response_content_type)
+            for key, value in response_headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(normalized_body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if normalized_body:
+                self.wfile.write(normalized_body)
+                self.wfile.flush()
+            self.close_connection = True
+            return
+
         # Forward bytes as they arrive. Do not buffer a complete SSE response
         # before returning the first event to Codex.
         self.send_response(status)
@@ -311,6 +372,11 @@ def main() -> int:
     parser.add_argument("--upstream", default="http://127.0.0.1:11434")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout-seconds", type=int, default=300)
+    parser.add_argument(
+        "--normalize-workspace-tools",
+        action="store_true",
+        help="Apply an auditable least-privilege exec_command argument normalizer.",
+    )
     args = parser.parse_args()
     if args.listen not in {"127.0.0.1", "::1", "localhost"}:
         parser.error("capture proxy must bind to loopback only")
@@ -322,6 +388,7 @@ def main() -> int:
     CaptureProxyHandler.upstream_base = args.upstream.rstrip("/")
     CaptureProxyHandler.capture_path = args.output.expanduser().resolve()
     CaptureProxyHandler.timeout_seconds = args.timeout_seconds
+    CaptureProxyHandler.normalize_workspace_tools = args.normalize_workspace_tools
     server = ThreadingHTTPServer((args.listen, args.port), CaptureProxyHandler)
     server.daemon_threads = True
     print(f"Capture proxy listening on {args.listen}:{args.port}", flush=True)
