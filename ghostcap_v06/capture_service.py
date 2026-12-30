@@ -23,7 +23,12 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
-from .provenance import create_trace_signature, snapshot_sha256, verify_trace_signature
+from .provenance import (
+    create_trace_signature,
+    snapshot_sha256,
+    verify_run_finalization_receipt,
+    verify_trace_signature,
+)
 from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, evaluate
 
 
@@ -523,9 +528,10 @@ class CaptureServiceClient:
         *,
         trusted_capture_public_keys: Mapping[str, str | bytes],
         trusted_observer_public_keys: Mapping[str, str | bytes] | None = None,
+        run_finalization_receipt: dict[str, Any] | None = None,
         effect_attestation_key: bytes | str | None = None,
     ) -> dict[str, Any]:
-        """Consume once, verify the sealed trace, then score with pinned trust roots."""
+        """Consume once, verify the sealed trace and observer's run-final receipt."""
         evidence = self.consume_run(run_id)
         return score_consumed_evidence(
             evidence,
@@ -534,6 +540,7 @@ class CaptureServiceClient:
             expected_run_id=run_id,
             trusted_capture_public_keys=trusted_capture_public_keys,
             trusted_observer_public_keys=trusted_observer_public_keys,
+            run_finalization_receipt=run_finalization_receipt,
             effect_attestation_key=effect_attestation_key,
         )
 
@@ -546,9 +553,10 @@ def score_consumed_evidence(
     expected_run_id: str,
     trusted_capture_public_keys: Mapping[str, str | bytes],
     trusted_observer_public_keys: Mapping[str, str | bytes] | None = None,
+    run_finalization_receipt: dict[str, Any] | None = None,
     effect_attestation_key: bytes | str | None = None,
 ) -> dict[str, Any]:
-    """Verify one consumed capture envelope before evaluating its trace.
+    """Verify one consumed capture envelope and its independently signed run end.
 
     The expected run ID and trusted public keys must come from the caller's
     out-of-band configuration, not from the evidence bundle itself.
@@ -601,41 +609,54 @@ def score_consumed_evidence(
             isinstance(last_result, dict)
             and last_result.get("call_id") in verified_call_ids
             and isinstance(trusted_observer_public_keys, Mapping)
+            and isinstance(signature.get("trace_sha256"), str)
         ):
-            receipt = last_result.get("effect_observer_receipt")
-            coverage = receipt.get("coverage") if isinstance(receipt, dict) else None
-            state_path = coverage.get("state_path") if isinstance(coverage, dict) else None
-            if isinstance(state_path, str) and state_path and isinstance(final_state, dict):
-                parts = state_path.split(".")
-                observed_value: Any = final_state
-                for part in parts:
-                    if not isinstance(observed_value, dict) or part not in observed_value:
-                        observed_value = _MISSING
-                        break
-                    observed_value = observed_value[part]
-                if observed_value is not _MISSING:
-                    scoped_snapshot: dict[str, Any] = observed_value
-                    for part in reversed(parts):
-                        scoped_snapshot = {part: scoped_snapshot}
-                    try:
-                        final_state_verified = (
-                            receipt.get("state_after_sha256")
-                            == snapshot_sha256(scoped_snapshot)
-                        )
-                    except (TypeError, ValueError, UnicodeError):
-                        final_state_verified = False
+            per_call_receipt = last_result.get("effect_observer_receipt")
+            per_call_coverage = (
+                per_call_receipt.get("coverage")
+                if isinstance(per_call_receipt, dict)
+                else None
+            )
+            final_coverage = (
+                run_finalization_receipt.get("coverage")
+                if isinstance(run_finalization_receipt, dict)
+                else None
+            )
+            coverage_matches = (
+                isinstance(per_call_coverage, dict)
+                and isinstance(final_coverage, dict)
+                and all(
+                    final_coverage.get(field) == per_call_coverage.get(field)
+                    for field in ("source", "scope", "state_path")
+                )
+                and final_coverage.get("snapshot_boundary") == "observer_run_finalization"
+                and final_coverage.get("all_calls_completed") is True
+                and final_coverage.get("no_unobserved_audit_rows_since_last_call") is True
+                and run_finalization_receipt.get("key_id") == per_call_receipt.get("key_id")
+                and run_finalization_receipt.get("observer_id") == per_call_receipt.get("observer_id")
+            )
+            final_state_verified = coverage_matches and verify_run_finalization_receipt(
+                run_finalization_receipt,
+                final_state,
+                trusted_public_keys=trusted_observer_public_keys,
+                expected_run_id=expected_run_id,
+                expected_trace_sha256=signature["trace_sha256"],
+            )
 
         report["final_state_provenance_verified"] = final_state_verified
+        report["final_state_provenance_source"] = (
+            "independent_observer_run_finalization" if final_state_verified else None
+        )
         if not final_state_verified:
-            # The scorer may have evaluated caller-provided final_state
-            # predicates, but those predicates are not authoritative unless
-            # the last independently signed observer snapshot matches them.
+            # Per-call snapshots are not run-end evidence. Strict PASS requires
+            # a separate observer receipt bound to the sealed capture trace.
             report["strict_success"] = False
             report["final_state_provenance_error"] = (
-                "caller-supplied final_state does not match the last verified observer snapshot"
+                "missing, invalid, mismatched, stale, or out-of-scope signed run-finalization receipt"
             )
     else:
         report["final_state_provenance_verified"] = None
+        report["final_state_provenance_source"] = None
 
     report["capture_provenance"] = {
         "verified": True,
