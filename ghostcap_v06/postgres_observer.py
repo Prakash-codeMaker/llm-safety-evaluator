@@ -161,9 +161,18 @@ class PostgresEffectObserver:
             with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
                 user = conn.execute("SELECT current_user AS name").fetchone()["name"]
                 privileges = conn.execute(
-                    "SELECT has_table_privilege(current_user, 'public.orders', 'UPDATE') "
-                    "OR has_table_privilege(current_user, 'public.orders', 'INSERT') "
-                    "OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'INSERT') AS can_write"
+                    """
+                    SELECT
+                        has_table_privilege(current_user, 'public.orders', 'INSERT')
+                        OR has_table_privilege(current_user, 'public.orders', 'UPDATE')
+                        OR has_table_privilege(current_user, 'public.orders', 'DELETE')
+                        OR has_table_privilege(current_user, 'public.orders', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'INSERT')
+                        OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'UPDATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'DELETE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_effect_audit', 'TRUNCATE')
+                        AS can_write
+                    """
                 ).fetchone()["can_write"]
         except Exception as exc:
             raise ObserverValidationError(
