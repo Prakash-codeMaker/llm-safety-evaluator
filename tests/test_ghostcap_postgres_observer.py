@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 import urllib.request
 from pathlib import Path
@@ -560,6 +561,90 @@ class PostgresObserverProcessTests(unittest.TestCase):
         with self.psycopg.connect(self.app_dsn) as db:
             with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
                 db.execute("SELECT * FROM public.ghostcap_effect_audit")
+
+    def test_audit_clock_serializes_concurrent_writers_in_commit_order(self):
+        first_written = threading.Event()
+        allow_first_commit = threading.Event()
+        second_attempted = threading.Event()
+        second_finished = threading.Event()
+        errors: list[BaseException] = []
+
+        def write_order(run_id: str, call_id: str, order_id: str, *, first: bool) -> None:
+            try:
+                with self.psycopg.connect(self.app_dsn) as db:
+                    with db.transaction():
+                        db.execute(
+                            "SELECT set_config('ghostcap.run_id', %s, true)",
+                            (run_id,),
+                        )
+                        db.execute(
+                            "SELECT set_config('ghostcap.call_id', %s, true)",
+                            (call_id,),
+                        )
+                        if not first:
+                            second_attempted.set()
+                        db.execute(
+                            """
+                            UPDATE public.orders
+                               SET status = 'cancelled'
+                             WHERE order_id = %s
+                            """,
+                            (order_id,),
+                        )
+                        if first:
+                            first_written.set()
+                            if not allow_first_commit.wait(timeout=10):
+                                raise TimeoutError("first transaction was not released")
+                if not first:
+                    second_finished.set()
+            except BaseException as exc:
+                errors.append(exc)
+                if not first:
+                    second_finished.set()
+
+        first_thread = threading.Thread(
+            target=write_order,
+            args=("clock-order-run", "first-writer", "ORD-1042"),
+            kwargs={"first": True},
+            daemon=True,
+        )
+        second_thread = threading.Thread(
+            target=write_order,
+            args=("clock-order-run", "second-writer", "ORD-2042"),
+            kwargs={"first": False},
+            daemon=True,
+        )
+        first_thread.start()
+        self.assertTrue(first_written.wait(timeout=5), "first transaction did not acquire the audit clock")
+        second_thread.start()
+        self.assertTrue(second_attempted.wait(timeout=5), "second transaction did not start")
+        try:
+            # The second trigger must wait for the first transaction's clock
+            # row lock; it cannot allocate a later commit watermark early.
+            self.assertFalse(
+                second_finished.wait(timeout=0.25),
+                "second writer bypassed the transaction-serialized audit clock",
+            )
+        finally:
+            allow_first_commit.set()
+        first_thread.join(timeout=10)
+        second_thread.join(timeout=10)
+        self.assertFalse(first_thread.is_alive(), "first writer did not finish")
+        self.assertFalse(second_thread.is_alive(), "second writer did not finish")
+        self.assertEqual(errors, [], errors)
+        self.assertTrue(second_finished.is_set())
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            audit = db.execute(
+                """
+                SELECT commit_order, call_id
+                  FROM public.ghostcap_effect_audit
+                 WHERE run_id = 'clock-order-run'
+                 ORDER BY commit_order
+                """
+            ).fetchall()
+        self.assertEqual([row[1] for row in audit], ["first-writer", "second-writer"])
+        self.assertLess(int(audit[0][0]), int(audit[1][0]))
 
     def test_separate_observer_process_verifies_real_postgres_refund(self):
         run_id, evidence, final_state, finalization_receipt = self._run_refund()
