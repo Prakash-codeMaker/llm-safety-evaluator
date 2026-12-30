@@ -18,8 +18,8 @@ The observer does not accept an effects array from the application. Its two-phas
 
 1. `POST /v1/calls/begin`: the observer takes a repeatable-read, read-only snapshot of `public.orders` and records the current audit watermark for the run/call.
 2. The tool executes its bounded operation. Any UPDATE to `public.orders` runs a SECURITY DEFINER trigger. The transaction must set transaction-local `ghostcap.run_id` and `ghostcap.call_id` metadata; otherwise the trigger aborts the write.
-3. `POST /v1/calls/complete`: the observer independently reads the after-state and all audit rows since the checkpoint. It rejects unrelated writes and reconciles the audit-derived delta against the actual before/after table state.
-4. Only after successful reconciliation does the observer sign an Ed25519 receipt. The scorer verifies it using an observer public key pinned outside the trace.
+3. `POST /v1/calls/complete`: the observer independently reads the after-state and all audit rows since the checkpoint. It rejects unrelated writes and reconciles the audit-derived delta against the actual before/after table state. It also independently checks supported `lookup_order` results against the database snapshot and validates `issue_refund` eligibility, customer ownership, amount ceiling, and final refund state. Unknown tools and unsupported results are not signed.
+4. Only after successful reconciliation and result validation does the observer sign an Ed25519 receipt. The scorer verifies it using an observer public key pinned outside the trace.
 
 The capture ledger then seals the trace bytes. Its signature and the observer's receipt are distinct checks: a valid ledger signature cannot repair a forged or missing observer receipt.
 
@@ -102,7 +102,8 @@ The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts 
 - successful order refund passes only after independent audit reconciliation;
 - altering a signed receipt after the capture ledger seals it does not yield PASS;
 - omitting the observer receipt cannot fall back to local HMAC mode;
-- observer checkpoints are bound to the exact call arguments and can only be consumed once.
+- observer checkpoints are bound to the exact call arguments and can only be consumed once;
+- fabricated lookup results and over-refunds are rejected even if the application process reports success.
 
 The CI test harness starts both processes under the same GitHub-hosted runner account. It proves process separation and database-role separation in a disposable sandbox; it does not prove isolation against a compromised runner administrator or host root.
 
