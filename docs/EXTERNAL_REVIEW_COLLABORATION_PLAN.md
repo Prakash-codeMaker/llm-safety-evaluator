@@ -1,6 +1,6 @@
 # External Review and OWASP Collaboration Plan
 
-**GHOSTCAP review target:** `9e10a2b274b2539a3ae82606440e416d3d39de5c`  
+**GHOSTCAP review target:** `1ed72c5a50304bbf56d91ef878aec2f1e3492391`  
 **Draft PR:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 
 ## 1. Strongest technical peer: OWASP Agentic Evidence
