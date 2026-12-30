@@ -400,7 +400,13 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 ).fetchone()
         return {"refunded": row is not None}
 
-    def _run_refund(self, *, tamper_receipt: bool = False, omit_receipt: bool = False):
+    def _run_refund(
+        self,
+        *,
+        tamper_receipt: bool = False,
+        omit_receipt: bool = False,
+        mutate_before_finalize: bool = False,
+    ):
         created = self.ledger.create_run(self.contract)
         run_id = created["run_id"]
         self.observer_client.begin_run(run_id=run_id)
@@ -454,12 +460,45 @@ class PostgresObserverProcessTests(unittest.TestCase):
             },
         )
         sealed = self.ledger.seal_run(run_id)
-        finalization = self.observer_client.finalize_run(
-            run_id=run_id,
-            trace_sha256=sealed["trace_sha256"],
-        )
+        pre_finalization_snapshot = self._snapshot(ADMIN_DSN)
+        if mutate_before_finalize:
+            # This is a permitted application-role write after the tool calls
+            # and capture seal, but before the observer's run-end boundary.
+            with self.psycopg.connect(self.app_dsn) as db:
+                with db.transaction():
+                    db.execute(
+                        "SELECT set_config('ghostcap.run_id', %s, true)",
+                        ("post-seal-mutator",),
+                    )
+                    db.execute(
+                        "SELECT set_config('ghostcap.call_id', %s, true)",
+                        ("unobserved-before-finalization",),
+                    )
+                    db.execute(
+                        """
+                        UPDATE public.orders
+                           SET status = 'paid',
+                               refund_status = 'none',
+                               refund_amount_cents = 0
+                         WHERE order_id = 'ORD-1042'
+                        """
+                    )
+        try:
+            finalization = self.observer_client.finalize_run(
+                run_id=run_id,
+                trace_sha256=sealed["trace_sha256"],
+            )
+            finalization_receipt = finalization["receipt"]
+            final_state = finalization["state_snapshot"]
+        except ObserverError:
+            if not mutate_before_finalize:
+                raise
+            finalization_receipt = None
+            # Deliberately retain the old, signed per-call snapshot to prove
+            # that it cannot substitute for missing run-final evidence.
+            final_state = pre_finalization_snapshot
         evidence = self.ledger.consume_run(run_id)
-        return run_id, evidence, finalization["state_snapshot"], finalization["receipt"]
+        return run_id, evidence, final_state, finalization_receipt
 
     def _score(
         self,
