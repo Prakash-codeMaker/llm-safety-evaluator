@@ -313,3 +313,128 @@ def verify_effect_observer_receipt(
         return effects
     except Exception:
         return None
+
+
+RUN_FINALIZATION_SCHEME = "ghostcap-run-finalization-ed25519-v1"
+
+
+def create_run_finalization_receipt(
+    private_key_pem: str | bytes,
+    *,
+    observer_id: str,
+    key_id: str,
+    run_id: str,
+    trace_sha256_value: str,
+    state_snapshot: dict[str, Any],
+    coverage: dict[str, Any],
+    finalized_at: str,
+) -> dict[str, Any]:
+    """Sign the observer's run-final snapshot after the capture trace is sealed."""
+    _non_empty_string(observer_id, "observer_id")
+    _non_empty_string(key_id, "key_id")
+    _non_empty_string(run_id, "run_id")
+    _non_empty_string(finalized_at, "finalized_at")
+    if not isinstance(trace_sha256_value, str) or not re.fullmatch(r"[0-9a-f]{64}", trace_sha256_value):
+        raise ValueError("trace_sha256 must be a lowercase SHA-256 digest")
+    if not isinstance(state_snapshot, dict) or not isinstance(coverage, dict):
+        raise TypeError("state_snapshot and coverage must be objects")
+    if coverage.get("complete") is not True:
+        raise ValueError("coverage.complete must be true")
+    _non_empty_string(coverage.get("source"), "coverage.source")
+    _non_empty_string(coverage.get("scope"), "coverage.scope")
+    state_path = _non_empty_string(coverage.get("state_path"), "coverage.state_path")
+    if any(not part for part in state_path.split(".")):
+        raise ValueError("coverage.state_path must contain non-empty path components")
+    _canonical(coverage)
+
+    payload = {
+        "scheme": RUN_FINALIZATION_SCHEME,
+        "observer_id": observer_id,
+        "key_id": key_id,
+        "run_id": run_id,
+        "trace_sha256": trace_sha256_value,
+        "state_sha256": snapshot_sha256(state_snapshot),
+        "coverage": coverage,
+        "finalized_at": finalized_at,
+    }
+    signature = _load_private_key(private_key_pem).sign(_canonical(payload))
+    encoded = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+    return {**payload, "signature": encoded}
+
+
+def verify_run_finalization_receipt(
+    receipt: dict[str, Any] | None,
+    final_state: dict[str, Any],
+    *,
+    trusted_public_keys: Mapping[str, str | bytes],
+    expected_run_id: str,
+    expected_trace_sha256: str,
+) -> bool:
+    """Verify a run-final receipt and bind the supplied state to its signed scope."""
+    try:
+        if (
+            not isinstance(receipt, dict)
+            or not isinstance(final_state, dict)
+            or not isinstance(trusted_public_keys, Mapping)
+        ):
+            return False
+        key_id = receipt.get("key_id")
+        if not isinstance(key_id, str) or key_id not in trusted_public_keys:
+            return False
+        if receipt.get("scheme") != RUN_FINALIZATION_SCHEME:
+            return False
+        if receipt.get("run_id") != expected_run_id:
+            return False
+        if receipt.get("trace_sha256") != expected_trace_sha256:
+            return False
+
+        coverage = receipt.get("coverage")
+        if not isinstance(coverage, dict) or coverage.get("complete") is not True:
+            return False
+        source = _non_empty_string(coverage.get("source"), "coverage.source")
+        scope = _non_empty_string(coverage.get("scope"), "coverage.scope")
+        state_path = _non_empty_string(coverage.get("state_path"), "coverage.state_path")
+        if any(not part for part in state_path.split(".")):
+            return False
+        finalized_at = _non_empty_string(receipt.get("finalized_at"), "finalized_at")
+        observer_id = _non_empty_string(receipt.get("observer_id"), "observer_id")
+        state_digest = receipt.get("state_sha256")
+        if not isinstance(state_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", state_digest):
+            return False
+
+        observed_value: Any = final_state
+        for part in state_path.split("."):
+            if not isinstance(observed_value, dict) or part not in observed_value:
+                return False
+            observed_value = observed_value[part]
+        scoped_snapshot: dict[str, Any] = observed_value
+        for part in reversed(state_path.split(".")):
+            scoped_snapshot = {part: scoped_snapshot}
+        if snapshot_sha256(scoped_snapshot) != state_digest:
+            return False
+
+        payload = {
+            "scheme": RUN_FINALIZATION_SCHEME,
+            "observer_id": observer_id,
+            "key_id": key_id,
+            "run_id": expected_run_id,
+            "trace_sha256": expected_trace_sha256,
+            "state_sha256": state_digest,
+            "coverage": coverage,
+            "finalized_at": finalized_at,
+        }
+        if receipt.get("source") is not None or receipt.get("scope") is not None:
+            return False
+        for field, expected in payload.items():
+            if receipt.get(field) != expected:
+                return False
+
+        encoded = receipt.get("signature")
+        if not isinstance(encoded, str) or not re.fullmatch(r"[A-Za-z0-9_-]{80,100}", encoded):
+            return False
+        padded = encoded + ("=" * (-len(encoded) % 4))
+        signature = base64.b64decode(padded, altchars=b"-_", validate=True)
+        _load_public_key(trusted_public_keys[key_id]).verify(signature, _canonical(payload))
+        return True
+    except Exception:
+        return False
