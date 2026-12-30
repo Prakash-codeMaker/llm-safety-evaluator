@@ -33,7 +33,7 @@ class OllamaToolArgumentAdapterTests(unittest.TestCase):
         original = json.dumps({
             "cmd": "printf marker",
             "sandbox_permissions": "require_escalated",
-            "prefix_rule": "[\\"git\\",\\"pull\\"]",
+            "prefix_rule": '["git","pull"]',
             "justification": "outside access",
         }, separators=(",", ":"))
         events = [
