@@ -521,6 +521,7 @@ jobs:
     name: Remote private evidence escrow
     needs: codex-oss-reality-gap
     if: ${{ always() && needs.codex-oss-reality-gap.result != 'skipped' }}
+    environment: ghostcap-evidence-escrow
     runs-on: ubuntu-latest
     permissions:
       actions: read
