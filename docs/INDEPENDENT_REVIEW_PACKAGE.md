@@ -1,10 +1,10 @@
 # GHOSTCAP v0.6 — Independent Security Review Package
 
-**Review target:** `9e10a2b274b2539a3ae82606440e416d3d39de5c`  
+**Review target:** `1ed72c5a50304bbf56d91ef878aec2f1e3492391`  
 **Branch:** `fix/independent-capture-provenance`  
 **Pull request:** [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137)  
 **Base commit:** `fd117e5c8cc72215912f940e66381570b4ca4544`  
-**Status:** Draft implementation. Not merged, not production deployed, and not independently audited.
+**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. Latest code-bearing review target includes signed final-state verification; current-head CI run 52755362214 is pending.
 
 This package is intended to let an external reviewer assess the trust boundary and reproduction evidence without relying on GHOSTCAP maintainers' conclusions.
 
@@ -103,7 +103,7 @@ python -m unittest discover -s tests -v
 
 ## 6. CI evidence at the review target
 
-GitHub Actions run [52753182235](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52753182235) ran against the review target SHA `9e10a2b274b2539a3ae82606440e416d3d39de5c`.
+GitHub Actions run [52755362214](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755362214) ran against the review target SHA `1ed72c5a50304bbf56d91ef878aec2f1e3492391`.
 
 | Check | Result |
 |---|---|
@@ -123,6 +123,10 @@ The dependency finding has not been suppressed or described as fixed. The skippe
 ## Final-state integrity gate
 
 The capture-service scorer now checks the final state against the signed `state_after_sha256` in the last independently verified observer receipt. The receipt's signed coverage identifies the state subtree (`orders`) to compare. A tampered caller-supplied final-state object must produce `final_state_provenance_verified=false` and cannot yield strict PASS. This check is scoped to the observer's declared subtree; it does not authenticate arbitrary application state.
+
+## Final-state provenance
+
+The capture-service scoring path compares the caller-supplied final-state subtree named by the last verified observer receipt's signed `coverage.state_path` with the receipt's signed `state_after_sha256`. For the current PostgreSQL adapter, the scope is `orders`. A mismatch prevents strict PASS and is covered by both SQLite and PostgreSQL regression tests. This does not authenticate any state outside that declared subtree.
 
 ## 7. Questions for the independent reviewer
 
