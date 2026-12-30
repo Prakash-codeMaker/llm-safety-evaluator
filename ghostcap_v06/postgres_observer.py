@@ -326,6 +326,10 @@ class PostgresEffectObserver:
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'UPDATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_audit_clock', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'INSERT')
+                        OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'UPDATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'DELETE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'TRUNCATE')
                         AS can_write
                     """
                 ).fetchone()["can_write"]
@@ -393,9 +397,66 @@ class PostgresEffectObserver:
         except Exception as exc:
             raise ObserverValidationError("read-only PostgreSQL observation failed") from exc
 
+    def _is_run_finalized(self, run_id: str) -> bool:
+        """Read the database-side finalization fence, independent of SQLite state."""
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(
+                self.database_url, autocommit=True, row_factory=dict_row
+            ) as conn:
+                row = conn.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM public.ghostcap_run_finalizations
+                         WHERE run_id = %s
+                    ) AS finalized
+                    """,
+                    (run_id,),
+                ).fetchone()
+                return bool(row["finalized"])
+        except Exception as exc:
+            raise ObserverValidationError(
+                "cannot read the PostgreSQL run-finalization fence"
+            ) from exc
+
+    def _finalize_postgres_snapshot(
+        self, *, run_id: str, trace_sha256: str, expected_watermark: int,
+        observed_call_count: int,
+    ) -> dict[str, Any]:
+        """Atomically fence same-run writes and return the durable final snapshot.
+
+        The SECURITY DEFINER database function takes the audit-clock row lock
+        shared by the write trigger, verifies the watermark, stores a one-time
+        run marker and snapshot, and rejects later writes tagged with this run ID.
+        """
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
+                row = conn.execute(
+                    """
+                    SELECT state_snapshot, audit_watermark, database_name,
+                           database_role, finalized_at, observed_call_count
+                      FROM public.ghostcap_finalize_run(%s, %s, %s, %s)
+                    """,
+                    (run_id, trace_sha256, expected_watermark, observed_call_count),
+                ).fetchone()
+                if row is None:
+                    raise ObserverValidationError(
+                        "PostgreSQL finalization fence returned no snapshot"
+                    )
+                return dict(row)
+        except ObserverError:
+            raise
+        except Exception as exc:
+            raise ObserverValidationError(
+                "atomic PostgreSQL run-finalization fence failed; run cannot be finalized"
+            ) from exc
+
     def begin_run(self, *, run_id: str) -> dict[str, Any]:
         """Pin the initial observer watermark before any tool side effects."""
         run_id = _required_string(run_id, "run_id", 64)
+        if self._is_run_finalized(run_id):
+            raise ObserverConflict("run ID is already finalized in PostgreSQL")
         before, watermark, _, identity = self._read_snapshot_and_audit()
         with self._lock:
             with self._state_connect() as db:
@@ -469,6 +530,9 @@ class PostgresEffectObserver:
                 if run["status"] != "active":
                     db.rollback()
                     raise ObserverConflict("observer run is finalized; new calls are not accepted")
+                if self._is_run_finalized(run_id):
+                    db.rollback()
+                    raise ObserverConflict("PostgreSQL run-finalization fence rejects new calls")
                 if int(run["last_audit_watermark"]) != watermark:
                     db.rollback()
                     raise ObserverValidationError(
@@ -623,110 +687,133 @@ class PostgresEffectObserver:
 
 
     def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
-        """Seal the authoritative run-end snapshot against an immutable capture trace."""
+        """Atomically fence same-run writes and sign the authoritative run-end snapshot."""
         run_id = _required_string(run_id, "run_id", 64)
         trace_sha256 = _required_string(trace_sha256, "trace_sha256", 64)
         if not re.fullmatch(r"[0-9a-f]{64}", trace_sha256):
             raise ObserverValidationError("trace_sha256 must be a lowercase SHA-256 digest")
 
         with self._lock:
+            # Hold SQLite's write reservation while acquiring the database fence.
+            # This serializes finalization against begin_call even across observer
+            # processes sharing the same durable lifecycle database.
             with self._state_connect() as db:
+                db.execute("BEGIN IMMEDIATE")
                 run = db.execute(
                     "SELECT * FROM observer_runs WHERE run_id = ?", (run_id,)
                 ).fetchone()
-            if run is None:
-                raise ObserverConflict("observer run has not been opened")
-            if run["status"] == "finalized":
-                if run["trace_sha256"] != trace_sha256:
-                    raise ObserverConflict("observer run was finalized against a different capture trace")
-                return {
-                    "run_id": run_id,
-                    "receipt": json.loads(run["receipt_json"]),
-                    "state_snapshot": json.loads(run["state_snapshot_json"]),
-                    "status": "finalized",
-                }
-            if int(run["pending_count"]) != 0 or any(
-                item["run_id"] == run_id for item in self._pending.values()
-            ):
-                raise ObserverConflict("observer run has an incomplete tool-call checkpoint")
-
-            snapshot, watermark, audit_rows, identity = self._read_snapshot_and_audit(
-                int(run["last_audit_watermark"])
-            )
-            if (
-                identity["database"] != run["database_name"]
-                or identity["database_role"] != run["database_role"]
-            ):
-                raise ObserverValidationError("database identity or role changed before run finalization")
-            if watermark != int(run["last_audit_watermark"]) or audit_rows:
-                raise ObserverValidationError(
-                    "unobserved in-scope writes occurred after the last completed tool call; run cannot be finalized"
-                )
-
-            coverage = {
-                "complete": True,
-                "source": "postgresql.public.ghostcap_effect_audit",
-                "scope": "public.orders.*",
-                "state_path": "orders",
-                "database": identity["database"],
-                "observer_database_role": identity["database_role"],
-                "audit_watermark_before": int(run["last_audit_watermark"]),
-                "audit_watermark_after": watermark,
-                "audit_row_ids": [],
-                "snapshot_method": "repeatable_read_read_only",
-                "snapshot_boundary": "observer_run_finalization",
-                "observed_call_count": int(run["call_count"]),
-                "all_calls_completed": True,
-                "no_unobserved_audit_rows_since_last_call": True,
-            }
-            finalized_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-            receipt = create_run_finalization_receipt(
-                self.private_key_pem,
-                observer_id=self.observer_id,
-                key_id=self.key_id,
-                run_id=run_id,
-                trace_sha256_value=trace_sha256,
-                state_snapshot=snapshot,
-                coverage=coverage,
-                finalized_at=finalized_at,
-            )
-            with self._state_connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                current = db.execute(
-                    "SELECT status, last_audit_watermark, pending_count, database_name, database_role FROM observer_runs WHERE run_id = ?",
-                    (run_id,),
-                ).fetchone()
-                if (
-                    current is None
-                    or current["status"] != "active"
-                    or int(current["last_audit_watermark"]) != watermark
-                    or int(current["pending_count"]) != 0
-                    or current["database_name"] != identity["database"]
-                    or current["database_role"] != identity["database_role"]
+                if run is None:
+                    db.rollback()
+                    raise ObserverConflict("observer run has not been opened")
+                if run["status"] == "finalized":
+                    if run["trace_sha256"] != trace_sha256:
+                        db.rollback()
+                        raise ObserverConflict(
+                            "observer run was finalized against a different capture trace"
+                        )
+                    result = {
+                        "run_id": run_id,
+                        "receipt": json.loads(run["receipt_json"]),
+                        "state_snapshot": json.loads(run["state_snapshot_json"]),
+                        "status": "finalized",
+                    }
+                    db.commit()
+                    return result
+                if int(run["pending_count"]) != 0 or any(
+                    item["run_id"] == run_id for item in self._pending.values()
                 ):
                     db.rollback()
-                    raise ObserverConflict("observer run changed during finalization")
+                    raise ObserverConflict(
+                        "observer run has an incomplete tool-call checkpoint"
+                    )
+
+                # The database function takes the same singleton clock-row lock
+                # as the write trigger. Existing writes must commit first (and
+                # advance the watermark); delayed writes for this run are rejected
+                # by the trigger after the durable finalization marker is committed.
+                final = self._finalize_postgres_snapshot(
+                    run_id=run_id,
+                    trace_sha256=trace_sha256,
+                    expected_watermark=int(run["last_audit_watermark"]),
+                    observed_call_count=int(run["call_count"]),
+                )
+                identity = {
+                    "database": str(final["database_name"]),
+                    "database_role": str(final["database_role"]),
+                }
+                if (
+                    identity["database"] != run["database_name"]
+                    or identity["database_role"] != run["database_role"]
+                ):
+                    db.rollback()
+                    raise ObserverValidationError(
+                        "database identity or role changed before run finalization"
+                    )
+                snapshot = final["state_snapshot"]
+                if not isinstance(snapshot, dict):
+                    db.rollback()
+                    raise ObserverValidationError(
+                        "PostgreSQL finalization fence returned an invalid state snapshot"
+                    )
+                watermark = int(final["audit_watermark"])
+                observed_call_count = int(final["observed_call_count"])
+                finalized_at_value = final["finalized_at"]
+                finalized_at = (
+                    finalized_at_value.isoformat(timespec="microseconds")
+                    if hasattr(finalized_at_value, "isoformat")
+                    else _required_string(str(finalized_at_value), "finalized_at", 128)
+                )
+
+                coverage = {
+                    "complete": True,
+                    "source": "postgresql.public.ghostcap_effect_audit",
+                    "scope": "public.orders.*",
+                    "state_path": "orders",
+                    "database": identity["database"],
+                    "observer_database_role": identity["database_role"],
+                    "audit_watermark_before": int(run["last_audit_watermark"]),
+                    "audit_watermark_after": watermark,
+                    "audit_row_ids": [],
+                    "snapshot_method": "postgresql_atomic_audit_clock_fence",
+                    "snapshot_boundary": "observer_run_finalization",
+                    "observed_call_count": observed_call_count,
+                    "all_calls_completed": True,
+                    "no_unobserved_audit_rows_since_last_call": True,
+                    "same_run_writes_after_finalization_rejected": True,
+                }
+                receipt = create_run_finalization_receipt(
+                    self.private_key_pem,
+                    observer_id=self.observer_id,
+                    key_id=self.key_id,
+                    run_id=run_id,
+                    trace_sha256_value=trace_sha256,
+                    state_snapshot=snapshot,
+                    coverage=coverage,
+                    finalized_at=finalized_at,
+                )
                 db.execute(
                     """
                     UPDATE observer_runs
                        SET status = 'finalized', trace_sha256 = ?,
-                           receipt_json = ?, state_snapshot_json = ?
+                           call_count = ?, receipt_json = ?, state_snapshot_json = ?
                      WHERE run_id = ? AND status = 'active'
                     """,
                     (
                         trace_sha256,
+                        observed_call_count,
                         json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False),
                         json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False),
                         run_id,
                     ),
                 )
                 db.commit()
-            return {
-                "run_id": run_id,
-                "receipt": receipt,
-                "state_snapshot": snapshot,
-                "status": "finalized",
-            }
+                return {
+                    "run_id": run_id,
+                    "receipt": receipt,
+                    "state_snapshot": snapshot,
+                    "status": "finalized",
+                }
+
 
 def create_app(
     observer: PostgresEffectObserver,
