@@ -188,7 +188,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 """
                 CREATE TABLE public.ghostcap_audit_clock (
                     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-                    watermark BIGINT NOT NULL DEFAULT 0
+                    watermark BIGINT NOT NULL DEFAULT 0,
+                    fence_epoch BIGINT NOT NULL DEFAULT 0
                 )
                 """
             )
@@ -240,9 +241,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
                     IF observed_commit_order IS NULL THEN
                         RAISE EXCEPTION 'GHOSTCAP audit clock row is missing';
                     END IF;
-                    -- Check after acquiring the audit-clock lock. A delayed
-                    -- transaction cannot slip through using a pre-finalization
-                    -- statement snapshot after the run marker has committed.
+                    -- Check after acquiring the clock update lock. Delayed
+                    -- same-run transactions cannot write after finalization.
                     IF EXISTS (
                         SELECT 1 FROM public.ghostcap_run_finalizations
                          WHERE run_id = observed_run_id
@@ -933,33 +933,38 @@ class PostgresObserverProcessTests(unittest.TestCase):
         run_id = "delayed-writer-after-finalization"
         self.observer_client.begin_run(run_id=run_id)
         with self.psycopg.connect(self.app_dsn) as db:
-            # Open a transaction and bind it to this run before finalization,
-            # but deliberately delay the UPDATE until after the final receipt.
-            db.execute(
-                "SELECT set_config('ghostcap.run_id', %s, true)",
-                (run_id,),
-            )
-            db.execute(
-                "SELECT set_config('ghostcap.call_id', %s, true)",
-                ("delayed-write",),
-            )
-            finalized = self.observer_client.finalize_run(
-                run_id=run_id,
-                trace_sha256="d" * 64,
-            )
-            self.assertTrue(
-                finalized["receipt"]["coverage"]["same_run_writes_after_finalization_rejected"]
-            )
+            db.execute("SELECT set_config('ghostcap.run_id', %s, true)", (run_id,))
+            db.execute("SELECT set_config('ghostcap.call_id', %s, true)", ("delayed-write",))
+            finalized = self.observer_client.finalize_run(run_id=run_id, trace_sha256="d" * 64)
+            self.assertTrue(finalized["receipt"]["coverage"]["same_run_writes_after_finalization_rejected"])
             with self.assertRaises(self.psycopg.errors.RaiseException):
                 db.execute(
                     """
-                    UPDATE public.orders
-                       SET status = 'cancelled'
+                    UPDATE public.orders SET status = 'cancelled'
                      WHERE order_id = 'ORD-2042'
                     """
                 )
             db.rollback()
+        live_state = self._snapshot(ADMIN_DSN)
+        self.assertEqual(live_state["orders"]["ORD-2042"]["status"], "paid")
 
+    def test_finalization_fence_rejects_repeatable_read_writer_with_stale_snapshot(self):
+        run_id = "repeatable-read-delayed-writer"
+        self.observer_client.begin_run(run_id=run_id)
+        with self.psycopg.connect(self.app_dsn) as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            db.execute("SELECT set_config('ghostcap.run_id', %s, true)", (run_id,))
+            db.execute("SELECT set_config('ghostcap.call_id', %s, true)", ("repeatable-read-delayed-write",))
+            finalized = self.observer_client.finalize_run(run_id=run_id, trace_sha256="c" * 64)
+            self.assertTrue(finalized["receipt"]["coverage"]["same_run_writes_after_finalization_rejected"])
+            with self.assertRaises(self.psycopg.errors.SerializationFailure):
+                db.execute(
+                    """
+                    UPDATE public.orders SET status = 'cancelled'
+                     WHERE order_id = 'ORD-2042'
+                    """
+                )
+            db.rollback()
         live_state = self._snapshot(ADMIN_DSN)
         self.assertEqual(live_state["orders"]["ORD-2042"]["status"], "paid")
 
@@ -967,18 +972,11 @@ class PostgresObserverProcessTests(unittest.TestCase):
         run_id = "writer-holds-audit-clock"
         self.observer_client.begin_run(run_id=run_id)
         writer = self.psycopg.connect(self.app_dsn)
-        writer.execute(
-            "SELECT set_config('ghostcap.run_id', %s, true)",
-            (run_id,),
-        )
-        writer.execute(
-            "SELECT set_config('ghostcap.call_id', %s, true)",
-            ("uncommitted-write",),
-        )
+        writer.execute("SELECT set_config('ghostcap.run_id', %s, true)", (run_id,))
+        writer.execute("SELECT set_config('ghostcap.call_id', %s, true)", ("uncommitted-write",))
         writer.execute(
             """
-            UPDATE public.orders
-               SET status = 'cancelled'
+            UPDATE public.orders SET status = 'cancelled'
              WHERE order_id = 'ORD-2042'
             """
         )
@@ -990,10 +988,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         def finalize() -> None:
             started.set()
             try:
-                self.observer_client.finalize_run(
-                    run_id=run_id,
-                    trace_sha256="e" * 64,
-                )
+                self.observer_client.finalize_run(run_id=run_id, trace_sha256="e" * 64)
                 outcomes.append("unexpected-success")
             except BaseException as exc:
                 outcomes.append(exc)
@@ -1017,6 +1012,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertEqual(len(outcomes), 1)
         self.assertIsInstance(outcomes[0], ObserverError)
         self.assertIn("audit watermark changed", str(outcomes[0]))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -1759,18 +1755,6 @@ if __name__ == "__main__":
                         RAISE EXCEPTION 'invalid GHOSTCAP finalization counters';
                     END IF;
 
-                    -- This is the same row locked by every in-scope write trigger.
-                    -- A writer already inside its trigger must commit before this
-                    -- function proceeds; a delayed same-run writer checks the
-                    -- durable marker after acquiring this lock and is rejected.
-                    PERFORM 1
-                      FROM public.ghostcap_audit_clock
-                     WHERE singleton = TRUE
-                     FOR UPDATE;
-                    IF NOT FOUND THEN
-                        RAISE EXCEPTION 'GHOSTCAP audit clock row is missing';
-                    END IF;
-
                     SELECT * INTO existing
                       FROM public.ghostcap_run_finalizations
                      WHERE run_id = p_run_id;
@@ -1789,9 +1773,34 @@ if __name__ == "__main__":
                         RETURN;
                     END IF;
 
-                    SELECT watermark INTO current_watermark
-                      FROM public.ghostcap_audit_clock
-                     WHERE singleton = TRUE;
+                    -- This UPDATE uses the same row modified by every write
+                    -- trigger. It serializes finalization with in-flight writes
+                    -- and advances a row version so stale REPEATABLE READ
+                    -- transactions cannot pass using an old snapshot.
+                    UPDATE public.ghostcap_audit_clock
+                       SET fence_epoch = fence_epoch + 1
+                     WHERE singleton = TRUE
+                    RETURNING watermark INTO current_watermark;
+                    IF current_watermark IS NULL THEN
+                        RAISE EXCEPTION 'GHOSTCAP audit clock row is missing';
+                    END IF;
+
+                    SELECT * INTO existing
+                      FROM public.ghostcap_run_finalizations
+                     WHERE run_id = p_run_id;
+                    IF FOUND THEN
+                        IF existing.trace_sha256 <> p_trace_sha256
+                           OR existing.database_name <> current_database()
+                           OR existing.database_role <> session_user THEN
+                            RAISE EXCEPTION 'GHOSTCAP run finalization conflicts with existing marker';
+                        END IF;
+                        RETURN QUERY
+                        SELECT existing.state_snapshot, existing.audit_watermark,
+                               existing.database_name, existing.database_role,
+                               existing.finalized_at, existing.observed_call_count;
+                        RETURN;
+                    END IF;
+
                     IF current_watermark <> p_expected_watermark THEN
                         RAISE EXCEPTION
                             'GHOSTCAP finalization refused: audit watermark changed from % to %',
