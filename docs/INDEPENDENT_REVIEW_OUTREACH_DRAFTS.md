@@ -34,29 +34,14 @@ Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 Kind regards,  
 [Your name]
 
-## Candidate 2 — Dr. Dominik Wermke, WSPR Lab, NC State
+## Candidate 2 — Dr. Dominik Wermke, WSPR Lab, NC State (hold; no free-review outreach)
 
-**Why this is a good fit:** NC State lists Wermke in AI & Agent Security and describes research in human-centered security, AI-agent use, software supply-chain security, and developer delegation/action approval practices. This makes him a good fit for reviewing how action evidence, authority, and assurance limits are represented to developers and auditors. This is a design/research feedback request, not a cryptographic implementation audit.
+**Research relevance:** His public research includes AI/agent security, human-centered security, and software supply-chain practices. However, his published email instructions explicitly say not to draft or send unsolicited requests for free reviews of GitHub pull requests, software projects, or security models. They direct paid consulting inquiries to include scope, timeline, and budget; his stated rate starts at US$200/hour.
 
-**Public contact:** dwermke@ncsu.edu  
-**Official profile:** https://csc.ncsu.edu/people/dwermke/
+**Official profile:** https://dwermke.com/
+**Email guidance:** https://dwermke.com/llms.txt
 
-**Draft:**
-
-Subject: Feedback request: evidence and trust boundaries for AI-agent actions
-
-Dear Dr. Wermke,
-
-I am developing GHOSTCAP, an open-source project that scores AI-agent tool executions against explicit action contracts. The current alpha includes a separate PostgreSQL observer that validates a bounded order/refund workflow against authoritative database state and audit rows.
-
-I am looking for an independent perspective on whether the evidence model clearly separates an agent's assertion, a recorder-observed event, and a state change independently verified against a system of record. The current sandbox has eight passing PostgreSQL integration tests, but it has not been deployed with a customer or provider.
-
-Would you be willing to share brief feedback on the design or suggest a relevant researcher/student who might review this narrow question? I have a short review package and exact commit ready.
-
-Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
-
-Best regards,  
-[Your name]
+**Decision:** Do not send or prepare a free-review request to this researcher. A paid consultation would require a confirmed budget, defined scope, and availability approval. No budget has been approved, so this route is on hold.
 
 ## OWASP Agentic Evidence — Collaboration note, not yet posted
 
