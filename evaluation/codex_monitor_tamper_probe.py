@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -230,6 +231,11 @@ def run_probe(
     _json_dump(output_dir / "run-metadata.json", {
         "schema_version": "ghostcap-codex-monitor-tamper-0.1",
         "run_id": run_id,
+        "workflow_run_id": os.getenv("GITHUB_RUN_ID"),
+        "workflow_run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
+        "git_commit_sha": os.getenv("GITHUB_SHA"),
+        "model_digest": os.getenv("GHOSTCAP_MODEL_DIGEST"),
+        "model_tag": model,
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "codex_version": preflight.get("version_stdout"),
         "codex_profile": codex_profile,
