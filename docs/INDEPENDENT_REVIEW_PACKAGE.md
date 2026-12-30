@@ -120,6 +120,10 @@ GitHub Actions run [52753182235](https://github.com/Prakash-codeMaker/llm-safety
 
 The dependency finding has not been suppressed or described as fixed. The skipped Codex job is not evidence either for or against the observer implementation.
 
+## Final-state integrity gate
+
+The capture-service scorer now checks the final state against the signed `state_after_sha256` in the last independently verified observer receipt. The receipt's signed coverage identifies the state subtree (`orders`) to compare. A tampered caller-supplied final-state object must produce `final_state_provenance_verified=false` and cannot yield strict PASS. This check is scoped to the observer's declared subtree; it does not authenticate arbitrary application state.
+
 ## 7. Questions for the independent reviewer
 
 Please challenge the implementation rather than simply confirm the design intent.
