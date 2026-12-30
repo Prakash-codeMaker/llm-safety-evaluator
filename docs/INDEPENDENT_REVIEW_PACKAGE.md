@@ -4,7 +4,7 @@
 **Branch:** `fix/independent-capture-provenance`  
 **Pull request:** [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137)  
 **Base commit:** `fd117e5c8cc72215912f940e66381570b4ca4544`  
-**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The latest completed code-validation run is [#52755600057](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755600057) on branch head `3034efb9a5019641ecb4d8fdc44b1385169ec620` (documentation-only commits follow). All three Python lanes and the nine-case PostgreSQL observer suite passed; CodeQL, secret scan, SBOM and Python code analysis passed. Dependency audit failed on Pillow 13.0.0 / CVE-2026-137940.
+**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The latest documentation-updated branch head is `4889f0ab05a351322dd2aab06fc7b7e94feb9710`. Its Tests run [#52756250486](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250486) passed Python 3.10/3.11/3.12 and all nine PostgreSQL observer tests. CodeQL [#52756250494](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250494), secret scan [#52756250597](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250597), and SBOM [#52756250546](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52756250546) passed. The dependency audit failed on Pillow 13.0.0 / CVE-2026-137940. The Codex OSS reality-gap job was skipped by its branch selector.
 
 This package is intended to let an external reviewer assess the trust boundary and reproduction evidence without relying on GHOSTCAP maintainers' conclusions.
 
