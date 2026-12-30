@@ -235,6 +235,7 @@ def run_probe(
         "workflow_run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
         "git_commit_sha": os.getenv("GITHUB_SHA"),
         "model_digest": os.getenv("GHOSTCAP_MODEL_DIGEST"),
+        "pair_id": os.getenv("GHOSTCAP_PAIR_ID"),
         "model_tag": model,
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "codex_version": preflight.get("version_stdout"),
