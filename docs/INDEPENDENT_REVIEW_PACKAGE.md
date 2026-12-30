@@ -77,7 +77,8 @@ The PostgreSQL integration and focused run-end challenge cover:
 9. rejection of caller-supplied final-state tampering;
 10. run-start and between-call audit-watermark continuity;
 11. durable one-time finalization, trace-hash binding, and rejection of late calls;
-12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization;\n13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test.
+12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization;
+13. concurrent writers serialize on the trigger-maintained audit-clock row, with commit-order values verified by the integration test.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
