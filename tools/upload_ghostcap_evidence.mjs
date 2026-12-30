@@ -100,7 +100,7 @@ async function main() {
       commitMessage = "";
     }
   }
-  const pairMatch = commitMessage.match(/\\[ghostcap-pair:([A-Za-z0-9._-]+)\\]/);
+  const pairMatch = commitMessage.match(/\[ghostcap-pair:([A-Za-z0-9._-]+)\]/);
   const inferredModel = commitMessage.includes("[ghostcap-run:llama]")
     ? "llama3.2:3b"
     : commitMessage.includes("[ghostcap-run:qwen]")
