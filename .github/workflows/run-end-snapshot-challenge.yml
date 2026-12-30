@@ -6,6 +6,9 @@ on:
     paths:
       - "tests/test_ghostcap_postgres_run_end_snapshot.py"
       - "tests/test_ghostcap_postgres_observer.py"
+      - "tests/test_ghostcap_run_finalization_model.py"
+      - "tools/ghostcap_run_finalization_model.py"
+      - "docs/GHOSTCAP_RUN_FINALIZATION_MODEL.md"
       - ".github/workflows/run-end-snapshot-challenge.yml"
   workflow_dispatch:
 
@@ -41,6 +44,10 @@ jobs:
           python-version: "3.12"
       - name: Install PostgreSQL observer extra
         run: python -m pip install -e ".[postgres-observer]"
+      - name: Explore run-finalization states and protocol mutants
+        run: python tools/ghostcap_run_finalization_model.py
+      - name: Verify model-to-PostgreSQL regression mapping
+        run: python -m unittest discover -s tests -p "test_ghostcap_run_finalization_model.py" -v
       - name: Run PostgreSQL observer adversarial and lifecycle regressions
         run: |
           python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
