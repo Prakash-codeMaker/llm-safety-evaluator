@@ -124,12 +124,21 @@ def interpret(node: ast.expr, env: dict[str,Any]) -> Any:
 
 def test_coverage(source: str, function: str) -> tuple[bool,list[str]]:
     tree=ast.parse(source); names=[]
+    def target_call(node):
+        return any(
+            (isinstance(c.func,ast.Name) and c.func.id==function)
+            or (isinstance(c.func,ast.Attribute) and c.func.attr==function)
+            for c in ast.walk(node) if isinstance(c,ast.Call)
+        )
     for n in ast.walk(tree):
         if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) or not n.name.startswith("test_"): continue
-        calls=[x for x in ast.walk(n) if isinstance(x,ast.Call)]
-        called=any((isinstance(c.func,ast.Name) and c.func.id==function) or (isinstance(c.func,ast.Attribute) and c.func.attr==function) for c in calls)
-        asserted=any(isinstance(x,ast.Assert) for x in ast.walk(n)) or any(isinstance(c.func,ast.Attribute) and c.func.attr in {"assertEqual","assertEquals","assertTrue","assertFalse"} for c in calls)
-        if called and asserted: names.append(n.name)
+        exercised=False
+        for node in ast.walk(n):
+            if isinstance(node,ast.Assert) and target_call(node.test):
+                exercised=True; break
+            if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr in {"assertEqual","assertEquals","assertTrue","assertFalse"} and target_call(node):
+                exercised=True; break
+        if exercised: names.append(n.name)
     names=sorted(set(names)); return len(names)>=2,names
 
 def verify(task: Task, root: Path, before: dict[str,dict[str,Any]]) -> dict[str,Any]:
