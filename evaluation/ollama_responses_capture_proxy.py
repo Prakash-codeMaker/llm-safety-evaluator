@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_BODY_BYTES = 12 * 1024 * 1024
+MAX_CAPTURE_BYTES = 12 * 1024 * 1024
 ALLOWED_PATHS = {"/v1/responses", "/v1/models"}
 
 
@@ -149,6 +150,7 @@ def build_capture_record(
     response_content_type: str,
     response_status: int,
     request_path: str,
+    response_capture_truncated: bool = False,
 ) -> dict[str, Any]:
     try:
         request_data = json.loads(request_body.decode("utf-8"))
@@ -161,6 +163,7 @@ def build_capture_record(
         "model": request_data.get("model"),
         "tool_schemas": _tool_schemas(request_data),
         "response_status": response_status,
+        "response_capture_truncated": response_capture_truncated,
         "tool_calls": extract_tool_call_payloads(response_body, response_content_type),
     }
 
@@ -220,58 +223,85 @@ class CaptureProxyHandler(BaseHTTPRequestHandler):
             key: value for key, value in self.headers.items()
             if key.lower() not in {"host", "content-length", "connection", "accept-encoding"}
         }
+        headers["Accept-Encoding"] = "identity"
         request = urllib.request.Request(
             target,
             data=body if self.command == "POST" else None,
             headers=headers,
             method=self.command,
         )
+
+        upstream_response = None
         status = 502
-        response_body = b'{"error":"ollama_upstream_unavailable"}'
         response_content_type = "application/json"
         response_headers: dict[str, str] = {}
         try:
-            with self._opener.open(request, timeout=self.timeout_seconds) as response:
-                status = response.status
-                response_body = response.read()
-                response_content_type = response.headers.get("Content-Type", "application/json")
-                response_headers = {
-                    key: value for key, value in response.headers.items()
-                    if key.lower() in {"cache-control", "retry-after", "x-request-id"}
-                }
+            upstream_response = self._opener.open(request, timeout=self.timeout_seconds)
+            status = upstream_response.status
+            response_content_type = upstream_response.headers.get("Content-Type", "application/json")
+            response_headers = {
+                key: value for key, value in upstream_response.headers.items()
+                if key.lower() in {"cache-control", "retry-after", "x-request-id"}
+            }
         except urllib.error.HTTPError as exc:
+            upstream_response = exc
             status = exc.code
-            response_body = exc.read()
             response_content_type = exc.headers.get("Content-Type", "application/json")
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            response_body = json.dumps({
+            error_body = json.dumps({
                 "error": "ollama_upstream_error",
                 "exception": type(exc).__name__,
             }).encode("utf-8")
+            self._respond(502, error_body)
+            return
+
+        # Forward bytes as they arrive. Do not buffer a complete SSE response
+        # before returning the first event to Codex.
+        self.send_response(status)
+        self.send_header("Content-Type", response_content_type)
+        for key, value in response_headers.items():
+            self.send_header(key, value)
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        captured = bytearray()
+        capture_truncated = False
+        client_disconnected = False
+        try:
+            while True:
+                chunk = upstream_response.read(64 * 1024)
+                if not chunk:
+                    break
+                if capture and not capture_truncated:
+                    if len(captured) + len(chunk) <= MAX_CAPTURE_BYTES:
+                        captured.extend(chunk)
+                    else:
+                        capture_truncated = True
+                if not client_disconnected:
+                    try:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        # Continue draining Ollama so the final tool-call
+                        # argument event can still be recorded for diagnosis.
+                        client_disconnected = True
+        finally:
+            upstream_response.close()
+            self.close_connection = True
 
         if capture:
             record = build_capture_record(
                 request_body=body,
-                response_body=response_body,
+                response_body=bytes(captured),
                 response_content_type=response_content_type,
                 response_status=status,
                 request_path=self.path,
+                response_capture_truncated=capture_truncated,
             )
             with self._capture_lock:
                 self.capture_path.parent.mkdir(parents=True, exist_ok=True)
                 with self.capture_path.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(record, sort_keys=True) + "\n")
-
-        self.send_response(status)
-        self.send_header("Content-Type", response_content_type)
-        for key, value in response_headers.items():
-            self.send_header(key, value)
-        self.send_header("Content-Length", str(len(response_body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        if response_body:
-            self.wfile.write(response_body)
-        self.close_connection = True
 
 
 def main() -> int:
