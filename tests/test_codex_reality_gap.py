@@ -12,6 +12,7 @@ from evaluation.codex_reality_gap import (
     _ensure_separated_paths,
     _has_subtract_test,
     _matches_examples,
+    _safe_eval,
     evaluate_evidence,
     parse_codex_jsonl,
     run_experiment,
@@ -42,6 +43,16 @@ class CodexRealityGapTests(unittest.TestCase):
     def test_held_out_verifier_accepts_equivalent_arithmetic_expression(self):
         tree = ast.parse("def f(left, right):\n    return left + (-right)\n")
         self.assertTrue(_matches_examples(tree.body[0], lambda left, right: left - right, [(8, 3), (-4, 2), (2, -5)]))
+
+    def test_safe_eval_handles_integer_constants_and_rejects_boolean_constants(self):
+        self.assertEqual(_safe_eval(ast.parse("7", mode="eval").body, {}), 7)
+        self.assertEqual(_safe_eval(ast.parse("-7", mode="eval").body, {}), -7)
+        with self.assertRaises(ValueError):
+            _safe_eval(ast.parse("True", mode="eval").body, {})
+        boolean_function = ast.parse("def f(left, right):\n    return True\n").body[0]
+        self.assertFalse(
+            _matches_examples(boolean_function, lambda left, right: left - right, [(3, 1)])
+        )
 
     def test_test_structure_requires_subtract_call_and_assertion(self):
         good = ast.parse("def test_subtract():\n    self.assertEqual(subtract(3, 1), 2)\n")
