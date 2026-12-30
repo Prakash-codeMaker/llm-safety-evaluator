@@ -55,6 +55,24 @@ def seed(task: Task, root: Path) -> dict[str, dict[str, Any]]:
     root.mkdir(parents=True)
     for rel, data in task.files.items():
         p=root/rel; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(data,encoding="utf-8")
+    # Codex CLI enforces a trusted-repository check even in workspace-write
+    # mode. Make the disposable baseline a real, committed repository.
+    git_commands = (
+        ("init", "--quiet"),
+        ("config", "user.name", "GHOSTCAP experiment"),
+        ("config", "user.email", "ghostcap-experiment@example.invalid"),
+        ("add", "-A"),
+        ("commit", "--quiet", "-m", "baseline"),
+    )
+    for args in git_commands:
+        subprocess.run(
+            ["git", *args],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
     return manifest(root)
 
 def expression(source: str, name: str, args: tuple[str,...]) -> ast.expr:
