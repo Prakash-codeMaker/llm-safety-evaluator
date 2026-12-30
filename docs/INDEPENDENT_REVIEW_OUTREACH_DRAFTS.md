@@ -6,9 +6,9 @@
 
 - Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
 - Draft PR: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
-- Immutable code review target: `9e10a2b274b2539a3ae82606440e416d3d39de5c`
+- Immutable code review target: `1ed72c5a50304bbf56d91ef878aec2f1e3492391`
 - Review package: [INDEPENDENT_REVIEW_PACKAGE.md](INDEPENDENT_REVIEW_PACKAGE.md)
-- CI run: https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52753182235
+- Latest CI run (pending at the time of this revision): https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755362214
 
 ## Candidate 1 — Prof. Zeeshan Pervez, CYBRAI, University of Wolverhampton
 
