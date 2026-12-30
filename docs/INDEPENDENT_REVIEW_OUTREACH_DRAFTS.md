@@ -17,17 +17,19 @@
 **Public contact:** z.pervez@wlv.ac.uk  
 **Official research page:** https://www.wlv.ac.uk/research/research-centres/centre-for-cyber-resilience-and-artificial-intelligence-cybrai-/
 
-**Draft:**
+**Draft (not sent; introductory collaboration inquiry, not a request for unpaid audit):**
 
-Subject: A focused review request — independent evidence for agent tool actions
+Subject: Exploring research collaboration on verifiable AI-agent actions
 
 Dear Professor Pervez,
 
-I have been building GHOSTCAP, an open-source evaluator for consequential AI-agent tool actions. I have added a separate-process PostgreSQL observer that checks database state against trigger-maintained audit records and signs scoped effect receipts with a key distinct from the agent and capture ledger.
+I am developing GHOSTCAP, an Apache-2.0 open-source evaluator for consequential AI-agent tool actions. Its current alpha includes a separate-process PostgreSQL observer that reconciles database state with trigger-maintained audit records and signs scoped effect receipts.
 
-The bounded PostgreSQL 16 sandbox now passes eight integration tests, including fabricated-result, over-refund, replay, and tampered-receipt cases. The implementation is still an unmerged alpha draft, not a production deployment or a safety certification.
+The synthetic PostgreSQL 16 sandbox passes eight integration tests, including fabricated-result, over-refund, replay, and tampered-receipt cases. It is not a production deployment and has no customer pilot yet.
 
-Would you or a suitable member of CYBRAI be open to a brief technical review of the observer trust boundary and what its receipts do—and do not—prove? I have prepared a reproducible review package for one immutable commit.
+Would CYBRAI be open to a short discussion about whether this problem fits a research collaboration, student-led project, or formally scoped review? I am not assuming an unpaid audit and would welcome guidance on the appropriate route.
+
+I can share the immutable review package and test evidence if this is relevant.
 
 Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 
@@ -42,6 +44,38 @@ Kind regards,
 **Email guidance:** https://dwermke.com/llms.txt
 
 **Decision:** Do not send or prepare a free-review request to this researcher. A paid consultation would require a confirmed budget, defined scope, and availability approval. No budget has been approved, so this route is on hold.
+
+## Candidate 2 — Trail of Bits Patch the Planet (best direct review route to check)
+
+**Why it is relevant:** Trail of Bits says its Patch the Planet initiative works directly with open-source projects to find vulnerabilities, write patches, and improve resilience. Selected maintainers receive a week of dedicated security engineering and patches. The initiative says it is for projects the world depends on.
+
+**Application page:** https://trailofbits.com/patch-the-planet/  
+**Public contact:** contact@trailofbits.com
+
+**Fit caveat:** GHOSTCAP is Apache-2.0 and is relevant to agentic security, but it currently has no production deployment, established downstream user, or critical-infrastructure dependency. It is not clear that it meets the programme's "software the world runs on" selection threshold. Do not overstate adoption. The prepared inquiry asks whether this early-stage security tooling project is eligible before a formal application is attempted.
+
+**Draft inquiry (not sent):**
+
+Subject: Patch the Planet eligibility question — GHOSTCAP agent-action evidence
+
+Hello Trail of Bits team,
+
+I maintain GHOSTCAP, an Apache-2.0 open-source tool for evaluating consequential AI-agent tool actions against explicit contracts. A new draft adds a separate-process PostgreSQL observer that verifies a bounded order/refund workflow against trigger-maintained audit records and signs scoped effect receipts.
+
+The synthetic PostgreSQL 16 integration tests pass, including fabricated lookup, over-refund, replay, and tampered-receipt cases. The project is still alpha and does not yet have production adoption or downstream critical-infrastructure use.
+
+Would a project at this stage be eligible for Patch the Planet, or does the programme require an established user/dependency footprint? I would rather confirm fit than overstate the project's maturity.
+
+Review target and reproduction package: https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
+
+Thank you,  
+[Your name]
+
+## Candidate 3 — Trail of Bits paid Software Assurance / AI/ML Security
+
+Trail of Bits publicly lists Software Assurance, Application Security, Cryptography, and AI/ML Security that covers deployed agent loops. Its public services page does not publish an engagement price. This is a formal paid route: ask for a minimum viable scoped quote focused on (1) observer/trigger trust boundary, (2) receipt/key verification, and (3) fail-closed scorer semantics. Do not assume a small or subsidized engagement is available.
+
+**Contact page:** https://trailofbits.com/contact/
 
 ## OWASP Agentic Evidence — Collaboration note, not yet posted
 
