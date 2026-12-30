@@ -635,6 +635,9 @@ def score_consumed_evidence(
                 and final_coverage.get("snapshot_boundary") == "observer_run_finalization"
                 and final_coverage.get("all_calls_completed") is True
                 and final_coverage.get("no_unobserved_audit_rows_since_last_call") is True
+                and type(final_coverage.get("observed_call_count")) is int
+                and final_coverage.get("observed_call_count") == len(verified_call_ids)
+                and len(verified_call_ids) > 0
                 and final_coverage.get("audit_watermark_before")
                 == per_call_coverage.get("audit_watermark_after")
                 and final_coverage.get("audit_watermark_after")
