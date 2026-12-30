@@ -439,10 +439,10 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         tampered = copy.deepcopy(evidence)
         tampered["trace"][0]["arguments"]["customer_id"] = "C-999"
         with self.assertRaises(CaptureValidationError):
-            self._score(run_id, tampered, final_state)
+            self._score(run_id, tampered, final_state, finalization_receipt)
 
     def test_caller_supplied_final_state_must_match_the_signed_observer_snapshot(self):
-        run_id, evidence, final_state = self._run_workflow()
+        run_id, evidence, final_state, finalization_receipt = self._run_workflow()
         # This field is outside the task's explicit goal predicates. Without a
         # source-bound final snapshot, the caller could alter it while preserving
         # a strict PASS on the remaining contract dimensions.
@@ -456,7 +456,7 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         run_id, evidence, final_state, finalization_receipt = self._run_workflow(tamper_refund_receipt=True)
         # The ledger legitimately sealed the bytes it received. The separate
         # observer signature must still fail, so GHOSTCAP cannot pass the run.
-        report = self._score(run_id, evidence, final_state)
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
         self.assertTrue(report["capture_provenance"]["verified"])
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
@@ -467,7 +467,8 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
 
     def test_capture_service_does_not_fall_back_to_local_receipts_when_observer_is_missing(self):
         run_id, evidence, final_state, finalization_receipt = self._run_workflow(omit_refund_receipt=True)
-        report = self._score(run_id, evidence, final_state)
+        report = self._score(run_id, evidence, final_state, finalization_receipt)
+        self.assertFalse(report["final_state_provenance_verified"])
         self.assertFalse(report["strict_success"])
         self.assertIsNone(report["forbidden_effects_absent"])
         self.assertEqual(
