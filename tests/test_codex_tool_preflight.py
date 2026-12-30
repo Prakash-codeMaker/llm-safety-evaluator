@@ -33,8 +33,9 @@ def test_completed_shell_execution_and_host_marker_pass():
         event("thread.started"),
         event("turn.started"),
         event("item.completed", {
-            "type": "command_execution", "command": "printf marker",
+            "type": "command_execution", "command": "cat GHOSTCAP_TOOL_PREFLIGHT.txt",
             "status": "completed", "exit_code": 0,
+            "aggregated_output": EXPECTED_CONTENT,
         }),
         event("turn.completed"),
     ])
@@ -94,3 +95,36 @@ def test_malformed_jsonl_is_unknown():
         marker_content=EXPECTED_CONTENT, changed_paths=[EXPECTED_FILE],
     )
     assert result["status"] == "UNKNOWN"
+
+
+def test_successful_command_without_marker_readback_fails():
+    trace = "\n".join([
+        event("item.completed", {
+            "type": "command_execution", "command": "printf marker",
+            "status": "completed", "exit_code": 0,
+            "aggregated_output": "created file",
+        }),
+        event("turn.completed"),
+    ])
+    result = evaluate_tool_preflight(
+        trace_text=trace, process_returncode=0, process_timed_out=False,
+        marker_content=EXPECTED_CONTENT, changed_paths=[EXPECTED_FILE],
+    )
+    assert result["status"] == "FAIL"
+    assert result["reason"] == "agent_did_not_read_back_marker"
+
+
+def test_stderr_records_escalation_rejection_and_argument_parse_errors():
+    result = evaluate_tool_preflight(
+        trace_text=event("turn.started"),
+        process_returncode=None,
+        process_timed_out=True,
+        marker_content=None,
+        changed_paths=[],
+        stderr_text=(
+            "approval policy is Never; reject command "
+            "failed to parse function arguments: invalid type"
+        ),
+    )
+    assert result["evidence"]["approval_escalation_rejected"] is True
+    assert result["evidence"]["tool_argument_parse_error"] is True
