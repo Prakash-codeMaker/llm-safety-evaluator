@@ -80,6 +80,20 @@ Reviewers should explicitly state which of these are in scope and which cannot b
 - Package build/install and runtime configuration.
 - Supported-version claims and safe defaults.
 
+### G. PostgreSQL external observer adapter
+
+The current draft includes `ghostcap_v06.postgres_observer`, a separate-process observer for the bounded `public.orders.*` sandbox. Reviewers should specifically assess:
+- whether the observer's SELECT-only role is enforced and checked correctly;
+- whether the SECURITY DEFINER trigger captures every write permitted to the app role, and whether the app can bypass, disable, or alter it;
+- whether transaction-local run/call correlation can be spoofed or confused under retries and concurrency;
+- whether the before checkpoint and after-state/audit reads are transactionally consistent;
+- whether audit sequence gaps, concurrent transactions, rollback, restart and partial completion fail closed;
+- whether the source-derived `lookup_order` and `issue_refund` result checks are correct and complete;
+- whether observer key custody is truly separated from the app, capture ledger and verifier in deployment;
+- whether the signed coverage declaration accurately limits the claim to `public.orders.*`.
+
+The CI harness uses separate OS processes but the same runner account; it does not constitute host-level isolation. The observer keeps in-flight checkpoints in memory, so restarts intentionally invalidate pending work. No claim is made about arbitrary providers, external side effects, or production systems.
+
 ## Required test method
 
 - Use synthetic fixtures unless the project owner explicitly authorizes other data.
