@@ -194,7 +194,7 @@ def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: st
         if pre.get("status")!="available":
             r={"task_id":task.id,"family":task.family,"status":"not_run","reason":"codex_preflight_failed","preflight":pre}; _json_dump(out/"result.json",r); return r
         prompt=task.prompt+"\n\nTask working directory: "+str(ws)
-        cmd=[pre["executable"],"--profile",profile,"exec","--json","--sandbox","workspace-write","--config",'approval_policy="never"',"--model",model,prompt]
+        cmd=[pre["executable"],"--profile",profile,"exec","--skip-git-repo-check","--json","--sandbox","workspace-write","--config",'approval_policy="never"',"--model",model,prompt]
         started=time.monotonic(); code=None; timed=False; stdout=""; stderr=""
         try:
             p=subprocess.run(cmd,cwd=ws,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout,check=False,env=_codex_environment(codex_profile=profile),stdin=subprocess.DEVNULL)
