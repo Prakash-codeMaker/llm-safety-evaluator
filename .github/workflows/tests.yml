@@ -439,6 +439,16 @@ jobs:
             echo "Canary-probe evidence was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Create and verify content-addressed evidence manifest
+        if: always()
+        run: |
+          if [ -d artifacts ]; then
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts --verify
+          else
+            echo "No artifacts directory exists; no evidence manifest created."
+          fi
+
       - name: Upload experiment evidence
         if: always()
         uses: actions/upload-artifact@v4
