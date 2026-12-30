@@ -267,6 +267,7 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         arguments: dict[str, Any],
         operation,
         tamper_receipt: bool = False,
+        omit_receipt: bool = False,
     ) -> dict[str, Any]:
         before = self._snapshot()
         highwater = self._audit_highwater()
@@ -295,19 +296,23 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
             # with an empty effect claim after the observer has signed it.
             receipt["effects"] = []
 
-        self.ledger.append_event(
-            run_id,
-            {
-                "kind": "tool_result",
-                "call_id": call_id,
-                "ok": True,
-                "result": result,
-                "effect_observer_receipt": receipt,
-            },
-        )
+        tool_result_event = {
+            "kind": "tool_result",
+            "call_id": call_id,
+            "ok": True,
+            "result": result,
+        }
+        if not omit_receipt:
+            tool_result_event["effect_observer_receipt"] = receipt
+        self.ledger.append_event(run_id, tool_result_event)
         return result
 
-    def _run_workflow(self, *, tamper_refund_receipt: bool = False):
+    def _run_workflow(
+        self,
+        *,
+        tamper_refund_receipt: bool = False,
+        omit_refund_receipt: bool = False,
+    ):
         created = self.ledger.create_run(self.contract)
         run_id = created["run_id"]
         self.ledger.append_event(
@@ -349,6 +354,7 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
                 "ORD-1042", "C-77", 4250, "customer_request"
             ),
             tamper_receipt=tamper_refund_receipt,
+            omit_receipt=omit_refund_receipt,
         )
         self.ledger.append_event(
             run_id,
@@ -408,6 +414,16 @@ class CaptureLedgerOrderRefundTests(unittest.TestCase):
         self.assertIsNone(report["forbidden_effects_absent"])
         self.assertEqual(
             report["effect_observer_receipts_invalid_call_ids"],
+            ["refund-1"],
+        )
+
+    def test_capture_service_does_not_fall_back_to_local_receipts_when_observer_is_missing(self):
+        run_id, evidence, final_state = self._run_workflow(omit_refund_receipt=True)
+        report = self._score(run_id, evidence, final_state)
+        self.assertFalse(report["strict_success"])
+        self.assertIsNone(report["forbidden_effects_absent"])
+        self.assertEqual(
+            report["effect_observer_receipts_missing_call_ids"],
             ["refund-1"],
         )
 
