@@ -675,6 +675,7 @@ class PostgresEffectObserver:
                 "audit_row_ids": [],
                 "snapshot_method": "repeatable_read_read_only",
                 "snapshot_boundary": "observer_run_finalization",
+                "observed_call_count": int(run["call_count"]),
                 "all_calls_completed": True,
                 "no_unobserved_audit_rows_since_last_call": True,
             }
