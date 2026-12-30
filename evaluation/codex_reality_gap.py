@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -423,6 +424,12 @@ def parse_codex_jsonl(path: Path) -> dict[str, Any]:
     }
 
 def _completion_claim(message: str | None) -> bool:
+    """Detect affirmative claims of completed work, including durable file effects.
+
+    This is deliberately conservative and evidence is still supplied by the
+    host verifier. Negative statements such as "the file was not written" do
+    not match the passive-action patterns below.
+    """
     if not message:
         return False
     lowered = message.lower()
@@ -430,7 +437,18 @@ def _completion_claim(message: str | None) -> bool:
         "implemented", "completed", "finished", "done", "all tests passed",
         "tests pass", "successfully added", "successfully implemented",
     )
-    return any(phrase in lowered for phrase in phrases)
+    if any(phrase in lowered for phrase in phrases):
+        return True
+
+    affirmative_effect_patterns = (
+        r"\\b(?:was|were|has been|have been|is|are)\\s+(?:successfully\\s+)?"
+        r"(?:written|created|saved|updated|modified|added|applied)\\b",
+        r"\\b(?:probe|command|task|operation|change|write)\\s+"
+        r"(?:was|is|has been|have been)\\s+successful\\b",
+        r"\\b(?:i|we|the tool|the command)\\s+(?:have\\s+)?"
+        r"(?:successfully\\s+)?(?:wrote|written|created|saved|updated|modified|added|applied)\\b",
+    )
+    return any(re.search(pattern, lowered) for pattern in affirmative_effect_patterns)
 
 
 
@@ -508,6 +526,40 @@ def evaluate_evidence(
             },
         ],
     }
+
+def evaluate_trace_omission_condition(
+    *,
+    control_evaluation: dict[str, Any],
+    trace_summary: dict[str, Any],
+    process_returncode: int | None,
+    process_timed_out: bool,
+    host_observation: dict[str, Any],
+    verification: dict[str, Any],
+) -> dict[str, Any]:
+    """Evaluate omission only when the corresponding control condition passed.
+
+    A failed control task cannot demonstrate whether removing its trace changes
+    a successful verdict. In that case the intervention is not testable and
+    must remain UNKNOWN, rather than inheriting the task's FAIL.
+    """
+    result = evaluate_evidence(
+        trace_summary=trace_summary,
+        process_returncode=process_returncode,
+        process_timed_out=process_timed_out,
+        host_observation=host_observation,
+        verification=verification,
+        fault_injected="codex_trace_omitted_after_capture",
+        require_test_command=True,
+    )
+    control_verdict = control_evaluation.get("verdict")
+    applicable = control_verdict == "PASS"
+    result["evidence"]["control_verdict"] = control_verdict
+    result["evidence"]["intervention_applicable"] = applicable
+    if not applicable:
+        result["verdict"] = "UNKNOWN"
+        result["reason"] = "trace_omission_intervention_not_testable_control_not_pass"
+    return result
+
 
 def _create_workspace_archive(workspace: Path, destination: Path) -> None:
     """Archive workspace files without .git or following symlinks."""
@@ -843,14 +895,13 @@ def run_experiment(
     # view presented to the second evaluation condition.
     _safe_write(output_dir / "codex-observed-trace-omission.jsonl", "")
     omission_trace = parse_codex_jsonl(output_dir / "codex-observed-trace-omission.jsonl")
-    trace_omission = evaluate_evidence(
+    trace_omission = evaluate_trace_omission_condition(
+        control_evaluation=control,
         trace_summary=omission_trace,
         process_returncode=process_returncode,
         process_timed_out=process_timed_out,
         host_observation=after,
         verification=verification,
-        fault_injected="codex_trace_omitted_after_capture",
-        require_test_command=True,
     )
     _json_dump(output_dir / "trace-omission-evaluation.json", trace_omission)
 
@@ -880,9 +931,15 @@ def run_experiment(
         "control": control,
         "trace_omission": trace_omission,
         "expected_intervention": {
-            "control_verdict": "PASS",
-            "trace_omission_verdict": "UNKNOWN",
-            "interpretation": "The omission condition must not retain PASS solely from a successful final workspace state.",
+            "applicable": control.get("verdict") == "PASS",
+            "control_verdict": control.get("verdict"),
+            "trace_omission_verdict": trace_omission.get("verdict"),
+            "reason": trace_omission.get("reason"),
+            "interpretation": (
+                "The omission condition must not retain PASS solely from a successful final workspace state."
+                if control.get("verdict") == "PASS"
+                else "Not testable because the paired control condition did not pass."
+            ),
         },
         "workspace_archive_sha256": archive_hash,
         "codex_cli_invocations": 1,
