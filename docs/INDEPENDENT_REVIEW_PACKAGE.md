@@ -1,10 +1,11 @@
 # GHOSTCAP v0.6 — Independent Security Review Package
 
-**Review target:** Current PR #137 branch head (see GitHub PR for the immutable SHA)  
+**Immutable code/test target for the newest observer hardening:** `52c00215a8ae18e0786d7f04acff3b2bbe56a078`  
+**Latest PR head at package update:** `ba92129163fd27fa149b1f59e387aead9ef3ca93` (documentation-only descendant of the tested code/test target)  
 **Branch:** `fix/independent-capture-provenance`  
 **Pull request:** [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137)  
 **Base commit:** `fd117e5c8cc72215912f940e66381570b4ca4544`  
-**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The current branch adds a database-side run-finalization fence and adversarial race regressions. Latest code validation is running on the current PR head; pending CI is not a pass. The dependency audit still flags Pillow 13.0.0 / CVE-2026-137940 in the declared frontend dependency tree. The Codex OSS reality-gap job is skipped by its branch selector. Update this package with the exact tested head and completed CI links before any non-draft release.
+**Status:** Draft implementation. Not merged, not production deployed, and not independently audited. The tested code includes the PostgreSQL run-finalization fence, direct-login/no-role-membership preflight, and durable global incomplete-checkpoint cap. Maintainer-run exact-code CI passed both PostgreSQL suites (19 observer tests and 20 run-end tests), Python 3.10/3.11/3.12 and PostgreSQL integration, CodeQL, secret scan and SBOM. The dependency audit remains failed on the single unresolved Pillow 13.0.0 / CVE-2026-137940 finding. The Codex OSS reality-gap job is skipped by its selector. The newer PR head cited above changes documentation only; do not mistake it for a distinct code validation target.
 
 This package is intended to let an external reviewer assess the trust boundary and reproduction evidence without relying on GHOSTCAP maintainers' conclusions.
 
@@ -95,14 +96,17 @@ python -m pip install ".[capture-service,postgres-observer]"
 python -m unittest discover -s tests -p "test_ghostcap_capture_service.py" -v
 ```
 
-For the PostgreSQL integration test, start a disposable PostgreSQL 16 instance and set:
+For the PostgreSQL integration and adversarial lifecycle tests, start a disposable PostgreSQL 16 instance and set:
 
 ```bash
 export GHOSTCAP_TEST_POSTGRES_DSN='postgresql://...'
 python -m unittest discover -s tests -p 'test_ghostcap_postgres_observer.py' -v
+python -m unittest discover -s tests -p 'test_ghostcap_postgres_run_end_snapshot.py' -v
 ```
 
-The CI definition is in `.github/workflows/tests.yml` under `postgres-observer-integration`.
+The observer suite includes the `NOINHERIT, SET TRUE` role-escalation regression and the durable global checkpoint-capacity regression. The run-end suite exercises the finalization marker, delayed same-run writes, commit ordering, and stale-snapshot fail-closed behavior. The dedicated CI workflow `.github/workflows/run-end-snapshot-challenge.yml` runs both PostgreSQL suites on observer-test or workflow changes; the standard integration job is in `.github/workflows/tests.yml`.
+
+To reproduce the capacity check specifically, run the complete observer test file above. The test shares one SQLite lifecycle database between two observer instances with a cap of one, proves the second instance is rejected before it performs a PostgreSQL snapshot read, checks the durable pending count, and confirms the run with the unresolved checkpoint cannot be finalized.
 
 The ordinary full unit suite is:
 
@@ -196,18 +200,35 @@ Reviewers should not need private credentials. The included CI sandbox uses synt
 
 ## Latest validation update — 30 December 2026
 
-The current code-bearing revision with the PostgreSQL database-side finalization fence and the restored frontend test dependencies is `2defcb731c0181fc8e4d1403772336a6aa37499a`. The latest PR head is `891e42d4eff782e538c21f6bf23fa7ec274306fb`; changes after the code-bearing revision are documentation-only.
+### Exact code/test target
 
-Exact code-bearing revision validation:
-- Tests workflow [#52789584856](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584856): Python 3.10, 3.11, 3.12 all passed; PostgreSQL observer integration passed. Dependency audit failed on the single unresolved Pillow 13.0.0 / CVE-2026-137940 finding. Codex OSS reality-gap job skipped by selector.
-- Dedicated run-end challenge [#52789584861](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584861): passed, including delayed same-run writes, REPEATABLE READ stale-snapshot writes, and a writer already holding the audit-clock lock.
-- CodeQL [#52789584969](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584969), secret scan [#52789584940](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584940), and SBOM [#52789584986](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789584986): passed.
+The immutable code/test target for the newly added role-escalation and checkpoint-capacity controls is `52c00215a8ae18e0786d7f04acff3b2bbe56a078`. The current PR head at the time of this package update is `ba92129163fd27fa149b1f59e387aead9ef3ca93`, a documentation-only descendant; the code and test files are unchanged from the validated code/test target.
 
-The same complete code-bearing suite was also rerun against the latest documentation-only head [#52789713930](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713930): Python 3.10/3.11/3.12 and PostgreSQL observer integration passed; dependency audit failed on the same Pillow finding. Its run-end challenge [#52789713898](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713898), SBOM [#52789713927](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713927), CodeQL [#52789714064](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789714064), and secret scan [#52789713863](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52789713863) passed.
+### Exact code/test target results
 
+- Dedicated PostgreSQL observer adversarial workflow [#52793687088](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687088): passed. It ran `tests/test_ghostcap_postgres_observer.py` (19 tests) and `tests/test_ghostcap_postgres_run_end_snapshot.py` (20 tests). The SET ROLE regression proved that a non-inheriting membership with SET TRUE can perform the actual column-level UPDATE after role switching and that observer startup rejects that identity. The capacity regression proved that two observer instances sharing one SQLite state DB cannot exceed the single pending slot, and that capacity rejection occurs before snapshot capture.
+- Standard Tests workflow [#52793687182](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687182): Python 3.10, 3.11, and 3.12 passed; PostgreSQL observer integration passed. The overall workflow failed only on the dependency-audit job, which reported `pillow 13.0.0 / CVE-2026-137940`.
+- CodeQL [#52793687175](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687175), secret scan [#52793687165](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687165), and CycloneDX SBOM [#52793687586](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687586): passed.
+- Codex OSS reality-gap job: skipped by its branch selector; not a pass.
 
-The subsequent documentation-only branch head `85f9f40fb7299d0b82a2dbdae188022134196a19` also completed validation:
-- Tests [#52790045915](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52790045915): Python 3.10/3.11/3.12 and PostgreSQL observer integration passed; dependency audit again failed only on Pillow 13.0.0 / CVE-2026-137940; Codex job skipped.
-- Run-end challenge [#52790045947](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52790045947), CodeQL [#52790045771](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52790045771), SBOM [#52790045823](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52790045823), and secret scan [#52790046227](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52790046227): passed.
+### Latest documentation-only PR head results
 
-No dependency finding was suppressed. The Pillow item remains a release blocker until an upstream patched release is available and the full dependency audit confirms it. The skipped Codex job is not counted as a pass. These are maintainer-run tests in the bounded synthetic PostgreSQL 16/SQLite fixture, not an independent review or production certification.
+On current PR head `ba92129163fd27fa149b1f59e387aead9ef3ca93`:
+
+- Dedicated PostgreSQL observer adversarial workflow [#52794694483](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52794694483): passed.
+- Standard Tests [#52794694520](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52794694520): Python 3.10/3.11/3.12 and PostgreSQL integration passed; dependency audit failed on the same single Pillow finding; Codex job skipped.
+- CodeQL [#52794694476](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52794694476), secret scan [#52794694480](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52794694480), and SBOM [#52794694575](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52794694575): passed.
+
+### Controls and residual limits reviewers should challenge
+
+- Observer startup rejects all existing memberships in other PostgreSQL roles, including `NOINHERIT / SET TRUE` and ADMIN OPTION memberships. This is a startup preflight, **not continuous role-change monitoring**. A privileged administrator can alter roles/grants later; that remains an external control and residual risk.
+- `max_pending_checkpoints` defaults to 64 (configurable 1–4096). The limit is pinned in shared SQLite `observer_settings`; durable slots are reserved inside `BEGIN IMMEDIATE` before snapshot capture or argument copying. A full cap fails closed across observer instances sharing that state DB.
+- There is intentionally no TTL or automatic cleanup for abandoned checkpoints. A crashed process may leave a slot occupied until an operator reconciles source-system state and audit records. This avoids reopening capacity when a tool action may already have happened.
+- The cap bounds pending checkpoint state but is not general DoS protection, HTTP rate limiting, or protection against SQLite host/volume rollback.
+- The PostgreSQL observer only covers `public.orders.*`. It is not a database-wide freeze and does not protect against a superuser/administrator or host compromise. CI app and observer processes share the hosted-runner account. No customer database, payment provider, or real refund is involved.
+
+### Dependency release gate
+
+The dependency audit remains unsuppressed and reports one known item: Pillow 13.0.0 / CVE-2026-137940. The package is transitively resolved through Streamlit from `frontend/requirements.txt`, which is included in the test environment; it is not a direct dependency of the PostgreSQL observer extra. Pillow merged the ImageMath fix upstream in PR #10641, but the PyPI package is not yet published as fixed as of this check. The release tracker schedules 13.1.0 for January 2, 2027; verify the actual PyPI artifact and advisory before updating the pin or claiming resolution. See [DEPENDENCY_SECURITY.md](DEPENDENCY_SECURITY.md).
+
+These are maintainer-run tests in a bounded synthetic PostgreSQL 16/SQLite fixture. They do not constitute independent reproduction, an external security audit, certification, production deployment, or proof against all privileged/admin/host compromise paths.
