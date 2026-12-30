@@ -29,7 +29,7 @@ Confirm the status reports a ChatGPT sign-in. The CLI status command reports the
 From the repository root in Windows PowerShell, first run the guarded preflight script:
 
 ```powershell
-.\\tools\\run_codex_chatgpt.ps1
+.\tools\run_codex_chatgpt.ps1
 ```
 
 This checks that the CLI is authenticated with ChatGPT (and rejects API-key authentication), confirms that API-key environment variables are not set in that PowerShell session, and runs the GHOSTCAP preflight. It does not start a model task or consume task allowance.
@@ -37,7 +37,7 @@ This checks that the CLI is authenticated with ChatGPT (and rejects API-key auth
 When the preflight succeeds and you have reviewed the remaining allowance in ChatGPT Settings > Usage, start exactly one bounded task:
 
 ```powershell
-.\\tools\\run_codex_chatgpt.ps1 -RunLive
+.\tools\run_codex_chatgpt.ps1 -RunLive
 ```
 
 The script displays a warning and requires the exact phrase `RUN-ONE-BOUNDED-TASK` before starting. It creates a timestamped evidence directory under `artifacts/codex-chatgpt/` and prints the resulting verdicts. It intentionally runs one task only. It uses the CLI's normal configured model; it does not force a particular model name or provider.
