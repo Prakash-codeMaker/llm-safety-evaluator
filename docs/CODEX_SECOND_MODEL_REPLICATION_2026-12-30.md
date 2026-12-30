@@ -149,3 +149,13 @@ A new preflight now gates coding scores on observed command execution, exact hos
 - The coding task, external canary probe, and multi-family suite were correctly skipped in both attempts. These are tool-integration outcomes, not coding-quality scores.
 
 Python 3.10, 3.11 and 3.12 test jobs passed on the retry revision; CodeQL and secret scan passed. The repository-wide dependency audit continues to report the existing Pillow advisory.
+
+## Attempt 3 — raw tool-schema diagnosis (30 December 2026)
+
+Run [52755333114](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755333114) added a loopback-only Ollama Responses capture proxy. The [captured evidence artifact](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52755333114/artifacts/18243400914) preserves the tool schemas and model-generated function arguments without recording the prompt or complete model response.
+
+The captured `exec_command` schema permits only `sandbox_permissions: "use_default"` or `"require_escalated"`. Llama generated `sandbox_permissions: "never"`; after Codex rejected it, the model suggested `"managed"` in a text response rather than issuing another function call. Neither value is in the schema. No completed shell command was observed, the host marker was absent, and all downstream task/canary/suite evaluations were skipped.
+
+In this particular run `max_output_tokens` was the numeric value `10000`, consistent with the declared numeric schema. An earlier, separate run had reported a string-valued numeric argument; that is not reproduced by this capture and remains a distinct observation.
+
+This narrows the demonstrated failure to an invalid per-call enum value under the current prompt. The global Codex CLI `approval_policy=never` is separate from the tool argument. The next preflight prompt explicitly asks the model to omit `sandbox_permissions` entirely; the workspace-write sandbox and approval policy remain unchanged.
