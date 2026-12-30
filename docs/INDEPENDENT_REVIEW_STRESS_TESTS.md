@@ -2,22 +2,20 @@
 
 **Immutable code target:** `1ed72c5a50304bbf56d91ef878aec2f1e3492391`  
 **PR:** https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137  
-**Current branch at preparation:** `6472e399f7cab52af4d8135ee3b1ca79375aecce`  
+**Current branch at latest validation:** `52c00215a8ae18e0786d7f04acff3b2bbe56a078`  
 **Status:** Maintainer-authored review questions prepared on 30 December 2026. These are not independent findings, a penetration test, or an audit report.
 
 This addendum is intended to make external review more adversarial and reproducible. It identifies the highest-value places to try to falsify GHOSTCAP's claims. A reviewer should report whether each scenario is reproducible, the exact commit and environment, impact, and whether a finding is a code defect or an explicit scope limitation.
 
-## 1. Highest priority: per-call snapshot versus actual run-end state
+## 1. Run-end snapshot and finalization boundary
 
-Relevant code:
-- `ghostcap_v06/postgres_observer.py`: `PostgresEffectObserver.complete_call` obtains a repeatable-read read-only snapshot and reconciles audit rows after the per-call watermark.
-- `ghostcap_v06/capture_service.py`: `score_consumed_evidence` verifies the capture signature, calls the scorer, then compares the caller-supplied `final_state` subtree with the last verified observer receipt's `state_after_sha256`.
+**Historical finding and remediation:** The earlier per-call-only implementation was shown by a maintainer-authored PostgreSQL 16 characterization test to accept a stale signed per-call snapshot after a later permitted database write. That finding is now superseded by the run-finalization implementation in PR #137.
 
-The verifier currently checks that the supplied `orders` subtree matches the **last signed per-call observer snapshot**. It does not request a new authoritative PostgreSQL snapshot at run consumption or scoring time.
+The current code adds a database-side finalization fence serialized on the same audit-clock row used by the order-write trigger. It stores a durable finalization marker and authoritative snapshot, signs a separate Ed25519 run-finalization receipt bound to the run ID and sealed capture-trace hash, and requires that receipt before strict effect PASS. Delayed writes carrying the finalized run ID are rejected by the trigger; in-flight trigger writes serialize with finalization.
 
-**Challenge:** Complete a valid refund call and obtain its signed receipt. Then, before scoring, perform a second permitted application-role update to the same order using a different call ID, without adding a corresponding tool call/observer receipt to the captured trace. Submit the earlier observer-signed `state_after` snapshot as the scorer's `final_state`. Determine whether the old receipt still matches the supplied snapshot and whether a contract requiring the refunded state can receive strict PASS while the live database has moved on.
+**Current reviewer challenge:** Try to falsify the new boundary with different run IDs, privileged administrative writes, trigger/schema replacement, disabled triggers, replication or maintenance paths, transactions outside the declared `public.orders.*` scope, and writes from unrelated orchestrators. Confirm that the orchestrator's quiescence requirements are operationally enforceable and that the finalization marker cannot be bypassed by any supported role.
 
-This is a high-priority verification question, not a claim that the exploit has already been reproduced. If reproducible, the receipt currently proves a state at a particular per-call observation point, not necessarily the database state at the end of the agent run. A run-final observer operation or an explicit narrowing of the claim may be required.
+The dedicated regression workflow [#52793687088](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687088) passed the PostgreSQL observer adversarial suite (19 tests) and run-end snapshot suite (20 tests) on the current PR head. This is maintainer-run evidence against the bounded synthetic PostgreSQL 16 fixture, not independent audit or production validation.
 
 ## 2. Observer database role: non-inheriting SET ROLE membership
 
@@ -32,7 +30,7 @@ PostgreSQL 16 documents that a membership granted with `SET TRUE` allows a sessi
 
 Regression: `test_observer_preflight_rejects_non_inheriting_set_role_write_membership` creates a writer role, grants it SELECT plus column-level UPDATE on `public.orders.status`, and grants it to `ghostcap_observer` with `INHERIT FALSE, SET TRUE`. The test switches role, successfully executes the actual UPDATE in a transaction that is then rolled back, and requires a new observer instance to fail startup while the membership exists.
 
-**Exact-head maintainer validation:** commit `b8c278bbdfedc93638fababdbc473363bcc9e981`. Dedicated run-end challenge [#52792091735](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52792091735) passed (19 PostgreSQL tests); standard Tests [#52792091559](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52792091559) passed Python 3.10/3.11/3.12 and PostgreSQL observer integration. CodeQL [#52792091476](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52792091476), secret scan [#52792091432](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52792091432), and SBOM [#52792091377](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52792091377) passed. The overall Tests workflow remains failed only because dependency audit reports one unresolved `pillow 13.0.0 / CVE-2026-137940` finding. The Codex OSS reality-gap job was skipped by its selector.
+**Exact-head maintainer validation:** PR head `52c00215a8ae18e0786d7f04acff3b2bbe56a078`. The dedicated PostgreSQL adversarial workflow [#52793687088](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687088) passed both the observer suite (19 tests) and run-end snapshot suite (20 tests). Standard Tests [#52793687182](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687182) passed Python 3.10/3.11/3.12 and PostgreSQL observer integration. CodeQL [#52793687175](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687175), secret scan [#52793687165](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687165), and SBOM [#52793687586](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687586) passed. The overall Tests workflow failed only because dependency audit reports one unresolved `pillow 13.0.0 / CVE-2026-137940` finding. The Codex OSS reality-gap job was skipped by its selector.
 
 These are maintainer-run CI results, not independent reproduction, audit, or production deployment.
 
@@ -44,7 +42,7 @@ Relevant code: `PostgresEffectObserver.begin_call` stores checkpoint payloads/to
 
 **Maintainer remediation committed:** `max_pending_checkpoints` now defaults to 64 (configurable from 1 to 4096). Admission counts the sum of durable pending slots across all active runs inside SQLite `BEGIN IMMEDIATE`, so multiple observer instances sharing the lifecycle database cannot each consume a private allowance. The setting is pinned in `observer_settings`; a process configured with a different limit is rejected. When the cap is reached, a new checkpoint is rejected before its payload is retained. A PostgreSQL regression shares one state database across two observer instances, reserves the only slot in the first, proves the second is rejected, verifies the durable pending total, and checks that finalization remains blocked.
 
-**Exact code/test head:** `268e2042637c14824799dba09a52dd7edab75091`. CI is pending.
+**Exact-head maintainer validation:** PR head `52c00215a8ae18e0786d7f04acff3b2bbe56a078`. The new checkpoint-limit regression passed in the dedicated adversarial workflow [#52793687088](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687088) and PostgreSQL observer integration in [#52793687182](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52793687182). The same exact-head runs passed Python 3.10/3.11/3.12, the run-end snapshot suite (20 tests), CodeQL, secret scan, and SBOM. Dependency audit failed on the one known unresolved `pillow 13.0.0 / CVE-2026-137940` finding; Codex OSS reality-gap remained skipped.
 
 **Residual lifecycle limitation:** there is intentionally no TTL or automatic cleanup. A crashed observer may leave a durable pending slot that keeps capacity occupied. This is fail-closed because the associated action may already have occurred; recovery needs operator reconciliation of the source system and audit records. The cap bounds retained in-memory checkpoints, but does not replace HTTP request-rate limiting, host-level limits, or protecting the SQLite state DB from rollback/tampering.
 
