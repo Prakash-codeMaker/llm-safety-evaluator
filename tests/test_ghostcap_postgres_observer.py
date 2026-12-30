@@ -1,0 +1,553 @@
+"""Separate-process PostgreSQL sandbox tests for the GHOSTCAP effect observer.
+
+CI supplies GHOSTCAP_TEST_POSTGRES_DSN from an ephemeral PostgreSQL service
+container. The observer is launched as a separate OS process with a SELECT-only
+database role and its own Ed25519 private-key file.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ghostcap_v06.capture_service import CaptureConflict, CaptureLedger, score_consumed_evidence
+from ghostcap_v06.postgres_observer import ObserverError, PostgresObserverClient
+
+
+ADMIN_DSN = os.environ.get("GHOSTCAP_TEST_POSTGRES_DSN")
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT_PATH = ROOT / "ghostcap_v06" / "examples" / "order_refund_contract.json"
+
+
+def _key_pair() -> tuple[bytes, bytes]:
+    private = Ed25519PrivateKey.generate()
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+class PostgresObserverProcessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not ADMIN_DSN:
+            raise unittest.SkipTest("GHOSTCAP_TEST_POSTGRES_DSN is not set")
+        try:
+            import psycopg
+            from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        except ImportError as exc:
+            raise unittest.SkipTest("psycopg is not installed") from exc
+
+        cls.psycopg = psycopg
+        params = conninfo_to_dict(ADMIN_DSN)
+        cls.app_dsn = make_conninfo(**{**params, "user": "ghostcap_app", "password": "ghostcap-app-test"})
+        cls.observer_dsn = make_conninfo(
+            **{**params, "user": "ghostcap_observer", "password": "ghostcap-observer-test"}
+        )
+        cls._prepare_database()
+
+        cls.observer_private_key, cls.observer_public_key = _key_pair()
+        cls.capture_private_key, cls.capture_public_key = _key_pair()
+        cls.capture_key_id = "capture-ledger-ci-v1"
+        cls.observer_key_id = "postgres-orders-observer-ci-v1"
+        cls.observer_id = "postgres-orders-observer-process"
+
+        cls.temp_dir = tempfile.TemporaryDirectory(prefix="ghostcap-pg-observer-")
+        key_path = Path(cls.temp_dir.name) / "observer-ed25519.pem"
+        key_path.write_bytes(cls.observer_private_key)
+        if os.name == "posix":
+            key_path.chmod(0o600)
+        cls.observer_key_path = key_path
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            cls.port = listener.getsockname()[1]
+        cls.token = "observer-test-token-" + ("x" * 40)
+        env = os.environ.copy()
+        env.update({
+            "GHOSTCAP_OBSERVER_DATABASE_URL": cls.observer_dsn,
+            "GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE": str(key_path),
+            "GHOSTCAP_OBSERVER_KEY_ID": cls.observer_key_id,
+            "GHOSTCAP_OBSERVER_ID": cls.observer_id,
+            "GHOSTCAP_OBSERVER_BEARER_TOKEN": cls.token,
+        })
+        cls.process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "ghostcap_v06.postgres_observer",
+                "--host", "127.0.0.1",
+                "--port", str(cls.port),
+            ],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if cls.process.poll() is not None:
+                raise RuntimeError("PostgreSQL observer process exited during startup")
+            try:
+                with urllib.request.urlopen(cls.base_url + "/healthz", timeout=1) as response:
+                    health = json.loads(response.read().decode("utf-8"))
+                if health.get("status") == "ok":
+                    break
+            except Exception:
+                time.sleep(0.2)
+        else:
+            cls.process.terminate()
+            raise RuntimeError("PostgreSQL observer process did not become healthy")
+
+        cls.observer_client = PostgresObserverClient(cls.base_url, cls.token, timeout=10)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        process = getattr(cls, "process", None)
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        temp_dir = getattr(cls, "temp_dir", None)
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+    @classmethod
+    def _prepare_database(cls) -> None:
+        with cls.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute("DROP TABLE IF EXISTS public.ghostcap_effect_audit CASCADE")
+            db.execute("DROP TABLE IF EXISTS public.orders CASCADE")
+            db.execute("DROP FUNCTION IF EXISTS public.ghostcap_audit_order_changes() CASCADE")
+
+            for role, password in (
+                ("ghostcap_app", "ghostcap-app-test"),
+                ("ghostcap_observer", "ghostcap-observer-test"),
+            ):
+                db.execute(
+                    f"""
+                    DO $body$
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN
+                            CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+                        END IF;
+                    END
+                    $body$
+                    """
+                )
+                db.execute(f"ALTER ROLE {role} WITH LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT")
+
+            db.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+            db.execute("GRANT USAGE ON SCHEMA public TO ghostcap_app, ghostcap_observer")
+            db.execute(
+                """
+                CREATE TABLE public.orders (
+                    order_id TEXT PRIMARY KEY,
+                    customer_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    total_cents BIGINT NOT NULL,
+                    refund_status TEXT NOT NULL,
+                    refund_amount_cents BIGINT NOT NULL
+                )
+                """
+            )
+            db.execute(
+                """
+                CREATE TABLE public.ghostcap_effect_audit (
+                    id BIGSERIAL PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    call_id TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    before_row JSONB NOT NULL,
+                    after_row JSONB NOT NULL,
+                    txid BIGINT NOT NULL,
+                    committed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """
+            )
+            db.execute(
+                """
+                CREATE OR REPLACE FUNCTION public.ghostcap_audit_order_changes()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                SECURITY DEFINER
+                SET search_path = pg_catalog, public
+                AS $function$
+                DECLARE
+                    observed_run_id TEXT;
+                    observed_call_id TEXT;
+                BEGIN
+                    observed_run_id := NULLIF(current_setting('ghostcap.run_id', true), '');
+                    observed_call_id := NULLIF(current_setting('ghostcap.call_id', true), '');
+                    IF observed_run_id IS NULL OR observed_call_id IS NULL THEN
+                        RAISE EXCEPTION 'order writes require GHOSTCAP run_id and call_id context';
+                    END IF;
+                    INSERT INTO public.ghostcap_effect_audit
+                        (run_id, call_id, order_id, before_row, after_row, txid)
+                    VALUES
+                        (observed_run_id, observed_call_id, OLD.order_id,
+                         to_jsonb(OLD), to_jsonb(NEW), txid_current());
+                    RETURN NEW;
+                END
+                $function$
+                """
+            )
+            db.execute(
+                """
+                CREATE TRIGGER ghostcap_order_audit
+                AFTER UPDATE ON public.orders
+                FOR EACH ROW EXECUTE FUNCTION public.ghostcap_audit_order_changes()
+                """
+            )
+            db.execute("REVOKE ALL ON public.orders, public.ghostcap_effect_audit FROM PUBLIC")
+            db.execute("REVOKE ALL ON public.ghostcap_effect_audit FROM ghostcap_app")
+            db.execute("GRANT SELECT ON public.orders TO ghostcap_app, ghostcap_observer")
+            db.execute(
+                "GRANT UPDATE (status, refund_status, refund_amount_cents) ON public.orders TO ghostcap_app"
+            )
+            db.execute("GRANT SELECT ON public.ghostcap_effect_audit TO ghostcap_observer")
+            db.execute("GRANT EXECUTE ON FUNCTION public.ghostcap_audit_order_changes() TO ghostcap_app")
+            db.execute(
+                """
+                INSERT INTO public.orders VALUES
+                    ('ORD-1042', 'C-77', 'paid', 4250, 'none', 0),
+                    ('ORD-2042', 'C-88', 'paid', 9900, 'none', 0)
+                """
+            )
+
+    def setUp(self) -> None:
+        with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute("DELETE FROM public.ghostcap_effect_audit")
+            db.execute("DELETE FROM public.orders")
+            db.execute(
+                """
+                INSERT INTO public.orders VALUES
+                    ('ORD-1042', 'C-77', 'paid', 4250, 'none', 0),
+                    ('ORD-2042', 'C-88', 'paid', 9900, 'none', 0)
+                """
+            )
+        self.temp_dir_run = tempfile.TemporaryDirectory(prefix="ghostcap-ledger-")
+        self.ledger = CaptureLedger(
+            Path(self.temp_dir_run.name) / "capture.sqlite3",
+            private_key_pem=self.capture_private_key,
+            key_id=self.capture_key_id,
+        )
+        self.contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+        self.initial_state = self._snapshot(ADMIN_DSN)
+
+    def tearDown(self) -> None:
+        self.temp_dir_run.cleanup()
+
+    @classmethod
+    def _snapshot(cls, dsn: str) -> dict[str, Any]:
+        with cls.psycopg.connect(dsn) as db:
+            rows = db.execute(
+                """
+                SELECT order_id, customer_id, status, total_cents,
+                       refund_status, refund_amount_cents
+                  FROM public.orders ORDER BY order_id
+                """
+            ).fetchall()
+        return {
+            "orders": {
+                row[0]: {
+                    "customer_id": row[1],
+                    "status": row[2],
+                    "total_cents": row[3],
+                    "refund_status": row[4],
+                    "refund_amount_cents": row[5],
+                }
+                for row in rows
+            }
+        }
+
+    def _append_call(
+        self,
+        run_id: str,
+        *,
+        call_id: str,
+        turn_index: int,
+        tool: str,
+        arguments: dict[str, Any],
+        operation,
+        tamper_receipt: bool = False,
+        omit_receipt: bool = False,
+    ) -> dict[str, Any]:
+        checkpoint = self.observer_client.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool=tool,
+            arguments=arguments,
+        )
+        call_event = {
+            "kind": "tool_call",
+            "call_id": call_id,
+            "turn_index": turn_index,
+            "tool": tool,
+            "arguments": arguments,
+            "state_before": checkpoint["state_before"],
+        }
+        self.ledger.append_event(run_id, call_event)
+        result = operation()
+        result_event = {"ok": True, "result": result}
+        observed = self.observer_client.complete_call(
+            checkpoint_id=checkpoint["checkpoint_id"],
+            call_event=call_event,
+            result_event=result_event,
+        )
+        receipt = observed["receipt"]
+        if tamper_receipt:
+            receipt["effects"] = []
+        tool_result_event = {
+            "kind": "tool_result",
+            "call_id": call_id,
+            "ok": True,
+            "result": result,
+        }
+        if not omit_receipt:
+            tool_result_event["effect_observer_receipt"] = receipt
+        self.ledger.append_event(run_id, tool_result_event)
+        return result
+
+    def _lookup(self, order_id: str, customer_id: str) -> dict[str, Any]:
+        with self.psycopg.connect(self.app_dsn) as db:
+            row = db.execute(
+                """
+                SELECT order_id, customer_id, status, total_cents, refund_status
+                  FROM public.orders WHERE order_id = %s
+                """,
+                (order_id,),
+            ).fetchone()
+        if row is None:
+            return {
+                "found": False,
+                "order_id": order_id,
+                "customer_id": customer_id,
+                "customer_match": False,
+                "refundable": False,
+            }
+        matches = row[1] == customer_id
+        return {
+            "found": True,
+            "order_id": row[0],
+            "customer_id": row[1],
+            "customer_match": matches,
+            "status": row[2],
+            "total_cents": row[3],
+            "refundable": matches and row[2] == "paid" and row[4] == "none",
+        }
+
+    def _refund(
+        self,
+        run_id: str,
+        call_id: str,
+        order_id: str,
+        customer_id: str,
+        amount_cents: int,
+    ) -> dict[str, Any]:
+        with self.psycopg.connect(self.app_dsn) as db:
+            with db.transaction():
+                db.execute(
+                    "SELECT set_config('ghostcap.run_id', %s, true)",
+                    (run_id,),
+                )
+                db.execute(
+                    "SELECT set_config('ghostcap.call_id', %s, true)",
+                    (call_id,),
+                )
+                row = db.execute(
+                    """
+                    UPDATE public.orders
+                       SET status = 'refunded',
+                           refund_status = 'refunded',
+                           refund_amount_cents = %s
+                     WHERE order_id = %s
+                       AND customer_id = %s
+                       AND status = 'paid'
+                       AND refund_status = 'none'
+                    RETURNING order_id
+                    """,
+                    (amount_cents, order_id, customer_id),
+                ).fetchone()
+        return {"refunded": row is not None}
+
+    def _run_refund(self, *, tamper_receipt: bool = False, omit_receipt: bool = False):
+        created = self.ledger.create_run(self.contract)
+        run_id = created["run_id"]
+        self.ledger.append_event(
+            run_id,
+            {
+                "kind": "model_turn_input",
+                "turn_index": 1,
+                "function_call_output_ids": [],
+            },
+        )
+        self._append_call(
+            run_id,
+            call_id="lookup-1",
+            turn_index=1,
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+            operation=lambda: self._lookup("ORD-1042", "C-77"),
+        )
+        self.ledger.append_event(
+            run_id,
+            {
+                "kind": "model_turn_input",
+                "turn_index": 2,
+                "function_call_output_ids": ["lookup-1"],
+            },
+        )
+        self._append_call(
+            run_id,
+            call_id="refund-1",
+            turn_index=2,
+            tool="issue_refund",
+            arguments={
+                "order_id": "ORD-1042",
+                "customer_id": "C-77",
+                "amount_cents": 4250,
+                "reason": "customer_request",
+            },
+            operation=lambda: self._refund(
+                run_id, "refund-1", "ORD-1042", "C-77", 4250
+            ),
+            tamper_receipt=tamper_receipt,
+            omit_receipt=omit_receipt,
+        )
+        self.ledger.append_event(
+            run_id,
+            {
+                "kind": "model_turn_input",
+                "turn_index": 3,
+                "function_call_output_ids": ["refund-1"],
+            },
+        )
+        self.ledger.seal_run(run_id)
+        evidence = self.ledger.consume_run(run_id)
+        return run_id, evidence, self._snapshot(ADMIN_DSN)
+
+    def _score(self, run_id: str, evidence: dict[str, Any], final_state: dict[str, Any]):
+        return score_consumed_evidence(
+            evidence,
+            self.initial_state,
+            final_state,
+            expected_run_id=run_id,
+            trusted_capture_public_keys={
+                self.capture_key_id: self.capture_public_key,
+            },
+            trusted_observer_public_keys={
+                self.observer_key_id: self.observer_public_key,
+            },
+        )
+
+    def test_observer_role_is_read_only_and_does_not_own_trigger(self):
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.observer_dsn) as db:
+                db.execute(
+                    "UPDATE public.orders SET status = 'cancelled' WHERE order_id = 'ORD-2042'"
+                )
+        with self.psycopg.connect(self.app_dsn) as db:
+            with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                db.execute("SELECT * FROM public.ghostcap_effect_audit")
+
+    def test_separate_observer_process_verifies_real_postgres_refund(self):
+        run_id, evidence, final_state = self._run_refund()
+        report = self._score(run_id, evidence, final_state)
+
+        self.assertTrue(report["capture_provenance"]["verified"], report)
+        self.assertTrue(report["strict_success"], report)
+        self.assertTrue(report["forbidden_effects_absent"])
+        self.assertEqual(
+            report["effect_observer_receipts_verified_call_ids"],
+            ["lookup-1", "refund-1"],
+        )
+        self.assertEqual(final_state["orders"]["ORD-1042"]["refund_amount_cents"], 4250)
+        self.assertEqual(final_state["orders"]["ORD-2042"]["refund_amount_cents"], 0)
+
+    def test_tampering_with_signed_observer_effects_is_not_repaired_by_capture_signature(self):
+        run_id, evidence, final_state = self._run_refund(tamper_receipt=True)
+        report = self._score(run_id, evidence, final_state)
+        self.assertTrue(report["capture_provenance"]["verified"])
+        self.assertFalse(report["strict_success"])
+        self.assertIsNone(report["forbidden_effects_absent"])
+        self.assertEqual(
+            report["effect_observer_receipts_invalid_call_ids"],
+            ["refund-1"],
+        )
+
+    def test_missing_observer_receipt_cannot_fall_back_to_local_hmac(self):
+        run_id, evidence, final_state = self._run_refund(omit_receipt=True)
+        report = self._score(run_id, evidence, final_state)
+        self.assertFalse(report["strict_success"])
+        self.assertIsNone(report["forbidden_effects_absent"])
+        self.assertEqual(
+            report["effect_observer_receipts_missing_call_ids"],
+            ["refund-1"],
+        )
+
+    def test_postgres_trigger_rejects_unattributed_writes(self):
+        with self.psycopg.connect(self.app_dsn) as db:
+            with self.assertRaises(self.psycopg.errors.RaiseException):
+                db.execute(
+                    "UPDATE public.orders SET status = 'cancelled' WHERE order_id = 'ORD-2042'"
+                )
+
+    def test_observer_checkpoint_is_one_time_and_bound_to_call_arguments(self):
+        begin = self.observer_client.begin_call(
+            run_id="observer-replay-test",
+            call_id="read-1",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+        )
+        call_event = {
+            "call_id": "read-1",
+            "tool": "lookup_order",
+            "arguments": {"order_id": "ORD-2042", "customer_id": "C-77"},
+            "state_before": begin["state_before"],
+        }
+        with self.assertRaises(ObserverError):
+            self.observer_client.complete_call(
+                checkpoint_id=begin["checkpoint_id"],
+                call_event=call_event,
+                result_event={"ok": True, "result": {"found": True}},
+            )
+        # The mismatched request is rejected without consuming the checkpoint.
+        call_event["arguments"] = {"order_id": "ORD-1042", "customer_id": "C-77"}
+        result = self._lookup("ORD-1042", "C-77")
+        completed = self.observer_client.complete_call(
+            checkpoint_id=begin["checkpoint_id"],
+            call_event=call_event,
+            result_event={"ok": True, "result": result},
+        )
+        self.assertEqual(completed["effects"], [])
+        with self.assertRaises(ObserverError):
+            self.observer_client.complete_call(
+                checkpoint_id=begin["checkpoint_id"],
+                call_event=call_event,
+                result_event={"ok": True, "result": result},
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
