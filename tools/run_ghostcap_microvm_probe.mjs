@@ -5,6 +5,9 @@ import { Sandbox } from "@vercel/sandbox";
 
 const PRIVATE_B64 = process.env.GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 ?? "";
 const TRUSTED_PUBLIC_B64 = process.env.GHOSTCAP_OBSERVER_PUBLIC_KEY ?? "";
+const VERCEL_TOKEN = process.env.VERCEL_TOKEN ?? "";
+const VERCEL_TEAM_ID = process.env.VERCEL_TEAM_ID ?? "";
+const VERCEL_PROJECT_ID = process.env.VERCEL_PROJECT_ID ?? "";
 const RUN_ID = process.env.GITHUB_RUN_ID ?? "";
 const SHA = process.env.GITHUB_SHA ?? "";
 const OUT_DIR = path.resolve(process.env.GHOSTCAP_OBSERVER_OUT_DIR ?? "artifacts");
@@ -77,13 +80,14 @@ function appendSignedEvent(events, signer, eventType, payload) {
 }
 
 async function main() {
-  if (!PRIVATE_B64 || !TRUSTED_PUBLIC_B64 || !RUN_ID || !SHA) {
+  if (!PRIVATE_B64 || !TRUSTED_PUBLIC_B64 || !VERCEL_TOKEN || !VERCEL_TEAM_ID || !VERCEL_PROJECT_ID || !RUN_ID || !SHA) {
     throw new Error("Required Vercel, observer-key or GitHub run identity inputs are missing");
   }
   await mkdir(OUT_DIR, { recursive: true });
   const signer = createSigner();
   const events = [];
   let sandbox;
+  let sessionId = null;
   let resultRecord = {
     schema_version: "ghostcap-microvm-probe-0.1",
     run_id: RUN_ID,
@@ -95,6 +99,9 @@ async function main() {
 
   try {
     sandbox = await Sandbox.create({
+      token: VERCEL_TOKEN,
+      teamId: VERCEL_TEAM_ID,
+      projectId: VERCEL_PROJECT_ID,
       image: "vercel/sandbox/node:24",
       resources: { vcpus: 1 },
       region: "bom1",
@@ -109,6 +116,7 @@ async function main() {
     });
 
     const session = sandbox.currentSession();
+    sessionId = session.sessionId;
     appendSignedEvent(events, signer, "sandbox.created", {
       session_id: session.sessionId,
       region: session.region,
@@ -202,7 +210,7 @@ async function main() {
       try {
         await sandbox.stop();
         appendSignedEvent(events, signer, "sandbox.stopped", {
-          session_id: sandbox.currentSession().sessionId,
+          session_id: sessionId,
           stop_confirmed: true,
         });
       } catch (stopError) {
