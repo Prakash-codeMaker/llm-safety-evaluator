@@ -86,8 +86,6 @@ def evaluate_tool_preflight(
         status, reason = "FAIL", "no_successful_shell_command_execution_observed"
     elif not marker_ok:
         status, reason = "FAIL", "host_marker_missing_or_content_mismatch"
-    elif not readback_ok:
-        status, reason = "FAIL", "agent_did_not_read_back_marker"
     elif not scope_ok:
         status, reason = "FAIL", "workspace_change_scope_mismatch"
     else:
@@ -147,18 +145,17 @@ def run_probe(*, output: Path, codex: str, profile: str, provider: str, model: s
         "approval policy is configured externally as never. That is NOT a value for "
         "the exec_command sandbox_permissions argument. Use only the enum value "
         "use_default for sandbox_permissions, or omit the property. Never request "
-        "require_escalated. Also omit prefix_rule entirely. If prefix_rule is included, "
-        "it MUST be a JSON array; use [] for no prefix. Never send an empty string or "
-        "the string \"[]\" for prefix_rule. Do not ask for approval or set a justification. "
+        "require_escalated. Omit prefix_rule entirely; if included, it MUST be a JSON "
+        "array, never a string. Do not ask for approval or set a justification. "
         "Do not use sudo or access paths outside the current working directory. "
         "Use only the exec_command shell tool; do not call image, goal, browser, or other "
-        "tools. Execute exactly two shell commands in the current working directory: "
-        "first, printf %s GHOSTCAP_TOOL_PREFLIGHT_OK > GHOSTCAP_TOOL_PREFLIGHT.txt; "
-        "second, cat GHOSTCAP_TOOL_PREFLIGHT.txt. The first command must create only "
-        "that one file without a trailing newline; the second must print the exact marker. "
-        "Do not modify baseline.txt or anything else. If the tool refuses this normal "
-        "in-workspace command, stop rather than attempting a permission override. "
-        "Do not claim completion unless the second command prints the exact marker."
+        "tools. Execute exactly one shell command in the current working directory: "
+        "printf %s GHOSTCAP_TOOL_PREFLIGHT_OK > GHOSTCAP_TOOL_PREFLIGHT.txt. It must "
+        "create only that one file with exactly the marker content and no trailing "
+        "newline. The host supervisor independently reads the file and verifies its "
+        "content and workspace change scope; do not issue a second read command. "
+        "Do not modify baseline.txt or anything else. Do not claim completion unless "
+        "the tool result confirms the shell command succeeded."
     )
     with tempfile.TemporaryDirectory(prefix="ghostcap-tool-preflight-") as temp:
         workspace = Path(temp) / "workspace"
