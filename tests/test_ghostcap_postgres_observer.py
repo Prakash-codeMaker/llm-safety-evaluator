@@ -81,6 +81,9 @@ class PostgresObserverProcessTests(unittest.TestCase):
             cls.port = listener.getsockname()[1]
         cls.token = "observer-test-token-" + ("x" * 40)
         env = os.environ.copy()
+        # The observer must never inherit the administrator DSN used by this
+        # test harness. Its only database credential is the SELECT-only role.
+        env.pop("GHOSTCAP_TEST_POSTGRES_DSN", None)
         env.update({
             "GHOSTCAP_OBSERVER_DATABASE_URL": cls.observer_dsn,
             "GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE": str(key_path),
@@ -462,6 +465,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         )
 
     def test_observer_role_is_read_only_and_does_not_own_trigger(self):
+        self.assertNotEqual(self.process.pid, os.getpid())
         with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
             with self.psycopg.connect(self.observer_dsn) as db:
                 db.execute(
