@@ -126,13 +126,13 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true && github.ref_name == 'research/codex-reality-gap-v0-1-main') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' && github.event.action == 'labeled' && github.event.label.name == 'enhancement') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true && github.ref_name == 'research/codex-reality-gap-v0-1-main') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' && github.event.action == 'labeled' && github.event.label.name == 'enhancement') || (github.event_name == 'push' && github.ref_name == 'research/ghostcap-verifier-v0-2' && (contains(github.event.head_commit.message, '[ghostcap-run:qwen]') || contains(github.event.head_commit.message, '[ghostcap-run:llama]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
       OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
-      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || 'qwen3.5:4b' }}
+      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ghostcap-run:llama]') && 'llama3.2:3b') || 'qwen3.5:4b' }}
     steps:
       - name: Check out experiment revision
         uses: actions/checkout@v4
