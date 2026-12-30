@@ -469,9 +469,12 @@ class PostgresEffectObserver:
                     raise ObserverValidationError(
                         "unobserved in-scope writes occurred since the prior run checkpoint"
                     )
-                if run["database_name"] != identity["database"]:
+                if (
+                    run["database_name"] != identity["database"]
+                    or run["database_role"] != identity["database_role"]
+                ):
                     db.rollback()
-                    raise ObserverValidationError("database identity changed during the observer run")
+                    raise ObserverValidationError("database identity or role changed during the observer run")
                 if int(run["pending_count"]) != 0 or any(
                     item["run_id"] == run_id for item in self._pending.values()
                 ):
@@ -524,8 +527,11 @@ class PostgresEffectObserver:
             after, watermark_after, audit_rows, identity = self._read_snapshot_and_audit(
                 pending["audit_watermark"]
             )
-            if identity["database"] != pending["database"]:
-                raise ObserverValidationError("database identity changed during observation")
+            if (
+                identity["database"] != pending["database"]
+                or identity["database_role"] != pending["database_role"]
+            ):
+                raise ObserverValidationError("database identity or role changed during observation")
             unexpected = [
                 row for row in audit_rows
                 if row["run_id"] != pending["run_id"] or row["call_id"] != pending["call_id"]
@@ -641,8 +647,11 @@ class PostgresEffectObserver:
             snapshot, watermark, audit_rows, identity = self._read_snapshot_and_audit(
                 int(run["last_audit_watermark"])
             )
-            if identity["database"] != run["database_name"]:
-                raise ObserverValidationError("database identity changed before run finalization")
+            if (
+                identity["database"] != run["database_name"]
+                or identity["database_role"] != run["database_role"]
+            ):
+                raise ObserverValidationError("database identity or role changed before run finalization")
             if watermark != int(run["last_audit_watermark"]) or audit_rows:
                 raise ObserverValidationError(
                     "unobserved in-scope writes occurred after the last completed tool call; run cannot be finalized"
@@ -677,13 +686,16 @@ class PostgresEffectObserver:
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 current = db.execute(
-                    "SELECT status, last_audit_watermark FROM observer_runs WHERE run_id = ?",
+                    "SELECT status, last_audit_watermark, pending_count, database_name, database_role FROM observer_runs WHERE run_id = ?",
                     (run_id,),
                 ).fetchone()
                 if (
                     current is None
                     or current["status"] != "active"
                     or int(current["last_audit_watermark"]) != watermark
+                    or int(current["pending_count"]) != 0
+                    or current["database_name"] != identity["database"]
+                    or current["database_role"] != identity["database_role"]
                 ):
                     db.rollback()
                     raise ObserverConflict("observer run changed during finalization")
