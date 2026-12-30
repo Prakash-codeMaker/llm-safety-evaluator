@@ -1121,6 +1121,46 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertIsInstance(outcomes[0], ObserverError)
         self.assertIn("atomic PostgreSQL run-finalization fence failed", str(outcomes[0]))
 
+    def test_observer_preflight_rejects_non_inheriting_set_role_write_membership(self):
+        elevated_role = "ghostcap_observer_set_role_writer"
+        with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute(f"DROP ROLE IF EXISTS {elevated_role}")
+            db.execute(f"CREATE ROLE {elevated_role} NOLOGIN")
+            db.execute(
+                f"GRANT UPDATE (status) ON public.orders TO {elevated_role}"
+            )
+            db.execute(
+                f"GRANT {elevated_role} TO ghostcap_observer "
+                "WITH INHERIT FALSE, SET TRUE"
+            )
+
+        try:
+            # Prove that the NOINHERIT membership still permits an explicit
+            # role switch to a role with write access.
+            with self.psycopg.connect(self.observer_dsn) as db:
+                db.execute(f"SET ROLE {elevated_role}")
+                can_update = db.execute(
+                    "SELECT has_table_privilege(current_user, 'public.orders', 'UPDATE')"
+                ).fetchone()[0]
+                self.assertTrue(can_update)
+
+            # Startup must reject the same identity before it is trusted by
+            # the observer service, even though its login role inherits no
+            # table-write privilege until SET ROLE is issued.
+            with self.assertRaisesRegex(ObserverError, "no membership in other PostgreSQL roles"):
+                PostgresEffectObserver(
+                    self.observer_dsn,
+                    private_key_pem=self.observer_private_key,
+                    key_id=self.observer_key_id,
+                    observer_id=self.observer_id,
+                    state_database_path=Path(self.temp_dir_run.name) / "set-role-preflight.sqlite3",
+                )
+        finally:
+            with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+                db.execute(f"REVOKE {elevated_role} FROM ghostcap_observer")
+                db.execute(f"REVOKE UPDATE (status) ON public.orders FROM {elevated_role}")
+                db.execute(f"DROP ROLE IF EXISTS {elevated_role}")
+
 
 if __name__ == "__main__":
     unittest.main()
