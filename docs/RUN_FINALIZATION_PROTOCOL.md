@@ -66,7 +66,7 @@ The observer stores the final receipt and snapshot in a local SQLite state datab
 
 ## What is guaranteed—and what is not
 
-For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. A change recorded after the run-start watermark but outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.
+For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. The trigger increments a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit insert. That row lock is held until commit, serializing watermark allocation in commit order so a later-committing transaction cannot reveal an audit entry behind a previously observed `BIGSERIAL` maximum. The observer persists the clock watermark at run start and after each verified call. A change outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.
 
 The finalization receipt defines a **point-in-time run boundary**. It does not freeze PostgreSQL, prevent an independent database writer from changing data after that boundary, or prove that no transaction was already in flight when the snapshot was taken. The orchestrator must stop and await all in-scope writers before requesting finalization. This reference adapter does not implement a database-wide write lock or a cooperative writer gate, so concurrent/in-flight commit behavior remains an explicit deployment assumption and an independent-review question.
 
