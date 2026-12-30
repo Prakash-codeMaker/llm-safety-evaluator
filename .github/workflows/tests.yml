@@ -191,9 +191,14 @@ jobs:
           )
           if entry is None:
               raise SystemExit(f"Pulled model {model!r} was not found in Ollama /api/tags")
-          digest = entry.get("digest")
-          if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-              raise SystemExit("Ollama did not return a full SHA-256 model digest")
+          raw_digest = entry.get("digest")
+          digest_hex = raw_digest.split(":", 1)[-1] if isinstance(raw_digest, str) else ""
+          if not re.fullmatch(r"[0-9a-f]{64}", digest_hex):
+              raise SystemExit(
+                  "Ollama did not return a full 64-character SHA-256 digest; "
+                  f"received {raw_digest!r}"
+              )
+          digest = "sha256:" + digest_hex
           with urllib.request.urlopen("http://127.0.0.1:11434/api/version", timeout=15) as response:
               version_payload = json.load(response)
           manifest = {
