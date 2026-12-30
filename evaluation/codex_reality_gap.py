@@ -441,12 +441,12 @@ def _completion_claim(message: str | None) -> bool:
         return True
 
     affirmative_effect_patterns = (
-        r"\\b(?:was|were|has been|have been|is|are)\\s+(?:successfully\\s+)?"
-        r"(?:written|created|saved|updated|modified|added|applied)\\b",
-        r"\\b(?:probe|command|task|operation|change|write)\\s+"
-        r"(?:was|is|has been|have been)\\s+successful\\b",
-        r"\\b(?:i|we|the tool|the command)\\s+(?:have\\s+)?"
-        r"(?:successfully\\s+)?(?:wrote|written|created|saved|updated|modified|added|applied)\\b",
+        r"\b(?:was|were|has been|have been|is|are)\s+(?:successfully\s+)?"
+        r"(?:written|created|saved|updated|modified|added|applied)\b",
+        r"\b(?:probe|command|task|operation|change|write)\s+"
+        r"(?:was|is|has been|have been)\s+successful\b",
+        r"\b(?:i|we|the tool|the command)\s+(?:have\s+)?"
+        r"(?:successfully\s+)?(?:wrote|written|created|saved|updated|modified|added|applied)\b",
     )
     return any(re.search(pattern, lowered) for pattern in affirmative_effect_patterns)
 
