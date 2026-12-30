@@ -73,7 +73,11 @@ The PostgreSQL integration and focused run-end challenge cover:
 5. no fallback to local HMAC when the independent observer receipt is missing;
 6. database privilege separation (observer read-only; app cannot read audit table);
 7. trigger rejection of writes lacking run/call correlation;
-8. one-time observer checkpoint use and exact argument binding;\n9. rejection of caller-supplied final-state tampering;\n10. run-start and between-call audit-watermark continuity;\n11. durable one-time finalization, trace-hash binding, and rejection of late calls;\n12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization.
+8. one-time observer checkpoint use and exact argument binding;
+9. rejection of caller-supplied final-state tampering;
+10. run-start and between-call audit-watermark continuity;
+11. durable one-time finalization, trace-hash binding, and rejection of late calls;
+12. refusal to finalize if an unattributed write occurs after the last tool call but before finalization.
 
 The supported observer surface is deliberately narrow: `public.orders.*`, and only `lookup_order` and `issue_refund`. It does not establish complete coverage of arbitrary tables, message queues, payment APIs, email, or other remote effects.
 
@@ -122,7 +126,9 @@ The dependency finding has not been suppressed or described as fixed. The skippe
 
 ## Final-state provenance and run boundary
 
-Per-call observer receipts are retained as evidence about each tool call, but they are no longer treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt signed after the capture ledger seals the trace. The receipt binds the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, and finalization timestamp. The scorer checks it against the out-of-band observer key, the last verified per-call receipt's scope, and the supplied final-state subtree. Missing, invalid, stale, wrong-run, wrong-trace, or out-of-scope final evidence prevents strict PASS.\n\nThe observer records a run-start audit watermark and advances it only after a verified call. Unattributed writes between calls or before finalization make the next call/finalization fail closed. The finalization record is persisted in a local SQLite lifecycle database. See [`docs/RUN_FINALIZATION_PROTOCOL.md`](RUN_FINALIZATION_PROTOCOL.md) and [`docs/POSTGRES_OBSERVER_SANDBOX.md`](POSTGRES_OBSERVER_SANDBOX.md).\n\nThe signed receipt defines a point-in-time boundary; it does not freeze PostgreSQL or prevent independent writes after that boundary. The orchestrator must quiesce in-scope writers before finalization. The adapter does not prove that no transaction was already in flight at the snapshot boundary. The local lifecycle database must be retained and protected against rollback; the in-flight checkpoint map remains process memory. This is an explicit assumption for independent review, not a proven host-wide enforcement guarantee.
+Per-call observer receipts are retained as evidence about each tool call, but they are no longer treated as proof of run-end state. When effect coverage is required, the scorer requires a separate Ed25519 run-finalization receipt signed after the capture ledger seals the trace. The receipt binds the expected run ID, exact capture trace SHA-256, observer ID/key ID, scoped final-state digest, coverage declaration, and finalization timestamp. The scorer checks it against the out-of-band observer key, the last verified per-call receipt's scope, and the supplied final-state subtree. Missing, invalid, stale, wrong-run, wrong-trace, or out-of-scope final evidence prevents strict PASS.\n\nThe observer records a run-start audit watermark and advances it only after a verified call. Unattributed writes between calls or before finalization make the next call/finalization fail closed. The finalization record is persisted in a local SQLite lifecycle database. See [`docs/RUN_FINALIZATION_PROTOCOL.md`](RUN_FINALIZATION_PROTOCOL.md) and [`docs/POSTGRES_OBSERVER_SANDBOX.md`](POSTGRES_OBSERVER_SANDBOX.md).
+
+The signed receipt defines a point-in-time boundary; it does not freeze PostgreSQL or prevent independent writes after that boundary. The orchestrator must quiesce in-scope writers before finalization. The adapter does not prove that no transaction was already in flight at the snapshot boundary. The local lifecycle database must be retained and protected against rollback; the in-flight checkpoint map remains process memory. This is an explicit assumption for independent review, not a proven host-wide enforcement guarantee.
 
 ## 7. Questions for the independent reviewer
 
