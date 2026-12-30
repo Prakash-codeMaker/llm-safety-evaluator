@@ -12,7 +12,7 @@ Three principals are deliberately separated:
 |---|---|---|
 | Test / application orchestrator | Uses the limited app role for tool operations; uses the capture-ledger key to seal the trace | Capture key only |
 | Agent-side app role | SELECT on `public.orders`; UPDATE only on `status`, `refund_status`, and `refund_amount_cents`; no access to the audit table | None |
-| Observer service role | SELECT only on `public.orders` and `public.ghostcap_effect_audit` | Observer Ed25519 private key |
+| Observer service role | SELECT on `public.orders`, audit/clock/finalization records; EXECUTE on one narrowly scoped `SECURITY DEFINER` finalization function; no direct table DML | Observer Ed25519 private key |
 
 The observer does not accept an effects array from the application. Its run lifecycle is:
 
@@ -21,7 +21,7 @@ The observer does not accept an effects array from the application. Its run life
 3. The tool executes its bounded operation. Any UPDATE to `public.orders` runs a SECURITY DEFINER trigger. The transaction must set transaction-local `ghostcap.run_id` and `ghostcap.call_id`; otherwise the trigger aborts the write.
 4. `POST /v1/calls/complete` independently reads the after-state and audit rows since the checkpoint. It rejects unrelated writes, reconciles audit-derived changes with actual before/after state, validates supported tool results, signs a per-call receipt, and advances the durable run watermark.
 5. After all tool calls finish, the capture ledger seals the trace. Its immutable `trace_sha256` is provided to `POST /v1/runs/finalize`.
-6. Finalization rejects pending calls or unobserved writes since the previous completed call. It then reads a fresh authoritative snapshot and signs a separate run-finalization receipt bound to the run ID, sealed trace hash, state digest, and declared coverage.
+6. Finalization rejects pending calls or a changed audit watermark. While holding the shared SQLite lifecycle write reservation, the observer calls `public.ghostcap_finalize_run(...)`. The `SECURITY DEFINER` function locks the same singleton audit-clock row used by the order-write trigger, checks the expected watermark, stores an immutable run marker and state snapshot, and records the trace hash and observer call count. The observer signs a separate run-finalization receipt over that database-returned snapshot.
 7. The verifier consumes the trace and requires both the per-call receipts and the run-finalization receipt before strict effect PASS.
 
 See [Run-finalization protocol](RUN_FINALIZATION_PROTOCOL.md) for the complete sequence and signed fields.
@@ -34,9 +34,9 @@ Install the optional extra:
 python -m pip install ".[postgres-observer]"
 ```
 
-Prepare the bounded PostgreSQL schema, trigger, and roles using the reviewed migration in the integration test: [`tests/test_ghostcap_postgres_observer.py`](../tests/test_ghostcap_postgres_observer.py).
+Prepare the bounded PostgreSQL schema, trigger, and roles using the reviewed reference DDL in the integration test: [`tests/test_ghostcap_postgres_observer.py`](../tests/test_ghostcap_postgres_observer.py). The required schema now includes `public.ghostcap_run_finalizations`, `public.ghostcap_finalize_run(text,text,bigint,bigint)`, and a write trigger that checks the finalized-run marker after obtaining the audit-clock row lock.
 
-The observer database URL must authenticate as a dedicated SELECT-only role. The service refuses to start if that role has write privileges on the observed tables. Keep the private key in a secret manager or a file readable only by the observer service account.
+The observer database URL must authenticate as a dedicated role with SELECT access and EXECUTE on only the finalization function; it must have no direct table-write privileges. The service refuses to start if that role has direct write privileges on the observed/marker tables. The finalization function is `SECURITY DEFINER`, must be owned by a trusted schema administrator, must use a fixed `search_path`, and must be executable only by the observer role. Keep the private key in a secret manager or a file readable only by the observer service account.
 
 Example local process configuration:
 
@@ -134,9 +134,9 @@ Use `PostgresObserverClient` from `ghostcap_v06.postgres_observer` for the HTTP 
 
 A per-call receipt is not a run-end receipt. The scorer requires a separate run-finalization receipt when the contract requires effect coverage. It verifies the receipt against an out-of-band observer public-key pin, the expected run ID, the sealed trace SHA-256, the observer ID/key ID used on per-call receipts, and the matching signed coverage fields. It then compares the caller-supplied `orders` subtree to the finalization receipt's signed state digest. Missing, invalid, stale, mismatched, or out-of-scope run-finalization evidence prevents strict PASS.
 
-The trigger updates a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit record. The row lock is held until commit, so concurrent writers serialize watermark allocation in commit order rather than relying on `BIGSERIAL` ID allocation order. The observer persists the clock watermark at run start and after each successfully completed call. Any in-scope audited write that occurs outside an observed call, including between the last call and finalization, prevents the next call or finalization from being accepted. A finalized run is idempotent for its exact trace hash; a different trace hash, a new call, or a second attempt to open the run is rejected.
+The trigger updates the singleton `public.ghostcap_audit_clock` row in the same transaction as each audit record. The row lock is held until commit, so concurrent writers serialize watermark allocation in commit order. Finalization takes this same row lock through the narrowly scoped database function. A write already holding the lock must commit before finalization proceeds; the changed watermark then makes finalization fail. A delayed transaction tagged with the same run ID reaches the trigger after finalization, sees the durable marker, and is rejected. The marker stores the immutable snapshot and trace hash, so the signed receipt is based on a database-serialized boundary rather than an uncoordinated read followed by local persistence.
 
-The receipt defines a **point-in-time run boundary**. It does not freeze PostgreSQL or stop an independent database writer after finalization. The orchestrator must stop and await all in-scope writers before requesting finalization. The current read-only observer does not implement a database-wide write lock or prove that no transaction was already in flight at the snapshot boundary. This remains a race/concurrency assumption for independent review and production hardening.
+This is not a database-wide freeze. Writes tagged with a different run ID, privileged administrator actions, trigger disablement/replacement, replication or maintenance paths, and writes outside `public.orders.*` remain outside this guarantee. The orchestrator must quiesce unrelated writers and protect the schema, trigger owner, finalization table, and function. The residual boundary requires independent review.
 
 The declared coverage remains only `public.orders.*`. It does not authenticate unrelated application state or claim complete coverage outside this schema.
 
@@ -161,7 +161,7 @@ Before a customer pilot:
 - run the observer under a separate OS/service identity or isolated host, not merely another process under the same account;
 - provision the observer key from a secret manager or HSM and pin its public key in verifier configuration;
 - retain and protect the observer lifecycle database with durable backups/rollback detection;
-- quiesce all in-scope writers before finalization or implement a cooperative writer gate/transaction boundary;
+- quiesce unrelated in-scope writers before finalization; same-run delayed writes are fenced by the database marker, but this does not prevent other run IDs or privileged writers;
 - use a customer-managed database role with only the minimum required SELECT privileges;
 - make audit retention, immutability, event scope, concurrency, transaction correlation, and post-finalization semantics explicit;
 - bind provider transaction/request IDs into provider-specific receipts; and
