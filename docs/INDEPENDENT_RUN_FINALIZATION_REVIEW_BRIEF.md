@@ -7,7 +7,7 @@
 - Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
 - PR #137 (open, draft, unmerged): https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137
 - Immutable code-bearing commit: `b67f9c5489309bbff185643cee0fe3ff0e82c16b`
-- Current branch head: `26c0dc18660a0faada64c2b11219a34a3d20358b` (follow-up changes are documentation-only; the tested code-bearing revision above is unchanged)
+- Current branch head: `816b4e60b37b8e4b62f8ddf7cb37a57465d3cee2` (follow-up changes are documentation-only; the tested code-bearing revision above is unchanged)
 - Protocol: [RUN_FINALIZATION_PROTOCOL.md](RUN_FINALIZATION_PROTOCOL.md)
 - Full review package: [INDEPENDENT_REVIEW_PACKAGE.md](INDEPENDENT_REVIEW_PACKAGE.md)
 - Original finding and corrected regression: [STALE_RUN_END_SNAPSHOT_REPRODUCTION.md](STALE_RUN_END_SNAPSHOT_REPRODUCTION.md)
