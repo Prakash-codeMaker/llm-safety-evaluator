@@ -181,6 +181,7 @@ jobs:
             --listen 127.0.0.1 --port 11435 \
             --upstream http://127.0.0.1:11434 \
             --output artifacts/ollama-responses-capture/tool-payloads.jsonl \
+            --normalize-workspace-tools \
             > artifacts/ollama-responses-capture/proxy.log 2>&1 &
           echo "$!" > artifacts/ollama-responses-capture/proxy.pid
           for attempt in $(seq 1 30); do
