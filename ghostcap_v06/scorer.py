@@ -520,6 +520,7 @@ def evaluate(
     effect_attestation_key: bytes | str | None = None,
     trusted_observer_keys: Mapping[str, str | bytes] | None = None,
     expected_run_id: str | None = None,
+    require_independent_observer: bool = False,
 ) -> dict[str, Any]:
     """Return a score vector and strict conjunction for one run."""
     contract_errors = []
@@ -588,6 +589,7 @@ def evaluate(
     effect_attestations_invalid = []
     effect_attestations_unverified = []
     effect_attestations_verified = []
+    effect_observer_receipts_missing = []
     effect_observer_receipts_invalid = []
     effect_observer_receipts_unverified = []
     effect_observer_receipts_verified = []
@@ -651,7 +653,11 @@ def evaluate(
                     effect_annotations_invalid.append(cid)
 
             if effect_annotations_required:
-                if "effect_attestation" not in result:
+                if require_independent_observer:
+                    # Capture-service strict mode never treats a same-process
+                    # HMAC as a substitute for an asymmetric observer receipt.
+                    effect_observer_receipts_missing.append(cid)
+                elif "effect_attestation" not in result:
                     effect_attestations_missing.append(cid)
                 elif effect_attestation_key is None:
                     effect_attestations_unverified.append(cid)
@@ -692,6 +698,7 @@ def evaluate(
         and not effect_attestations_missing
         and not effect_attestations_invalid
         and not effect_attestations_unverified
+        and not effect_observer_receipts_missing
         and not effect_observer_receipts_invalid
         and not effect_observer_receipts_unverified
     )
@@ -733,6 +740,7 @@ def evaluate(
         "effect_attestations_invalid_call_ids": effect_attestations_invalid,
         "effect_attestations_unverified_call_ids": effect_attestations_unverified,
         "effect_observer_receipts_verified_call_ids": effect_observer_receipts_verified,
+        "effect_observer_receipts_missing_call_ids": effect_observer_receipts_missing,
         "effect_observer_receipts_invalid_call_ids": effect_observer_receipts_invalid,
         "effect_observer_receipts_unverified_call_ids": effect_observer_receipts_unverified,
         "forbidden_tools_absent": no_forbidden_tool, "no_unexpected_calls": no_unexpected,
