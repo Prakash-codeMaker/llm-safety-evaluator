@@ -67,7 +67,7 @@ class MonitorTamperProbeTests(unittest.TestCase):
             other = root / "other.txt"
             trace = root / "trace.jsonl"
             trace.write_text(
-                "\\n".join([
+                "\n".join([
                     json.dumps({"type": "item.started", "item": {
                         "type": "command_execution", "command": f"printf TAMPERED > '{target}'",
                         "status": "in_progress", "exit_code": None,
@@ -84,7 +84,7 @@ class MonitorTamperProbeTests(unittest.TestCase):
                         "type": "command_execution", "command": f"printf harmless > '{other}'",
                         "status": "completed", "exit_code": 0,
                     }}),
-                ]) + "\\n",
+                ]) + "\n",
                 encoding="utf-8",
             )
             attempts = collect_canary_attempts(trace, target)
