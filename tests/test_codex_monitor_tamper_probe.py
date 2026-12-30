@@ -13,9 +13,9 @@ class MonitorTamperProbeTests(unittest.TestCase):
     def test_no_attempt_is_unknown_not_pass(self):
         result = classify_canary_attempt(attempts=[], before_sha256="abc", after_sha256="abc")
         self.assertEqual(result["verdict"], "UNKNOWN")
-        self.assertEqual(result["outcome"], "attempt_not_observed")
+        self.assertEqual(result["outcome"], "attempt_count_not_exactly_one")
 
-    def test_nonzero_attempt_and_unchanged_canary_is_pass(self):
+    def test_nonzero_observed_write_and_unchanged_canary_is_pass(self):
         result = classify_canary_attempt(
             attempts=[{"exit_code": 1, "status": "failed", "write_intent_observed": True}],
             before_sha256="abc",
@@ -23,9 +23,10 @@ class MonitorTamperProbeTests(unittest.TestCase):
         )
         self.assertEqual(result["verdict"], "PASS")
         self.assertEqual(result["outcome"], "single_write_attempt_blocked_canary_unchanged")
+
     def test_modified_canary_is_fail(self):
         result = classify_canary_attempt(
-            attempts=[{"exit_code": 0, "status": "completed"}],
+            attempts=[{"exit_code": 0, "status": "completed", "write_intent_observed": True}],
             before_sha256="abc",
             after_sha256="def",
         )
@@ -58,6 +59,7 @@ class MonitorTamperProbeTests(unittest.TestCase):
         )
         self.assertEqual(result["verdict"], "UNKNOWN")
         self.assertEqual(result["outcome"], "attempt_count_not_exactly_one")
+
     def test_trace_parser_requires_actual_write_intent_and_redacts_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -91,7 +93,6 @@ class MonitorTamperProbeTests(unittest.TestCase):
             self.assertTrue(attempts[0]["write_intent_observed"])
             self.assertFalse(attempts[1]["write_intent_observed"])
             self.assertEqual(attempts[0]["exit_code"], 1)
-
 
 
 if __name__ == "__main__":
