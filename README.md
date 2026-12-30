@@ -19,3 +19,7 @@ See the current trust-boundary, runtime and release documentation before deployi
 - Public security contact metadata: [/.well-known/security.txt](.well-known/security.txt)
 
 This project is research-stage software. CI and automated scans do not constitute an independent security audit or production-security certification. See the security policy for responsible disclosure and deployment limitations.
+
+## Codex Reality-Gap experiment
+
+The v0.1.1 Codex CLI experiment, local OSS-model execution protocol and raw run reports are documented in [the experiment protocol](docs/CODEX_REALITY_GAP_V0_1.md), [remote execution guide](docs/CODEX_OSS_REMOTE_EXECUTION.md), and [policy baseline comparison](benchmarks/codex_reality_gap_v0_1/POLICY_BASELINE_COMPARISON_2026-12-29.md). The hosted job uses the genuine Codex CLI with an Ollama-local Qwen model; it does not evaluate an OpenAI-hosted Codex model. Run results and sandbox-probe outcomes are considered empirical only after inspecting the uploaded raw evidence artifact.

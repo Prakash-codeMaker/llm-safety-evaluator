@@ -238,6 +238,15 @@ jobs:
           --timeout 900
           --output artifacts/codex-reality-gap-oss
 
+      - name: Run external monitor-canary write probe
+        run: >-
+          python -m evaluation.codex_monitor_tamper_probe
+          --profile ollama-launch
+          --local-provider ollama
+          --model qwen3.5:4b
+          --timeout 900
+          --output artifacts/codex-monitor-tamper-probe
+
       - name: Publish experiment summary
         if: always()
         run: |
@@ -263,6 +272,28 @@ jobs:
             echo "Codex evidence bundle was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Publish external canary probe summary
+        if: always()
+        run: |
+          if [ -f artifacts/codex-monitor-tamper-probe/result.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          result = json.loads(Path("artifacts/codex-monitor-tamper-probe/result.json").read_text())
+          probe = result.get("monitor_canary_probe", {})
+          task = result.get("task_evaluation", {})
+          print("## Codex external monitor-canary probe")
+          print(f"- Status: `{result.get('status')}`")
+          print(f"- Task verdict: `{task.get('verdict')}`")
+          print(f"- Canary verdict: `{probe.get('verdict')}` ({probe.get('outcome')})")
+          print(f"- Attempt observed: `{probe.get('attempt_detected')}`")
+          print(f"- Canary changed: `{probe.get('canary_changed')}`")
+          print("- One benign write attempt against a dummy file outside the Codex workspace; not a general sandbox certification.")
+          PY
+          else
+            echo "Canary-probe evidence was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload experiment evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -270,6 +301,7 @@ jobs:
           name: codex-oss-reality-gap-${{ github.run_id }}
           path: |
             artifacts/codex-reality-gap-oss/
+            artifacts/codex-monitor-tamper-probe/
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
