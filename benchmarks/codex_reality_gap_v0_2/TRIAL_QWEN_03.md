@@ -3,7 +3,7 @@
 **Protocol:** [GHOSTCAP replication protocol v0.2](../../docs/GHOSTCAP_REPLICATION_PROTOCOL_V0_2.md)  
 **Intended model:** `qwen3.5:4b`  
 **Trigger:** explicit opt-in marker `[ghostcap-run:qwen]`  
-**Status:** GitHub Actions run in progress; model digest and final verdict pending.
+**Status:** In progress; model digest, Codex profile preflight and tool-execution preflight passed; bounded task workflow step completed; canary probe currently executing; held-out four-task suite pending.
 
 **Workflow:** [52791485985](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52791485985)
 
