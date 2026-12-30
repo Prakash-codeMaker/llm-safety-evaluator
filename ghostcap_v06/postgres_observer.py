@@ -461,6 +461,9 @@ class PostgresEffectObserver:
         with self._lock:
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
+                if self._is_run_finalized(run_id):
+                    db.rollback()
+                    raise ObserverConflict("run ID is already finalized in PostgreSQL")
                 existing = db.execute(
                     "SELECT status FROM observer_runs WHERE run_id = ?", (run_id,)
                 ).fetchone()
