@@ -85,7 +85,10 @@ async function main() {
   const modelManifest = JSON.parse(await readFile(path.join(ROOT, "model-manifest.json"), "utf8"));
   const pairId = safeSegment(modelManifest.pair_id, "pair ID");
   const modelTag = safeSegment(modelManifest.model_tag, "model tag");
-  const modelDigest = safeSegment(modelManifest.model_digest, "model digest");
+  const modelDigest = String(modelManifest.model_digest ?? "");
+  if (!/^sha256:[a-f0-9]{64}$/i.test(modelDigest)) {
+    throw new Error("Model digest is missing or malformed");
+  }
   const runId = safeSegment(process.env.GITHUB_RUN_ID, "workflow run ID");
   const attempt = safeSegment(process.env.GITHUB_RUN_ATTEMPT ?? "1", "workflow attempt");
 
