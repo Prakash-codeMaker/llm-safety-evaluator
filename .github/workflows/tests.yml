@@ -439,6 +439,14 @@ jobs:
             echo "Canary-probe evidence was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Include Ollama runtime log in evidence bundle
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/ollama.log" ]; then
+            mkdir -p artifacts/runtime
+            cp "${RUNNER_TEMP}/ollama.log" artifacts/runtime/ollama.log
+          fi
+
       - name: Create and verify content-addressed evidence manifest
         if: always()
         run: |
@@ -454,16 +462,76 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codex-oss-reality-gap-${{ github.run_id }}
-          path: |
-            artifacts/codex-reality-gap-oss/
-            artifacts/codex-monitor-tamper-probe/
-            artifacts/codex-multifamily-task-suite/
-            artifacts/codex-tool-preflight/
-            artifacts/ollama-responses-capture/
-            artifacts/model-manifest.json
-            ${{ runner.temp }}/ollama.log
+          path: artifacts/
           if-no-files-found: warn
           retention-days: 14
+  ghostcap-evidence-escrow:
+    name: Remote private evidence escrow
+    needs: codex-oss-reality-gap
+    if: ${{ always() && needs.codex-oss-reality-gap.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out uploader code
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download evidence artifact from the completed agent job
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-oss-reality-gap-${{ github.run_id }}
+          path: evidence-raw
+      - name: Verify downloaded evidence manifest
+        run: python -m evaluation.ghostcap_evidence_manifest --root evidence-raw --verify
+      - name: Package immutable evidence archive
+        env:
+          GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-evidence-${{ github.run_id }}-${{ github.run_attempt }}.zip
+        run: |
+          python - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          root = Path("evidence-raw").resolve()
+          archive = Path(os.environ["GHOSTCAP_EVIDENCE_ARCHIVE"])
+          if not root.is_dir():
+              raise SystemExit("Evidence directory is missing")
+          files = sorted(path for path in root.rglob("*") if path.is_file())
+          if any(path.is_symlink() for path in root.rglob("*")):
+              raise SystemExit("Symlink found in evidence directory")
+          if not files:
+              raise SystemExit("Evidence directory is empty")
+          with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+              for path in files:
+                  bundle.write(path, path.relative_to(root).as_posix())
+          print(f"Packaged {len(files)} evidence files; archive bytes={archive.stat().st_size}")
+          PY
+      - name: Upload to private Vercel Blob and write remote receipt
+        env:
+          GHOSTCAP_BLOB_READ_WRITE_TOKEN: ${{ secrets.GHOSTCAP_BLOB_READ_WRITE_TOKEN }}
+          GHOSTCAP_ARTIFACT_ROOT: evidence-raw
+          GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-evidence-${{ github.run_id }}-${{ github.run_attempt }}.zip
+        run: |
+          if [ -z "${GHOSTCAP_BLOB_READ_WRITE_TOKEN}" ]; then
+            echo "Remote escrow not configured: add repository Actions secret GHOSTCAP_BLOB_READ_WRITE_TOKEN." >> "$GITHUB_STEP_SUMMARY"
+            echo "The GitHub Actions evidence artifact remains available as the local/CI fallback."
+            exit 0
+          fi
+          npm install --no-save --ignore-scripts --no-package-lock @vercel/blob@3.0.1
+          node tools/upload_ghostcap_evidence.mjs
+      - name: Preserve remote escrow receipt as a GitHub artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-escrow-receipt-${{ github.run_id }}
+          path: evidence-raw/remote-escrow-receipt.json
+          if-no-files-found: ignore
+          retention-days: 90
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
