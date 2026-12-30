@@ -182,7 +182,7 @@ def _function_expression(function: ast.FunctionDef, left: str, right: str) -> as
 
 def _safe_eval(node: ast.expr, values: dict[str, int]) -> int:
     """Interpret a tiny arithmetic AST; never import or execute project code."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not instance(node.value, bool):
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
         return node.value
     if isinstance(node, ast.Name) and node.id in values:
         return values[node.id]
