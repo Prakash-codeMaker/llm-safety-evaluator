@@ -1488,6 +1488,22 @@ class PostgresObserverProcessTests(unittest.TestCase):
         run_id = "migration-idempotence-active-run"
         observer.begin_run(run_id=run_id)
 
+        revoked_path = Path(self.temp_dir_run.name) / "migration-idempotence-revoked.sqlite3"
+        revoked_instance_id = self._register_observer_instance(
+            observer_id, revoked_path, "migration-idempotence-revoked-v1"
+        )
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            original_revoked_at = db.execute(
+                """
+                UPDATE public.ghostcap_observer_instances
+                   SET enabled = FALSE
+                 WHERE observer_id = %s AND state_instance_id = %s
+                RETURNING revoked_at
+                """,
+                (observer_id, revoked_instance_id),
+            ).fetchone()[0]
+        self.assertIsNotNone(original_revoked_at)
+
         migration = (ROOT / "sql" / "ghostcap-observer-run-anchors.sql").read_text(
             encoding="utf-8"
         )
@@ -1528,6 +1544,16 @@ class PostgresObserverProcessTests(unittest.TestCase):
             ).fetchone()
 
         self.assertEqual(registered, (database_name, "ghostcap_observer", True, None))
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            replayed_revocation = db.execute(
+                """
+                SELECT enabled, revoked_at
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, revoked_instance_id),
+            ).fetchone()
+        self.assertEqual(replayed_revocation, (False, original_revoked_at))
         self.assertEqual(anchor[0], "active")
         self.assertEqual(int(anchor[1]), 0)
         self.assertEqual(privileges, (True, True, False))
@@ -1567,6 +1593,12 @@ class PostgresObserverProcessTests(unittest.TestCase):
             db.execute(
                 """
                 DROP TRIGGER IF EXISTS ghostcap_observer_instance_revocation_guard
+                    ON public.ghostcap_observer_instances
+                """
+            )
+            db.execute(
+                """
+                DROP TRIGGER IF EXISTS ghostcap_observer_instance_truncate_guard
                     ON public.ghostcap_observer_instances
                 """
             )
@@ -2108,7 +2140,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
                     (observer_id, instance_id),
                 )
 
-        # Registry history is retained; deletion cannot erase the revocation.
+        # Registry history is retained; neither DELETE nor TRUNCATE can erase it.
         with self.assertRaisesRegex(
             self.psycopg.errors.RaiseException, "records are retained"
         ):
@@ -2120,6 +2152,11 @@ class PostgresObserverProcessTests(unittest.TestCase):
                     """,
                     (observer_id, instance_id),
                 )
+        with self.assertRaisesRegex(
+            self.psycopg.errors.RaiseException, "records are retained"
+        ):
+            with self.psycopg.connect(ADMIN_DSN) as db:
+                db.execute("TRUNCATE TABLE public.ghostcap_observer_instances")
 
         # A restarted observer cannot resume the old identity. A replacement
         # requires a fresh owner-approved state-instance ID and state file.
