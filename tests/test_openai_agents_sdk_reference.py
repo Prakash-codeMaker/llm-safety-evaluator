@@ -30,7 +30,6 @@ if SDK_AVAILABLE:
         reconcile_capture,
     )
     from integrations.openai_agents_sdk_reference.gateway import canonical_digest
-    )
 
 
 @unittest.skipUnless(SDK_AVAILABLE, "install requirements-openai-agents-reference.txt")
