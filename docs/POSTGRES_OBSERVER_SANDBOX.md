@@ -13,6 +13,17 @@ observer role had SELECT while the app role did not. The child branch was discar
 the test. A read-only post-check of the parent branch confirmed that `public` still had
 zero relations and that no smoke-test or GHOSTCAP fixture roles remained.
 
+The independent signer integration was then rerun against PostgreSQL 17.12
+in GitHub Actions run [#6](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955188260).
+The run used the separately hosted Render Ed25519 signer with short-lived GitHub Actions
+OIDC authentication and checked out the reviewed source commit
+`75caa2ccc92220c937f5b9012094eac0c3399687`. Results: **9/9 OIDC allowlist tests passed;
+39 observer tests ran with 1 expected skip**. The skipped test requires stopping the
+independently managed signer for outage injection, which this CI run intentionally does
+not attempt. PostgreSQL 17.12 was confirmed in the runner logs. This is independent-signer
+integration evidence on a runner-managed PostgreSQL service container, not a full observer
+suite executed against the Neon child branch.
+
 This is a database connectivity, DDL, DML, and privilege-boundary smoke test only. It is
 not the full `test_ghostcap_postgres_observer.py` suite against Neon and does not close the
 Neon external-infrastructure gate. The full OIDC observer suite was separately run
