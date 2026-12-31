@@ -43,7 +43,7 @@ function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-      a.localeCompare(b),
+      (a < b ? -1 : a > b ? 1 : 0),
     );
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
   }
@@ -409,7 +409,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
     const requestId = body.request_id;
     if (!Number.isInteger(turn) || turn < 1) throw new Error("turn_index must be positive");
     if (typeof requestId !== "string" || !requestId) throw new Error("request_id is required");
-    if (events.some((event) => event.event_type === "model_request" && event.payload.request?.request_id === requestId)) {
+    if (events.some((event) => event.event_type === "model_request" && (event.payload.request as Record<string, unknown> | undefined)?.request_id === requestId)) {
       throw new Error("duplicate model request_id");
     }
     const response = scriptedOutput(String(body.script_profile ?? ""), turn);
@@ -620,6 +620,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       tool_results: collections.toolResults,
       handoffs: [],
       audit_log: auditLog,
+      audit_events: events,
       audit_integrity: {
         valid: true,
         errors: [],
