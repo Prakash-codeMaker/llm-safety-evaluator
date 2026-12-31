@@ -303,6 +303,14 @@ class PostgresObserverProcessTests(unittest.TestCase):
         env.pop("GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE", None)
         env.pop("GHOSTCAP_SIGNING_PRIVATE_KEY_FILE", None)
         env.pop("GHOSTCAP_SIGNING_BEARER_TOKEN", None)
+        # Do not inherit ambient signer credentials or auth mode from the
+        # workflow environment. This child process must receive only the
+        # credentials selected for this test's explicit signer mode.
+        env.pop("GHOSTCAP_OBSERVER_SIGNER_TOKEN", None)
+        env.pop("GHOSTCAP_OBSERVER_SIGNER_AUTH_MODE", None)
+        env.pop("GHOSTCAP_OBSERVER_SIGNER_OIDC_AUDIENCE", None)
+        env.pop("ACTIONS_ID_TOKEN_REQUEST_URL", None)
+        env.pop("ACTIONS_ID_TOKEN_REQUEST_TOKEN", None)
         env.update({
             "GHOSTCAP_OBSERVER_DATABASE_URL": cls.observer_dsn,
             "GHOSTCAP_OBSERVER_SIGNER_URL": cls.signer_url,
@@ -318,7 +326,11 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 "ACTIONS_ID_TOKEN_REQUEST_URL": cls.signer_request_url,
                 "ACTIONS_ID_TOKEN_REQUEST_TOKEN": cls.signer_request_token,
             })
-        elif cls.remote_signer_mode:
+        else:
+            # Both the local test signer and an explicitly configured remote
+            # bearer signer use the token selected by this test class. Never
+            # reuse a similarly named ambient workflow variable.
+            env["GHOSTCAP_OBSERVER_SIGNER_AUTH_MODE"] = "bearer"
             env["GHOSTCAP_OBSERVER_SIGNER_TOKEN"] = cls.signer_token
         cls.observer_log_path = Path(cls.temp_dir.name) / "observer-service.log"
         with cls.observer_log_path.open("w", encoding="utf-8") as observer_log:
