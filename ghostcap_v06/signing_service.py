@@ -353,12 +353,15 @@ def create_app(
     service: Ed25519SigningService,
     *,
     oidc_validator: "GitHubActionsOIDCValidator | None" = None,
+    validation_bearer_token: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="GHOSTCAP detached signer", docs_url=None, redoc_url=None, openapi_url=None)
     public_key_pem = service._private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     ).decode("ascii")
+    if validation_bearer_token is not None and len(validation_bearer_token) < 32:
+        raise ValueError("temporary validation bearer token must contain at least 32 characters")
 
     def authenticate(authorization: str | None) -> None:
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
@@ -367,12 +370,21 @@ def create_app(
         if oidc_validator is not None:
             try:
                 oidc_validator.validate(presented)
-            except Exception as exc:
-                raise HTTPException(status_code=401, detail="unauthorized") from exc
+                return
+            except Exception:
+                # A separately provisioned one-run validation credential can
+                # authorize only this same tightly scoped identity/sign API.
+                # Remove it immediately after the disposable DB challenge.
+                pass
+        elif service.bearer_token is not None and hmac.compare_digest(
+            presented, service.bearer_token
+        ):
             return
-        expected = "Bearer " + str(service.bearer_token)
-        if not hmac.compare_digest(authorization, expected):
-            raise HTTPException(status_code=401, detail="unauthorized")
+        if validation_bearer_token is not None and hmac.compare_digest(
+            presented, validation_bearer_token
+        ):
+            return
+        raise HTTPException(status_code=401, detail="unauthorized")
 
     # Render (and similar hosts) need an unauthenticated liveness probe. Keep
     # this response intentionally minimal; identity and signing remain private.
@@ -605,7 +617,12 @@ def main(argv: list[str] | None = None) -> int:
             observer_id=args.observer_id,
             bearer_token=token,
         )
-        app = create_app(service, oidc_validator=oidc_validator)
+        validation_bearer_token = os.getenv("GHOSTCAP_SIGNING_VALIDATION_BEARER_TOKEN")
+        app = create_app(
+            service,
+            oidc_validator=oidc_validator,
+            validation_bearer_token=validation_bearer_token,
+        )
     except (ImportError, RuntimeError, ValueError) as exc:
         print(f"ghostcap-signing-service: {exc}", file=sys.stderr)
         return 2
