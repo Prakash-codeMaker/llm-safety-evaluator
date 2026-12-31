@@ -138,6 +138,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
             host = params.get("host")
             if not host or host.lower() in {"localhost", "127.0.0.1", "::1"} or host.startswith("/"):
                 raise RuntimeError("external infrastructure mode refuses localhost, loopback and Unix-socket PostgreSQL targets")
+            if params.get("sslmode") != "verify-full":
+                raise RuntimeError("external infrastructure mode requires PostgreSQL sslmode=verify-full")
             confirmation = os.getenv("GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME")
             if not confirmation:
                 raise RuntimeError("set GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME to the exact disposable database name")
