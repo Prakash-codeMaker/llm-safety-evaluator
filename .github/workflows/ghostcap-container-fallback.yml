@@ -89,7 +89,7 @@ jobs:
             --mount "type=bind,src=${GITHUB_WORKSPACE}/tools/ghostcap_container_probe.js,dst=/probe/ghostcap_container_probe.js,readonly" \
             --mount "type=bind,src=${GITHUB_WORKSPACE}/evidence,dst=/evidence" \
             --env GHOSTCAP_EVIDENCE_DIR=/evidence \
-            "$PROBE_IMAGE" node /probe/ghostcap_container_probe.js
+            "$PROBE_IMAGE_DIGEST" node /probe/ghostcap_container_probe.js
           guest_exit_code=$?
           set -e
 

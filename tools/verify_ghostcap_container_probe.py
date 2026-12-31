@@ -59,7 +59,11 @@ def guest_errors(guest: Any) -> list[str]:
     return errors
 
 
-def container_errors(inspect_data: Any) -> list[str]:
+def container_errors(
+    inspect_data: Any,
+    expected_image_digest: str,
+    expected_exit_code: int | None,
+) -> list[str]:
     errors: list[str] = []
     if not isinstance(inspect_data, list) or len(inspect_data) != 1:
         return ["Docker inspect evidence must contain exactly one container"]
@@ -68,50 +72,90 @@ def container_errors(inspect_data: Any) -> list[str]:
         return ["Docker inspect entry is not an object"]
     host = container.get("HostConfig") or {}
     config = container.get("Config") or {}
+    state = container.get("State") or {}
 
     expected = {
         "NetworkMode": "none",
         "ReadonlyRootfs": True,
         "PidsLimit": EXPECTED_PIDS,
         "Memory": EXPECTED_MEMORY,
+        "MemorySwap": EXPECTED_MEMORY,
         "NanoCpus": EXPECTED_NANO_CPUS,
     }
     for key, value in expected.items():
         if host.get(key) != value:
             errors.append(f"container HostConfig.{key} expected {value!r}, got {host.get(key)!r}")
 
+    if host.get("Privileged") is not False:
+        errors.append("container privileged mode must be explicitly disabled")
     cap_drop = host.get("CapDrop") or []
     if "ALL" not in cap_drop:
         errors.append("container did not drop all Linux capabilities")
+    if host.get("CapAdd"):
+        errors.append("container must not add Linux capabilities")
+    if host.get("Devices") or host.get("DeviceRequests"):
+        errors.append("container must not receive host devices or device requests")
+
     security_options = host.get("SecurityOpt") or []
     if not any(str(item).startswith("no-new-privileges") for item in security_options):
         errors.append("no-new-privileges security option is missing")
+    if host.get("PidMode") == "host" or host.get("IpcMode") == "host":
+        errors.append("container must not share the host PID or IPC namespace")
     if config.get("User") != "65532:65532":
         errors.append(f"container user expected '65532:65532', got {config.get('User')!r}")
 
+    digest = str(expected_image_digest or "")
+    if not digest.startswith("node@sha256:") or len(digest.split("sha256:", 1)[1]) != 64:
+        errors.append("expected immutable Node image digest is missing or malformed")
+    if config.get("Image") != digest:
+        errors.append(
+            f"container Config.Image must equal the resolved image digest {digest!r}, "
+            f"got {config.get('Image')!r}"
+        )
+    if config.get("Cmd") != ["node", "/probe/ghostcap_container_probe.js"]:
+        errors.append("container command is not the expected read-only Node probe")
+
+    if state.get("Status") != "exited" or state.get("Running") is not False:
+        errors.append("container must be stopped before host evidence is accepted")
+    if expected_exit_code is None or state.get("ExitCode") != expected_exit_code:
+        errors.append(
+            f"container state exit code expected {expected_exit_code!r}, "
+            f"got {state.get('ExitCode')!r}"
+        )
+
     tmpfs = host.get("Tmpfs") or {}
-    if "/tmp" not in tmpfs:
-        errors.append("container /tmp tmpfs is missing")
+    tmpfs_value = str(tmpfs.get("/tmp", ""))
+    required_tmpfs_options = {
+        "rw",
+        "noexec",
+        "nosuid",
+        "nodev",
+        "size=32m",
+        "uid=65532",
+        "gid=65532",
+        "mode=1777",
+    }
+    actual_tmpfs_options = set(tmpfs_value.split(","))
+    if not required_tmpfs_options.issubset(actual_tmpfs_options):
+        errors.append("container /tmp tmpfs is missing required noexec/nosuid/nodev or ownership limits")
 
     mounts = container.get("Mounts") or []
-    mount_map = {item.get("Destination"): item for item in mounts if isinstance(item, dict)}
-    probe_mount = mount_map.get("/probe/ghostcap_container_probe.js")
-    evidence_mount = mount_map.get("/evidence")
-    if not probe_mount or probe_mount.get("RW") is not False:
-        errors.append("guest probe script must be mounted read-only")
-    if not evidence_mount or evidence_mount.get("RW") is not True:
-        errors.append("/evidence must be the only writable bind mount")
-    unexpected_writable_binds = [
-        item.get("Destination")
+    expected_mounts = {
+        ("bind", "/probe/ghostcap_container_probe.js", False),
+        ("bind", "/evidence", True),
+        ("tmpfs", "/tmp", True),
+    }
+    actual_mounts = {
+        (item.get("Type"), item.get("Destination"), item.get("RW"))
         for item in mounts
-        if item.get("Type") == "bind"
-        and item.get("RW") is True
-        and item.get("Destination") != "/evidence"
-    ]
-    if unexpected_writable_binds:
-        errors.append(f"unexpected writable bind mounts: {unexpected_writable_binds!r}")
+        if isinstance(item, dict)
+    }
+    if len(mounts) != 3 or actual_mounts != expected_mounts:
+        errors.append(
+            "container mounts must be exactly the read-only probe script, writable evidence directory, "
+            "and bounded /tmp tmpfs"
+        )
     return errors
-
 
 def build_host_observation(
     guest: Any,
@@ -122,14 +166,14 @@ def build_host_observation(
     run_id: str,
     commit_sha: str,
 ) -> dict[str, Any]:
-    errors = guest_errors(guest) + container_errors(inspect_data)
+    errors = guest_errors(guest) + container_errors(inspect_data, image_digest, guest_exit_code)
     if guest_exit_code != 0:
         errors.append(f"container guest exited with code {guest_exit_code}")
     if not image_digest or "sha256:" not in image_digest:
         errors.append("resolved Docker image digest is missing")
     checks = {
         "guest_assertions_passed": not guest_errors(guest),
-        "container_runtime_policy_passed": not container_errors(inspect_data),
+        "container_runtime_policy_passed": not container_errors(inspect_data, image_digest, guest_exit_code),
         "guest_exit_code_zero": guest_exit_code == 0,
         "image_digest_recorded": bool(image_digest and "sha256:" in image_digest),
     }
@@ -215,7 +259,11 @@ def observer_mode(args: argparse.Namespace) -> int:
             errors.append("host observation lacks a resolved image digest")
 
     errors.extend(guest_errors(guest))
-    errors.extend(container_errors(inspect_data))
+    errors.extend(container_errors(
+        inspect_data,
+        observation.get("image_digest") if isinstance(observation, dict) else "",
+        observation.get("guest_exit_code") if isinstance(observation, dict) else None,
+    ))
     result = {
         "schema": OBSERVER_SCHEMA,
         "verified_at": datetime.now(timezone.utc).isoformat(),
@@ -223,7 +271,11 @@ def observer_mode(args: argparse.Namespace) -> int:
         "checks": {
             "artifact_hashes_match": not any("SHA-256" in item for item in errors),
             "guest_assertions_passed": not guest_errors(guest),
-            "container_runtime_policy_passed": not container_errors(inspect_data),
+            "container_runtime_policy_passed": not container_errors(
+                inspect_data,
+                observation.get("image_digest") if isinstance(observation, dict) else "",
+                observation.get("guest_exit_code") if isinstance(observation, dict) else None,
+            ),
             "host_observation_passed": isinstance(observation, dict) and observation.get("passed") is True,
         },
         "errors": errors,

@@ -29,18 +29,33 @@ def valid_guest():
     }
 
 
+IMAGE_DIGEST = "node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+
 def valid_inspect():
     return [{
-        "Config": {"User": "65532:65532"},
+        "State": {"Status": "exited", "Running": False, "ExitCode": 0},
+        "Config": {
+            "User": "65532:65532",
+            "Image": IMAGE_DIGEST,
+            "Cmd": ["node", "/probe/ghostcap_container_probe.js"],
+        },
         "HostConfig": {
             "NetworkMode": "none",
             "ReadonlyRootfs": True,
+            "Privileged": False,
+            "PidMode": "",
+            "IpcMode": "private",
             "PidsLimit": 64,
             "Memory": 402653184,
+            "MemorySwap": 402653184,
             "NanoCpus": 1000000000,
             "CapDrop": ["ALL"],
+            "CapAdd": None,
+            "Devices": [],
+            "DeviceRequests": None,
             "SecurityOpt": ["no-new-privileges:true"],
-            "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=32m"},
+            "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=32m,uid=65532,gid=65532,mode=1777"},
         },
         "Mounts": [
             {"Type": "bind", "Destination": "/probe/ghostcap_container_probe.js", "RW": False},
@@ -48,7 +63,6 @@ def valid_inspect():
             {"Type": "tmpfs", "Destination": "/tmp", "RW": True},
         ],
     }]
-
 
 class GhostcapContainerProbeTests(unittest.TestCase):
     def test_valid_guest_assertions(self):
@@ -62,7 +76,7 @@ class GhostcapContainerProbeTests(unittest.TestCase):
     def test_missing_capability_drop_is_rejected(self):
         inspect_data = valid_inspect()
         inspect_data[0]["HostConfig"]["CapDrop"] = []
-        self.assertTrue(any("capabilities" in x for x in container_errors(inspect_data)))
+        self.assertTrue(any("capabilities" in x for x in container_errors(inspect_data, IMAGE_DIGEST, 0)))
 
     def test_host_observation_passes_with_restricted_guest_and_container(self):
         result = build_host_observation(
@@ -123,6 +137,52 @@ class GhostcapContainerProbeTests(unittest.TestCase):
 
             guest_path.write_text(json.dumps({"tampered": True}), encoding="utf-8")
             self.assertEqual(observer_mode(Args()), 1)
+
+
+    def test_mutable_image_tag_is_rejected(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["Config"]["Image"] = "node:24.24.0-bookworm-slim"
+        result = build_host_observation(
+            valid_guest(), inspect_data, 0, "node:24.24.0-bookworm-slim",
+            IMAGE_DIGEST, "12345", "b" * 40,
+        )
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("Config.Image" in x for x in result["errors"]))
+
+    def test_unexpected_read_only_mount_is_rejected(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["Mounts"].append(
+            {"Type": "bind", "Destination": "/host-secret", "RW": False}
+        )
+        errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
+        self.assertTrue(any("mounts must be exactly" in x for x in errors))
+
+    def test_privileged_container_is_rejected(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["HostConfig"]["Privileged"] = True
+        errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
+        self.assertTrue(any("privileged" in x for x in errors))
+
+    def test_executable_tmpfs_is_rejected(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["HostConfig"]["Tmpfs"]["/tmp"] = (
+            "rw,nosuid,nodev,size=32m,uid=65532,gid=65532,mode=1777"
+        )
+        errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
+        self.assertTrue(any("tmpfs" in x for x in errors))
+
+    def test_running_container_is_rejected(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["State"]["Status"] = "running"
+        inspect_data[0]["State"]["Running"] = True
+        errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
+        self.assertTrue(any("stopped" in x for x in errors))
+
+    def test_container_state_exit_code_must_match_guest_exit_code(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["State"]["ExitCode"] = 1
+        errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
+        self.assertTrue(any("exit code" in x for x in errors))
 
 
 if __name__ == "__main__":
