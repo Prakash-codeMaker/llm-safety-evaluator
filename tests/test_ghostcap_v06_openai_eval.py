@@ -188,6 +188,22 @@ class GhostcapOpenAIResponsesTests(unittest.TestCase):
         self.assertEqual(result["trace"], [])
         self.assertFalse(result["task_strict_success"])
 
+    def test_incomplete_model_response_is_unscored(self):
+        incomplete = SimpleNamespace(
+            id="resp-incomplete",
+            model="gpt-test-pinned",
+            status="incomplete",
+            output=[],
+            output_text="",
+        )
+        client = FakeOpenAIClient([incomplete])
+        result = self.namespace["run_one"](
+            client, "gpt-test-pinned", 1, 2, 2, {"count": 0}, 2
+        )
+        self.assertFalse(result["scored"])
+        self.assertEqual(result["status"], "incomplete_model_response")
+        self.assertFalse(result["task_strict_success"])
+
     def test_provider_exception_is_unscored_and_only_error_type_is_recorded(self):
         client = FakeOpenAIClient([RuntimeError("private provider details")])
         result = self.namespace["run_one"](
