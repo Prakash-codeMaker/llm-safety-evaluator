@@ -2808,6 +2808,70 @@ class PostgresObserverProcessTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(recovered, (0, 1), "successful retry must consume the checkpoint exactly once")
 
+    def test_database_observer_credential_outage_preserves_checkpoint_for_retry(self):
+        run_id = "observer-database-credential-outage"
+        call_id = "observer-database-outage-lookup"
+        arguments = {"order_id": "ORD-1042", "customer_id": "C-77"}
+        self.observer_client.begin_run(run_id=run_id)
+        checkpoint = self.observer_client.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool="lookup_order",
+            arguments=arguments,
+        )
+        call_event = {
+            "kind": "tool_call",
+            "call_id": call_id,
+            "turn_index": 1,
+            "tool": "lookup_order",
+            "arguments": arguments,
+            "state_before": checkpoint["state_before"],
+        }
+        result_event = {"ok": True, "result": self._lookup("ORD-1042", "C-77")}
+
+        # Disable only the observer login after its checkpoint has been
+        # durably reserved. The independent app/admin connections remain
+        # available. Completion must fail closed and preserve the checkpoint.
+        with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute("ALTER ROLE ghostcap_observer NOLOGIN")
+        try:
+            with self.assertRaises(ObserverError):
+                self.observer_client.complete_call(
+                    checkpoint_id=checkpoint["checkpoint_id"],
+                    call_event=call_event,
+                    result_event=result_event,
+                )
+            with sqlite3.connect(self.observer_state_db_path) as state_db:
+                pending = state_db.execute(
+                    "SELECT pending_count, call_count FROM observer_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+            self.assertEqual(
+                pending,
+                (1, 0),
+                "database credential outage must not consume or advance the checkpoint",
+            )
+        finally:
+            with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+                db.execute("ALTER ROLE ghostcap_observer LOGIN")
+
+        completed = self.observer_client.complete_call(
+            checkpoint_id=checkpoint["checkpoint_id"],
+            call_event=call_event,
+            result_event=result_event,
+        )
+        self.assertEqual(completed["receipt"]["scheme"], "ghostcap-effect-observer-ed25519-v1")
+        with sqlite3.connect(self.observer_state_db_path) as state_db:
+            recovered = state_db.execute(
+                "SELECT pending_count, call_count FROM observer_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        self.assertEqual(
+            recovered,
+            (0, 1),
+            "restored database access must permit exactly one completion",
+        )
+
     def test_remote_signer_authentication_and_payload_scope_fail_closed(self):
         wrong_token = RemoteEd25519SignerClient(
             self.signer_url,
