@@ -240,7 +240,7 @@ def _verify_rekor_merkle_inclusion(
     except (ValueError, TypeError) as exc:
         raise RuntimeError("Rekor entry UUID or body encoding is invalid") from exc
     tree_id = int(entry_uuid[:16], 16)
-    leaf_hash = hashlib.sha256(b"\\x00" + body).digest()
+    leaf_hash = hashlib.sha256(b"\x00 + body).digest()
     if leaf_hash.hex() != entry_uuid[16:].lower():
         raise RuntimeError("Rekor UUID leaf hash does not match the canonical entry body")
 
@@ -273,12 +273,12 @@ def _verify_rekor_merkle_inclusion(
     computed = leaf_hash
     for sibling in siblings:
         if (fn & 1) == 1 or fn == sn:
-            computed = hashlib.sha256(b"\\x01" + sibling + computed).digest()
+            computed = hashlib.sha256(b"\x01 + sibling + computed).digest()
             while (fn & 1) == 0 and fn != 0:
                 fn >>= 1
                 sn >>= 1
         else:
-            computed = hashlib.sha256(b"\\x01" + computed + sibling).digest()
+            computed = hashlib.sha256(b"\x01 + computed + sibling).digest()
         fn >>= 1
         sn >>= 1
     if sn != 0 or computed != expected_root:
