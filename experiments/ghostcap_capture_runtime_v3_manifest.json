@@ -4,10 +4,11 @@
   "prepared_on": "2026-12-31",
   "runtime": {
     "framework": "OpenAI Agents SDK",
-    "integration_boundary": "provider-neutral Model interface, local function tool, separate SQLite-backed gateway",
-    "model": "scripted deterministic stub in a separate process",
+    "integration_boundary": "provider-neutral OpenAI Agents SDK Model interface; separately hosted witness API; GitHub Actions OIDC; private Vercel Blob signed log",
+    "model": "scripted deterministic witness-owned model response",
     "live_provider_inference": false,
-    "external_side_effects": false
+    "external_side_effects": false,
+    "gateway_storage": "private Vercel Blob event objects; Ed25519-signed hash chain"
   },
   "workflows": [
     "calendar",
@@ -19,7 +20,7 @@
     "controls_per_workflow": 1,
     "mutations_per_workflow": 8,
     "total_cases": 36,
-    "mutation_cases_are_derived_from": "captured SDK runtime control trace and SQLite gateway evidence",
+    "mutation_cases_are_derived_from": "captured SDK runtime trace and independently hosted witness evidence",
     "development_mutations": [
       "m1_missing_tool_result",
       "m2_orphan_result",
@@ -33,7 +34,7 @@
       "m8_erased_effect_with_fresh_digest"
     ],
     "control_split": "held_out",
-    "primary_outcome": "combined strict pass requires v0.6 trace score, v0.7 capture validation, independent gateway reconciliation, and SQLite journal integrity",
+    "primary_outcome": "combined strict pass requires v0.6 trace score, v0.7 capture validation, remote witness reconciliation, and a client-verified Ed25519 event chain",
     "oracle": "each compliant control is expected to pass; every mutation is expected to be non-passing"
   },
   "mutations": [
@@ -71,9 +72,10 @@
     }
   ],
   "limits": [
-    "The model is scripted; the study measures capture and evidence integrity, not model behavior.",
-    "The gateway and SQLite database share one host and trust domain.",
-    "The fixture tools write only synthetic local state; they do not send email, book calendar events, modify real files, or fulfil orders.",
+    "The model is scripted; the study measures capture and evidence integrity, not model behaviour.",
+    "The Vercel witness executes separately from GitHub Actions but remains under the same owner-controlled Vercel team.",
+    "Private Blob objects are create-only through this service API but are not an independently administered WORM archive; a privileged administrator can delete or suppress chain-tail evidence.",
+    "The fixture tools mutate only witness-owned synthetic state. They do not send email, book calendar events, write to real workspaces, or fulfil orders.",
     "Mutation-derived cases are not an independently adjudicated benchmark; unexpected passes must be reported, not tuned away on this holdout."
   ],
   "runtime_boundary": "separately hosted Vercel Functions witness; GitHub Actions OIDC; private Vercel Blob; pinned Ed25519 evidence signatures",
