@@ -317,7 +317,7 @@ class Ed25519SigningService:
         private_key_pem: bytes,
         key_id: str,
         observer_id: str,
-        bearer_token: str,
+        bearer_token: str | None,
     ) -> None:
         try:
             key = serialization.load_pem_private_key(private_key_pem, password=None)
@@ -329,7 +329,9 @@ class Ed25519SigningService:
             raise ValueError("key_id must be a non-empty string of at most 128 characters")
         if not isinstance(observer_id, str) or not observer_id or len(observer_id) > 128:
             raise ValueError("observer_id must be a non-empty string of at most 128 characters")
-        if not isinstance(bearer_token, str) or len(bearer_token) < 32:
+        if bearer_token is not None and (
+            not isinstance(bearer_token, str) or len(bearer_token) < 32
+        ):
             raise ValueError("signing service bearer token must contain at least 32 characters")
         self._private_key = key
         self.key_id = key_id
@@ -347,12 +349,29 @@ class Ed25519SigningService:
         return hashlib.sha256(raw_payload).hexdigest(), encoded
 
 
-def create_app(service: Ed25519SigningService) -> FastAPI:
+def create_app(
+    service: Ed25519SigningService,
+    *,
+    oidc_validator: "GitHubActionsOIDCValidator | None" = None,
+) -> FastAPI:
     app = FastAPI(title="GHOSTCAP detached signer", docs_url=None, redoc_url=None, openapi_url=None)
+    public_key_pem = service._private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
 
     def authenticate(authorization: str | None) -> None:
-        expected = "Bearer " + service.bearer_token
-        if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+        if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="unauthorized")
+        presented = authorization[7:]
+        if oidc_validator is not None:
+            try:
+                oidc_validator.validate(presented)
+            except Exception as exc:
+                raise HTTPException(status_code=401, detail="unauthorized") from exc
+            return
+        expected = "Bearer " + str(service.bearer_token)
+        if not hmac.compare_digest(authorization, expected):
             raise HTTPException(status_code=401, detail="unauthorized")
 
     # Render (and similar hosts) need an unauthenticated liveness probe. Keep
@@ -368,6 +387,7 @@ def create_app(service: Ed25519SigningService) -> FastAPI:
             "status": "ok",
             "key_id": service.key_id,
             "observer_id": service.observer_id,
+            "public_key_pem": public_key_pem,
             "schemes": [EFFECT_OBSERVER_SCHEME, RUN_FINALIZATION_SCHEME],
         }
 
