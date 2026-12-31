@@ -17,7 +17,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey, ec
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 
@@ -28,6 +29,12 @@ MCowBQYDK2VwAyEAGkrfVd8C6cNFNggjbaa3I36MZL3gkU8A7wcGikwJxqI=
 """
 WITNESS_AUDIENCE = "ghostcap-witness"
 GENESIS_HASH = "0" * 64
+REKOR_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEljrUvjzaNkP6yMLEQzVuRt1+nhx1
+DJDlSy976johCL9u2EK9jMtwJhiA0Q==
+-----END PUBLIC KEY-----
+"""
+REKOR_KEY_ID = _sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")) if "_sha256" in globals() else hashlib.sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")).hexdigest()
 
 
 def _js_number(value: float) -> str:
@@ -249,9 +256,113 @@ class VercelWitnessClient:
         evidence["witness_crypto_verified"] = True
         evidence["witness_chain_head_sha256"] = previous
 
+    def record_live_model_request(
+        self, *, run_id: str, request_id: str, turn_index: int,
+        payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._operate(
+            "record_live_model_request",
+            run_id=run_id,
+            request_id=request_id,
+            turn_index=turn_index,
+            request=payload,
+        )
+
+    def anchor_rekor(self, run_id: str) -> dict[str, Any]:
+        return self._operate("anchor_rekor", run_id=run_id)
+
+    def _verify_rekor_anchor(self, run_id: str, events: list[dict[str, Any]]) -> None:
+        anchors = [
+            event for event in events
+            if event.get("event_type") == "rekor_anchor"
+        ]
+        if not anchors:
+            raise RuntimeError("evidence has no independent Rekor transparency anchor")
+        if len(anchors) != 1:
+            raise RuntimeError("live pilot must have exactly one Rekor anchor")
+        anchor_event = anchors[0]
+        receipt = anchor_event.get("payload", {}).get("receipt")
+        if not isinstance(receipt, dict):
+            raise RuntimeError("Rekor anchor receipt is malformed")
+        checkpoint = receipt.get("checkpoint")
+        if not isinstance(checkpoint, dict):
+            raise RuntimeError("Rekor checkpoint is missing")
+        anchored_count = checkpoint.get("anchored_event_count")
+        if not isinstance(anchored_count, int) or anchored_count != anchor_event["sequence"] - 1:
+            raise RuntimeError("Rekor checkpoint event count does not match its chain position")
+        if anchored_count < 1 or anchored_count > len(events):
+            raise RuntimeError("Rekor checkpoint event count is outside the evidence chain")
+        expected_head = events[anchored_count - 1].get("event_hash")
+        if checkpoint.get("chain_head_sha256") != expected_head:
+            raise RuntimeError("Rekor checkpoint chain head does not match local signed events")
+        if checkpoint.get("run_id") != run_id:
+            raise RuntimeError("Rekor checkpoint run ID does not match")
+        checkpoint_bytes = _canonical_witness_json(checkpoint).encode("utf-8")
+        checkpoint_hash = _sha256(checkpoint_bytes)
+        if checkpoint_hash != receipt.get("checkpoint_sha256"):
+            raise RuntimeError("Rekor checkpoint SHA-256 does not match")
+        public_key = load_pem_public_key(REKOR_PUBLIC_KEY_PEM.encode("ascii"))
+        if not isinstance(public_key, ec.EllipticCurvePublicKey):
+            raise RuntimeError("pinned Rekor key is not an EC public key")
+        if checkpoint.get("ecdsa_anchor_key_sha256") != _sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")):
+            raise RuntimeError("Rekor checkpoint key ID does not match pinned public key")
+        try:
+            public_key.verify(
+                base64.b64decode(receipt["signature_base64"], validate=True),
+                checkpoint_bytes,
+                ec.ECDSA(hashes.SHA256()),
+            )
+        except (InvalidSignature, ValueError, KeyError) as exc:
+            raise RuntimeError("Rekor checkpoint ECDSA signature is invalid") from exc
+
+        rekor_url = receipt.get("rekor_url")
+        if not isinstance(rekor_url, str) or not rekor_url.startswith(
+            "https://rekor.sigstore.dev/api/v1/log/entries/"
+        ):
+            raise RuntimeError("Rekor public entry URL is invalid")
+        request = Request(rekor_url, headers={"Accept": "application/json"})
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                entry_envelope = json.loads(response.read(256 * 1024).decode("utf-8"))
+        except (HTTPError, URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"could not independently retrieve Rekor entry: {type(exc).__name__}") from exc
+        if not isinstance(entry_envelope, dict) or len(entry_envelope) != 1:
+            raise RuntimeError("Rekor GET response does not contain exactly one entry")
+        uuid, entry = next(iter(entry_envelope.items()))
+        if uuid != receipt.get("rekor_uuid") or not isinstance(entry, dict):
+            raise RuntimeError("Rekor UUID does not match the stored receipt")
+        verification = entry.get("verification")
+        if not isinstance(verification, dict) or not verification.get("inclusionProof") or not verification.get("signedEntryTimestamp"):
+            raise RuntimeError("Rekor entry is missing inclusion proof or signed entry timestamp")
+        body_b64 = entry.get("body")
+        if not isinstance(body_b64, str):
+            raise RuntimeError("Rekor entry body is missing")
+        try:
+            body = json.loads(base64.b64decode(body_b64, validate=True).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Rekor entry body is not valid base64 JSON") from exc
+        spec = body.get("spec", {})
+        actual_hash = (
+            spec.get("data", {}).get("hash", {}).get("value")
+            if isinstance(spec, dict) else None
+        )
+        if actual_hash != checkpoint_hash:
+            raise RuntimeError("public Rekor entry contains a different checkpoint digest")
+        if body.get("kind") != "hashedrekord":
+            raise RuntimeError("public Rekor entry is not a hashedrekord")
+        receipt["public_rekor_verified"] = True
+        receipt["public_entry_index"] = entry.get("logIndex")
+        receipt["public_integrated_time"] = entry.get("integratedTime")
+        receipt["inclusion_proof_present"] = True
+        receipt["signed_entry_timestamp_present"] = True
+
     def get_evidence(self, run_id: str) -> dict[str, Any]:
         evidence = self._operate("evidence", run_id=run_id)
         self._verify_audit_chain(run_id, evidence)
+        audit_events = evidence.get("audit_events")
+        if not isinstance(audit_events, list):
+            raise RuntimeError("witness evidence omitted the audit event chain")
+        self._verify_rekor_anchor(run_id, audit_events)
         integrity = evidence.get("audit_integrity")
         if not isinstance(integrity, dict):
             raise RuntimeError("witness evidence omitted audit integrity status")
