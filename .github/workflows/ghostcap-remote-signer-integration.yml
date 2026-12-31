@@ -1,0 +1,70 @@
+name: GHOSTCAP remote signer integration
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/ghostcap-remote-signer-integration.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ghostcap-remote-signer-integration
+  cancel-in-progress: false
+
+jobs:
+  remote-signer-postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ghostcap-ci-password
+          POSTGRES_DB: ghostcap_validation
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ghostcap_validation"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out reviewed GHOSTCAP code (pinned PR commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 33d6920abdefe417184573fb979ae5bc3863626b
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL observer test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+          python -m pip install -e ".[postgres-observer]"
+
+      - name: Verify remote signer with GitHub workload identity
+        env:
+          GHOSTCAP_TEST_POSTGRES_DSN: postgresql://postgres:ghostcap-ci-password@127.0.0.1:5432/ghostcap_validation
+          GHOSTCAP_REMOTE_SIGNER_URL: https://ghostcap-external-signer.onrender.com
+          GHOSTCAP_REMOTE_SIGNER_AUTH_MODE: github_oidc
+          GHOSTCAP_REMOTE_SIGNER_OIDC_AUDIENCE: ghostcap-remote-signer-integration
+          GHOSTCAP_REQUIRE_EXTERNAL_SIGNER: "1"
+        run: |
+          python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
+
+      - name: Record trust-boundary limits
+        if: always()
+        run: |
+          echo "This run validates a separately hosted Render Ed25519 signer authenticated by GitHub Actions OIDC."
+          echo "PostgreSQL 16 is an ephemeral service container attached to this GitHub-hosted runner."
+          echo "This is not the separate Neon-hosted external-database challenge or an independent third-party security audit."
