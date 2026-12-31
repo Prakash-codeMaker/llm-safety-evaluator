@@ -356,7 +356,7 @@ class VercelWitnessClient:
         receipt["inclusion_proof_present"] = True
         receipt["signed_entry_timestamp_present"] = True
 
-    def get_evidence(self, run_id: str, *, require_rekor: bool = True) -> dict[str, Any]:
+    def get_evidence(self, run_id: str, *, require_rekor: bool = False) -> dict[str, Any]:
         evidence = self._operate("evidence", run_id=run_id)
         self._verify_audit_chain(run_id, evidence)
         audit_events = evidence.get("audit_events")

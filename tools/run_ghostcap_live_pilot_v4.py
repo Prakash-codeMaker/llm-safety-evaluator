@@ -301,7 +301,7 @@ async def run_pilot() -> dict[str, Any]:
     )
     usage = live_record["provider_record"].get("usage", {})
     anchor_receipt = gateway.anchor_rekor(RUN_ID)
-    final_evidence = gateway.get_evidence(RUN_ID)
+    final_evidence = gateway.get_evidence(RUN_ID, require_rekor=True)
     if not final_evidence.get("rekor_anchor_verified") and not any(
         item.get("event_type") == "rekor_anchor" for item in final_evidence.get("audit_log", [])
     ):
