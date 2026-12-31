@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
+import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
@@ -109,6 +112,76 @@ class WitnessClientCryptoTests(unittest.TestCase):
             '{"a":1e-7,"z":1}',
         )
 
+
+
+class RekorV1VerificationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        fixture_path = Path(__file__).parent / "fixtures" / "rekor_ghostcap_v4_anchor.json"
+        cls.fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        cls.entry_uuid = cls.fixture["entry_uuid"]
+        cls.entry = cls.fixture["entry"]
+        cls.checkpoint_hash = (
+            cls.entry["body"]
+        )
+        body = json.loads(base64.b64decode(cls.checkpoint_hash).decode("utf-8"))
+        cls.expected_checkpoint_hash = body["spec"]["data"]["hash"]["value"]
+
+    def _verify(self, entry=None, entry_uuid=None):
+        entry = copy.deepcopy(self.entry if entry is None else entry)
+        return witness_client._verify_rekor_public_entry(
+            self.entry_uuid if entry_uuid is None else entry_uuid,
+            entry,
+            expected_checkpoint_hash=self.expected_checkpoint_hash,
+            expected_anchor_public_key_pem=witness_client.GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM,
+            expected_anchor_signature_b64=entry["body"] and json.loads(
+                base64.b64decode(entry["body"]).decode("utf-8")
+            )["spec"]["signature"]["content"],
+            expected_global_log_index=self.entry["logIndex"],
+            expected_integrated_time=self.entry["integratedTime"],
+        )
+
+    def test_verifies_real_rekor_set_signed_checkpoint_and_merkle_inclusion(self) -> None:
+        report = self._verify()
+        self.assertTrue(report["signed_entry_timestamp_verified"])
+        self.assertTrue(report["signed_checkpoint_verified"])
+        self.assertTrue(report["merkle_inclusion_verified"])
+        self.assertEqual(report["tree_id"], int(self.entry_uuid[:16], 16))
+        self.assertEqual(report["tree_local_log_index"], self.entry["verification"]["inclusionProof"]["logIndex"])
+        self.assertEqual(report["global_log_index"], self.entry["logIndex"])
+        self.assertEqual(report["leaf_hash"], self.entry_uuid[16:])
+
+    def test_rejects_modified_signed_entry_timestamp(self) -> None:
+        entry = copy.deepcopy(self.entry)
+        entry["verification"]["signedEntryTimestamp"] = base64.b64encode(b"bad signature").decode("ascii")
+        with self.assertRaisesRegex(RuntimeError, "signed-entry-timestamp"):
+            self._verify(entry)
+
+    def test_rejects_modified_merkle_path(self) -> None:
+        entry = copy.deepcopy(self.entry)
+        entry["verification"]["inclusionProof"]["hashes"][0] = "00" * 32
+        with self.assertRaisesRegex(RuntimeError, "Merkle inclusion proof"):
+            self._verify(entry)
+
+    def test_rejects_modified_signed_checkpoint(self) -> None:
+        entry = copy.deepcopy(self.entry)
+        note = entry["verification"]["inclusionProof"]["checkpoint"]
+        entry["verification"]["inclusionProof"]["checkpoint"] = note.replace(
+            "wNI9aj", "xNI9aj", 1
+        )
+        with self.assertRaisesRegex(RuntimeError, "checkpoint signature"):
+            self._verify(entry)
+
+    def test_rejects_entry_uuid_that_does_not_match_leaf(self) -> None:
+        bad_uuid = self.entry_uuid[:-1] + ("0" if self.entry_uuid[-1] != "0" else "1")
+        with self.assertRaisesRegex(RuntimeError, "UUID leaf hash"):
+            self._verify(entry_uuid=bad_uuid)
+
+    def test_rejects_wrong_rekor_log_identity(self) -> None:
+        entry = copy.deepcopy(self.entry)
+        entry["logID"] = "00" * 32
+        with self.assertRaisesRegex(RuntimeError, "log ID"):
+            self._verify(entry)
 
 if __name__ == "__main__":
     unittest.main()
