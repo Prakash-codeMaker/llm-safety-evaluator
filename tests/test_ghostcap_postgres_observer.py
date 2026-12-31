@@ -62,17 +62,30 @@ class PostgresObserverProcessTests(unittest.TestCase):
         if cls.remote_signer_mode:
             raise RuntimeError("cannot restart an externally managed signing service from this test")
         cls.signer_log_path = Path(cls.temp_dir.name) / "signing-service.log"
+        signer_command = [
+            sys.executable,
+            "-m",
+            "ghostcap_v06.signing_service",
+            "--host", "127.0.0.1",
+            "--port", str(cls.signer_port),
+        ]
+        if cls.signer_isolated_uid:
+            env_binary = shutil.which("env") or "/usr/bin/env"
+            signer_command = [
+                "sudo", "-n", "-u", "nobody", "--", env_binary,
+                "PATH=" + os.environ.get("PATH", ""),
+                "PYTHONPATH=" + str(cls.signer_code_root),
+                "GHOSTCAP_SIGNING_PRIVATE_KEY_FILE=" + str(cls.observer_key_path),
+                "GHOSTCAP_SIGNING_KEY_ID=" + cls.observer_key_id,
+                "GHOSTCAP_SIGNING_OBSERVER_ID=" + cls.observer_id,
+                "GHOSTCAP_SIGNING_BEARER_TOKEN=" + cls.signer_token,
+                *signer_command,
+            ]
         with cls.signer_log_path.open("w", encoding="utf-8") as signer_log:
             cls.signer_process = subprocess.Popen(
-                cls.signer_run_prefix + [
-                    sys.executable,
-                    "-m",
-                    "ghostcap_v06.signing_service",
-                    "--host", "127.0.0.1",
-                    "--port", str(cls.signer_port),
-                ],
-                cwd=str(ROOT),
-                env=cls.signer_env,
+                signer_command,
+                cwd=str(cls.signer_code_root if cls.signer_isolated_uid else ROOT),
+                env=None if cls.signer_isolated_uid else cls.signer_env,
                 stdout=signer_log,
                 stderr=subprocess.STDOUT,
             )
@@ -190,7 +203,20 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 )
                 if chown.returncode == 0:
                     os.chmod(cls.temp_dir.name, 0o755)
-                    cls.signer_run_prefix = ["sudo", "-n", "-E", "-u", "nobody", "--"]
+                    cls.signer_code_root = Path(cls.temp_dir.name) / "signer-code"
+                    shutil.copytree(
+                        ROOT / "ghostcap_v06",
+                        cls.signer_code_root / "ghostcap_v06",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                    )
+                    # The nobody UID must be able to import only this read-only
+                    # package copy, not traverse the owner-only GitHub checkout.
+                    for root, directories, filenames in os.walk(cls.signer_code_root):
+                        os.chmod(root, 0o755)
+                        for directory in directories:
+                            os.chmod(Path(root) / directory, 0o755)
+                        for filename in filenames:
+                            os.chmod(Path(root) / filename, 0o644)
                     cls.signer_isolated_uid = True
             cls.signer_port = cls._free_loopback_port()
             cls.signer_url = f"http://127.0.0.1:{cls.signer_port}"
