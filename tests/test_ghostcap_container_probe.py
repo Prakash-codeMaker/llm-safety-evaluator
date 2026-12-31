@@ -60,7 +60,6 @@ def valid_inspect():
         "Mounts": [
             {"Type": "bind", "Destination": "/probe/ghostcap_container_probe.js", "RW": False},
             {"Type": "bind", "Destination": "/evidence", "RW": True},
-            {"Type": "tmpfs", "Destination": "/tmp", "RW": True},
         ],
     }]
 
@@ -155,7 +154,16 @@ class GhostcapContainerProbeTests(unittest.TestCase):
             {"Type": "bind", "Destination": "/host-secret", "RW": False}
         )
         errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
-        self.assertTrue(any("mounts must be exactly" in x for x in errors))
+        self.assertTrue(any("bind mounts must be exactly" in x for x in errors))
+
+
+    def test_tmpfs_must_be_configured_in_hostconfig_not_extra_mounts(self):
+        inspect_data = valid_inspect()
+        inspect_data[0]["Mounts"].append(
+            {"Type": "tmpfs", "Destination": "/tmp", "RW": True}
+        )
+        errors = container_errors(inspect_data, IMAGE_DIGEST, 0)
+        self.assertTrue(any("bind mounts must be exactly" in x for x in errors))
 
     def test_privileged_container_is_rejected(self):
         inspect_data = valid_inspect()

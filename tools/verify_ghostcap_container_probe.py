@@ -143,17 +143,17 @@ def container_errors(
     expected_mounts = {
         ("bind", "/probe/ghostcap_container_probe.js", False),
         ("bind", "/evidence", True),
-        ("tmpfs", "/tmp", True),
     }
     actual_mounts = {
         (item.get("Type"), item.get("Destination"), item.get("RW"))
         for item in mounts
         if isinstance(item, dict)
     }
-    if len(mounts) != 3 or actual_mounts != expected_mounts:
+    # Docker reports tmpfs mounts in HostConfig.Tmpfs, not in the top-level
+    # Mounts array. The /tmp configuration is validated independently above.
+    if len(mounts) != 2 or actual_mounts != expected_mounts:
         errors.append(
-            "container mounts must be exactly the read-only probe script, writable evidence directory, "
-            "and bounded /tmp tmpfs"
+            "container bind mounts must be exactly the read-only probe script and writable evidence directory"
         )
     return errors
 
