@@ -2940,12 +2940,19 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "key_id": self.observer_key_id,
             "payload_b64": base64.urlsafe_b64encode(malformed).decode("ascii").rstrip("="),
         }).encode("utf-8")
+        authorization_token = self.signer_token
+        if self.signer_auth_mode == "github_oidc":
+            authorization_token = RemoteEd25519SignerClient.request_github_oidc_token(
+                self.signer_audience,
+                self.signer_request_url,
+                self.signer_request_token,
+            )
         request = urllib.request.Request(
             self.signer_url + "/v1/sign",
             data=body,
             method="POST",
             headers={
-                "Authorization": "Bearer " + self.signer_token,
+                "Authorization": "Bearer " + authorization_token,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
