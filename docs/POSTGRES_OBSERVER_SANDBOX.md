@@ -200,6 +200,37 @@ The legacy manual workflow above still requires a separate bearer-mode signer an
 
 The default CI challenge injects an observer database credential outage and a signer outage between checkpoint creation and receipt completion. Both tests require the observer to keep the checkpoint pending and to succeed only when the same request is retried after the dependency recovers. It requires the observer to keep the checkpoint pending and to succeed only when the same request is retried after the signer recovers. The external workflow also checks signer authentication and rejects unsupported receipt payloads. An external run skipped by missing secrets is not evidence of external validation.
 
+### Dedicated Neon child-branch challenge
+
+The preferred Neon validation route is now the default-branch workflow
+`.github/workflows/ghostcap-neon-external-challenge.yml`:
+
+[Open GitHub Actions → GHOSTCAP Neon external infrastructure challenge](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/ghostcap-neon-external-challenge.yml)
+
+It uses Neon's official create-branch and delete-branch GitHub Actions, pinned to reviewed action commits. Each run:
+
+1. Requires the manual confirmation input to equal `ghostcap_validation`.
+2. Creates a fresh child branch from the dedicated project branch `br-soft-voice-bspu2ypy`, uses database `ghostcap_validation` and role `ghostcap_admin`, and requests `sslmode=verify-full`.
+3. Sets a six-hour Neon branch expiry as a cleanup backstop.
+4. Runs `scripts/run_ghostcap_external_validation.py`, which verifies the exact database name, PostgreSQL 16+, the remote signer identity, TLS mode, public-schema emptiness, and absence of the two GHOSTCAP fixture roles before it launches the destructive fixture.
+5. Uses the Render signer through short-lived GitHub Actions OIDC tokens. The signer allowlist is scoped to this exact workflow ref as well as the existing remote-signer integration workflow.
+6. Deletes the child branch in an `if: always()` cleanup step. The six-hour branch expiry is a backstop if GitHub cancels the job before cleanup.
+
+The parent Neon database is not the test target. The workflow does not run migrations or fixture DDL against the parent branch; it creates and tests a child branch, then deletes it.
+
+#### One-time Neon-to-GitHub connection required
+
+Neon documents that its GitHub App must be installed and connected from the Neon Console; the GitHub App has no API for an agent to install it. Once connected, Neon automatically adds:
+
+- GitHub repository secret `NEON_API_KEY`
+- GitHub repository variable `NEON_PROJECT_ID`
+
+Official setup instructions: [Neon GitHub integration](https://neon.com/docs/guides/neon-github-integration).
+
+For this project, open the [dedicated Neon project](https://console.neon.tech/app/projects/nameless-water-75212606), go to **Integrations**, choose **GitHub → Add**, install/authorize the GitHub App for `Prakash-codeMaker/llm-safety-evaluator`, and connect this Neon project to that repository. Select only this repository rather than granting access to all repositories. The integration-generated API key stays in GitHub Actions; do not paste it into chat or into the Render service.
+
+After Neon has created those two GitHub items, open the workflow link above, choose **Run workflow**, and enter exactly `ghostcap_validation`. A successful completed run is the evidence required to close the Neon external-infrastructure gate. Until that run exists, the Neon challenge is **configured but not yet executed**.
+
 ## Exact limits and next production gate
 
 This adapter observes only `public.orders.*`. It does not cover arbitrary tables, queues, external HTTP APIs, email, payment gateways, or other effects. The app role and trigger are intentionally restricted to a small set of columns. A real integration must define and enforce its own complete effect surface.
