@@ -215,7 +215,7 @@ class RemoteEd25519SignerClient:
         return result
 
     def health(self) -> dict[str, Any]:
-        result = self._request("/healthz")
+        result = self._request("/v1/identity")
         if result.get("status") != "ok" or result.get("key_id") != self.key_id:
             raise SigningServiceError("signing service identity does not match the pinned key ID")
         if result.get("observer_id") != self.observer_id:
@@ -286,8 +286,14 @@ def create_app(service: Ed25519SigningService) -> FastAPI:
         if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
             raise HTTPException(status_code=401, detail="unauthorized")
 
+    # Render (and similar hosts) need an unauthenticated liveness probe. Keep
+    # this response intentionally minimal; identity and signing remain private.
     @app.get("/healthz")
-    def health(authorization: str | None = Header(default=None)):
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/v1/identity")
+    def identity(authorization: str | None = Header(default=None)):
         authenticate(authorization)
         return {
             "status": "ok",
@@ -342,16 +348,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-remote-bind", action="store_true")
     args = parser.parse_args(argv)
     token = os.getenv("GHOSTCAP_SIGNING_BEARER_TOKEN")
-    if args.private_key_file is None or args.key_id is None or args.observer_id is None:
-        parser.error("set GHOSTCAP_SIGNING_PRIVATE_KEY_FILE, GHOSTCAP_SIGNING_KEY_ID and GHOSTCAP_SIGNING_OBSERVER_ID")
+    private_key_b64 = os.getenv("GHOSTCAP_SIGNING_PRIVATE_KEY_B64")
+    if (args.private_key_file is None) == (private_key_b64 is None):
+        parser.error("configure exactly one of GHOSTCAP_SIGNING_PRIVATE_KEY_FILE or GHOSTCAP_SIGNING_PRIVATE_KEY_B64")
+    if args.key_id is None or args.observer_id is None:
+        parser.error("set GHOSTCAP_SIGNING_KEY_ID and GHOSTCAP_SIGNING_OBSERVER_ID")
     if token is None or len(token) < 32:
         parser.error("GHOSTCAP_SIGNING_BEARER_TOKEN must contain at least 32 characters")
     if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
         parser.error("remote bind requires --allow-remote-bind behind TLS/mTLS ingress")
     try:
         from uvicorn import run
+        if private_key_b64 is not None:
+            if len(private_key_b64) > 100_000:
+                raise ValueError("signing service base64 private key exceeds the size limit")
+            private_key_pem = base64.b64decode(
+                private_key_b64 + ("=" * (-len(private_key_b64) % 4)),
+                validate=True,
+            )
+            if len(private_key_pem) > 64 * 1024:
+                raise ValueError("signing service private key exceeds 64 KiB")
+        else:
+            private_key_pem = _load_private_key_file(args.private_key_file)
         service = Ed25519SigningService(
-            private_key_pem=_load_private_key_file(args.private_key_file),
+            private_key_pem=private_key_pem,
             key_id=args.key_id,
             observer_id=args.observer_id,
             bearer_token=token,
