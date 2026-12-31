@@ -121,17 +121,52 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
         cls.psycopg = psycopg
         params = conninfo_to_dict(ADMIN_DSN)
+        auth_mode = os.getenv("GHOSTCAP_REMOTE_SIGNER_AUTH_MODE", "bearer")
         remote_values = {
             "url": os.getenv("GHOSTCAP_REMOTE_SIGNER_URL"),
             "token": os.getenv("GHOSTCAP_REMOTE_SIGNER_TOKEN"),
             "key_id": os.getenv("GHOSTCAP_REMOTE_SIGNER_KEY_ID"),
             "observer_id": os.getenv("GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID"),
             "public_key": os.getenv("GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM"),
+            "audience": os.getenv("GHOSTCAP_REMOTE_SIGNER_OIDC_AUDIENCE"),
         }
-        configured_remote = [bool(value) for value in remote_values.values()]
-        if any(configured_remote) and not all(configured_remote):
-            raise RuntimeError("remote signer configuration is partial; all five GHOSTCAP_REMOTE_SIGNER_* values are required")
-        cls.remote_signer_mode = all(configured_remote)
+        if auth_mode == "github_oidc":
+            oidc_configured = bool(remote_values["url"] or remote_values["audience"])
+            if oidc_configured and not (remote_values["url"] and remote_values["audience"]):
+                raise RuntimeError("GitHub OIDC signer configuration requires both URL and audience")
+            cls.remote_signer_mode = oidc_configured
+            if oidc_configured:
+                request_url = os.getenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+                request_token = os.getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+                token = RemoteEd25519SignerClient.request_github_oidc_token(
+                    remote_values["audience"], request_url, request_token
+                )
+                identity_request = urllib.request.Request(
+                    remote_values["url"].rstrip("/") + "/v1/identity",
+                    headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(identity_request, timeout=8) as identity_response:
+                    identity = json.loads(identity_response.read(64 * 1024).decode("utf-8"))
+                remote_values.update({
+                    "token": None,
+                    "key_id": identity.get("key_id"),
+                    "observer_id": identity.get("observer_id"),
+                    "public_key": identity.get("public_key_pem"),
+                })
+                cls.signer_request_url = request_url
+                cls.signer_request_token = request_token
+        elif auth_mode == "bearer":
+            configured_remote = [bool(remote_values[key]) for key in ("url", "token", "key_id", "observer_id", "public_key")]
+            if any(configured_remote) and not all(configured_remote):
+                raise RuntimeError("remote signer configuration is partial; all five bearer-mode GHOSTCAP_REMOTE_SIGNER_* values are required")
+            cls.remote_signer_mode = all(configured_remote)
+        else:
+            raise RuntimeError("GHOSTCAP_REMOTE_SIGNER_AUTH_MODE must be bearer or github_oidc")
+
+        if os.getenv("GHOSTCAP_REQUIRE_EXTERNAL_SIGNER") == "1" and (
+            not cls.remote_signer_mode or auth_mode != "github_oidc"
+        ):
+            raise RuntimeError("remote signer challenge requires the Render signer authenticated by GitHub OIDC")
         if os.getenv("GHOSTCAP_REQUIRE_EXTERNAL_INFRA") == "1":
             if not cls.remote_signer_mode:
                 raise RuntimeError("external infrastructure mode requires the independently managed remote signer and pinned public key")
@@ -149,6 +184,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
                         "external PostgreSQL database name does not match GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME"
                     )
 
+        cls.signer_auth_mode = auth_mode
+        cls.signer_audience = remote_values["audience"]
         cls.app_dsn = make_conninfo(**{**params, "user": "ghostcap_app", "password": "ghostcap-app-test"})
         cls.observer_dsn = make_conninfo(
             **{**params, "user": "ghostcap_observer", "password": "ghostcap-observer-test"}
@@ -169,7 +206,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             try:
                 public_key = serialization.load_pem_public_key(cls.observer_public_key)
             except (TypeError, ValueError) as exc:
-                raise RuntimeError("GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM is not valid PEM") from exc
+                raise RuntimeError("remote signer identity did not return a valid Ed25519 public key") from exc
             if not isinstance(public_key, Ed25519PublicKey):
                 raise RuntimeError("remote signer public key is not an Ed25519 key")
             cls.observer_private_key = cls.local_observer_private_key
