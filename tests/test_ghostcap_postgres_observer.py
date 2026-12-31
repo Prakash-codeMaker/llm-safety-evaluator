@@ -359,13 +359,13 @@ class PostgresObserverProcessTests(unittest.TestCase):
             database_name = db.info.dbname
             registered = db.execute(
                 """
-                SELECT database_name, database_role, enabled
+                SELECT database_name, database_role, enabled, revoked_at
                   FROM public.ghostcap_observer_instances
                  WHERE observer_id = %s AND state_instance_id = %s
                 """,
                 (observer_id, instance_id),
             ).fetchone()
-        if registered != (database_name, "ghostcap_observer", True):
+        if registered != (database_name, "ghostcap_observer", True, None):
             raise AssertionError(
                 "owner-managed observer instance registration conflicts with the requested identity"
             )
@@ -1640,6 +1640,98 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 (observer_id, instance_id, run_id),
             ).fetchone()
         self.assertEqual(anchor, ("active", 0, None))
+
+    def test_revoked_identity_cannot_be_reenabled_or_reauthenticated(self):
+        state_path = Path(self.temp_dir_run.name) / "permanent-revocation-state.sqlite3"
+        observer_id = "permanent-revocation-observer"
+        instance_id = self._register_observer_instance(observer_id, state_path)
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=state_path,
+            state_instance_id=instance_id,
+        )
+        observer.begin_run(run_id="permanent-revocation-active-run")
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            revoked_at = db.execute(
+                """
+                UPDATE public.ghostcap_observer_instances
+                   SET enabled = FALSE
+                 WHERE observer_id = %s AND state_instance_id = %s
+                RETURNING revoked_at
+                """,
+                (observer_id, instance_id),
+            ).fetchone()[0]
+        self.assertIsNotNone(revoked_at)
+
+        # The owner cannot accidentally turn a revoked identity back on.
+        with self.assertRaisesRegex(
+            self.psycopg.errors.RaiseException, "permanently revoked"
+        ):
+            with self.psycopg.connect(ADMIN_DSN) as db:
+                db.execute(
+                    """
+                    UPDATE public.ghostcap_observer_instances
+                       SET enabled = TRUE
+                     WHERE observer_id = %s AND state_instance_id = %s
+                    """,
+                    (observer_id, instance_id),
+                )
+
+        # Nor can the terminal revocation marker be erased while disabled.
+        with self.assertRaisesRegex(
+            self.psycopg.errors.RaiseException, "permanently revoked"
+        ):
+            with self.psycopg.connect(ADMIN_DSN) as db:
+                db.execute(
+                    """
+                    UPDATE public.ghostcap_observer_instances
+                       SET revoked_at = NULL
+                     WHERE observer_id = %s AND state_instance_id = %s
+                    """,
+                    (observer_id, instance_id),
+                )
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            current = db.execute(
+                """
+                SELECT enabled, revoked_at
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            ).fetchone()
+        self.assertEqual(current, (False, revoked_at))
+
+        # A restarted observer cannot resume the old identity. A replacement
+        # requires a fresh owner-approved state-instance ID and state file.
+        with self.assertRaisesRegex(
+            ObserverError, "not pre-registered by the database owner"
+        ):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=observer_id,
+                state_database_path=state_path,
+                state_instance_id=instance_id,
+            )
+
+        replacement_path = Path(self.temp_dir_run.name) / "permanent-revocation-replacement.sqlite3"
+        replacement_id = "permanent-revocation-state-v2"
+        self._register_observer_instance(observer_id, replacement_path, replacement_id)
+        replacement = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=replacement_path,
+            state_instance_id=replacement_id,
+        )
+        replacement.begin_run(run_id="replacement-identity-new-run")
 
     def test_owner_rotation_preserves_active_and_finalized_run_history(self):
         source_path = Path(self.temp_dir_run.name) / "rotation-source.sqlite3"
