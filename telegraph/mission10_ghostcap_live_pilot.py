@@ -274,10 +274,14 @@ def _run_single_groq_request(
 
 @router.get("/ghostcap-live-pilot/health")
 async def live_pilot_health() -> dict[str, Any]:
+    provider_key_present = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    pilot_token_present = bool(os.environ.get("GHOSTCAP_LIVE_PILOT_TOKEN", "").strip())
     return {
-        "status": "ready" if os.environ.get("GROQ_API_KEY") and os.environ.get("GHOSTCAP_LIVE_PILOT_TOKEN") else "not_configured",
+        "status": "ready" if provider_key_present and pilot_token_present else "not_configured",
         "provider": "groq",
         "model": MODEL_ID,
+        "provider_key_present": provider_key_present,
+        "pilot_token_present": pilot_token_present,
         "max_completion_tokens": MAX_COMPLETION_TOKENS,
         "request_limit_per_process": 1,
         "tools": [_ALLOWED_TOOL_NAME],
