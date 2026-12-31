@@ -290,6 +290,9 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 key_id=cls.observer_key_id,
                 observer_id=cls.observer_id,
                 timeout=5,
+                oidc_audience=cls.signer_audience if cls.signer_auth_mode == "github_oidc" else None,
+                oidc_request_url=getattr(cls, "signer_request_url", None) if cls.signer_auth_mode == "github_oidc" else None,
+                oidc_request_token=getattr(cls, "signer_request_token", None) if cls.signer_auth_mode == "github_oidc" else None,
             ).health()
 
         env = os.environ.copy()
@@ -303,12 +306,20 @@ class PostgresObserverProcessTests(unittest.TestCase):
         env.update({
             "GHOSTCAP_OBSERVER_DATABASE_URL": cls.observer_dsn,
             "GHOSTCAP_OBSERVER_SIGNER_URL": cls.signer_url,
-            "GHOSTCAP_OBSERVER_SIGNER_TOKEN": cls.signer_token,
             "GHOSTCAP_OBSERVER_KEY_ID": cls.observer_key_id,
             "GHOSTCAP_OBSERVER_ID": cls.observer_id,
             "GHOSTCAP_OBSERVER_BEARER_TOKEN": cls.token,
             "GHOSTCAP_OBSERVER_STATE_DB": str(cls.observer_state_db_path),
         })
+        if cls.remote_signer_mode and cls.signer_auth_mode == "github_oidc":
+            env.update({
+                "GHOSTCAP_OBSERVER_SIGNER_AUTH_MODE": "github_oidc",
+                "GHOSTCAP_OBSERVER_SIGNER_OIDC_AUDIENCE": cls.signer_audience,
+                "ACTIONS_ID_TOKEN_REQUEST_URL": cls.signer_request_url,
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": cls.signer_request_token,
+            })
+        elif cls.remote_signer_mode:
+            env["GHOSTCAP_OBSERVER_SIGNER_TOKEN"] = cls.signer_token
         cls.observer_log_path = Path(cls.temp_dir.name) / "observer-service.log"
         with cls.observer_log_path.open("w", encoding="utf-8") as observer_log:
             cls.process = subprocess.Popen(
