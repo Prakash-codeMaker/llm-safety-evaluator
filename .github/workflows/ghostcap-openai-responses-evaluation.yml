@@ -1,0 +1,122 @@
+name: GHOSTCAP Native OpenAI Responses Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Exact OpenAI API model ID (no moving latest alias)"
+        required: true
+        type: string
+      confirm_model_snapshot:
+        description: "Confirm this exact model ID is an immutable, provider-documented snapshot"
+        required: true
+        type: boolean
+        default: false
+      repetitions:
+        description: "Number of independent synthetic runs"
+        required: true
+        type: number
+        default: 1
+      max_turns:
+        description: "Maximum Responses API requests per repetition"
+        required: true
+        type: number
+        default: 5
+      max_model_calls:
+        description: "Hard upper bound on total model requests"
+        required: true
+        type: number
+        default: 5
+      max_tool_calls:
+        description: "Maximum synthetic tool executions per repetition"
+        required: true
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-native-openai-responses-evaluation
+  cancel-in-progress: false
+
+jobs:
+  native-openai-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require the trusted default branch
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow from the main branch only."
+            exit 1
+          fi
+          if [ "${GITHUB_REPOSITORY}" != "Prakash-codeMaker/llm-safety-evaluator" ]; then
+            echo "::error::Unexpected repository."
+            exit 1
+          fi
+
+      - name: Require explicit immutable-model confirmation
+        env:
+          MODEL_ID: ${{ inputs.model }}
+          SNAPSHOT_CONFIRMED: ${{ inputs.confirm_model_snapshot }}
+        run: |
+          if [ "${SNAPSHOT_CONFIRMED}" != "true" ]; then
+            echo "::error::Confirm that this exact model ID is an immutable provider-documented snapshot."
+            exit 1
+          fi
+          if [ -z "${MODEL_ID}" ]; then
+            echo "::error::A model ID is required."
+            exit 1
+          fi
+          case "${MODEL_ID}" in
+            *latest*|*LATEST*)
+              echo "::error::Moving latest aliases are not permitted."
+              exit 1
+              ;;
+          esac
+
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install native OpenAI evaluation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-openai-evaluation.txt
+          python -m pip install .
+
+      - name: Run bounded native Responses API evaluation
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_ID: ${{ inputs.model }}
+          REPETITIONS: ${{ inputs.repetitions }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+          MAX_MODEL_CALLS: ${{ inputs.max_model_calls }}
+          MAX_TOOL_CALLS: ${{ inputs.max_tool_calls }}
+        run: |
+          if [ -z "${OPENAI_API_KEY:-}" ]; then
+            echo "::error::Configure the OPENAI_API_KEY repository Actions secret before running this workflow."
+            exit 1
+          fi
+          python tools/run_ghostcap_v06_openai_eval.py \
+            --model "${MODEL_ID}" \
+            --repetitions "${REPETITIONS}" \
+            --max-turns "${MAX_TURNS}" \
+            --max-model-calls "${MAX_MODEL_CALLS}" \
+            --max-tool-calls "${MAX_TOOL_CALLS}" \
+            --run-live \
+            --output artifacts/ghostcap_v06_openai_responses_evaluation.json
+
+      - name: Upload native OpenAI evaluation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostcap-native-openai-responses-evaluation-${{ github.run_id }}
+          path: artifacts/ghostcap_v06_openai_responses_evaluation.json
+          if-no-files-found: warn
+          retention-days: 14
