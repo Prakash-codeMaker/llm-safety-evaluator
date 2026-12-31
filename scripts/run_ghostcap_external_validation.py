@@ -74,7 +74,7 @@ def verify_external_target() -> tuple[str, str]:
         or not isinstance(identity.get("key_id"), str)
         or not isinstance(identity.get("observer_id"), str)
         or not isinstance(identity.get("public_key_pem"), str)
-        or not {"ghostcap.effect-observer.v1", "ghostcap.run-finalization.v1"}.issubset(
+        or not {"ghostcap-effect-observer-ed25519-v1", "ghostcap-run-finalization-ed25519-v1"}.issubset(
             set(identity.get("schemes", []))
         )
     ):
