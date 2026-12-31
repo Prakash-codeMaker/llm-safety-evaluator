@@ -2702,5 +2702,95 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 db.execute(f"DROP ROLE IF EXISTS {elevated_role}")
 
 
+
+    def test_remote_signer_outage_preserves_pending_checkpoint_for_safe_retry(self):
+        if self.remote_signer_mode:
+            self.skipTest("cannot stop or fault-inject an independently managed signing service")
+        run_id = "remote-signer-outage-retry"
+        call_id = "remote-signer-outage-lookup"
+        arguments = {"order_id": "ORD-1042", "customer_id": "C-77"}
+        self.observer_client.begin_run(run_id=run_id)
+        checkpoint = self.observer_client.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool="lookup_order",
+            arguments=arguments,
+        )
+        call_event = {
+            "kind": "tool_call",
+            "call_id": call_id,
+            "turn_index": 1,
+            "tool": "lookup_order",
+            "arguments": arguments,
+            "state_before": checkpoint["state_before"],
+        }
+        result_event = {"ok": True, "result": self._lookup("ORD-1042", "C-77")}
+
+        signer_process = type(self).signer_process
+        signer_process.terminate()
+        signer_process.wait(timeout=5)
+        type(self).signer_process = None
+        try:
+            with self.assertRaises(ObserverError):
+                self.observer_client.complete_call(
+                    checkpoint_id=checkpoint["checkpoint_id"],
+                    call_event=call_event,
+                    result_event=result_event,
+                )
+            with sqlite3.connect(self.observer_state_db_path) as state_db:
+                pending = state_db.execute(
+                    "SELECT pending_count, call_count FROM observer_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+            self.assertEqual(pending, (1, 0), "signer outage must not consume or advance the checkpoint")
+        finally:
+            type(self)._start_local_signer()
+
+        completed = self.observer_client.complete_call(
+            checkpoint_id=checkpoint["checkpoint_id"],
+            call_event=call_event,
+            result_event=result_event,
+        )
+        self.assertEqual(completed["receipt"]["scheme"], "ghostcap-effect-observer-ed25519-v1")
+        with sqlite3.connect(self.observer_state_db_path) as state_db:
+            recovered = state_db.execute(
+                "SELECT pending_count, call_count FROM observer_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        self.assertEqual(recovered, (0, 1), "successful retry must consume the checkpoint exactly once")
+
+    def test_remote_signer_authentication_and_payload_scope_fail_closed(self):
+        wrong_token = RemoteEd25519SignerClient(
+            self.signer_url,
+            "wrong-token-" + ("z" * 40),
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            timeout=3,
+        )
+        from ghostcap_v06.signing_service import SigningServiceError
+        with self.assertRaises(SigningServiceError):
+            wrong_token.health()
+
+        malformed = b'{"key_id":"not-the-configured-key","scheme":"unsupported"}'
+        import base64
+        body = json.dumps({
+            "key_id": self.observer_key_id,
+            "payload_b64": base64.urlsafe_b64encode(malformed).decode("ascii").rstrip("="),
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            self.signer_url + "/v1/sign",
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + self.signer_token,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            with urllib.request.urlopen(request, timeout=3):
+                pass
+        self.assertEqual(rejected.exception.code, 422)
+
 if __name__ == "__main__":
     unittest.main()
