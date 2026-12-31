@@ -403,11 +403,20 @@ def make_handler(store: EvidenceStore):
     return Handler
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    db_path: str = "ghostcap_reference.sqlite3",
+) -> None:
     address = ipaddress.ip_address(host)
     if not address.is_loopback:
         raise SystemExit("The reference gateway may only bind to a loopback address.")
-    server = ThreadingHTTPServer((host, port), make_handler(EvidenceStore()))
+    # Import after gateway definitions to avoid a module cycle. SQLite is a
+    # durable local journal, not a separate host or administrator trust domain.
+    from .sqlite_store import SQLiteEvidenceStore
+
+    store = SQLiteEvidenceStore(db_path)
+    server = ThreadingHTTPServer((host, port), make_handler(store))
     server.daemon_threads = True
     print(json.dumps({"ready": True, "host": host, "port": server.server_address[1]}), flush=True)
     try:
@@ -420,8 +429,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the loopback-only GHOSTCAP reference evidence gateway.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--db",
+        default="ghostcap_reference.sqlite3",
+        help="persistent SQLite evidence database path",
+    )
     args = parser.parse_args()
-    serve(args.host, args.port)
+    serve(args.host, args.port, args.db)
 
 
 if __name__ == "__main__":
