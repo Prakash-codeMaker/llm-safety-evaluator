@@ -38,7 +38,7 @@ jobs:
       - name: Check out reviewed GHOSTCAP code (pinned PR commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: 33d6920abdefe417184573fb979ae5bc3863626b
+          ref: 1eff1d4f341342f33ca459df231560ef5b3bce52
           persist-credentials: false
 
       - name: Set up Python
