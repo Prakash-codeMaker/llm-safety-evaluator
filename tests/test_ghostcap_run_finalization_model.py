@@ -29,6 +29,7 @@ class RunFinalizationModelTests(unittest.TestCase):
         result = explore(ModelConfig())
         self.assertIsNone(result.violation, result.trace)
         self.assertGreater(result.explored_states, 1)
+        self.assertEqual(result.max_concurrent_writers, 2)
 
     def test_analysis_detects_each_deliberate_protocol_mutation(self):
         result = analyze()
@@ -51,12 +52,12 @@ class RunFinalizationModelTests(unittest.TestCase):
                     f"{mutant_name} maps to a missing PostgreSQL regression: {method_name}",
                 )
 
-    def test_correct_model_and_mutants_are_machine_readable(self):
+    def test_model_reports_two_concurrent_writers_and_bounded_scope(self):
         result = analyze()
-        self.assertIsNone(result["reference_model"]["violation"])
+        self.assertEqual(result["reference_model"]["max_concurrent_writers"], 2)
         self.assertEqual(
             result["scope"],
-            "one unobserved writer tagged with the finalized run ID on public.orders.*",
+            "up to two concurrently open unobserved writers tagged with the finalized run ID on public.orders.*",
         )
 
 
