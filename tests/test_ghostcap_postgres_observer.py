@@ -17,12 +17,13 @@ import tempfile
 import time
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from ghostcap_v06.capture_service import CaptureConflict, CaptureLedger, score_consumed_evidence
 from ghostcap_v06.postgres_observer import ObserverError, PostgresEffectObserver, PostgresObserverClient
@@ -153,8 +154,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 public_key = serialization.load_pem_public_key(cls.observer_public_key)
             except (TypeError, ValueError) as exc:
                 raise RuntimeError("GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM is not valid PEM") from exc
-            if not hasattr(public_key, "verify"):
-                raise RuntimeError("remote signer public key is not a supported Ed25519 key")
+            if not isinstance(public_key, Ed25519PublicKey):
+                raise RuntimeError("remote signer public key is not an Ed25519 key")
             cls.observer_private_key = cls.local_observer_private_key
             cls.signer_url = remote_values["url"]
             cls.signer_token = remote_values["token"]
@@ -212,6 +213,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
         # narrowly scoped signer/observer bearer tokens.
         env.pop("GHOSTCAP_TEST_POSTGRES_DSN", None)
         env.pop("GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE", None)
+        env.pop("GHOSTCAP_SIGNING_PRIVATE_KEY_FILE", None)
+        env.pop("GHOSTCAP_SIGNING_BEARER_TOKEN", None)
         env.update({
             "GHOSTCAP_OBSERVER_DATABASE_URL": cls.observer_dsn,
             "GHOSTCAP_OBSERVER_SIGNER_URL": cls.signer_url,
