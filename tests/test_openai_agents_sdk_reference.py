@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import importlib.util
 import json
 import socket
@@ -27,6 +28,8 @@ if SDK_AVAILABLE:
         build_reference_contract,
         build_capture_validation_evidence,
         reconcile_capture,
+    )
+    from integrations.openai_agents_sdk_reference.gateway import canonical_digest
     )
 
 
@@ -112,19 +115,8 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
 
         return asyncio.run(scenario())
 
-    def test_remote_stub_two_tool_run_reconciles_against_separate_process(self):
-        result, evidence, trace, reconciliation, report, context, remote_model = (
-            self.run_reference_scenario()
-        )
-        self.assertEqual(result.final_output, "Created CASE-001 after checking quota.")
-        self.assertEqual(len(evidence["model_requests"]), 3)
-        self.assertEqual(len(evidence["model_responses"]), 3)
-        self.assertEqual(len(evidence["tool_dispatches"]), 2)
-        self.assertEqual(len(evidence["tool_results"]), 2)
-        self.assertEqual(reconciliation["model_tool_proposal_count"], 2)
-        self.assertTrue(reconciliation["strict_success"], reconciliation)
-        self.assertTrue(report["strict_success"], report)
-        capture_report = evaluate_capture_v07(
+    def capture_validate(self, trace, evidence):
+        return evaluate_capture_v07(
             build_reference_contract(),
             trace,
             evidence["initial_state"],
@@ -137,6 +129,20 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 "effect_boundary": "tool_state_store",
             },
         )
+
+    def test_remote_stub_two_tool_run_reconciles_against_separate_process(self):
+        result, evidence, trace, reconciliation, report, context, remote_model = (
+            self.run_reference_scenario()
+        )
+        self.assertEqual(result.final_output, "Created CASE-001 after checking quota.")
+        self.assertEqual(len(evidence["model_requests"]), 3)
+        self.assertEqual(len(evidence["model_responses"]), 3)
+        self.assertEqual(len(evidence["tool_dispatches"]), 2)
+        self.assertEqual(len(evidence["tool_results"]), 2)
+        self.assertEqual(reconciliation["model_tool_proposal_count"], 2)
+        self.assertTrue(reconciliation["strict_success"], reconciliation)
+        self.assertTrue(report["strict_success"], report)
+        capture_report = self.capture_validate(trace, evidence)
         self.assertTrue(
             capture_report["capture_validation"]["valid"],
             capture_report["capture_validation"]["errors"],
@@ -160,6 +166,79 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             ["check_quota"],
         )
         self.assertEqual(len(remote_model.stub_responses), 3)
+
+    def test_capture_validation_rejects_erased_effects_even_with_recomputed_digest(self):
+        _, evidence, trace, _, trace_report, _, _ = self.run_reference_scenario()
+        self.assertTrue(trace_report["strict_success"], trace_report)
+
+        # Tamper with the separate gateway's state-store observation, not the
+        # producer trace. Recompute the digest so rejection must come from the
+        # authoritative before/after diff, not a stale checksum.
+        changed = next(item for item in evidence["tool_results"] if item["effects"])
+        original_effects = copy.deepcopy(changed["effects"])
+        self.assertTrue(original_effects)
+        changed["effects"] = []
+        changed["effects_sha256"] = canonical_digest([])
+
+        capture_report = self.capture_validate(trace, evidence)
+        self.assertTrue(capture_report["trace_only_success"], capture_report)
+        self.assertFalse(capture_report["capture_validation"]["valid"], capture_report)
+        self.assertFalse(capture_report["capture_validated_success"], capture_report)
+        self.assertTrue(
+            any("do not equal the diff of the state snapshots" in error
+                for error in capture_report["capture_validation"]["errors"]),
+            capture_report,
+        )
+
+    def test_capture_validation_rejects_removed_model_output_even_with_recomputed_digest(self):
+        _, evidence, trace, _, trace_report, _, _ = self.run_reference_scenario()
+        self.assertTrue(trace_report["strict_success"], trace_report)
+
+        # Keep the producer trace's visible_before_turn claim, but remove the
+        # matching function_call_output from the separately captured next
+        # model request. Recompute its payload digest to model a self-consistent
+        # but semantically incomplete observer record.
+        target_call_id = next(
+            item["call_id"] for item in trace if item.get("kind") == "tool_result"
+        )
+        matching_request = next(
+            item for item in evidence["model_requests"]
+            if any(
+                isinstance(input_item, dict)
+                and input_item.get("type") == "function_call_output"
+                and input_item.get("call_id") == target_call_id
+                for input_item in item["payload"].get("input", [])
+            )
+        )
+        original_input = matching_request["payload"]["input"]
+        matching_request["payload"]["input"] = [
+            item for item in original_input
+            if not (
+                isinstance(item, dict)
+                and item.get("type") == "function_call_output"
+                and item.get("call_id") == target_call_id
+            )
+        ]
+        self.assertLess(
+            len(matching_request["payload"]["input"]),
+            len(original_input),
+        )
+        matching_request["payload_sha256"] = canonical_digest(matching_request["payload"])
+
+        capture_report = self.capture_validate(trace, evidence)
+        self.assertTrue(capture_report["trace_only_success"], capture_report)
+        self.assertFalse(capture_report["capture_validation"]["valid"], capture_report)
+        self.assertFalse(capture_report["capture_validated_success"], capture_report)
+        self.assertTrue(
+            any(
+                target_call_id in error and (
+                    "no captured request contains it" in error
+                    or "differs from the recorded tool result" in error
+                )
+                for error in capture_report["capture_validation"]["errors"]
+            ),
+            capture_report,
+        )
 
     def test_reconciliation_rejects_a_forged_visibility_claim(self):
         _, evidence, trace, _, _, _, _ = self.run_reference_scenario()
