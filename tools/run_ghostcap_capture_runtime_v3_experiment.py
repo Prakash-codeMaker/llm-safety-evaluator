@@ -295,7 +295,7 @@ def _mutate(
         effect["effects"] = []
         effect["effects_sha256"] = canonical_digest([])
     else:
-        raise ValueError(f"unknown v2 mutation: {mutation_id}")
+        raise ValueError(f"unknown v3 mutation: {mutation_id}")
     return trace, evidence
 
 
@@ -413,7 +413,7 @@ async def run_experiment(manifest_path: Path) -> dict[str, Any]:
     mutation_specs = manifest["mutations"]
     mutation_ids = [item["id"] for item in mutation_specs]
     if len(mutation_ids) != 8 or len(set(mutation_ids)) != 8:
-        raise ValueError("v2 manifest must contain exactly eight unique mutations")
+        raise ValueError("v3 manifest must contain exactly eight unique mutations")
     development_ids = set(manifest["design"]["development_mutations"])
     heldout_ids = set(manifest["design"]["heldout_mutations"])
     if development_ids & heldout_ids or development_ids | heldout_ids != set(mutation_ids):
@@ -490,14 +490,14 @@ async def run_experiment(manifest_path: Path) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the GHOSTCAP capture-to-verdict v2 runtime experiment.")
+    parser = argparse.ArgumentParser(description="Run the GHOSTCAP capture-to-verdict v3 independent-witness experiment.")
     parser.add_argument(
         "--manifest",
-        default="experiments/ghostcap_capture_runtime_v2_manifest.json",
+        default="experiments/ghostcap_capture_runtime_v3_manifest.json",
     )
     parser.add_argument(
         "--output",
-        default="artifacts/ghostcap_capture_runtime_v2_report.json",
+        default="artifacts/ghostcap_capture_runtime_v3_report.json",
     )
     args = parser.parse_args()
     manifest_path = Path(args.manifest)
