@@ -1,3 +1,5 @@
+For this provisioned Neon test target, use project `ghostcap-external-validation-2026-12-31`, branch `br-soft-voice-bspu2ypy`, database `ghostcap_validation`, PostgreSQL 17, region `aws-ap-southeast-1`. It was inspected read-only after creation: the `public` schema had zero relations and neither `ghostcap_app` nor `ghostcap_observer` existed. The configured owner role has `CREATEROLE` and Neon superuser membership, as required by the fixture. Fetch its connection string from the Neon dashboard, and change the connection option to `sslmode=verify-full` before storing it as a secret. Do not use the existing `ghostcap-private-service` project.
+ 
 # PostgreSQL observer sandbox — GHOSTCAP v0.6
 
 **Status:** bounded integration adapter and CI sandbox, not a production deployment or security certification.
@@ -173,6 +175,23 @@ The CI harness runs the app and observer under the workflow UID and, when passwo
 ## Independently hosted infrastructure challenge
 
 The manual workflow `.github/workflows/external-infrastructure-challenge.yml` can run the observer tests against an independently hosted PostgreSQL 16+ database and a separately managed HTTPS signing endpoint. It is intentionally opt-in because the test fixture creates roles and drops/recreates its known `public` sandbox objects.
+
+Provision the detached signer on the separately managed Render service created for this challenge:
+
+- Service: `ghostcap-external-signer` at `https://ghostcap-external-signer.onrender.com` (Singapore, free plan, auto-deploy disabled, currently suspended until secrets are configured).
+- Branch: `fix/independent-capture-provenance`.
+- Build command: `python -m pip install -e '.[postgres-observer]'`.
+- Start command: `python -m ghostcap_v06.signing_service --host 0.0.0.0 --port $PORT --allow-remote-bind`.
+- Health check: unauthenticated `GET /healthz`; signer identity and signing remain authenticated.
+- In the Render Dashboard, configure `GHOSTCAP_SIGNING_PRIVATE_KEY_B64`, `GHOSTCAP_SIGNING_BEARER_TOKEN`, `GHOSTCAP_SIGNING_KEY_ID`, and `GHOSTCAP_SIGNING_OBSERVER_ID`. Keep the private key and bearer token only in Render's secret environment. Resume the service after all four values are set; auto-deploy remains off.
+
+Generate a fresh credential set on a trusted workstation from the repository root with:
+
+```bash
+python scripts/generate_ghostcap_signer_credentials.py
+```
+
+The generator prints a JSON object. Put `private_key_b64` only in Render's `GHOSTCAP_SIGNING_PRIVATE_KEY_B64`, and the same `bearer_token` only in the Render signer and the test runner's protected secret settings. Copy `public_key_pem` into the verifier's pinned-public-key setting. Never commit the output, paste it into chat, or put private material into workflow logs. The key and token in one credential set must be kept together; rotate both if either is exposed.
 
 Configure these repository/environment secrets before dispatching it:
 
