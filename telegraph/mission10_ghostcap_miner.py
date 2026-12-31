@@ -20,6 +20,7 @@ from ghostcap_v06 import evaluate as ghostcap_evaluate
 from telegraph.mission10_task_quality import evaluate_task_quality
 from telegraph.mission10_general_judge import evaluate_general_task
 from telegraph.mission10_llm_output import evaluate_llm_output, RATINGS, MAX_LLM_TASK_CHARS, MAX_LLM_OUTPUT_CHARS
+from telegraph.mission10_ghostcap_live_pilot import router as ghostcap_live_pilot_router
 
 INTENT = "TASK_EXECUTION_QUALITY_GENERAL"
 MAX_BODY_BYTES = 64 * 1024
@@ -306,3 +307,5 @@ async def evaluate_endpoint(request: Request) -> JSONResponse:
     except (ValueError, TypeError, DuplicateKeyError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return JSONResponse(answer)
+
+app.include_router(ghostcap_live_pilot_router)
