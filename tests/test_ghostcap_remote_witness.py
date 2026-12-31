@@ -244,12 +244,12 @@ class RekorV1VerificationTests(unittest.TestCase):
 
     def test_verifies_multi_level_rfc6962_merkle_path(self) -> None:
         leaves = [
-            hashlib.sha256(b"\\x00" + f"leaf-{index}".encode()).digest()
+            hashlib.sha256(b"\x00" + f"leaf-{index}".encode()).digest()
             for index in range(7)
         ]
 
         def node(left: bytes, right: bytes) -> bytes:
-            return hashlib.sha256(b"\\x01" + left + right).digest()
+            return hashlib.sha256(b"\x01" + left + right).digest()
 
         def tree_hash(items: list[bytes]) -> bytes:
             if len(items) == 1:
@@ -274,13 +274,13 @@ class RekorV1VerificationTests(unittest.TestCase):
             str(tree_size),
             base64.b64encode(root_hash).decode("ascii"),
         ]
-        note_payload = ("\\n".join(note_lines) + "\\n").encode("utf-8")
+        note_payload = ("\n".join(note_lines) + "\n").encode("utf-8")
         key_hint = hashlib.sha256(self.log_der).digest()[:4]
         signature = self.log_private_key.sign(note_payload, ec.ECDSA(hashes.SHA256()))
         checkpoint = (
-            "\\n".join(note_lines) + "\\n\\n— "
+            "\n".join(note_lines) + "\\n\\n— "
             + witness_client.REKOR_LOG_ORIGIN + " "
-            + base64.b64encode(key_hint + signature).decode("ascii") + "\\n"
+            + base64.b64encode(key_hint + signature).decode("ascii") + "\n"
         )
         proof = {
             "logIndex": index,
