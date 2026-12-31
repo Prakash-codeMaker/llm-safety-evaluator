@@ -345,7 +345,7 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
         deepcopy(state),
         effect_attestation_key=effect_attestation_key,
     )
-    scorable = error_type is None
+    scorable = error_type is None and terminal_status != "incomplete_model_response"
     return {
         "repetition": repetition,
         "status": terminal_status,
