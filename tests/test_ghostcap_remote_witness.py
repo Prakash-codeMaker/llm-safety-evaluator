@@ -242,6 +242,66 @@ class RekorV1VerificationTests(unittest.TestCase):
         self.assertEqual(report["global_log_index"], self.global_log_index)
         self.assertEqual(report["leaf_hash"], self.entry_uuid[16:])
 
+    def test_verifies_multi_level_rfc6962_merkle_path(self) -> None:
+        leaves = [
+            hashlib.sha256(b"\\x00" + f"leaf-{index}".encode()).digest()
+            for index in range(7)
+        ]
+
+        def node(left: bytes, right: bytes) -> bytes:
+            return hashlib.sha256(b"\\x01" + left + right).digest()
+
+        def tree_hash(items: list[bytes]) -> bytes:
+            if len(items) == 1:
+                return items[0]
+            split = 1 << ((len(items) - 1).bit_length() - 1)
+            return node(tree_hash(items[:split]), tree_hash(items[split:]))
+
+        def audit_path(index: int, items: list[bytes]) -> list[bytes]:
+            if len(items) == 1:
+                return []
+            split = 1 << ((len(items) - 1).bit_length() - 1)
+            if index < split:
+                return audit_path(index, items[:split]) + [tree_hash(items[split:])]
+            return audit_path(index - split, items[split:]) + [tree_hash(items[:split])]
+
+        index = 5
+        root_hash = tree_hash(leaves)
+        siblings = audit_path(index, leaves)
+        tree_size = len(leaves)
+        note_lines = [
+            f"{witness_client.REKOR_LOG_ORIGIN} - {self.tree_id}",
+            str(tree_size),
+            base64.b64encode(root_hash).decode("ascii"),
+        ]
+        note_payload = ("\\n".join(note_lines) + "\\n").encode("utf-8")
+        key_hint = hashlib.sha256(self.log_der).digest()[:4]
+        signature = self.log_private_key.sign(note_payload, ec.ECDSA(hashes.SHA256()))
+        checkpoint = (
+            "\\n".join(note_lines) + "\\n\\n— "
+            + witness_client.REKOR_LOG_ORIGIN + " "
+            + base64.b64encode(key_hint + signature).decode("ascii") + "\\n"
+        )
+        proof = {
+            "logIndex": index,
+            "treeSize": tree_size,
+            "rootHash": root_hash.hex(),
+            "hashes": [item.hex() for item in siblings],
+            "checkpoint": checkpoint,
+        }
+        body = f"leaf-{index}".encode()
+        entry_uuid = f"{self.tree_id:016x}{leaves[index].hex()}"
+        report = witness_client._verify_rekor_merkle_inclusion(
+            entry_uuid,
+            base64.b64encode(body).decode("ascii"),
+            proof,
+            log_der=self.log_der,
+            log_key=self.log_private_key.public_key(),
+        )
+        self.assertEqual(report["tree_local_log_index"], index)
+        self.assertEqual(report["tree_size"], tree_size)
+        self.assertEqual(report["root_hash"], root_hash.hex())
+
     def test_rejects_modified_signed_entry_timestamp(self) -> None:
         entry = copy.deepcopy(self.entry)
         entry["verification"]["signedEntryTimestamp"] = base64.b64encode(

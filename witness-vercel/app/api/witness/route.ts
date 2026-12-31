@@ -15,12 +15,12 @@ const AUDIENCE = "ghostcap-witness";
 const MAX_BODY_BYTES = 256 * 1024;
 const GENESIS_HASH = "0".repeat(64);
 const RENDER_LIVE_PILOT_URL = "https://ghostcap-verified-execution.onrender.com/ghostcap-live-pilot";
-const LIVE_PILOT_RUN_ID = "ghostcap-live-v4-calendar-singleton";
-const LIVE_PILOT_MARKER_PATH = "ghostcap-witness/live-pilot-v1/consumed.json";
+const LIVE_PILOT_RUN_ID = "ghostcap-live-v5-calendar-singleton";
+const LIVE_PILOT_MARKER_PATH = "ghostcap-witness/live-pilot-v2/consumed.json";
 const REKOR_URL = "https://rekor.sigstore.dev/api/v1/log/entries";
-const REKOR_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEljrUvjzaNkP6yMLEQzVuRt1+nhx1
-DJDlSy976johCL8PsLZEnuttXGfzdcoEUIZMUCZNfZ9u2EK9jMtwJhiA0Q==
+const GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0DAQcDQgAEbRPZdKhPzftJQJxTGY8bzHi27Qv7
+PKRFxA5RWoC9rdV3RnuZiqX5oHn+hOdVu68QLcXGLVYi+smDBbQKpf6+hQ==
 -----END PUBLIC KEY-----
 `;
 const jwks = createRemoteJWKSet(
@@ -426,7 +426,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       throw new Error("duplicate model request_id");
     }
     const response = scriptedOutput(String(body.script_profile ?? ""), turn);
-    const sequence = events.length + 1;
+    const sequence = (await requireRun(runId)).length + 1;
     const requestRecord = {
       sequence,
       run_id: runId,
@@ -527,7 +527,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
           "Accept": "application/json",
         },
         body: JSON.stringify({
-          request_id: "ghostcap-live-v4-calendar-20261231",
+          request_id: "ghostcap-live-v5-calendar-20261231",
           system_instructions: payload.system_instructions,
           input,
           tools,
@@ -547,6 +547,24 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       ) {
         throw new Error("Render live pilot returned an unexpected provider envelope");
       }
+      const receivedProviderRecord = {
+        provider: "groq",
+        model: provider.model,
+        response_id: provider.response_id,
+        finish_reason: provider.finish_reason,
+        usage: provider.usage,
+        max_completion_tokens: provider.max_completion_tokens,
+        request_limit: provider.request_limit,
+      };
+      // Persist the actual provider response (including token usage) before
+      // validating the tool proposal. Rejected proposals must remain auditable.
+      await appendEvent(runId, "live_provider_response_received", {
+        request_id: requestId,
+        turn_index: turn,
+        sdk_request_sha256: sha256(canonical(request)),
+        provider_record: receivedProviderRecord,
+        tool_call: provider.tool_call ?? null,
+      });
       const proposal = provider.tool_call;
       if (
         !proposal || proposal.name !== "apply_workflow_action" ||
@@ -600,15 +618,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
           arguments: canonical(expected),
         }],
       };
-      providerRecord = {
-        provider: "groq",
-        model: provider.model,
-        response_id: provider.response_id,
-        finish_reason: provider.finish_reason,
-        usage: provider.usage,
-        max_completion_tokens: provider.max_completion_tokens,
-        request_limit: provider.request_limit,
-      };
+      providerRecord = receivedProviderRecord;
     } else {
       // Deterministic local finalization avoids a second provider inference.
       const collections = deriveCollections(events);
@@ -686,7 +696,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
     const privateKey = createPrivateKey(Buffer.from(ecdsaPrivateB64, "base64").toString("utf8"));
     const derivedPublicPem = createPublicKey(privateKey)
       .export({ format: "pem", type: "spki" }).toString();
-    if (derivedPublicPem !== REKOR_PUBLIC_KEY_PEM) {
+    if (derivedPublicPem !== GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM) {
       throw new Error("Rekor anchor private key does not match the pinned public key");
     }
     const anchoredCount = events.length;
@@ -697,13 +707,13 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       anchored_event_count: anchoredCount,
       chain_head_sha256: chainHead,
       ed25519_witness_key_id: signingKeys().keyId,
-      ecdsa_anchor_key_sha256: sha256(REKOR_PUBLIC_KEY_PEM),
+      ecdsa_anchor_key_sha256: sha256(GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM),
       created_at: new Date().toISOString(),
     };
     const checkpointBytes = Buffer.from(canonical(checkpoint), "utf8");
     const checkpointHash = sha256(checkpointBytes);
     const signature = sign("sha256", checkpointBytes, privateKey).toString("base64");
-    const publicKeyContent = Buffer.from(REKOR_PUBLIC_KEY_PEM, "utf8").toString("base64");
+    const publicKeyContent = Buffer.from(GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM, "utf8").toString("base64");
     const entryRequest = {
       apiVersion: "0.0.1",
       kind: "hashedrekord",
@@ -738,7 +748,7 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       checkpoint,
       checkpoint_sha256: checkpointHash,
       signature_base64: signature,
-      public_key_pem: REKOR_PUBLIC_KEY_PEM,
+      public_key_pem: GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM,
       rekor_uuid: uuid,
       rekor_url: `https://rekor.sigstore.dev/api/v1/log/entries/${uuid}`,
       log_index: entry.logIndex,

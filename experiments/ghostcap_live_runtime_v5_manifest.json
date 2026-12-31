@@ -1,0 +1,28 @@
+{
+  "protocol_id": "ghostcap-live-runtime-v5",
+  "protocol_version": "5.0.0",
+  "prepared_on": "2026-12-31",
+  "run_id": "ghostcap-live-v5-calendar-singleton",
+  "provider": "Groq",
+  "model": "openai/gpt-oss-20b",
+  "max_completion_tokens": 128,
+  "live_provider_inference_calls": 1,
+  "sdk_model_turns": 2,
+  "deterministic_finalizer_calls": 1,
+  "workflows": [
+    "calendar"
+  ],
+  "tools": [
+    "apply_workflow_action"
+  ],
+  "external_side_effects": false,
+  "checkpoint_signing": "rotated ECDSA P-256 key; public key pinned in Python verifier",
+  "transparency": "Sigstore Rekor v1; cryptographically verify SET signature, signed tree checkpoint and RFC6962 Merkle inclusion",
+  "one_shot_gates": [
+    "fresh Vercel private Blob create-only marker ghostcap-witness/live-pilot-v2/consumed.json",
+    "fresh Render process quota",
+    "fresh shared bearer token scoped to both services",
+    "fixed provider model, prompt envelope, tool schema, record ID and expected synthetic state",
+    "GitHub Actions job depends on baseline, v3 witness and Next.js build success"
+  ]
+}

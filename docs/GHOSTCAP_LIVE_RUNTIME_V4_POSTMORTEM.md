@@ -52,3 +52,5 @@ The witness route in this branch now parses `value_json`, validates the exact ex
 - The one-shot marker remains consumed; this attempt cannot be replayed.
 - The Rekor checkpoint attests only to the one genesis event actually stored. It does not attest to the discarded provider proposal or token usage.
 - The public Rekor entry contains a digest and signature, not the prompt or model output.
+
+See [GHOSTCAP Live Runtime v5](GHOSTCAP_LIVE_RUNTIME_V5.md) for the rotated signing key, full Rekor proof checks, and fresh one-shot pilot gate.

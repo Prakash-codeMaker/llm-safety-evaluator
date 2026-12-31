@@ -1,0 +1,42 @@
+# GHOSTCAP Live Runtime v5 — rotated and bounded pilot
+
+**Status:** prepared; no v5 provider request has been made yet.
+
+## Security corrections
+
+The v4 Rekor `hashedrekord` body exposed the old GHOSTCAP checkpoint-signing private key in its public-key field. That key is revoked. The public Rekor entry itself remains immutable, so the historical record cannot be redacted; its checkpoint must not be treated as trusted attribution to the currently approved GHOSTCAP anchor key.
+
+The v5 pilot uses a fresh ECDSA-P256 key pair:
+- Public key is pinned in `integrations/openai_agents_sdk_reference/witness_client.py`.
+- Private PEM is stored only as a sensitive Vercel preview environment variable, branch-restricted to `feat/ghostcap-independent-witness-v1`.
+- The Vercel route verifies that the private key derives the pinned public key before writing a Rekor entry.
+- CI tests generate ephemeral keys; no private key fixture is stored in Git.
+
+The Python client now cryptographically verifies:
+1. GHOSTCAP's ECDSA signature over the checkpoint.
+2. The Rekor v1 signed-entry timestamp (SET) using Sigstore's pinned production Rekor ECDSA key.
+3. The Rekor signed checkpoint note and its signature.
+4. The RFC 6962 leaf hash, shard-local index, Merkle audit path, tree size and root hash.
+5. The Rekor log identity and global index separately from the shard-local proof index.
+
+## v5 live test envelope
+
+- One Groq inference at `openai/gpt-oss-20b`.
+- Maximum 128 completion tokens.
+- One forced function tool: `apply_workflow_action`.
+- Only a single fixed synthetic calendar record is accepted.
+- Second Agents SDK turn is a local deterministic finalizer; no second model call.
+- The Vercel one-shot marker is new for v5 and create-only.
+- A provider response receipt including usage and returned tool proposal is appended before tool-argument validation, so rejected proposals remain auditable.
+- The live workflow can run only on a push whose commit title explicitly requests the v5 pilot, and only after the baseline suite, v3 witness suite and Next.js build pass.
+
+No v5 provider request is triggered by the preparation commit. The live job remains disabled until the deployed Vercel and Render services are verified.
+
+## Validation
+
+The Rekor verifier has generated-key tests for:
+- valid signed entry timestamp, signed checkpoint and Merkle inclusion;
+- a multi-level seven-leaf Merkle path with a nonzero shard-local index;
+- tampered SET, Merkle sibling, checkpoint origin, entry UUID, Rekor log identity and untrusted anchor key.
+
+All model and tool actions remain synthetic; no external calendar is accessed.

@@ -16,6 +16,9 @@ on:
       - "experiments/ghostcap_capture_runtime_v3_manifest.json"
       - "tools/run_ghostcap_capture_runtime_v3_experiment.py"
       - "tools/run_ghostcap_live_pilot_v4.py"
+      - "tools/run_ghostcap_live_pilot_v5.py"
+      - "experiments/ghostcap_live_runtime_v5_manifest.json"
+      - "telegraph/mission10_ghostcap_live_pilot.py"
       - "tools/anchor_ghostcap_live_attempt_v4.py"
       - "tools/anchor_ghostcap_live_attempt_v4.py"
       - "tools/anchor_ghostcap_v3_control.py"
@@ -228,3 +231,38 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
+  
+  live-pilot-v5:
+    needs: [reference, independent-witness-v3, witness-service-build]
+    if: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install live pilot dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install -r requirements-openai-agents-reference.txt
+      - name: Run one bounded live provider request and verify Rekor evidence
+        env:
+          GHOSTCAP_WITNESS_URL: https://ghostcap-independent-witness-6cggjz6go-im-prakashs-projects.vercel.app
+        run: |
+          python tools/run_ghostcap_live_pilot_v5.py \
+            --output artifacts/ghostcap_live_runtime_v5_report.json
+      - name: Upload live v5 pilot report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ghostcap-live-runtime-v5
+          path: artifacts/ghostcap_live_runtime_v5_report.json
+          if-no-files-found: warn
+          retention-days: 30
