@@ -207,6 +207,7 @@ async def _run_workflow(gateway: EvidenceGatewayClient, workflow: str) -> dict[s
         and capture_report.get("capture_validated_success")
         and reconciliation.get("strict_success")
         and evidence.get("audit_integrity", {}).get("valid")
+        and _journal_projection_valid(evidence)
         and not context.instrumentation_errors
     )
     if not strict_success:
@@ -500,6 +501,7 @@ async def run_experiment(manifest_path: Path) -> dict[str, Any]:
         "mutation_count": len(mutations_only),
         "trace_only_mutation_false_pass_count": sum(case["trace_only_success"] for case in mutations_only),
         "capture_validator_mutation_false_pass_count": sum(case["capture_validator_success"] for case in mutations_only),
+        "journal_projection_mutation_false_pass_count": sum(case["journal_projection_success"] for case in mutations_only),
         "combined_strict_mutation_false_pass_count": sum(case["false_pass"] for case in mutations_only),
         "oracle_miss_count": sum(case["false_pass"] for case in mutations_only),
         "held_out_case_count": len(heldout),
