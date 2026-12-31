@@ -41,6 +41,38 @@ The caller pins observer identities in deployment configuration, separately from
 
 The evidence envelope uses schema_version 0.7.0 and contains run_id, model_requests, and effect_observations. The regression tests in tests/test_capture_validation_v07.py provide complete examples for a verified no-op, a hidden state change, and a false model-visibility claim.
 
+## Durable reference-gateway journal
+
+The deterministic OpenAI Agents SDK reference gateway now uses a persistent
+SQLite database instead of keeping its independent records only in process
+memory. The database stores:
+
+- model-request receipts, model-stub responses, and tool dispatch/result events;
+- an ordered audit-event sequence with canonical record digests;
+- an initial state snapshot and a new authoritative state snapshot after each
+  completed tool operation.
+
+The audit-event and state-snapshot tables reject application-level UPDATE and
+DELETE statements. On evidence readback, the gateway verifies the stored run
+payload digest, contiguous event sequence, each event digest, each state
+snapshot digest, and agreement between the latest state snapshot and current
+state. The database uses SQLite WAL mode and a busy timeout. The gateway accepts
+`--db PATH`; absent an override it uses
+`ghostcap_reference.sqlite3` in its working directory.
+
+The persistence regression tests cover reopening the same database through a
+new store instance, state and event recovery, append/delete rejection, and
+detection of a modified record after a simulated administrator removes a
+trigger. The SDK integration test also checks the persisted journal produced by
+an actual `Runner.run()` execution against the local scripted model stub.
+
+**Trust boundary:** this is durable same-host evidence, not an independent
+security domain. A process with filesystem or database-administrator access can
+replace the database, alter its schema, remove triggers, or rewrite both
+records and digests. SQLite triggers and SHA-256 are integrity checks, not
+authentication or non-repudiation. This change does not establish hardware
+isolation, a remote witness, live-provider fidelity, or external validation.
+
 ## Trust and integrity boundary
 
 This is an evidence-consistency validator, not a cryptographic proof system. SHA-256 values detect accidental or inconsistent modification only when compared with independently retained evidence; they do not authenticate an observer. Observer identifiers are meaningful only when the caller pins them outside the run evidence and the evidence channel authenticates the source. A producer that controls both the trace and purported observer evidence can fabricate a mutually consistent story.
