@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 import unittest
 import uuid
 from pathlib import Path
@@ -41,6 +42,8 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
         cls.port = sock.getsockname()[1]
         sock.close()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
+        cls.db_dir = tempfile.TemporaryDirectory(prefix="ghostcap-reference-")
+        cls.db_path = str(Path(cls.db_dir.name) / "gateway.sqlite3")
         root = Path(__file__).resolve().parents[1]
         cls.process = subprocess.Popen(
             [
@@ -51,6 +54,8 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 "127.0.0.1",
                 "--port",
                 str(cls.port),
+                "--db",
+                cls.db_path,
             ],
             cwd=root,
             stdout=subprocess.DEVNULL,
@@ -82,6 +87,8 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 cls.process.wait(timeout=5)
             if cls.process.stderr:
                 cls.process.stderr.close()
+        if hasattr(cls, "db_dir"):
+            cls.db_dir.cleanup()
 
     def run_reference_scenario(self):
         async def scenario():
@@ -165,6 +172,9 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
             ["check_quota"],
         )
         self.assertEqual(len(remote_model.stub_responses), 3)
+        self.assertTrue(evidence["audit_integrity"]["valid"], evidence["audit_integrity"])
+        self.assertEqual(evidence["audit_integrity"]["event_count"], 10)
+        self.assertEqual(evidence["audit_integrity"]["state_snapshot_count"], 3)
 
     def test_capture_validation_rejects_erased_effects_even_with_recomputed_digest(self):
         _, evidence, trace, _, trace_report, _, _ = self.run_reference_scenario()
