@@ -32,7 +32,19 @@ def verify_external_target() -> tuple[str, str]:
     dsn = required("GHOSTCAP_TEST_POSTGRES_DSN")
     confirmation = required("GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME")
     signer_url = required("GHOSTCAP_REMOTE_SIGNER_URL").rstrip("/")
-    signer_token = required("GHOSTCAP_REMOTE_SIGNER_TOKEN")
+    auth_mode = os.getenv("GHOSTCAP_REMOTE_SIGNER_AUTH_MODE", "github_oidc")
+    if auth_mode == "github_oidc":
+        from ghostcap_v06.signing_service import RemoteEd25519SignerClient
+        audience = required("GHOSTCAP_REMOTE_SIGNER_OIDC_AUDIENCE")
+        request_url = required("ACTIONS_ID_TOKEN_REQUEST_URL")
+        request_token = required("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+        signer_token = RemoteEd25519SignerClient.request_github_oidc_token(
+            audience, request_url, request_token
+        )
+    elif auth_mode == "bearer":
+        signer_token = required("GHOSTCAP_REMOTE_SIGNER_TOKEN")
+    else:
+        raise RuntimeError("GHOSTCAP_REMOTE_SIGNER_AUTH_MODE must be github_oidc or bearer")
 
     parsed_signer = urlparse(signer_url)
     if parsed_signer.scheme != "https" or not parsed_signer.hostname:
@@ -116,10 +128,13 @@ def verify_external_target() -> tuple[str, str]:
             "GHOSTCAP_REMOTE_SIGNER_KEY_ID": identity["key_id"],
             "GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID": identity["observer_id"],
             "GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM": identity["public_key_pem"],
-            "GHOSTCAP_REMOTE_SIGNER_AUTH_MODE": "bearer",
+            "GHOSTCAP_REMOTE_SIGNER_AUTH_MODE": auth_mode,
             "GHOSTCAP_REQUIRE_EXTERNAL_INFRA": "1",
         }
     )
+    if auth_mode == "github_oidc":
+        os.environ["GHOSTCAP_REMOTE_SIGNER_OIDC_AUDIENCE"] = audience
+
     print(
         "External preflight passed: "
         f"database={db_name}, PostgreSQL={version}, "
