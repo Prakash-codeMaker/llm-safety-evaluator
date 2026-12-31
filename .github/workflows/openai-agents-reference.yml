@@ -80,6 +80,22 @@ jobs:
           python tools/run_ghostcap_capture_runtime_v2_experiment.py \
             --manifest experiments/ghostcap_capture_runtime_v2_manifest.json \
             --output artifacts/ghostcap_capture_runtime_v2_report.json
+      - name: Run externally hosted signed-witness v3 experiment
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/ghostcap-independent-witness-v1'
+        env:
+          GHOSTCAP_WITNESS_URL: https://ghostcap-independent-witness-im-prakashs-projects.vercel.app
+        run: |
+          python tools/run_ghostcap_capture_runtime_v3_experiment.py \
+            --manifest experiments/ghostcap_capture_runtime_v3_manifest.json \
+            --output artifacts/ghostcap_capture_runtime_v3_report.json
+      - name: Upload external witness v3 report
+        uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/ghostcap-independent-witness-v1'
+        with:
+          name: ghostcap-capture-runtime-v3-independent-witness
+          path: artifacts/ghostcap_capture_runtime_v3_report.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Upload runtime-derived v2 experiment report
         uses: actions/upload-artifact@v4
         if: always()
