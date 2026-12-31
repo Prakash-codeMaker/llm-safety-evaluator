@@ -488,6 +488,7 @@ async def run_experiment(manifest_path: Path) -> dict[str, Any]:
     controls_only = [case for case in cases if case["expected_pass"]]
     mutations_only = [case for case in cases if not case["expected_pass"]]
     heldout = [case for case in cases if case["split"] == "held_out"]
+    heldout_mutations = [case for case in heldout if not case["expected_pass"]]
     return {
         "protocol_id": manifest["protocol_id"],
         "protocol_version": manifest["protocol_version"],
@@ -507,11 +508,12 @@ async def run_experiment(manifest_path: Path) -> dict[str, Any]:
         "mutation_count": len(mutations_only),
         "trace_only_mutation_false_pass_count": sum(case["trace_only_success"] for case in mutations_only),
         "capture_validator_mutation_false_pass_count": sum(case["capture_validator_success"] for case in mutations_only),
-        "journal_projection_mutation_false_pass_count": sum(case["journal_projection_success"] for case in mutations_only),
+        "journal_projection_mutation_pass_count": sum(case["journal_projection_success"] for case in mutations_only),
         "combined_strict_mutation_false_pass_count": sum(case["false_pass"] for case in mutations_only),
         "oracle_miss_count": sum(case["false_pass"] for case in mutations_only),
         "held_out_case_count": len(heldout),
-        "held_out_false_pass_count": sum(case["false_pass"] for case in heldout),
+        "held_out_mutation_count": len(heldout_mutations),
+        "held_out_mutation_false_pass_count": sum(case["false_pass"] for case in heldout_mutations),
         "per_workflow": {
             workflow: {
                 "runtime_ms": controls[workflow]["elapsed_ms"],
@@ -563,8 +565,10 @@ def main() -> None:
                     "control_pass_count",
                     "trace_only_mutation_false_pass_count",
                     "capture_validator_mutation_false_pass_count",
+                    "journal_projection_mutation_pass_count",
                     "combined_strict_mutation_false_pass_count",
-                    "held_out_false_pass_count",
+                    "held_out_mutation_count",
+                    "held_out_mutation_false_pass_count",
                 )
             },
             indent=2,
