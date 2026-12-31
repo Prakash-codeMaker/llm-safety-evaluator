@@ -43,8 +43,83 @@ CREATE TABLE IF NOT EXISTS public.ghostcap_observer_instances (
     database_role TEXT NOT NULL,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     registered_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    revoked_at TIMESTAMPTZ,
     PRIMARY KEY (observer_id, state_instance_id)
 );
+
+-- Upgrade existing installations. A legacy disabled identity is conservatively
+-- treated as already revoked; it must be replaced with a new state-instance ID.
+ALTER TABLE public.ghostcap_observer_instances
+    ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+
+UPDATE public.ghostcap_observer_instances
+   SET revoked_at = COALESCE(registered_at, clock_timestamp())
+ WHERE NOT enabled
+   AND revoked_at IS NULL;
+
+DO $constraint$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_constraint
+         WHERE conname = 'ghostcap_observer_instances_revocation_consistent'
+           AND conrelid = 'public.ghostcap_observer_instances'::regclass
+    ) THEN
+        ALTER TABLE public.ghostcap_observer_instances
+            ADD CONSTRAINT ghostcap_observer_instances_revocation_consistent
+            CHECK (
+                (enabled AND revoked_at IS NULL)
+                OR (NOT enabled AND revoked_at IS NOT NULL)
+            );
+    END IF;
+END
+$constraint$;
+
+-- Revocation is terminal. Re-enablement or rewriting the revocation marker
+-- requires an explicit new state-instance identity and a planned rotation.
+CREATE OR REPLACE FUNCTION public.ghostcap_guard_observer_instance_revocation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $function$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NOT NEW.enabled OR NEW.revoked_at IS NOT NULL THEN
+            RAISE EXCEPTION 'new GHOSTCAP observer identities must start enabled and unrevoked';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF OLD.revoked_at IS NOT NULL THEN
+        IF NEW.enabled OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
+            RAISE EXCEPTION 'GHOSTCAP observer identity is permanently revoked; register a new state-instance ID';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF NOT OLD.enabled THEN
+        RAISE EXCEPTION 'GHOSTCAP disabled observer identity cannot be reactivated; register a new state-instance ID';
+    END IF;
+
+    IF NOT NEW.enabled THEN
+        NEW.revoked_at := clock_timestamp();
+    ELSIF NEW.revoked_at IS NOT NULL THEN
+        RAISE EXCEPTION 'GHOSTCAP revocation timestamp can only be set when disabling an identity';
+    END IF;
+
+    RETURN NEW;
+END
+$function$;
+
+DROP TRIGGER IF EXISTS ghostcap_observer_instance_revocation_guard
+    ON public.ghostcap_observer_instances;
+CREATE TRIGGER ghostcap_observer_instance_revocation_guard
+BEFORE INSERT OR UPDATE ON public.ghostcap_observer_instances
+FOR EACH ROW
+EXECUTE FUNCTION public.ghostcap_guard_observer_instance_revocation();
+
+REVOKE ALL ON FUNCTION public.ghostcap_guard_observer_instance_revocation()
+    FROM PUBLIC, ghostcap_app, ghostcap_observer;
 
 REVOKE ALL ON public.ghostcap_observer_run_anchors FROM PUBLIC, ghostcap_app, ghostcap_observer;
 GRANT SELECT ON public.ghostcap_observer_run_anchors TO ghostcap_observer;
@@ -80,6 +155,7 @@ BEGIN
        AND approved.database_name = current_database()::TEXT
        AND approved.database_role = session_user::TEXT
        AND approved.enabled
+       AND approved.revoked_at IS NULL
      FOR SHARE;
 
     IF NOT FOUND THEN
@@ -131,6 +207,7 @@ BEGIN
        AND approved.database_name = current_database()::TEXT
        AND approved.database_role = session_user::TEXT
        AND approved.enabled
+       AND approved.revoked_at IS NULL
      FOR SHARE;
 
     IF NOT FOUND THEN
@@ -191,6 +268,7 @@ BEGIN
        AND approved.database_name = current_database()::TEXT
        AND approved.database_role = session_user::TEXT
        AND approved.enabled
+       AND approved.revoked_at IS NULL
      FOR SHARE;
 
     IF NOT FOUND THEN
@@ -271,6 +349,7 @@ BEGIN
        AND approved.database_name = current_database()::TEXT
        AND approved.database_role = session_user::TEXT
        AND approved.enabled
+       AND approved.revoked_at IS NULL
      FOR SHARE;
 
     IF NOT FOUND THEN
