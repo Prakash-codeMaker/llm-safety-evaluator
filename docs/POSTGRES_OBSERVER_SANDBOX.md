@@ -24,6 +24,12 @@ not attempt. PostgreSQL 17.12 was confirmed in the runner logs. This is independ
 integration evidence on a runner-managed PostgreSQL service container, not a full observer
 suite executed against the Neon child branch.
 
+The final, narrowly scoped workflow configuration was then rerun as
+[run #8](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576).
+It independently reproduced the same result on PostgreSQL 17.12: **9 OIDC allowlist
+tests passed; 39 observer tests ran, with the same one expected signer-outage skip**.
+Run #8 completed successfully after the temporary PR-event trigger was removed.
+
 This is a database connectivity, DDL, DML, and privilege-boundary smoke test only. It is
 not the full `test_ghostcap_postgres_observer.py` suite against Neon and does not close the
 Neon external-infrastructure gate. The full OIDC observer suite was separately run
