@@ -513,7 +513,7 @@ class GitHubActionsOIDCValidator:
             raise ValueError("OIDC repository is not allowed")
         if claims.get("ref") != self.ref or claims.get("workflow_ref") != self.workflow_ref:
             raise ValueError("OIDC workflow or ref is not allowed")
-         if claims.get("sub") != f"repo:{self.repository}:ref:{self.ref}":
+        if claims.get("sub") != f"repo:{self.repository}:ref:{self.ref}":
             raise ValueError("OIDC subject is not allowed")
         if claims.get("event_name") not in {"push", "workflow_dispatch"}:
             raise ValueError("OIDC event is not allowed")
