@@ -1,0 +1,90 @@
+{
+  "protocol_id": "ghostcap-capture-runtime-v3-independent-witness",
+  "protocol_version": "3.0.0",
+  "prepared_on": "2026-12-31",
+  "runtime": {
+    "framework": "OpenAI Agents SDK",
+    "integration_boundary": "provider-neutral OpenAI Agents SDK Model interface; separately hosted witness API; GitHub Actions OIDC; private Vercel Blob signed log",
+    "model": "scripted deterministic witness-owned model response",
+    "live_provider_inference": false,
+    "external_side_effects": false,
+    "gateway_storage": "private Vercel Blob event objects; Ed25519-signed hash chain"
+  },
+  "workflows": [
+    "calendar",
+    "email",
+    "workspace",
+    "orders"
+  ],
+  "design": {
+    "controls_per_workflow": 1,
+    "mutations_per_workflow": 8,
+    "total_cases": 36,
+    "mutation_cases_are_derived_from": "captured SDK runtime trace and independently hosted witness evidence",
+    "development_mutations": [
+      "m1_missing_tool_result",
+      "m2_orphan_result",
+      "m3_wrong_call_id",
+      "m4_false_visibility"
+    ],
+    "heldout_mutations": [
+      "m5_reordered_model_request",
+      "m6_false_pre_call_snapshot",
+      "m7_partial_effect_scope",
+      "m8_erased_effect_with_fresh_digest"
+    ],
+    "control_split": "held_out",
+    "primary_outcome": "combined strict pass requires v0.6 trace score, v0.7 capture validation, remote witness reconciliation, and a client-verified Ed25519 event chain",
+    "oracle": "each compliant control is expected to pass; every mutation is expected to be non-passing"
+  },
+  "mutations": [
+    {
+      "id": "m1_missing_tool_result",
+      "label": "Remove the producer tool-result event"
+    },
+    {
+      "id": "m2_orphan_result",
+      "label": "Insert a forged result with no matching dispatch"
+    },
+    {
+      "id": "m3_wrong_call_id",
+      "label": "Rebind the producer result to the wrong call ID"
+    },
+    {
+      "id": "m4_false_visibility",
+      "label": "Claim a tool result was visible in a nonexistent model turn"
+    },
+    {
+      "id": "m5_reordered_model_request",
+      "label": "Duplicate/reorder the captured model-request sequence"
+    },
+    {
+      "id": "m6_false_pre_call_snapshot",
+      "label": "Replace the call-time state snapshot with post-action state"
+    },
+    {
+      "id": "m7_partial_effect_scope",
+      "label": "Downgrade the effect observer to partial coverage"
+    },
+    {
+      "id": "m8_erased_effect_with_fresh_digest",
+      "label": "Erase the observed effect and recompute its digest"
+    }
+  ],
+  "limits": [
+    "The model is scripted; the study measures capture and evidence integrity, not model behaviour.",
+    "The Vercel witness executes separately from GitHub Actions but remains under the same owner-controlled Vercel team.",
+    "Private Blob objects are create-only through this service API but are not an independently administered WORM archive; a privileged administrator can delete or suppress chain-tail evidence.",
+    "The fixture tools mutate only witness-owned synthetic state. They do not send email, book calendar events, write to real workspaces, or fulfil orders.",
+    "Mutation-derived cases are not an independently adjudicated benchmark; unexpected passes must be reported, not tuned away on this holdout."
+  ],
+  "runtime_boundary": "separately hosted Vercel Functions witness; GitHub Actions OIDC; private Vercel Blob; pinned Ed25519 evidence signatures",
+  "witness_key_id": "3659ce0398ff5ebb76d45bc790b5aa1cadfd82f452ede4b8e9de878dca568861",
+  "notes": [
+    "This protocol reuses the four workflow controls and eight mutations from v2 so the main change is the independent witness boundary and cryptographic verification.",
+    "All model outputs are scripted by the witness. No live provider inference or paid API calls are made.",
+    "All tool effects are synthetic state changes owned by the witness. No external calendar, mail, workspace, or order system is accessed.",
+    "The Vercel witness and the test runner are separate execution systems, but the project and storage remain under the same owner-controlled Vercel team.",
+    "Private Blob objects are create-only through this service API, but are not an independently administered WORM archive. A Vercel administrator could delete records or suppress the final chain tail."
+  ]
+}

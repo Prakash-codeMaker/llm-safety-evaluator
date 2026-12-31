@@ -1,0 +1,26 @@
+{
+  "protocol_id": "ghostcap-live-runtime-v4",
+  "protocol_version": "4.0.0",
+  "prepared_on": "2026-12-31",
+  "run_id": "ghostcap-live-v4-calendar-singleton",
+  "provider": "Groq",
+  "model": "openai/gpt-oss-20b",
+  "max_completion_tokens": 128,
+  "live_provider_inference_calls": 1,
+  "sdk_model_turns": 2,
+  "deterministic_finalizer_calls": 1,
+  "workflows": [
+    "calendar"
+  ],
+  "tools": [
+    "apply_workflow_action"
+  ],
+  "external_side_effects": false,
+  "audit_anchor": "Sigstore Rekor public hashedrekord entry; ECDSA P-256 signed checkpoint of Ed25519 witness chain head",
+  "one_shot_gates": [
+    "Render process-local one request quota",
+    "Vercel private Blob create-only global one-shot marker",
+    "GitHub Actions OIDC allowlist restricted to repository, branch, workflow and push event",
+    "fixed provider model, prompt size, input shape, tool schema, record ID and expected state"
+  ]
+}
