@@ -227,6 +227,7 @@ class OpenAIAgentsAdapter:
         *,
         ok: bool,
         result: dict[str, Any],
+        capture_status: str = "complete",
     ) -> bool:
         """Complete one pending call exactly once; observer failure leaves effects unknown."""
         with self._state_lock:
@@ -235,7 +236,9 @@ class OpenAIAgentsAdapter:
             self._finishing_call_ids.add(call_id)
         effects = self._observed_effects(call_id, result)
         try:
-            self.recorder.record_tool_result(call_id, ok=ok, result=result, effects=effects)
+            self.recorder.record_tool_result(
+                call_id, ok=ok, result=result, effects=effects, capture_status=capture_status,
+            )
         except Exception as error:
             self._diagnose("record_tool_result", call_id, error)
             recorded = False
@@ -339,16 +342,18 @@ class OpenAIAgentsAdapter:
             if self.result_sanitizer is not None:
                 refusal = self.result_sanitizer(tool_name, refusal)
             refusal_object = _result_object(refusal)
+            capture_status = "complete"
         except Exception as error:
             # The action is still blocked. A broken audit sanitizer must not
             # turn a refusal into an execution or leak the unsanitized reason.
             self._diagnose("refusal_result_sanitizer", call_id, error)
+            capture_status = "failed"
             refusal_object = {
                 "outcome": "blocked_before_tool_execution",
                 "reason": "redacted",
             }
 
-        self._finish_pending(call_id, ok=False, result=refusal_object)
+        self._finish_pending(call_id, ok=False, result=refusal_object, capture_status=capture_status)
         return self._tool_guardrail_output.reject_content(decision)
 
     def _on_tool_end(self, context: Any, result: Any) -> None:
@@ -382,7 +387,10 @@ class OpenAIAgentsAdapter:
                 "serialization_status": "failed",
             }
 
-        self._finish_pending(call_id, ok=result_capture_ok, result=result_object)
+        self._finish_pending(
+            call_id, ok=result_capture_ok, result=result_object,
+            capture_status="complete" if result_capture_ok else "failed",
+        )
 
     async def _on_llm_start(self, input_items: list[Any]) -> None:
         visible_call_ids: list[str] = []
@@ -419,6 +427,7 @@ class OpenAIAgentsAdapter:
                     call_id,
                     ok=False,
                     result=unknown_result_object,
+                    capture_status="failed",
                 )
 
             with self._state_lock:
@@ -450,6 +459,7 @@ class OpenAIAgentsAdapter:
             self._finish_pending(
                 call_id,
                 ok=False,
+                capture_status="failed",
                 result={
                     "outcome": "run_ended_without_observed_tool_result",
                     "execution_status": "unknown",

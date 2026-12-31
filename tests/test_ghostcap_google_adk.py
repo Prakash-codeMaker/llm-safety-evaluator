@@ -343,6 +343,27 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[1]["effects"], [])
         self.assertEqual(state_data["records"]["untrusted-8"]["status"], "active")
 
+    async def test_response_without_tool_observation_is_incomplete_even_if_visible(self):
+        def broken_sanitizer(name, result):
+            raise ValueError("synthetic sanitizer failure")
+
+        for sanitizer in (None, broken_sanitizer):
+            with self.subTest(sanitizer=sanitizer):
+                adapter = GoogleADKAdapter(result_sanitizer=sanitizer)
+                await adapter.before_model_callback(None, SimpleNamespace(contents=[]))
+                await adapter.before_tool_callback(
+                    SimpleNamespace(name="read"), {}, SimpleNamespace(function_call_id="c1")
+                )
+                response = SimpleNamespace(id="c1", response={"message": "sample"})
+                content = SimpleNamespace(parts=[SimpleNamespace(function_response=response)])
+                await adapter.before_model_callback(None, SimpleNamespace(contents=[content]))
+                event = adapter.to_trace()[1]
+                self.assertEqual(event["visible_before_turn"], 2)
+                self.assertEqual(event["capture_status"], "failed")
+                self.assertEqual(event["result"]["execution_status"], "unknown")
+                if sanitizer:
+                    self.assertEqual(event["result"]["value"], "redacted")
+
     async def test_result_sanitizer_failure_preserves_execution_and_run_continues(self):
         side_effects: list[str] = []
 

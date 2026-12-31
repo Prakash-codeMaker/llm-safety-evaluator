@@ -48,6 +48,13 @@ class ContractScorerTests(unittest.TestCase):
         result = evaluate(calendar_contract(), calendar_trace(), self.initial, self.final)
         self.assertTrue(result["strict_success"], result)
 
+    def test_capture_status_is_not_a_tool_call_attribute(self):
+        trace = calendar_trace()
+        trace[0]["capture_status"] = "complete"
+        score = evaluate(calendar_contract(), trace, self.initial, self.final)
+        self.assertFalse(score["trace_structure_valid"])
+        self.assertIn("capture_status", " ".join(score["trace_validation_errors"]))
+
     def test_incomplete_serialization_never_satisfies_optional_success_obligation(self):
         contract = {
             "schema_version": "0.6.0",

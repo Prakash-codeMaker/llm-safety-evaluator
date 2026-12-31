@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .recorder import _valid_capture_status
+
 SCHEMA_VERSION = "0.6.0"
 _MISSING = object()
 
@@ -38,9 +40,18 @@ def _result_capture_complete(result_event: dict[str, Any]) -> bool:
     result = result_event.get("result")
     if not isinstance(result, dict):
         return False
-    return (
-        result.get("outcome") != "result_not_serialized"
-        and result.get("serialization_status") != "failed"
+    if "capture_status" in result_event:
+        status = result_event["capture_status"]
+        return _valid_capture_status(status) and status == "complete"
+
+    # Only the exact historical adapter placeholder is reserved. A lookup
+    # can legitimately report a prior export's failure in its business data.
+    return not (
+        result.keys() == {"outcome", "result_type", "execution_status", "serialization_status"}
+        and result["outcome"] == "result_not_serialized"
+        and isinstance(result["result_type"], str)
+        and result["execution_status"] == "succeeded"
+        and result["serialization_status"] == "failed"
     )
 
 
@@ -115,6 +126,11 @@ def _trace_index(trace: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
         if not isinstance(cid, str) or not cid:
             errors.append(f"trace[{pos}].call_id must be a non-empty string")
             continue
+        if "capture_status" in event:
+            if kind != "tool_result":
+                errors.append(f"trace[{pos}].capture_status is only valid on tool_result")
+            elif not _valid_capture_status(event["capture_status"]):
+                errors.append(f"tool_result {cid}.capture_status must be 'complete' or 'failed'")
         if kind == "tool_call":
             if cid in calls:
                 errors.append(f"duplicate tool_call id: {cid}")

@@ -202,12 +202,13 @@ class GoogleADKAdapter:
         *,
         ok: bool,
         result: dict[str, Any],
+        capture_status: str = "complete",
     ) -> None:
         evidence = self._call_evidence.get(call_id)
         effects = None if evidence is None else self._effects(call_id, evidence, result)
         try:
             self.recorder.record_tool_result(
-                call_id, ok=ok, result=result, effects=effects
+                call_id, ok=ok, result=result, effects=effects, capture_status=capture_status,
             )
         except Exception as error:
             self.omissions.append({
@@ -302,13 +303,20 @@ class GoogleADKAdapter:
                 "or a dictionary refusal result"
             )
 
-        sanitized_refusal = (
-            trace_refusal
-            if self.result_sanitizer is None
-            else self.result_sanitizer(tool_name, trace_refusal)
-        )
+        try:
+            if self.result_sanitizer is not None:
+                trace_refusal = self.result_sanitizer(tool_name, trace_refusal)
+            refusal_object = _object_value(trace_refusal)
+            capture_status = "complete"
+        except Exception as error:
+            # Preserve the guard decision without logging the raw refusal.
+            self.omissions.append({
+                "call_id": call_id, "field": "tool.result", "error_type": type(error).__name__,
+            })
+            refusal_object = {"outcome": "blocked_before_tool_execution", "reason": "redacted"}
+            capture_status = "failed"
         self._finish_result(
-            call_id, ok=False, result=_object_value(sanitized_refusal)
+            call_id, ok=False, result=refusal_object, capture_status=capture_status,
         )
         return refusal
 
@@ -352,7 +360,10 @@ class GoogleADKAdapter:
                 "error_type": type(error).__name__,
             })
 
-        self._finish_result(call_id, ok=result_capture_ok, result=result_object)
+        self._finish_result(
+            call_id, ok=result_capture_ok, result=result_object,
+            capture_status="complete" if result_capture_ok else "failed",
+        )
 
     async def on_tool_error_callback(
         self,
@@ -416,12 +427,21 @@ class GoogleADKAdapter:
                         "execution_status": "unknown",
                         "value": response_value,
                     }
-                    if self.result_sanitizer is not None:
-                        unknown_result = self.result_sanitizer("unknown-tool", unknown_result)
+                    try:
+                        if self.result_sanitizer is not None:
+                            unknown_result = self.result_sanitizer("unknown-tool", unknown_result)
+                        result_object = _object_value(unknown_result)
+                    except Exception as error:
+                        self.omissions.append({
+                            "call_id": call_id, "field": "tool.result", "error_type": type(error).__name__,
+                        })
+                        result_object = {
+                            "outcome": "function_response_without_tool_result_observation",
+                            "execution_status": "unknown",
+                            "value": "redacted",
+                        }
                     self._finish_result(
-                        call_id,
-                        ok=False,
-                        result=_object_value(unknown_result),
+                        call_id, ok=False, result=result_object, capture_status="failed",
                     )
 
                 if call_id in self._known_result_ids and call_id not in self._visible_result_ids:
@@ -551,6 +571,7 @@ class GoogleADKAdapter:
             self._finish_result(
                 call_id,
                 ok=False,
+                capture_status="failed",
                 result={
                     "outcome": "run_ended_without_observed_tool_result",
                     "execution_status": "unknown",
