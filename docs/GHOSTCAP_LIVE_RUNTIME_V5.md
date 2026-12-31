@@ -10,7 +10,7 @@ The v5 pilot uses a fresh ECDSA-P256 key pair:
 - Public key is pinned in `integrations/openai_agents_sdk_reference/witness_client.py`.
 - Private PEM is stored only as a sensitive Vercel preview environment variable, branch-restricted to `feat/ghostcap-independent-witness-v1`.
 - The Vercel route verifies that the private key derives the pinned public key before writing a Rekor entry.
-- CI tests generate ephemeral keys; no private key fixture is stored in Git.
+- CI tests generate ephemeral keys. A separate immutable public Rekor-entry fixture contains only the historical PEM public key, signature, and inclusion proof; its public-key field was decoded and checked before committing.
 
 The Python client now cryptographically verifies:
 1. GHOSTCAP's ECDSA signature over the checkpoint.

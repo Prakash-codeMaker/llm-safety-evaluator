@@ -115,6 +115,33 @@ class WitnessClientCryptoTests(unittest.TestCase):
 
 
 
+class RealRekorEntryFixtureTests(unittest.TestCase):
+    def test_verifies_real_historical_rekor_entry_and_merkle_proof(self) -> None:
+        fixture_path = Path(__file__).parent / "fixtures" / "rekor_ghostcap_v4_anchor.json"
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        entry = fixture["entry"]
+        body = json.loads(base64.b64decode(entry["body"], validate=True).decode("utf-8"))
+        signature = body["spec"]["signature"]
+        public_pem = base64.b64decode(
+            signature["publicKey"]["content"], validate=True
+        ).decode("ascii")
+        self.assertTrue(public_pem.startswith("-----BEGIN PUBLIC KEY-----"))
+        report = witness_client._verify_rekor_public_entry(
+            fixture["entry_uuid"],
+            entry,
+            expected_checkpoint_hash=body["spec"]["data"]["hash"]["value"],
+            expected_anchor_public_key_pem=public_pem,
+            expected_anchor_signature_b64=signature["content"],
+            expected_global_log_index=entry["logIndex"],
+            expected_integrated_time=entry["integratedTime"],
+        )
+        self.assertTrue(report["signed_entry_timestamp_verified"])
+        self.assertTrue(report["signed_checkpoint_verified"])
+        self.assertTrue(report["merkle_inclusion_verified"])
+        self.assertEqual(report["global_log_index"], 4663374352)
+        self.assertEqual(report["tree_local_log_index"], entry["verification"]["inclusionProof"]["logIndex"])
+
+
 class RekorV1VerificationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.log_private_key = ec.generate_private_key(ec.SECP256R1())
