@@ -43,7 +43,7 @@ def valid_inspect():
             "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=32m"},
         },
         "Mounts": [
-            {"Type": "bind", "Destination": "/probe", "RW": False},
+            {"Type": "bind", "Destination": "/probe/ghostcap_container_probe.js", "RW": False},
             {"Type": "bind", "Destination": "/evidence", "RW": True},
             {"Type": "tmpfs", "Destination": "/tmp", "RW": True},
         ],
