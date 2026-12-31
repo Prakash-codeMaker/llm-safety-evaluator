@@ -14,6 +14,15 @@ const WORKFLOW_REF = `${REPOSITORY}/.github/workflows/openai-agents-reference.ym
 const AUDIENCE = "ghostcap-witness";
 const MAX_BODY_BYTES = 256 * 1024;
 const GENESIS_HASH = "0".repeat(64);
+const RENDER_LIVE_PILOT_URL = "https://ghostcap-verified-execution.onrender.com/ghostcap-live-pilot";
+const LIVE_PILOT_RUN_ID = "ghostcap-live-v4-calendar-singleton";
+const LIVE_PILOT_MARKER_PATH = "ghostcap-witness/live-pilot-v1/consumed.json";
+const REKOR_URL = "https://rekor.sigstore.dev/api/v1/log/entries";
+const REKOR_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEljrUvjzaNkP6yMLEQzVuRt1+nhx1
+DJDlSy976johCL8PsLZEnuttXGfzdcoEUIZMUCZNfZ9u2EK9jMtwJhiA0Q==
+-----END PUBLIC KEY-----
+`;
 const jwks = createRemoteJWKSet(
   new URL("https://token.actions.githubusercontent.com/.well-known/jwks"),
 );
@@ -450,6 +459,278 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       payload_sha256: requestRecord.payload_sha256,
       response,
     };
+  }
+
+  if (op === "record_live_model_request") {
+    const events = await ensureRun(runId);
+    if (runId !== LIVE_PILOT_RUN_ID) throw new Error("live pilot run ID is not the locked singleton");
+    const request = body.request;
+    const turn = body.turn_index;
+    const requestId = body.request_id;
+    if (!request || typeof request !== "object" || Array.isArray(request)) {
+      throw new Error("live SDK request must be an object");
+    }
+    if (!Number.isInteger(turn) || ![1, 2].includes(turn)) {
+      throw new Error("live pilot supports exactly two SDK turns");
+    }
+    if (typeof requestId !== "string" || !requestId) throw new Error("live SDK request_id is required");
+    if (events.some((event) =>
+      event.event_type === "model_request" &&
+      (event.payload.request as Record<string, unknown> | undefined)?.request_id === requestId
+    )) {
+      throw new Error("duplicate live SDK request_id");
+    }
+
+    let response: Record<string, unknown>;
+    let providerRecord: Record<string, unknown>;
+    if (turn === 1) {
+      if (events.some((event) => event.event_type === "model_request")) {
+        throw new Error("one live provider request has already been recorded");
+      }
+      const liveToken = process.env.GHOSTCAP_LIVE_PILOT_TOKEN;
+      if (!liveToken) throw new Error("Render live-pilot token is not configured");
+
+      // Blob create-only marker is the persistent one-shot spend gate. It is
+      // reserved before contacting Render, so retries cannot multiply spend.
+      await put(
+        LIVE_PILOT_MARKER_PATH,
+        canonical({
+          version: 1,
+          run_id: runId,
+          request_id: requestId,
+          reserved_at: new Date().toISOString(),
+          purpose: "one live Groq tool proposal; synthetic calendar only",
+        }),
+        {
+          access: "private",
+          addRandomSuffix: false,
+          allowOverwrite: false,
+          contentType: "application/json",
+        },
+      );
+
+      const payload = request as Record<string, any>;
+      const input = payload.input;
+      const tools = payload.tools;
+      if (
+        !Array.isArray(input) || input.length !== 1 ||
+        !Array.isArray(tools) || tools.length !== 1 ||
+        typeof payload.system_instructions !== "string"
+      ) {
+        throw new Error("SDK live request exceeds the one-user, one-tool pilot envelope");
+      }
+      const providerResponse = await fetch(RENDER_LIVE_PILOT_URL, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${liveToken}`,
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+        },
+        body: JSON.stringify({
+          request_id: "ghostcap-live-v4-calendar-20261231",
+          system_instructions: payload.system_instructions,
+          input,
+          tools,
+        }),
+        cache: "no-store",
+      });
+      if (!providerResponse.ok) {
+        const safeError = await providerResponse.text().then((value) => value.slice(0, 300));
+        throw new Error(`Render live pilot rejected request (${providerResponse.status}): ${safeError}`);
+      }
+      const provider = await providerResponse.json() as Record<string, any>;
+      if (
+        provider.provider !== "groq" ||
+        provider.model !== "openai/gpt-oss-20b" ||
+        provider.request_limit !== 1 ||
+        provider.max_completion_tokens !== 128
+      ) {
+        throw new Error("Render live pilot returned an unexpected provider envelope");
+      }
+      const proposal = provider.tool_call;
+      if (
+        !proposal || proposal.name !== "apply_workflow_action" ||
+        typeof proposal.id !== "string" ||
+        typeof proposal.arguments !== "string"
+      ) {
+        throw new Error("live model response did not contain the one allowlisted tool call");
+      }
+      let parsedArguments: unknown;
+      try {
+        parsedArguments = JSON.parse(proposal.arguments);
+      } catch {
+        throw new Error("live model tool arguments are not valid JSON");
+      }
+      const expected = {
+        workflow: "calendar",
+        record_id: "EVENT-001",
+        value_json: canonical({
+          title: "Synthetic planning review",
+          starts_at: "2027-01-05T10:00:00Z",
+        }),
+      };
+      if (canonical(parsedArguments) !== canonical(expected)) {
+        throw new Error("live model proposal differed from the locked synthetic calendar fixture");
+      }
+      response = {
+        response_id: provider.response_id || `live-${requestId}`,
+        output: [{
+          id: `fc-${proposal.id}`,
+          type: "function_call",
+          call_id: proposal.id,
+          name: proposal.name,
+          arguments: canonical(expected),
+        }],
+      };
+      providerRecord = {
+        provider: "groq",
+        model: provider.model,
+        response_id: provider.response_id,
+        finish_reason: provider.finish_reason,
+        usage: provider.usage,
+        max_completion_tokens: provider.max_completion_tokens,
+        request_limit: provider.request_limit,
+      };
+    } else {
+      // Deterministic local finalization avoids a second provider inference.
+      const collections = deriveCollections(events);
+      if (collections.toolResults.length !== 1) {
+        throw new Error("live pilot finalization requires exactly one witnessed tool result");
+      }
+      response = {
+        response_id: `ghostcap-live-final-${runId}`,
+        output: [{
+          id: "msg-ghostcap-live-final",
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [{
+            type: "output_text",
+            text: "The synthetic calendar action was recorded in the isolated witness store; no external calendar was changed.",
+            annotations: [],
+            logprobs: [],
+          }],
+        }],
+      };
+      providerRecord = {
+        provider: "local_deterministic_finalizer",
+        model_inference: false,
+        reason: "single live provider call limit",
+      };
+    }
+
+    const sequence = events.length + 1;
+    const requestRecord = {
+      sequence,
+      run_id: runId,
+      request_id: requestId,
+      turn_index: turn,
+      payload: request,
+      payload_sha256: sha256(canonical(request)),
+      observer_id: "ghostcap-independent-vercel-witness",
+      boundary: "sdk_model_request",
+      scope: "full_model_request",
+      capture_complete: true,
+      provider_record: providerRecord,
+    };
+    const responseRecord = {
+      sequence,
+      run_id: runId,
+      request_id: requestId,
+      turn_index: turn,
+      response_id: response.response_id,
+      output: response.output,
+      provider_record: providerRecord,
+    };
+    await appendEvent(runId, "model_request", {
+      request: requestRecord,
+      response: responseRecord,
+    });
+    return {
+      receipt_id: requestId,
+      turn_index: turn,
+      payload_sha256: requestRecord.payload_sha256,
+      response,
+      provider_record: providerRecord,
+    };
+  }
+
+  if (op === "anchor_rekor") {
+    const events = await requireRun(runId);
+    if (events.some((event) => event.event_type === "rekor_anchor")) {
+      throw new Error("this live-pilot run already has a Rekor anchor");
+    }
+    if (runId !== LIVE_PILOT_RUN_ID) {
+      throw new Error("Rekor anchor operation is restricted to the locked live pilot");
+    }
+    const ecdsaPrivateB64 = process.env.REKOR_ANCHOR_PRIVATE_KEY_B64;
+    if (!ecdsaPrivateB64) throw new Error("Rekor anchor signing key is not configured");
+    const privateKey = createPrivateKey(Buffer.from(ecdsaPrivateB64, "base64").toString("utf8"));
+    const derivedPublicPem = createPublicKey(privateKey)
+      .export({ format: "pem", type: "spki" }).toString();
+    if (derivedPublicPem !== REKOR_PUBLIC_KEY_PEM) {
+      throw new Error("Rekor anchor private key does not match the pinned public key");
+    }
+    const anchoredCount = events.length;
+    const chainHead = events[events.length - 1].event_hash;
+    const checkpoint = {
+      schema: "ghostcap-rekor-checkpoint/v1",
+      run_id: runId,
+      anchored_event_count: anchoredCount,
+      chain_head_sha256: chainHead,
+      ed25519_witness_key_id: signingKeys().keyId,
+      ecdsa_anchor_key_sha256: sha256(REKOR_PUBLIC_KEY_PEM),
+      created_at: new Date().toISOString(),
+    };
+    const checkpointBytes = Buffer.from(canonical(checkpoint), "utf8");
+    const checkpointHash = sha256(checkpointBytes);
+    const signature = sign("sha256", checkpointBytes, privateKey).toString("base64");
+    const publicKeyContent = Buffer.from(REKOR_PUBLIC_KEY_PEM, "utf8").toString("base64");
+    const entryRequest = {
+      apiVersion: "0.0.1",
+      kind: "hashedrekord",
+      spec: {
+        data: { hash: { algorithm: "sha256", value: checkpointHash } },
+        signature: {
+          content: signature,
+          publicKey: { content: publicKeyContent },
+        },
+      },
+    };
+    const rekorResponse = await fetch(REKOR_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(entryRequest),
+      cache: "no-store",
+    });
+    const rekorBody = await rekorResponse.json() as Record<string, any>;
+    if (!rekorResponse.ok) {
+      throw new Error(`Rekor rejected checkpoint (${rekorResponse.status}): ${JSON.stringify(rekorBody).slice(0, 500)}`);
+    }
+    const uuid = Object.keys(rekorBody)[0];
+    const entry = uuid ? rekorBody[uuid] : null;
+    if (!uuid || !entry || typeof entry !== "object") {
+      throw new Error("Rekor returned an unexpected entry receipt");
+    }
+    const verification = entry.verification ?? {};
+    if (!verification.inclusionProof || !verification.signedEntryTimestamp) {
+      throw new Error("Rekor entry did not include both inclusion proof and signed entry timestamp");
+    }
+    const receipt = {
+      checkpoint,
+      checkpoint_sha256: checkpointHash,
+      signature_base64: signature,
+      public_key_pem: REKOR_PUBLIC_KEY_PEM,
+      rekor_uuid: uuid,
+      rekor_url: `https://rekor.sigstore.dev/api/v1/log/entries/${uuid}`,
+      log_index: entry.logIndex,
+      log_id: entry.logID,
+      integrated_time: entry.integratedTime,
+      inclusion_proof_present: true,
+      signed_entry_timestamp_present: true,
+    };
+    const saved = await appendEvent(runId, "rekor_anchor", { receipt });
+    return { ...receipt, receipt_event_sequence: saved.sequence, receipt_event_hash: saved.event_hash };
   }
 
   if (op === "prepare_tool") {
