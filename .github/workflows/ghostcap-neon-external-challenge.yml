@@ -1,0 +1,92 @@
+name: GHOSTCAP Neon external infrastructure challenge
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_database_name:
+        description: "Type exactly ghostcap_validation to confirm the disposable Neon database"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ghostcap-neon-external-infrastructure-challenge
+  cancel-in-progress: false
+
+jobs:
+  external-neon-observer-signing-challenge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out reviewed GHOSTCAP source (pinned PR commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 75caa2ccc92220c937f5b9012094eac0c3399687
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL observer test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+          python -m pip install -e ".[postgres-observer]"
+
+      - name: Require the exact disposable database confirmation
+        env:
+          CONFIRMED_DATABASE: ${{ inputs.confirm_database_name }}
+        run: |
+          if [ "$CONFIRMED_DATABASE" != "ghostcap_validation" ]; then
+            echo "::error::This challenge is restricted to the dedicated ghostcap_validation database."
+            exit 1
+          fi
+
+      - name: Set short branch expiration
+        id: branch-expiration
+        run: |
+          echo "expires_at=$(date -u --date='+6 hours' +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+      - name: Create isolated Neon branch
+        id: neon
+        uses: neondatabase/create-branch-action@db56a9f8d1c823b4bf7f20a99f0147cf8268b315 # reviewed main commit 2026-10-14
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          branch_name: ghostcap-neon-${{ github.run_id }}-${{ github.run_attempt }}
+          parent_branch: br-soft-voice-bspu2ypy
+          database: ghostcap_validation
+          role: ghostcap_admin
+          ssl: verify-full
+          expires_at: ${{ steps.branch-expiration.outputs.expires_at }}
+
+      - name: Verify Neon branch and remote signer, then run external observer suite
+        env:
+          GHOSTCAP_TEST_POSTGRES_DSN: ${{ steps.neon.outputs.db_url }}
+          GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME: ${{ inputs.confirm_database_name }}
+          GHOSTCAP_REQUIRE_EXTERNAL_INFRA: "1"
+          GHOSTCAP_REMOTE_SIGNER_URL: https://ghostcap-external-signer.onrender.com
+          GHOSTCAP_REMOTE_SIGNER_AUTH_MODE: github_oidc
+          GHOSTCAP_REMOTE_SIGNER_OIDC_AUDIENCE: ghostcap-remote-signer-integration
+        run: |
+          python scripts/run_ghostcap_external_validation.py
+
+      - name: Delete isolated Neon branch
+        if: always() && steps.neon.outputs.branch_id != ''
+        uses: neondatabase/delete-branch-action@aed9ab1ec86e380312c7b0a9e29942e41349adf6 # reviewed main commit 2026-05-11
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch: ${{ steps.neon.outputs.branch_id }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+
+      - name: Record infrastructure boundary
+        if: always()
+        run: |
+          echo "The challenge uses a disposable Neon child branch and deletes it after the test."
+          echo "The separately deployed Render signer is authenticated with short-lived GitHub Actions OIDC."
+          echo "This test does not modify the Neon parent branch or certify all production side effects."
