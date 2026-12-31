@@ -1,0 +1,122 @@
+name: GHOSTCAP external infrastructure challenge
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_database_name:
+        description: Exact name of the disposable PostgreSQL database (the workflow refuses a mismatch)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  external-observer-signing-challenge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GHOSTCAP_TEST_POSTGRES_DSN: ${{ secrets.GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN }}
+      GHOSTCAP_REMOTE_SIGNER_URL: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_URL }}
+      GHOSTCAP_REMOTE_SIGNER_TOKEN: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_TOKEN }}
+      GHOSTCAP_REMOTE_SIGNER_KEY_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_KEY_ID }}
+      GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID }}
+      GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM }}
+      GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME: ${{ inputs.confirm_database_name }}
+      GHOSTCAP_REQUIRE_EXTERNAL_INFRA: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL observer test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+          python -m pip install -e ".[postgres-observer]"
+
+      - name: Verify isolated external PostgreSQL target
+        run: |
+          python - <<'PY'
+          import ipaddress
+          import os
+          import socket
+          import sys
+          from psycopg.conninfo import conninfo_to_dict
+          import psycopg
+
+          required = (
+              "GHOSTCAP_TEST_POSTGRES_DSN",
+              "GHOSTCAP_REMOTE_SIGNER_URL",
+              "GHOSTCAP_REMOTE_SIGNER_TOKEN",
+              "GHOSTCAP_REMOTE_SIGNER_KEY_ID",
+              "GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID",
+              "GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM",
+              "GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME",
+          )
+          missing = [name for name in required if not os.environ.get(name)]
+          if missing:
+              raise SystemExit("Missing required external-infrastructure secrets/inputs: " + ", ".join(missing))
+
+          params = conninfo_to_dict(os.environ["GHOSTCAP_TEST_POSTGRES_DSN"])
+          host = params.get("host")
+          if not host or host.lower() in {"localhost", "127.0.0.1", "::1"} or host.startswith("/"):
+              raise SystemExit("Refusing localhost, loopback or Unix-socket PostgreSQL targets")
+          addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, params.get("port") or 5432)})
+          if not addresses or all(ipaddress.ip_address(address).is_loopback for address in addresses):
+              raise SystemExit("PostgreSQL host resolves only to loopback addresses")
+          if not os.environ["GHOSTCAP_REMOTE_SIGNER_URL"].startswith("https://"):
+              raise SystemExit("The independently managed signing service must use HTTPS")
+
+          with psycopg.connect(os.environ["GHOSTCAP_TEST_POSTGRES_DSN"]) as db:
+              current = db.execute(
+                  """
+                  SELECT current_database(), current_user,
+                         current_setting('server_version_num')::integer,
+                         (SELECT rolsuper OR rolcreaterole FROM pg_catalog.pg_roles
+                           WHERE rolname = current_user),
+                         has_schema_privilege(current_user, 'public', 'CREATE'),
+                         (SELECT count(*) FROM pg_catalog.pg_class AS c
+                           JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                          WHERE n.nspname = 'public'
+                            AND c.relkind IN ('r','p','v','m','S','f')),
+                         (SELECT count(*) FROM pg_catalog.pg_roles
+                           WHERE rolname IN ('ghostcap_app','ghostcap_observer'))
+                  """
+              ).fetchone()
+          db_name, user, version, can_manage_roles, can_create_public, relation_count, role_count = current
+          if db_name != os.environ["GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME"]:
+              raise SystemExit("Database name does not exactly match the manual confirmation input")
+          if version < 160000:
+              raise SystemExit("External PostgreSQL target must be version 16 or newer")
+          if not can_manage_roles or not can_create_public:
+              raise SystemExit("Database credential must manage the two sandbox roles and create objects in public")
+          if relation_count or role_count:
+              raise SystemExit("Refusing a non-empty public schema or pre-existing ghostcap_app/ghostcap_observer roles; use a fresh disposable database")
+          print("External target verified:", {
+              "database": db_name,
+              "database_role": user,
+              "postgres_version_num": version,
+              "host_addresses": addresses,
+              "public_relations_before_test": relation_count,
+              "sandbox_roles_before_test": role_count,
+              "signer_host": __import__("urllib.parse", fromlist=["urlparse"]).urlparse(
+                  os.environ["GHOSTCAP_REMOTE_SIGNER_URL"]
+              ).hostname,
+          })
+          PY
+
+      - name: Run the PostgreSQL observer against external PostgreSQL and signer services
+        run: |
+          python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
+
+      - name: Record infrastructure boundary
+        if: always()
+        run: |
+          echo "This run validates the configured external PostgreSQL endpoint and separately managed HTTPS signer."
+          echo "The test suite creates public GHOSTCAP sandbox objects and roles in the confirmed disposable database."
+          echo "Retain the workflow result and remove the disposable database after review."
