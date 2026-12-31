@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import socket
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -63,7 +64,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         cls.signer_log_path = Path(cls.temp_dir.name) / "signing-service.log"
         with cls.signer_log_path.open("w", encoding="utf-8") as signer_log:
             cls.signer_process = subprocess.Popen(
-                [
+                cls.signer_run_prefix + [
                     sys.executable,
                     "-m",
                     "ghostcap_v06.signing_service",
@@ -172,6 +173,25 @@ class PostgresObserverProcessTests(unittest.TestCase):
             if os.name == "posix":
                 key_path.chmod(0o600)
             cls.observer_key_path = key_path
+            cls.signer_run_prefix = []
+            cls.signer_isolated_uid = False
+            # GitHub-hosted Linux runners permit passwordless sudo. When
+            # available, make the signer key readable only by the unprivileged
+            # nobody account and launch the signer under that distinct UID.
+            # Local developer machines without sudo retain process separation
+            # but do not claim OS-user isolation.
+            if os.name == "posix" and shutil.which("sudo"):
+                chown = subprocess.run(
+                    ["sudo", "-n", "chown", "nobody", str(key_path)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    text=True,
+                )
+                if chown.returncode == 0:
+                    os.chmod(cls.temp_dir.name, 0o755)
+                    cls.signer_run_prefix = ["sudo", "-n", "-E", "-u", "nobody", "--"]
+                    cls.signer_isolated_uid = True
             cls.signer_port = cls._free_loopback_port()
             cls.signer_url = f"http://127.0.0.1:{cls.signer_port}"
             cls.signer_token = "signer-test-token-" + ("s" * 40)
