@@ -32,6 +32,7 @@ on:
   pull_request:
     paths:
       - "integrations/openai_agents_sdk_reference/**"
+      - "witness-vercel/**"
       - "ghostcap_v06/capture_validation_v07.py"
       - "ghostcap_v06/__init__.py"
       - "tests/test_capture_validation_v07.py"
@@ -208,3 +209,22 @@ jobs:
           path: artifacts/ghostcap_live_runtime_v4_postmortem.json
           if-no-files-found: warn
           retention-days: 30
+
+  witness-service-build:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/ghostcap-independent-witness-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build independently hosted witness service
+        working-directory: witness-vercel
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
