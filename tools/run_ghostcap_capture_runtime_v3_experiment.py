@@ -32,13 +32,13 @@ from agents.tool_context import ToolContext
 from ghostcap_v06 import evaluate, evaluate_capture_v07
 from integrations.openai_agents_sdk_reference.gateway import canonical_digest, canonical_json
 from integrations.openai_agents_sdk_reference.reference import (
-    VercelWitnessClient,
     EvidenceHooks,
     HarnessContext,
     RemoteStubModel,
     build_capture_validation_evidence,
     reconcile_capture,
 )
+from integrations.openai_agents_sdk_reference.witness_client import VercelWitnessClient
 
 
 TRUST_POLICY = {
@@ -163,7 +163,7 @@ def _contract(workflow: str, config: dict[str, Any]) -> dict[str, Any]:
 
 async def _run_workflow(gateway: VercelWitnessClient, workflow: str) -> dict[str, Any]:
     config = WORKFLOWS[workflow]
-    run_id = f"ghostcap-v2-{workflow}-{uuid.uuid4().hex}"
+    run_id = f"ghostcap-v3-{workflow}-{uuid.uuid4().hex}"
     context = HarnessContext(
         run_id=run_id,
         gateway=gateway,
@@ -171,7 +171,7 @@ async def _run_workflow(gateway: VercelWitnessClient, workflow: str) -> dict[str
     )
     model = RemoteStubModel(context)
     agent = Agent(
-        name=f"GHOSTCAP v2 {workflow} reference agent",
+        name=f"GHOSTCAP v3 {workflow} reference agent",
         instructions=(
             "Use the provided synthetic workflow tool exactly once. "
             "Do not claim an external message, file, calendar event, or order was changed."
