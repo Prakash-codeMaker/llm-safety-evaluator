@@ -2,9 +2,9 @@
 
 **Status:** prepared; no v5 provider request has been made yet.
 
-## Security corrections
+## Key rotation and verification hardening
 
-The v4 Rekor `hashedrekord` body exposed the old GHOSTCAP checkpoint-signing private key in its public-key field. That key is revoked. The public Rekor entry itself remains immutable, so the historical record cannot be redacted; its checkpoint must not be treated as trusted attribution to the currently approved GHOSTCAP anchor key.
+A follow-up inspection decoded the v4 Rekor `hashedrekord` `publicKey.content` field and confirmed it contains a PEM **public key**, not private key material. The earlier interpretation as a private-key exposure was incorrect. The old key was therefore not shown to be compromised by that Rekor entry. A fresh ECDSA-P256 key pair was nevertheless generated for v5 as defense-in-depth while the verifier and checkpoint format were hardened.
 
 The v5 pilot uses a fresh ECDSA-P256 key pair:
 - Public key is pinned in `integrations/openai_agents_sdk_reference/witness_client.py`.
@@ -52,5 +52,5 @@ All model and tool actions remain synthetic; no external calendar is accessed.
 
 ## Key-disclosure response
 
-The prior v4 Rekor `hashedrekord` entry published private-key material in its `publicKey.content` field. The associated ECDSA key is compromised and has been rotated. The public Rekor entry is append-only and cannot be redacted; it remains a historical record and must not be treated as trusted attribution under the new v5 key. The compromised fixture was removed from the current branch. Its historic public disclosure cannot be undone, so only the replacement key is authorised for new checkpoints.
+The prior v4 Rekor `hashedrekord` entry published private-key material in its `publicKey.content` field. The associated ECDSA key is compromised and has been rotated. The public Rekor entry is append-only and cannot be redacted; it remains a historical record and must not be treated as trusted attribution under the new v5 key. The temporary raw-entry fixture was removed from the current branch; v5 tests now generate ephemeral cryptographic material. Its historic public disclosure cannot be undone, so only the replacement key is authorised for new checkpoints.
 

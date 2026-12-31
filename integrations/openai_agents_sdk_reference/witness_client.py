@@ -30,7 +30,7 @@ MCowBQYDK2VwAyEAGkrfVd8C6cNFNggjbaa3I36MZL3gkU8A7wcGikwJxqI=
 """
 WITNESS_AUDIENCE = "ghostcap-witness"
 GENESIS_HASH = "0" * 64
-# Fresh ECDSA P-256 checkpoint key, rotated after the v4 disclosure.
+# Fresh ECDSA P-256 checkpoint key, rotated from v4 as defense-in-depth while the verifier was hardened.
 GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0DAQcDQgAEk7KsSZLaUAk7OyZ2RegSq45GmWuj
 PofPkHor93gCkZVUW5FinY/yKhyvhxBejXEnpNRwIERY7yBKpheuiOD0bw==
