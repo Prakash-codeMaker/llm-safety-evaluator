@@ -83,11 +83,26 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $function$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'GHOSTCAP observer identity records are retained; revoke and replace instead';
+    END IF;
+
     IF TG_OP = 'INSERT' THEN
         IF NOT NEW.enabled OR NEW.revoked_at IS NOT NULL THEN
             RAISE EXCEPTION 'new GHOSTCAP observer identities must start enabled and unrevoked';
         END IF;
         RETURN NEW;
+    END IF;
+
+    -- A registry row is a permanent identity record, not a mutable alias.
+    -- Moving its key or database binding would otherwise free the old key for
+    -- accidental re-registration after revocation.
+    IF NEW.observer_id IS DISTINCT FROM OLD.observer_id
+       OR NEW.state_instance_id IS DISTINCT FROM OLD.state_instance_id
+       OR NEW.database_name IS DISTINCT FROM OLD.database_name
+       OR NEW.database_role IS DISTINCT FROM OLD.database_role
+       OR NEW.registered_at IS DISTINCT FROM OLD.registered_at THEN
+        RAISE EXCEPTION 'GHOSTCAP observer identity fields are immutable; register a new state-instance ID';
     END IF;
 
     IF OLD.revoked_at IS NOT NULL THEN
@@ -114,7 +129,7 @@ $function$;
 DROP TRIGGER IF EXISTS ghostcap_observer_instance_revocation_guard
     ON public.ghostcap_observer_instances;
 CREATE TRIGGER ghostcap_observer_instance_revocation_guard
-BEFORE INSERT OR UPDATE ON public.ghostcap_observer_instances
+BEFORE INSERT OR UPDATE OR DELETE ON public.ghostcap_observer_instances
 FOR EACH ROW
 EXECUTE FUNCTION public.ghostcap_guard_observer_instance_revocation();
 
