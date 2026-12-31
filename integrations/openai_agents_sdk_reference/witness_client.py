@@ -356,13 +356,15 @@ class VercelWitnessClient:
         receipt["inclusion_proof_present"] = True
         receipt["signed_entry_timestamp_present"] = True
 
-    def get_evidence(self, run_id: str) -> dict[str, Any]:
+    def get_evidence(self, run_id: str, *, require_rekor: bool = True) -> dict[str, Any]:
         evidence = self._operate("evidence", run_id=run_id)
         self._verify_audit_chain(run_id, evidence)
         audit_events = evidence.get("audit_events")
         if not isinstance(audit_events, list):
             raise RuntimeError("witness evidence omitted the audit event chain")
-        self._verify_rekor_anchor(run_id, audit_events)
+        if require_rekor:
+            self._verify_rekor_anchor(run_id, audit_events)
+            evidence["rekor_anchor_verified"] = True
         integrity = evidence.get("audit_integrity")
         if not isinstance(integrity, dict):
             raise RuntimeError("witness evidence omitted audit integrity status")

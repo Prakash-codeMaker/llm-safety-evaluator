@@ -22,10 +22,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from agents import ModelResponse
+from agents import ModelResponse, ModelTracing, Usage
 from agents.model_settings import ModelSettings
-from agents.usage import Usage
-from agents.tracing import ModelTracing
 
 from ghostcap_v06 import evaluate, evaluate_capture_v07
 from integrations.openai_agents_sdk_reference.gateway import canonical_digest, canonical_json
