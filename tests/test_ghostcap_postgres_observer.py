@@ -393,7 +393,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             )
             source = db.execute(
                 """
-                SELECT database_name, database_role, enabled
+                SELECT database_name, database_role, enabled, revoked_at
                   FROM public.ghostcap_observer_instances
                  WHERE observer_id = %s AND state_instance_id = %s
                  FOR UPDATE
@@ -1527,7 +1527,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 """
             ).fetchone()
 
-        self.assertEqual(registered, (database_name, "ghostcap_observer", True))
+        self.assertEqual(registered, (database_name, "ghostcap_observer", True, None))
         self.assertEqual(anchor[0], "active")
         self.assertEqual(int(anchor[1]), 0)
         self.assertEqual(privileges, (True, True, False))
@@ -1544,6 +1544,394 @@ class PostgresObserverProcessTests(unittest.TestCase):
             restarted._read_run_anchor(run_id)["status"],
             "active",
         )
+
+    def test_legacy_registry_backup_upgrade_rolls_back_atomically_then_recovers(self):
+        state_path = Path(self.temp_dir_run.name) / "legacy-registry-state.sqlite3"
+        observer_id = "legacy-registry-upgrade-observer"
+        instance_id = self._register_observer_instance(observer_id, state_path)
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=state_path,
+            state_instance_id=instance_id,
+        )
+        run_id = "legacy-registry-upgrade-active-run"
+        observer.begin_run(run_id=run_id)
+
+        # Simulate restoring a pre-revocation database backup: the identity
+        # registry has no revoked_at column or revocation trigger, and the row
+        # is disabled using the legacy enabled flag.
+        with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute(
+                """
+                DROP TRIGGER IF EXISTS ghostcap_observer_instance_revocation_guard
+                    ON public.ghostcap_observer_instances
+                """
+            )
+            db.execute(
+                "DROP FUNCTION IF EXISTS public.ghostcap_guard_observer_instance_revocation()"
+            )
+            db.execute(
+                """
+                ALTER TABLE public.ghostcap_observer_instances
+                    DROP CONSTRAINT IF EXISTS ghostcap_observer_instances_revocation_consistent
+                """
+            )
+            db.execute(
+                "ALTER TABLE public.ghostcap_observer_instances DROP COLUMN IF EXISTS revoked_at"
+            )
+            db.execute(
+                """
+                UPDATE public.ghostcap_observer_instances
+                   SET enabled = FALSE
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            )
+
+            # Force a deterministic failure late in the migration, after it
+            # adds/backfills the new column and installs the revocation guard.
+            db.execute(
+                """
+                CREATE FUNCTION public.ghostcap_finalize_run(TEXT, TEXT, BIGINT, BIGINT)
+                RETURNS BIGINT LANGUAGE SQL IMMUTABLE AS 'SELECT $3'
+                """
+            )
+            db.execute(
+                """
+                CREATE VIEW public.ghostcap_legacy_finalizer_dependency AS
+                SELECT public.ghostcap_finalize_run('legacy', 'trace', 1, 1) AS value
+                """
+            )
+
+        migration = (ROOT / "sql" / "ghostcap-observer-run-anchors.sql").read_text(
+            encoding="utf-8"
+        )
+        with self.assertRaises(self.psycopg.errors.DependentObjectsStillExist):
+            with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+                db.execute(migration, prepare=False)
+
+        # PostgreSQL's transaction boundary must roll back every partial DDL
+        # and data change from the failed migration.
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            has_revoked_at = db.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'public'
+                       AND table_name = 'ghostcap_observer_instances'
+                       AND column_name = 'revoked_at'
+                )
+                """
+            ).fetchone()[0]
+            still_disabled = db.execute(
+                """
+                SELECT enabled FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            ).fetchone()[0]
+            anchor = db.execute(
+                """
+                SELECT status, call_count
+                  FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s AND run_id = %s
+                """,
+                (observer_id, instance_id, run_id),
+            ).fetchone()
+        self.assertFalse(has_revoked_at)
+        self.assertFalse(still_disabled)
+        self.assertEqual(anchor, ("active", 0))
+
+        # Remove the deliberate dependency, rerun the complete migration, and
+        # confirm the restored legacy disabled identity is conservatively
+        # backfilled as terminally revoked without losing run anchors.
+        with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute("DROP VIEW public.ghostcap_legacy_finalizer_dependency")
+            db.execute(
+                "DROP FUNCTION public.ghostcap_finalize_run(TEXT, TEXT, BIGINT, BIGINT)"
+            )
+            db.execute(migration, prepare=False)
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            revoked = db.execute(
+                """
+                SELECT enabled, revoked_at
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            ).fetchone()
+            retained_anchor = db.execute(
+                """
+                SELECT status, call_count
+                  FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s AND run_id = %s
+                """,
+                (observer_id, instance_id, run_id),
+            ).fetchone()
+        self.assertFalse(revoked[0])
+        self.assertIsNotNone(revoked[1])
+        self.assertEqual(retained_anchor, ("active", 0))
+
+        with self.assertRaisesRegex(
+            self.psycopg.errors.RaiseException, "permanently revoked"
+        ):
+            with self.psycopg.connect(ADMIN_DSN) as db:
+                db.execute(
+                    """
+                    UPDATE public.ghostcap_observer_instances
+                       SET enabled = TRUE
+                     WHERE observer_id = %s AND state_instance_id = %s
+                    """,
+                    (observer_id, instance_id),
+                )
+
+    def test_owner_rotation_and_revocation_serialize_safely(self):
+        def wait_for_lock_waiter(mode: str) -> bool:
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                with self.psycopg.connect(ADMIN_DSN) as db:
+                    waiting = db.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1
+                              FROM pg_catalog.pg_locks AS locks
+                              JOIN pg_catalog.pg_class AS relation
+                                ON relation.oid = locks.relation
+                              JOIN pg_catalog.pg_namespace AS namespace
+                                ON namespace.oid = relation.relnamespace
+                             WHERE namespace.nspname = 'public'
+                               AND relation.relname = 'ghostcap_observer_instances'
+                               AND locks.mode = %s
+                               AND NOT locks.granted
+                        )
+                        """,
+                        (mode,),
+                    ).fetchone()[0]
+                if waiting:
+                    return True
+                time.sleep(0.01)
+            return False
+
+        # Case one: revocation obtains its row/table lock first. Rotation must
+        # wait, then refuse the now-disabled source without creating a target.
+        first_path = Path(self.temp_dir_run.name) / "race-revoke-first.sqlite3"
+        first_observer_id = "rotation-revocation-race-first"
+        first_old_id = "race-first-v1"
+        first_new_id = "race-first-v2"
+        self._register_observer_instance(first_observer_id, first_path, first_old_id)
+        first_observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=first_observer_id,
+            state_database_path=first_path,
+            state_instance_id=first_old_id,
+        )
+        first_observer.begin_run(run_id="race-revoke-first-run")
+        revoke_updated = threading.Event()
+        allow_revoke_commit = threading.Event()
+        rotation_started = threading.Event()
+        race_errors: list[BaseException] = []
+
+        def revoke_first() -> None:
+            try:
+                with self.psycopg.connect(ADMIN_DSN) as db:
+                    db.execute(
+                        """
+                        UPDATE public.ghostcap_observer_instances
+                           SET enabled = FALSE
+                         WHERE observer_id = %s AND state_instance_id = %s
+                        """,
+                        (first_observer_id, first_old_id),
+                    )
+                    revoke_updated.set()
+                    if not allow_revoke_commit.wait(8.0):
+                        raise TimeoutError("revocation test transaction was not released")
+            except BaseException as exc:
+                race_errors.append(exc)
+
+        def rotate_after_revoke() -> None:
+            rotation_started.set()
+            try:
+                self._rotate_observer_state_instance(
+                    first_observer_id, first_old_id, first_new_id
+                )
+            except BaseException as exc:
+                race_errors.append(exc)
+
+        revoke_thread = threading.Thread(target=revoke_first, daemon=True)
+        rotate_thread = threading.Thread(target=rotate_after_revoke, daemon=True)
+        revoke_thread.start()
+        self.assertTrue(revoke_updated.wait(5.0))
+        rotate_thread.start()
+        self.assertTrue(rotation_started.wait(2.0))
+        waiter_found = wait_for_lock_waiter("AccessExclusiveLock")
+        allow_revoke_commit.set()
+        revoke_thread.join(8.0)
+        rotate_thread.join(8.0)
+        self.assertTrue(waiter_found, "rotation did not wait behind the owner revocation transaction")
+        self.assertFalse(revoke_thread.is_alive())
+        self.assertFalse(rotate_thread.is_alive())
+        self.assertEqual(len(race_errors), 1, race_errors)
+        self.assertIsInstance(race_errors[0], ValueError)
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            first_rows = db.execute(
+                """
+                SELECT state_instance_id, enabled, revoked_at
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s
+                 ORDER BY state_instance_id
+                """,
+                (first_observer_id,),
+            ).fetchall()
+            first_anchor = db.execute(
+                """
+                SELECT state_instance_id, status
+                  FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND run_id = 'race-revoke-first-run'
+                """,
+                (first_observer_id,),
+            ).fetchone()
+        self.assertEqual(len(first_rows), 1)
+        self.assertEqual(first_rows[0][0], first_old_id)
+        self.assertFalse(first_rows[0][1])
+        self.assertIsNotNone(first_rows[0][2])
+        self.assertEqual(first_anchor, (first_old_id, "active"))
+
+        # Case two: rotation holds its exclusive table locks first. A concurrent
+        # revocation waits, then can only re-assert the old row's terminal state;
+        # the newly registered identity and moved anchors stay enabled/intact.
+        second_path = Path(self.temp_dir_run.name) / "race-rotate-first.sqlite3"
+        second_observer_id = "rotation-revocation-race-rotate-first"
+        second_old_id = "race-rotate-v1"
+        second_new_id = "race-rotate-v2"
+        self._register_observer_instance(second_observer_id, second_path, second_old_id)
+        second_observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=second_observer_id,
+            state_database_path=second_path,
+            state_instance_id=second_old_id,
+        )
+        second_observer.begin_run(run_id="race-rotate-first-run")
+        rotation_written = threading.Event()
+        allow_rotation_commit = threading.Event()
+        revoke_started = threading.Event()
+        revoke_results: list[int] = []
+        rotation_errors: list[BaseException] = []
+
+        def rotate_first() -> None:
+            try:
+                with self.psycopg.connect(ADMIN_DSN) as db:
+                    db.execute(
+                        "LOCK TABLE public.ghostcap_observer_instances IN ACCESS EXCLUSIVE MODE"
+                    )
+                    db.execute(
+                        "LOCK TABLE public.ghostcap_observer_run_anchors IN ACCESS EXCLUSIVE MODE"
+                    )
+                    source = db.execute(
+                        """
+                        SELECT database_name, database_role, enabled
+                          FROM public.ghostcap_observer_instances
+                         WHERE observer_id = %s AND state_instance_id = %s
+                         FOR UPDATE
+                        """,
+                        (second_observer_id, second_old_id),
+                    ).fetchone()
+                    if source is None or not source[2]:
+                        raise ValueError("rotation source unexpectedly disabled")
+                    db.execute(
+                        """
+                        INSERT INTO public.ghostcap_observer_instances
+                            (observer_id, state_instance_id, database_name, database_role, enabled)
+                        VALUES (%s, %s, %s, %s, TRUE)
+                        """,
+                        (second_observer_id, second_new_id, source[0], source[1]),
+                    )
+                    db.execute(
+                        """
+                        UPDATE public.ghostcap_observer_run_anchors
+                           SET state_instance_id = %s
+                         WHERE observer_id = %s AND state_instance_id = %s
+                        """,
+                        (second_new_id, second_observer_id, second_old_id),
+                    )
+                    db.execute(
+                        """
+                        UPDATE public.ghostcap_observer_instances
+                           SET enabled = FALSE
+                         WHERE observer_id = %s AND state_instance_id = %s
+                        """,
+                        (second_observer_id, second_old_id),
+                    )
+                    rotation_written.set()
+                    if not allow_rotation_commit.wait(8.0):
+                        raise TimeoutError("rotation test transaction was not released")
+            except BaseException as exc:
+                rotation_errors.append(exc)
+
+        def revoke_after_rotation() -> None:
+            try:
+                revoke_started.set()
+                with self.psycopg.connect(ADMIN_DSN) as db:
+                    count = db.execute(
+                        """
+                        UPDATE public.ghostcap_observer_instances
+                           SET enabled = FALSE
+                         WHERE observer_id = %s AND state_instance_id = %s
+                        """,
+                        (second_observer_id, second_old_id),
+                    ).rowcount
+                    revoke_results.append(count)
+            except BaseException as exc:
+                rotation_errors.append(exc)
+
+        rotation_thread = threading.Thread(target=rotate_first, daemon=True)
+        revoke_thread_2 = threading.Thread(target=revoke_after_rotation, daemon=True)
+        rotation_thread.start()
+        self.assertTrue(rotation_written.wait(5.0))
+        revoke_thread_2.start()
+        self.assertTrue(revoke_started.wait(2.0))
+        waiter_found = wait_for_lock_waiter("RowExclusiveLock")
+        allow_rotation_commit.set()
+        rotation_thread.join(8.0)
+        revoke_thread_2.join(8.0)
+        self.assertTrue(waiter_found, "revocation did not wait behind the owner rotation transaction")
+        self.assertFalse(rotation_thread.is_alive())
+        self.assertFalse(revoke_thread_2.is_alive())
+        self.assertEqual(rotation_errors, [], rotation_errors)
+        self.assertEqual(revoke_results, [1])
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            second_rows = db.execute(
+                """
+                SELECT state_instance_id, enabled, revoked_at
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s
+                 ORDER BY state_instance_id
+                """,
+                (second_observer_id,),
+            ).fetchall()
+            second_anchor = db.execute(
+                """
+                SELECT state_instance_id, status
+                  FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND run_id = 'race-rotate-first-run'
+                """,
+                (second_observer_id,),
+            ).fetchone()
+        self.assertEqual(
+            second_rows,
+            [(second_old_id, False, second_rows[0][2]), (second_new_id, True, None)],
+        )
+        self.assertIsNotNone(second_rows[0][2])
+        self.assertEqual(second_anchor, (second_new_id, "active"))
 
     def test_disabled_identity_blocks_startup_and_active_run_progress(self):
         state_path = Path(self.temp_dir_run.name) / "revoked-observer-state.sqlite3"
@@ -1705,6 +2093,34 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 (observer_id, instance_id),
             ).fetchone()
         self.assertEqual(current, (False, revoked_at))
+
+        # A revoked row cannot be moved to a different key, which would free
+        # the original key for a new registration and bypass terminal revocation.
+        with self.assertRaisesRegex(
+            self.psycopg.errors.RaiseException, "identity fields are immutable"
+        ):
+            with self.psycopg.connect(ADMIN_DSN) as db:
+                db.execute(
+                    """
+                    UPDATE public.ghostcap_observer_instances
+                       SET state_instance_id = 'reused-after-revocation'
+                     WHERE observer_id = %s AND state_instance_id = %s
+                    """,
+                    (observer_id, instance_id),
+                )
+
+        # Registry history is retained; deletion cannot erase the revocation.
+        with self.assertRaisesRegex(
+            self.psycopg.errors.RaiseException, "records are retained"
+        ):
+            with self.psycopg.connect(ADMIN_DSN) as db:
+                db.execute(
+                    """
+                    DELETE FROM public.ghostcap_observer_instances
+                     WHERE observer_id = %s AND state_instance_id = %s
+                    """,
+                    (observer_id, instance_id),
+                )
 
         # A restarted observer cannot resume the old identity. A replacement
         # requires a fresh owner-approved state-instance ID and state file.
