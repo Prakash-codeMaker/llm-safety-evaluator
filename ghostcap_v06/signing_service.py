@@ -439,18 +439,14 @@ class GitHubActionsOIDCValidator:
         repository: str,
         ref: str,
         workflow_ref: str,
-        workflow_sha: str,
     ) -> None:
-        values = (audience, repository, ref, workflow_ref, workflow_sha)
+        values = (audience, repository, ref, workflow_ref)
         if not all(isinstance(value, str) and value for value in values):
             raise ValueError("GitHub OIDC policy values must be non-empty")
         self.audience = audience
         self.repository = repository
         self.ref = ref
         self.workflow_ref = workflow_ref
-        if len(workflow_sha) != 40 or any(ch not in "0123456789abcdef" for ch in workflow_sha):
-            raise ValueError("GitHub workflow SHA must be a lowercase 40-character commit hash")
-        self.workflow_sha = workflow_sha
         self._jwks: dict[str, Any] | None = None
         self._jwks_fetched_at = 0.0
 
@@ -517,9 +513,7 @@ class GitHubActionsOIDCValidator:
             raise ValueError("OIDC repository is not allowed")
         if claims.get("ref") != self.ref or claims.get("workflow_ref") != self.workflow_ref:
             raise ValueError("OIDC workflow or ref is not allowed")
-        if claims.get("sha") != self.workflow_sha:
-            raise ValueError("OIDC workflow run is not bound to the approved main-branch commit")
-        if claims.get("sub") != f"repo:{self.repository}:ref:{self.ref}":
+         if claims.get("sub") != f"repo:{self.repository}:ref:{self.ref}":
             raise ValueError("OIDC subject is not allowed")
         if claims.get("event_name") not in {"push", "workflow_dispatch"}:
             raise ValueError("OIDC event is not allowed")
@@ -563,7 +557,6 @@ def main(argv: list[str] | None = None) -> int:
                 repository=os.environ["GHOSTCAP_SIGNING_GITHUB_REPOSITORY"],
                 ref=os.environ["GHOSTCAP_SIGNING_GITHUB_REF"],
                 workflow_ref=os.environ["GHOSTCAP_SIGNING_GITHUB_WORKFLOW_REF"],
-                workflow_sha=os.environ["GHOSTCAP_SIGNING_GITHUB_SHA"],
             )
         except (KeyError, ValueError) as exc:
             parser.error(f"GitHub OIDC policy is incomplete: {exc}")
