@@ -117,7 +117,7 @@ jobs:
         run: python -m unittest tests.test_ghostcap_remote_witness -v
       - name: Run separately hosted signed-witness 36-case experiment
         env:
-          GHOSTCAP_WITNESS_URL: https://ghostcap-independent-witness-git-fe-8aec90-im-prakashs-projects.vercel.app
+          GHOSTCAP_WITNESS_URL: https://ghostcap-independent-witness-2i20axbed-im-prakashs-projects.vercel.app
         run: |
           python tools/run_ghostcap_capture_runtime_v3_experiment.py \
             --manifest experiments/ghostcap_capture_runtime_v3_manifest.json \
