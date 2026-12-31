@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.capture_service import CaptureConflict, CaptureLedger, score_consumed_evidence
 from ghostcap_v06.postgres_observer import ObserverError, PostgresEffectObserver, PostgresObserverClient
+from ghostcap_v06.signing_service import RemoteEd25519SignerClient
 
 
 ADMIN_DSN = os.environ.get("GHOSTCAP_TEST_POSTGRES_DSN")
@@ -49,6 +50,51 @@ def _key_pair() -> tuple[bytes, bytes]:
 
 class PostgresObserverProcessTests(unittest.TestCase):
     @classmethod
+    def _free_loopback_port(cls) -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            return int(listener.getsockname()[1])
+
+    @classmethod
+    def _start_local_signer(cls) -> None:
+        if cls.remote_signer_mode:
+            raise RuntimeError("cannot restart an externally managed signing service from this test")
+        cls.signer_log_path = Path(cls.temp_dir.name) / "signing-service.log"
+        with cls.signer_log_path.open("w", encoding="utf-8") as signer_log:
+            cls.signer_process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "ghostcap_v06.signing_service",
+                    "--host", "127.0.0.1",
+                    "--port", str(cls.signer_port),
+                ],
+                cwd=str(ROOT),
+                env=cls.signer_env,
+                stdout=signer_log,
+                stderr=subprocess.STDOUT,
+            )
+        client = RemoteEd25519SignerClient(
+            cls.signer_url,
+            cls.signer_token,
+            key_id=cls.observer_key_id,
+            observer_id=cls.observer_id,
+            timeout=1,
+        )
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if cls.signer_process.poll() is not None:
+                diagnostic = cls.signer_log_path.read_text(encoding="utf-8", errors="replace")
+                raise RuntimeError("signing service exited during startup; log:\\n" + diagnostic)
+            try:
+                client.health()
+                return
+            except Exception:
+                time.sleep(0.2)
+        cls.signer_process.terminate()
+        raise RuntimeError("remote signing service did not become healthy")
+
+    @classmethod
     def setUpClass(cls) -> None:
         if not ADMIN_DSN:
             raise unittest.SkipTest("GHOSTCAP_TEST_POSTGRES_DSN is not set")
@@ -60,40 +106,116 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
         cls.psycopg = psycopg
         params = conninfo_to_dict(ADMIN_DSN)
+        remote_values = {
+            "url": os.getenv("GHOSTCAP_REMOTE_SIGNER_URL"),
+            "token": os.getenv("GHOSTCAP_REMOTE_SIGNER_TOKEN"),
+            "key_id": os.getenv("GHOSTCAP_REMOTE_SIGNER_KEY_ID"),
+            "observer_id": os.getenv("GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID"),
+            "public_key": os.getenv("GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM"),
+        }
+        configured_remote = [value is not None for value in remote_values.values()]
+        if any(configured_remote) and not all(configured_remote):
+            raise RuntimeError("remote signer configuration is partial; all five GHOSTCAP_REMOTE_SIGNER_* values are required")
+        cls.remote_signer_mode = all(configured_remote)
+        if os.getenv("GHOSTCAP_REQUIRE_EXTERNAL_INFRA") == "1":
+            if not cls.remote_signer_mode:
+                raise RuntimeError("external infrastructure mode requires the independently managed remote signer and pinned public key")
+            host = params.get("host")
+            if not host or host.lower() in {"localhost", "127.0.0.1", "::1"} or host.startswith("/"):
+                raise RuntimeError("external infrastructure mode refuses localhost, loopback and Unix-socket PostgreSQL targets")
+            confirmation = os.getenv("GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME")
+            if not confirmation:
+                raise RuntimeError("set GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME to the exact disposable database name")
+            with psycopg.connect(ADMIN_DSN) as external_db:
+                if external_db.info.dbname != confirmation:
+                    raise RuntimeError(
+                        "external PostgreSQL database name does not match GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME"
+                    )
+
         cls.app_dsn = make_conninfo(**{**params, "user": "ghostcap_app", "password": "ghostcap-app-test"})
         cls.observer_dsn = make_conninfo(
             **{**params, "user": "ghostcap_observer", "password": "ghostcap-observer-test"}
         )
-        cls._prepare_database()
 
-        cls.observer_private_key, cls.observer_public_key = _key_pair()
+        # The local private key remains available only to direct in-process
+        # unit scenarios. The separately launched observer process receives
+        # only a remote signer URL and its API token.
+        cls.local_observer_private_key, local_observer_public_key = _key_pair()
         cls.capture_private_key, cls.capture_public_key = _key_pair()
         cls.capture_key_id = "capture-ledger-ci-v1"
-        cls.observer_key_id = "postgres-orders-observer-ci-v1"
-        cls.observer_id = "postgres-orders-observer-process"
-
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="ghostcap-pg-observer-")
-        key_path = Path(cls.temp_dir.name) / "observer-ed25519.pem"
-        key_path.write_bytes(cls.observer_private_key)
-        if os.name == "posix":
-            key_path.chmod(0o600)
-        cls.observer_key_path = key_path
+
+        if cls.remote_signer_mode:
+            cls.observer_key_id = remote_values["key_id"]
+            cls.observer_id = remote_values["observer_id"]
+            cls.observer_public_key = remote_values["public_key"].encode("utf-8")
+            try:
+                public_key = serialization.load_pem_public_key(cls.observer_public_key)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM is not valid PEM") from exc
+            if not hasattr(public_key, "verify"):
+                raise RuntimeError("remote signer public key is not a supported Ed25519 key")
+            cls.observer_private_key = cls.local_observer_private_key
+            cls.signer_url = remote_values["url"]
+            cls.signer_token = remote_values["token"]
+            cls.signer_process = None
+        else:
+            cls.observer_private_key, cls.observer_public_key = (
+                cls.local_observer_private_key,
+                local_observer_public_key,
+            )
+            cls.observer_key_id = "postgres-orders-observer-ci-v1"
+            cls.observer_id = "postgres-orders-observer-process"
+            key_path = Path(cls.temp_dir.name) / "signer-ed25519.pem"
+            key_path.write_bytes(cls.observer_private_key)
+            if os.name == "posix":
+                key_path.chmod(0o600)
+            cls.observer_key_path = key_path
+            cls.signer_port = cls._free_loopback_port()
+            cls.signer_url = f"http://127.0.0.1:{cls.signer_port}"
+            cls.signer_token = "signer-test-token-" + ("s" * 40)
+            cls.signer_env = os.environ.copy()
+            cls.signer_env.pop("GHOSTCAP_TEST_POSTGRES_DSN", None)
+            cls.signer_env.update({
+                "GHOSTCAP_SIGNING_PRIVATE_KEY_FILE": str(key_path),
+                "GHOSTCAP_SIGNING_KEY_ID": cls.observer_key_id,
+                "GHOSTCAP_SIGNING_OBSERVER_ID": cls.observer_id,
+                "GHOSTCAP_SIGNING_BEARER_TOKEN": cls.signer_token,
+            })
+
+        # The external mode is deliberately destructive: it drops/recreates
+        # public sandbox tables and test roles. The exact database-name
+        # confirmation above is mandatory before any DDL is issued.
+        cls._prepare_database()
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", 0))
             cls.port = listener.getsockname()[1]
         cls.token = "observer-test-token-" + ("x" * 40)
         cls.observer_state_db_path = Path(cls.temp_dir.name) / "observer-state.sqlite3"
-        cls._register_observer_instance(
-            cls.observer_id, cls.observer_state_db_path
-        )
+        cls._register_observer_instance(cls.observer_id, cls.observer_state_db_path)
+
+        if not cls.remote_signer_mode:
+            cls._start_local_signer()
+        else:
+            RemoteEd25519SignerClient(
+                cls.signer_url,
+                cls.signer_token,
+                key_id=cls.observer_key_id,
+                observer_id=cls.observer_id,
+                timeout=5,
+            ).health()
+
         env = os.environ.copy()
-        # The observer must never inherit the administrator DSN used by this
-        # test harness. Its only database credential is the SELECT-only role.
+        # The observer never inherits the administrator DSN, signing private
+        # key file, or any credential other than its SELECT-only DB DSN and
+        # narrowly scoped signer/observer bearer tokens.
         env.pop("GHOSTCAP_TEST_POSTGRES_DSN", None)
+        env.pop("GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE", None)
         env.update({
             "GHOSTCAP_OBSERVER_DATABASE_URL": cls.observer_dsn,
-            "GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE": str(key_path),
+            "GHOSTCAP_OBSERVER_SIGNER_URL": cls.signer_url,
+            "GHOSTCAP_OBSERVER_SIGNER_TOKEN": cls.signer_token,
             "GHOSTCAP_OBSERVER_KEY_ID": cls.observer_key_id,
             "GHOSTCAP_OBSERVER_ID": cls.observer_id,
             "GHOSTCAP_OBSERVER_BEARER_TOKEN": cls.token,
@@ -132,19 +254,19 @@ class PostgresObserverProcessTests(unittest.TestCase):
         else:
             cls.process.terminate()
             raise RuntimeError("PostgreSQL observer process did not become healthy")
-
         cls.observer_client = PostgresObserverClient(cls.base_url, cls.token, timeout=10)
 
     @classmethod
     def tearDownClass(cls) -> None:
-        process = getattr(cls, "process", None)
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+        for attribute in ("process", "signer_process"):
+            process = getattr(cls, attribute, None)
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
         temp_dir = getattr(cls, "temp_dir", None)
         if temp_dir is not None:
             temp_dir.cleanup()
