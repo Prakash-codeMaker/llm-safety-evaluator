@@ -176,32 +176,27 @@ The CI harness runs the app and observer under the workflow UID and, when passwo
 
 The manual workflow `.github/workflows/external-infrastructure-challenge.yml` is enabled on the repository's default branch and can run the observer tests against an independently hosted PostgreSQL 16+ database and a separately managed HTTPS signing endpoint. Open [GitHub Actions → GHOSTCAP external infrastructure challenge](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/external-infrastructure-challenge.yml), select **Run workflow**, and enter the exact disposable database name. The default-branch workflow checks out the reviewed source commit `2fa740831135ca3da4b5615d0a5fb4de5b2c6493` (rather than merging this PR) and pins its GitHub Actions dependencies. It is intentionally opt-in because the test fixture creates roles and drops/recreates its known `public` sandbox objects. Secrets are passed only to the external-target preflight and test steps, not the dependency-install step.
 
-Provision the detached signer on the separately managed Render service created for this challenge:
+The detached signer service currently deployed at `https://ghostcap-external-signer.onrender.com` is configured for a separate **GitHub Actions OIDC** integration route, not the bearer-token mode expected by the legacy external-PostgreSQL workflow above. It is live on the `fix/independent-capture-provenance` branch (free plan, Singapore, auto-deploy disabled). Do not send the legacy workflow's static bearer token to this service.
 
-- Service: `ghostcap-external-signer` at `https://ghostcap-external-signer.onrender.com` (Singapore, free plan, auto-deploy disabled, currently suspended until secrets are configured).
-- Branch: `fix/independent-capture-provenance`.
-- Build command: `python -m pip install -e '.[postgres-observer]'`.
-- Start command: `python -m ghostcap_v06.signing_service --host 0.0.0.0 --port $PORT --allow-remote-bind`.
-- Health check: unauthenticated `GET /healthz`; signer identity and signing remain authenticated.
-- In the Render Dashboard, configure `GHOSTCAP_SIGNING_PRIVATE_KEY_B64`, `GHOSTCAP_SIGNING_BEARER_TOKEN`, `GHOSTCAP_SIGNING_KEY_ID`, and `GHOSTCAP_SIGNING_OBSERVER_ID`. Keep the private key and bearer token only in Render's secret environment. Resume the service after all four values are set; auto-deploy remains off.
+### Secretless remote-signer integration route
 
-Generate a fresh credential set on a trusted workstation from the repository root with:
+The default-branch workflow `.github/workflows/ghostcap-remote-signer-integration.yml` runs the PostgreSQL observer suite against an ephemeral PostgreSQL 16 service container and the separately hosted Render signer. It obtains short-lived GitHub Actions OIDC tokens with `id-token: write`; the Render service validates GitHub's issuer/JWKS plus the exact repository, `refs/heads/main`, workflow path, and audience. The observer process requests a fresh token for each remote signing call.
 
-```bash
-python scripts/generate_ghostcap_signer_credentials.py
-```
+Render is configured with non-secret policy values only:
 
-The generator prints a JSON object. Put `private_key_b64` only in Render's `GHOSTCAP_SIGNING_PRIVATE_KEY_B64`, and the same `bearer_token` only in the Render signer and the test runner's protected secret settings. Copy `public_key_pem` into the verifier's pinned-public-key setting. Never commit the output, paste it into chat, or put private material into workflow logs. The key and token in one credential set must be kept together; rotate both if either is exposed.
+- `GHOSTCAP_SIGNING_AUTH_MODE=github_oidc`
+- `GHOSTCAP_SIGNING_EPHEMERAL_KEY=1`
+- `GHOSTCAP_SIGNING_OBSERVER_ID=ghostcap-render-external-observer-v1`
+- `GHOSTCAP_SIGNING_OIDC_AUDIENCE=ghostcap-remote-signer-integration`
+- repository `Prakash-codeMaker/llm-safety-evaluator`
+- ref `refs/heads/main`
+- workflow ref `Prakash-codeMaker/llm-safety-evaluator/.github/workflows/ghostcap-remote-signer-integration.yml@refs/heads/main`
 
-Configure these repository/environment secrets before dispatching it:
+No private key or long-lived signing token is configured in Render or GitHub. The Render process creates an Ed25519 key in memory on startup and returns its public key only from the OIDC-authenticated identity endpoint. A restart or redeploy creates a new key and key ID; this route is for CI validation, not persistent production identity or cross-run key pinning.
 
-- `GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`: admin DSN for a **fresh, disposable database** on an independently hosted PostgreSQL server. Require `sslmode=verify-full` so PostgreSQL TLS verifies both the certificate chain and hostname. The test harness creates `ghostcap_app` and `ghostcap_observer` roles and GHOSTCAP tables/functions in `public`.
-- `GHOSTCAP_REMOTE_SIGNER_URL`: HTTPS base URL of the separately deployed signing service.
-- `GHOSTCAP_REMOTE_SIGNER_TOKEN`: signing-service bearer token (32+ characters).
-- `GHOSTCAP_REMOTE_SIGNER_KEY_ID`, `GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID`: exact identity configured on that service.
-- `GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM`: out-of-band pinned Ed25519 public key for verifier checks.
+The new workflow checks out the reviewed PR source commit `33d6920abdefe417184573fb979ae5bc3863626b` rather than merging the PR. Its PostgreSQL endpoint is a disposable service container attached to the GitHub runner, **not** the separately hosted Neon database. It therefore tests the independent Render signing boundary and observer/database integration, but it does not replace the legacy external-PostgreSQL challenge.
 
-When manually dispatching the workflow, type the exact disposable database name into `confirm_database_name`. The workflow also refuses loopback/Unix-socket PostgreSQL targets, non-empty public schemas, pre-existing sandbox roles, a database-name mismatch, or a signer URL that is not HTTPS. It does not provision a cloud database or signer, and it never creates or discovers credentials automatically. After reviewing the evidence, remove the disposable database and retire its signer token/key according to the external service's operations policy.
+The legacy manual workflow above still requires a separate bearer-mode signer and protected secrets (`GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`, signer URL/token/identity, and pinned public key) before it can validate Neon or another independent PostgreSQL host. Those secrets have not been configured, and the current OIDC-only Render service must not be used as that bearer-mode signer.
 
 The default CI challenge injects an observer database credential outage and a signer outage between checkpoint creation and receipt completion. Both tests require the observer to keep the checkpoint pending and to succeed only when the same request is retried after the dependency recovers. It requires the observer to keep the checkpoint pending and to succeed only when the same request is retried after the signer recovers. The external workflow also checks signer authentication and rejects unsupported receipt payloads. An external run skipped by missing secrets is not evidence of external validation.
 
