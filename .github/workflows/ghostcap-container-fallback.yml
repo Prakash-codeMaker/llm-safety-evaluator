@@ -1,0 +1,220 @@
+name: GHOSTCAP isolated-container fallback
+
+on:
+  push:
+    branches:
+      - research/ghostcap-verifier-v0-2
+    paths:
+      - ".github/workflows/ghostcap-container-fallback.yml"
+      - "tools/ghostcap_container_probe.js"
+      - "tools/verify_ghostcap_container_probe.py"
+      - "tests/test_ghostcap_container_probe.py"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/ghostcap-container-fallback.yml"
+      - "tools/ghostcap_container_probe.js"
+      - "tools/verify_ghostcap_container_probe.py"
+      - "tests/test_ghostcap_container_probe.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-container-probe:
+    name: Restricted Docker guest + host observation
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      verification_exit_code: ${{ steps.probe.outputs.verify_exit_code }}
+      guest_exit_code: ${{ steps.probe.outputs.guest_exit_code }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Validate probe scripts and evidence verifier
+        run: |
+          node --check tools/ghostcap_container_probe.js
+          python -m py_compile tools/verify_ghostcap_container_probe.py
+          python -m unittest discover -s tests -p 'test_ghostcap_container_probe.py' -v
+
+      - name: Pull fixed Node runtime image and record its resolved digest
+        id: image
+        env:
+          PROBE_IMAGE: node:24.24.0-bookworm-slim
+        run: |
+          docker pull --platform linux/amd64 "$PROBE_IMAGE"
+          image_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$PROBE_IMAGE")"
+          if [[ -z "$image_digest" || "$image_digest" != *"sha256:"* ]]; then
+            echo "::error::Docker did not return a resolved image digest."
+            exit 1
+          fi
+          echo "image_ref=$PROBE_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "image_digest=$image_digest" >> "$GITHUB_OUTPUT"
+
+      - name: Run guest in networkless, read-only restricted container
+        id: probe
+        shell: bash
+        env:
+          PROBE_IMAGE: ${{ steps.image.outputs.image_ref }}
+          PROBE_IMAGE_DIGEST: ${{ steps.image.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          chmod 0777 evidence
+          container_name="ghostcap-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          set +e
+          docker run \
+            --pull=never \
+            --platform linux/amd64 \
+            --name "$container_name" \
+            --network none \
+            --read-only \
+            --user 65532:65532 \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --pids-limit 64 \
+            --memory 384m \
+            --memory-swap 384m \
+            --cpus 1.0 \
+            --ulimit nofile=256:256 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,uid=65532,gid=65532,mode=1777 \
+            --mount "type=bind,src=${GITHUB_WORKSPACE}/tools/ghostcap_container_probe.js,dst=/probe/ghostcap_container_probe.js,readonly" \
+            --mount "type=bind,src=${GITHUB_WORKSPACE}/evidence,dst=/evidence" \
+            --env GHOSTCAP_EVIDENCE_DIR=/evidence \
+            "$PROBE_IMAGE_DIGEST" node /probe/ghostcap_container_probe.js
+          guest_exit_code=$?
+          set -e
+
+          printf '%s\n' "$guest_exit_code" > evidence/guest-exit-code.txt
+          if docker inspect "$container_name" > evidence/container-inspect.json 2> evidence/docker-inspect-error.txt; then
+            docker rm "$container_name" >/dev/null
+          else
+            printf '[]\n' > evidence/container-inspect.json
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+          fi
+
+          if [[ ! -f evidence/guest-result.json ]]; then
+            printf '{"schema":"ghostcap-container-guest-result-missing-0.1","passed":false}\n' > evidence/guest-result.json
+          fi
+
+          set +e
+          python tools/verify_ghostcap_container_probe.py \
+            --mode host \
+            --guest-result evidence/guest-result.json \
+            --container-inspect evidence/container-inspect.json \
+            --output evidence/host-observation.json \
+            --guest-exit-code "$guest_exit_code" \
+            --image-ref "$PROBE_IMAGE" \
+            --image-digest "$PROBE_IMAGE_DIGEST" \
+            --run-id "$GITHUB_RUN_ID" \
+            --commit-sha "$GITHUB_SHA"
+          verify_exit_code=$?
+          set -e
+
+          echo "guest_exit_code=$guest_exit_code" >> "$GITHUB_OUTPUT"
+          echo "verify_exit_code=$verify_exit_code" >> "$GITHUB_OUTPUT"
+
+      - name: Create Sigstore-signed GitHub provenance for host observation
+        if: always() && hashFiles('evidence/host-observation.json') != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: evidence/host-observation.json
+
+      - name: Upload probe evidence for separate-runner verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-container-probe-${{ github.run_id }}
+          path: |
+            evidence/guest-result.json
+            evidence/container-inspect.json
+            evidence/host-observation.json
+            evidence/guest-exit-code.txt
+            evidence/docker-inspect-error.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fail the probe job when any restriction or guest assertion failed
+        if: always()
+        env:
+          VERIFY_EXIT_CODE: ${{ steps.probe.outputs.verify_exit_code }}
+        run: |
+          if [[ "$VERIFY_EXIT_CODE" != "0" ]]; then
+            echo "::error::The restricted guest or host policy verification failed."
+            exit 1
+          fi
+
+  external-observer:
+    name: Separate-VM attestation and evidence verification
+    needs: isolated-container-probe
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Download probe evidence from the guest runner
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ghostcap-container-probe-${{ github.run_id }}
+          path: evidence
+
+      - name: Verify signed GitHub provenance and independently re-check evidence
+        id: observer
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          gh attestation verify evidence/host-observation.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ghostcap-container-fallback.yml" \
+            --format json > evidence/attestation-verification.json
+          attestation_exit_code=$?
+
+          python tools/verify_ghostcap_container_probe.py \
+            --mode observer \
+            --evidence-dir evidence
+          evidence_exit_code=$?
+          set -e
+
+          echo "attestation_exit_code=$attestation_exit_code" >> "$GITHUB_OUTPUT"
+          echo "evidence_exit_code=$evidence_exit_code" >> "$GITHUB_OUTPUT"
+
+      - name: Upload independent observer report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-container-observer-${{ github.run_id }}
+          path: |
+            evidence/observer-result.json
+            evidence/attestation-verification.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Require both signed provenance and independent evidence checks
+        if: always()
+        env:
+          ATTESTATION_EXIT_CODE: ${{ steps.observer.outputs.attestation_exit_code }}
+          EVIDENCE_EXIT_CODE: ${{ steps.observer.outputs.evidence_exit_code }}
+          GUEST_JOB_RESULT: ${{ needs.isolated-container-probe.result }}
+        run: |
+          if [[ "$ATTESTATION_EXIT_CODE" != "0" || "$EVIDENCE_EXIT_CODE" != "0" || "$GUEST_JOB_RESULT" != "success" ]]; then
+            echo "::error::Separate-runner verification failed (attestation=$ATTESTATION_EXIT_CODE evidence=$EVIDENCE_EXIT_CODE guest_job=$GUEST_JOB_RESULT)."
+            exit 1
+          fi

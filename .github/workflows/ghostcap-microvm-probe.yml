@@ -1,0 +1,196 @@
+name: GHOSTCAP MicroVM External Observer Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_microvm_probe:
+        description: "Create one short-lived, non-persistent Vercel microVM and run the harmless observer probe"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-microvm-observer-probe
+  cancel-in-progress: false
+
+jobs:
+  microvm-observer-probe:
+    if: ${{ inputs.run_microvm_probe }}
+    environment: ghostcap-observer
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Check out research branch
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install verifier dependency
+        run: python -m pip install "cryptography>=51.0.1,<52.0"
+      - name: Validate supervisor JavaScript syntax
+        run: node --check tools/run_ghostcap_microvm_probe.mjs
+      - name: Validate required credentials are present
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          GHOSTCAP_OBSERVER_PRIVATE_KEY_B64: ${{ secrets.GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 }}
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          test -n "${VERCEL_TOKEN}" || { echo "::error::Add VERCEL_TOKEN as a repository Actions secret."; exit 1; }
+          test -n "${GHOSTCAP_OBSERVER_PRIVATE_KEY_B64}" || { echo "::error::Add GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 as a repository Actions secret."; exit 1; }
+          test -n "${GHOSTCAP_OBSERVER_PUBLIC_KEY}" || { echo "::error::Add GHOSTCAP_OBSERVER_PUBLIC_KEY as a repository Actions variable."; exit 1; }
+      - name: Install pinned Vercel Sandbox SDK
+        run: npm install --no-save --no-package-lock --ignore-scripts @vercel/sandbox@5.4.1
+      - name: Run one short-lived microVM probe and sign observations outside the VM
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: "team_r2Q0q8xANuY0Ghdk7DmF0Pg9"
+          VERCEL_PROJECT_ID: "prj_vSX4JGppFMmJQxumYchpMTMqIQes"
+          GHOSTCAP_OBSERVER_PRIVATE_KEY_B64: ${{ secrets.GHOSTCAP_OBSERVER_PRIVATE_KEY_B64 }}
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+          GHOSTCAP_OBSERVER_OUT_DIR: artifacts
+        run: node tools/run_ghostcap_microvm_probe.mjs
+      - name: Verify signed observer event chain against pinned public key
+        if: always()
+        env:
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          if [ -s artifacts/observer-events.jsonl ]; then
+            python -m tools.verify_ghostcap_observer_chain \
+              --events artifacts/observer-events.jsonl \
+              --expected-run-id "${GITHUB_RUN_ID}" \
+              --out artifacts/observer-verification.json
+          else
+            echo "No signed observer chain was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Create and verify evidence manifest
+        if: always()
+        run: |
+          if [ -d artifacts ] && [ -n "$(find artifacts -type f -print -quit)" ]; then
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts --verify
+          fi
+      - name: Publish probe summary
+        if: always()
+        run: |
+          if [ -f artifacts/observer-run.json ]; then
+            cat artifacts/observer-run.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No observer-run.json was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload microVM observer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-microvm-observer-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 90
+
+  remote-private-evidence-escrow:
+    name: Remote private evidence escrow (separate runner)
+    needs: microvm-observer-probe
+    if: ${{ always() && needs.microvm-observer-probe.result != 'skipped' }}
+    environment: ghostcap-evidence-escrow
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out escrow uploader
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install verifier dependencies
+        run: python -m pip install "cryptography>=51.0.1,<52.0"
+      - name: Download microVM observer evidence
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ghostcap-microvm-observer-${{ github.run_id }}
+          path: evidence-raw
+      - name: Check for a complete evidence manifest
+        id: inventory
+        run: |
+          if [ -s evidence-raw/evidence-manifest.json ] && [ -s evidence-raw/evidence-manifest.sha256 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "No complete microVM evidence package was produced; nothing to escrow." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify downloaded evidence manifest
+        if: steps.inventory.outputs.ready == 'true'
+        run: python -m evaluation.ghostcap_evidence_manifest --root evidence-raw --verify
+      - name: Verify signed observer chain against pinned public key
+        if: steps.inventory.outputs.ready == 'true'
+        env:
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          if [ -z "${GHOSTCAP_OBSERVER_PUBLIC_KEY}" ]; then
+            echo "::error::GHOSTCAP_OBSERVER_PUBLIC_KEY is required to verify signed events."
+            exit 1
+          fi
+          python -m tools.verify_ghostcap_observer_chain --events evidence-raw/observer-events.jsonl --expected-run-id "${GITHUB_RUN_ID}" --out "${RUNNER_TEMP}/observer-verification.json"
+          echo "GHOSTCAP_OBSERVER_VERIFICATION_PATH=${RUNNER_TEMP}/observer-verification.json" >> "$GITHUB_ENV"
+          cat "${RUNNER_TEMP}/observer-verification.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Package content-addressed evidence archive
+        if: steps.inventory.outputs.ready == 'true'
+        env:
+          GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-microvm-${{ github.run_id }}-${{ github.run_attempt }}.zip
+        run: |
+          python - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          root = Path("evidence-raw").resolve()
+          archive = Path(os.environ["GHOSTCAP_EVIDENCE_ARCHIVE"])
+          files = sorted(path for path in root.rglob("*") if path.is_file())
+          if any(path.is_symlink() for path in root.rglob("*")):
+              raise SystemExit("Symlink found in evidence directory")
+          if not files:
+              raise SystemExit("Evidence directory is empty")
+          with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+              for path in files:
+                  bundle.write(path, path.relative_to(root).as_posix())
+          print(f"Packaged {len(files)} evidence files; archive bytes={archive.stat().st_size}")
+          PY
+      - name: Upload verified microVM evidence to private Blob
+        if: steps.inventory.outputs.ready == 'true'
+        env:
+          GHOSTCAP_BLOB_READ_WRITE_TOKEN: ${{ secrets.GHOSTCAP_BLOB_READ_WRITE_TOKEN }}
+          GHOSTCAP_ARTIFACT_ROOT: evidence-raw
+          GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-microvm-${{ github.run_id }}-${{ github.run_attempt }}.zip
+        run: |
+          if [ -z "${GHOSTCAP_BLOB_READ_WRITE_TOKEN}" ]; then
+            echo "Remote escrow not configured: add GHOSTCAP_BLOB_READ_WRITE_TOKEN as a repository Actions secret." >> "$GITHUB_STEP_SUMMARY"
+            echo "The GitHub Actions evidence artifact remains the fallback."
+            exit 0
+          fi
+          npm install --no-save --ignore-scripts --no-package-lock @vercel/blob@3.0.1
+          node tools/upload_ghostcap_evidence.mjs
+      - name: Preserve private escrow receipt as a GitHub artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-microvm-escrow-receipt-${{ github.run_id }}
+          path: evidence-raw/remote-escrow-receipt.json
+          if-no-files-found: ignore
+          retention-days: 90

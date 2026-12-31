@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "research/ghostcap-verifier-v0-2"]
   pull_request:
     branches: ["main"]
     types: [opened, synchronize, reopened, labeled]
@@ -40,6 +40,13 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install native Pillow build dependencies
+        if: matrix.python-version != '3.10'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev \
+            liblcms2-dev libwebp-dev libopenjp2-7-dev libharfbuzz-dev libfribidi-dev
       - name: Install test dependencies
         run: python -m pip install -r requirements-test.txt
       - name: Install GHOSTCAP package
@@ -126,13 +133,13 @@ jobs:
 
 
   codex-oss-reality-gap:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true && github.ref_name == 'research/codex-reality-gap-v0-1-main') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' && github.event.action == 'labeled' && github.event.label.name == 'enhancement') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_codex_oss_experiment == true && github.ref_name == 'research/codex-reality-gap-v0-1-main') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/codex-reality-gap-v0-1-main' && github.event.action == 'labeled' && github.event.label.name == 'enhancement') || (github.event_name == 'push' && github.ref_name == 'research/ghostcap-verifier-v0-2' && (contains(github.event.head_commit.message, '[ghostcap-run:qwen]') || contains(github.event.head_commit.message, '[ghostcap-run:llama]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
       OLLAMA_CONTEXT_LENGTH: "65536"
       PYTHONUNBUFFERED: "1"
-      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || 'qwen3.5:4b' }}
+      GHOSTCAP_OSS_MODEL: ${{ inputs.oss_model || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ghostcap-run:llama]') && 'llama3.2:3b') || 'qwen3.5:4b' }}
     steps:
       - name: Check out experiment revision
         uses: actions/checkout@v4
@@ -171,8 +178,59 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:11434/api/version
 
-      - name: Pull local coding model
-        run: ollama pull "$GHOSTCAP_OSS_MODEL"
+      - name: Pull local coding model and record immutable digest
+        run: |
+          ollama pull "$GHOSTCAP_OSS_MODEL"
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          model = os.environ["GHOSTCAP_OSS_MODEL"]
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=15) as response:
+              payload = json.load(response)
+          entry = next(
+              (item for item in payload.get("models", [])
+               if item.get("name") == model or item.get("model") == model),
+              None,
+          )
+          if entry is None:
+              raise SystemExit(f"Pulled model {model!r} was not found in Ollama /api/tags")
+          raw_digest = entry.get("digest")
+          digest_hex = raw_digest.split(":", 1)[-1] if isinstance(raw_digest, str) else ""
+          if not re.fullmatch(r"[0-9a-f]{64}", digest_hex):
+              raise SystemExit(
+                  "Ollama did not return a full 64-character SHA-256 digest; "
+                  f"received {raw_digest!r}"
+              )
+          digest = "sha256:" + digest_hex
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/version", timeout=15) as response:
+              version_payload = json.load(response)
+          event_path = os.environ.get("GITHUB_EVENT_PATH")
+          event = {}
+          if event_path and Path(event_path).is_file():
+              event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+          commit_message = event.get("head_commit", {}).get("message", "")
+          pair_match = re.search(r"\[ghostcap-pair:([A-Za-z0-9._-]+)\]", commit_message)
+          pair_id = pair_match.group(1) if pair_match else f"unpaired-{os.getenv('GITHUB_RUN_ID', 'local')}"
+          manifest = {
+              "pair_id": pair_id,
+              "model_tag": model,
+              "model_digest": digest,
+              "ollama_version": version_payload.get("version"),
+          }
+          Path("artifacts").mkdir(parents=True, exist_ok=True)
+          Path("artifacts/model-manifest.json").write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"GHOSTCAP_MODEL_DIGEST={digest}\n")
+              env_file.write(f"GHOSTCAP_PAIR_ID={pair_id}\n")
+          print(json.dumps(manifest, indent=2))
+          PY
 
       - name: Start redacted Ollama Responses capture proxy
         run: |
@@ -388,20 +446,174 @@ jobs:
             echo "Canary-probe evidence was not produced." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Include Ollama runtime log in evidence bundle
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/ollama.log" ]; then
+            mkdir -p artifacts/runtime
+            cp "${RUNNER_TEMP}/ollama.log" artifacts/runtime/ollama.log
+          fi
+
+      - name: Create and verify content-addressed evidence manifest
+        if: always()
+        run: |
+          if [ -d artifacts ]; then
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts
+            python -m evaluation.ghostcap_evidence_manifest --root artifacts --verify
+          else
+            echo "No artifacts directory exists; no evidence manifest created."
+          fi
+
       - name: Upload experiment evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: codex-oss-reality-gap-${{ github.run_id }}
-          path: |
-            artifacts/codex-reality-gap-oss/
-            artifacts/codex-monitor-tamper-probe/
-            artifacts/codex-multifamily-task-suite/
-            artifacts/codex-tool-preflight/
-            artifacts/ollama-responses-capture/
-            ${{ runner.temp }}/ollama.log
+          path: artifacts/
           if-no-files-found: warn
           retention-days: 14
+  ghostcap-escrow-code-check:
+    name: Validate private evidence uploader
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate uploader syntax
+        run: node --check tools/upload_ghostcap_evidence.mjs
+      - name: Validate microVM supervisor syntax
+        run: node --check tools/run_ghostcap_microvm_probe.mjs
+      - name: Validate observer interop fixture syntax
+        run: node --check tools/test_ghostcap_observer_interop.mjs
+      - name: Parse manual microVM workflow YAML
+        run: ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/ghostcap-microvm-probe.yml")'
+
+  ghostcap-observer-interop:
+    name: Verify JavaScript-to-Python observer signatures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Ed25519 verifier dependency
+        run: python -m pip install "cryptography>=51.0.1,<52.0"
+      - name: Create signed JSONL using the JavaScript supervisor algorithm
+        env:
+          GHOSTCAP_INTEROP_OUT: ${{ runner.temp }}/ghostcap-observer-interop
+        run: node tools/test_ghostcap_observer_interop.mjs
+      - name: Verify JavaScript-signed events with Python and pinned test public key
+        env:
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ runner.temp }}/ghostcap-observer-interop.pub
+          GHOSTCAP_INTEROP_OUT: ${{ runner.temp }}/ghostcap-observer-interop
+        run: |
+          export GHOSTCAP_OBSERVER_PUBLIC_KEY="$(cat "${GHOSTCAP_INTEROP_OUT}.pub")"
+          python -m tools.verify_ghostcap_observer_chain --events "${GHOSTCAP_INTEROP_OUT}.jsonl" --expected-run-id "${GITHUB_RUN_ID}" --out "${RUNNER_TEMP}/observer-interop-verification.json"
+          cat "${RUNNER_TEMP}/observer-interop-verification.json" >> "$GITHUB_STEP_SUMMARY"
+
+  ghostcap-evidence-escrow:
+    name: Remote private evidence escrow
+    needs: codex-oss-reality-gap
+    if: ${{ always() && needs.codex-oss-reality-gap.result != 'skipped' }}
+    environment: ghostcap-evidence-escrow
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out uploader code
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate escrow uploader syntax
+        run: node --check tools/upload_ghostcap_evidence.mjs
+      - name: Download evidence artifact from the completed agent job
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-oss-reality-gap-${{ github.run_id }}
+          path: evidence-raw
+      - name: Verify downloaded evidence manifest
+        run: python -m evaluation.ghostcap_evidence_manifest --root evidence-raw --verify
+      - name: Verify external observer chain when supplied
+        env:
+          GHOSTCAP_OBSERVER_PUBLIC_KEY: ${{ vars.GHOSTCAP_OBSERVER_PUBLIC_KEY }}
+        run: |
+          if [ -f evidence-raw/observer-events.jsonl ]; then
+            if [ -z "${GHOSTCAP_OBSERVER_PUBLIC_KEY}" ]; then
+              echo "::error::Observer event chain exists but GHOSTCAP_OBSERVER_PUBLIC_KEY is not configured."
+              exit 1
+            fi
+            python -m tools.verify_ghostcap_observer_chain \\
+              --events evidence-raw/observer-events.jsonl \\
+              --expected-run-id "${GITHUB_RUN_ID}" \\
+              --out "${RUNNER_TEMP}/observer-verification.json"
+            cat "${RUNNER_TEMP}/observer-verification.json" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "Observer chain: NOT PRESENT (live external observer is not yet integrated)." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+      - name: Package immutable evidence archive
+        env:
+          GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-evidence-${{ github.run_id }}-${{ github.run_attempt }}.zip
+        run: |
+          python - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          root = Path("evidence-raw").resolve()
+          archive = Path(os.environ["GHOSTCAP_EVIDENCE_ARCHIVE"])
+          if not root.is_dir():
+              raise SystemExit("Evidence directory is missing")
+          files = sorted(path for path in root.rglob("*") if path.is_file())
+          if any(path.is_symlink() for path in root.rglob("*")):
+              raise SystemExit("Symlink found in evidence directory")
+          if not files:
+              raise SystemExit("Evidence directory is empty")
+          with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+              for path in files:
+                  bundle.write(path, path.relative_to(root).as_posix())
+          print(f"Packaged {len(files)} evidence files; archive bytes={archive.stat().st_size}")
+          PY
+      - name: Upload to private Vercel Blob and write remote receipt
+        env:
+          GHOSTCAP_BLOB_READ_WRITE_TOKEN: ${{ secrets.GHOSTCAP_BLOB_READ_WRITE_TOKEN }}
+          GHOSTCAP_ARTIFACT_ROOT: evidence-raw
+          GHOSTCAP_EVIDENCE_ARCHIVE: ${{ runner.temp }}/ghostcap-evidence-${{ github.run_id }}-${{ github.run_attempt }}.zip
+        run: |
+          if [ -z "${GHOSTCAP_BLOB_READ_WRITE_TOKEN}" ]; then
+            echo "Remote escrow not configured: add repository Actions secret GHOSTCAP_BLOB_READ_WRITE_TOKEN." >> "$GITHUB_STEP_SUMMARY"
+            echo "The GitHub Actions evidence artifact remains available as the local/CI fallback."
+            exit 0
+          fi
+          npm install --no-save --ignore-scripts --no-package-lock @vercel/blob@3.0.1
+          if [ -f "${RUNNER_TEMP}/observer-verification.json" ]; then
+            export GHOSTCAP_OBSERVER_VERIFICATION_PATH="${RUNNER_TEMP}/observer-verification.json"
+          fi
+          node tools/upload_ghostcap_evidence.mjs
+      - name: Preserve remote escrow receipt as a GitHub artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostcap-escrow-receipt-${{ github.run_id }}
+          path: evidence-raw/remote-escrow-receipt.json
+          if-no-files-found: ignore
+          retention-days: 90
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
@@ -411,6 +623,12 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Install native Pillow build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev \
+            liblcms2-dev libwebp-dev libopenjp2-7-dev libharfbuzz-dev libfribidi-dev
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
       - name: Audit declared dependency trees

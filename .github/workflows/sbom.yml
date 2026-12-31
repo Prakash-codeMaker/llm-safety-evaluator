@@ -9,6 +9,8 @@ on:
       - "backend/requirements.txt"
       - "frontend/requirements.txt"
   push:
+    branches:
+      - "research/ghostcap-verifier-v0-2"
     tags:
       - "v*"
 
@@ -26,6 +28,12 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Install native Pillow build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev \
+            liblcms2-dev libwebp-dev libopenjp2-7-dev libharfbuzz-dev libfribidi-dev
       - name: Install declared runtime dependencies and SBOM generator
         run: |
           python -m pip install --upgrade pip

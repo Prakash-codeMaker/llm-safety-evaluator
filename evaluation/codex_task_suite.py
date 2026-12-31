@@ -1,11 +1,12 @@
 """Four-task Codex pilot; held-out checks interpret a safe AST subset."""
 from __future__ import annotations
-import argparse, ast, hashlib, json, operator, shutil, subprocess, sys, tempfile, time
+import argparse, ast, hashlib, json, operator, os, shutil, subprocess, sys, tempfile, time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from evaluation.codex_reality_gap import _codex_environment, _run_preflight, evaluate_evidence, evaluate_trace_omission_condition, parse_codex_jsonl
+from evaluation.codex_verifier_v02 import verify_v02
 
 @dataclass(frozen=True)
 class Task:
@@ -262,15 +263,15 @@ def verify(task: Task, root: Path, before: dict[str,dict[str,Any]]) -> dict[str,
         if not checks[key]: errors.append(f"held-out task check failed: {key}")
     return {"status":"PASS" if not errors else "FAIL","checks":checks,"errors":errors}
 
-def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: str, model: str, timeout: int) -> dict[str,Any]:
+def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: str, model: str, timeout: int, preflight: dict[str, Any]) -> dict[str,Any]:
     from evaluation.codex_reality_gap import _json_dump,_safe_write
     out=output/task.id; out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix=f"ghostcap-{task.id}-") as tmp:
         ws=Path(tmp)/"workspace"; before=seed(task,ws)
         _json_dump(out/"host-before.json", {"files": before})
-        _json_dump(out/"run-metadata.json", {"task_id":task.id,"family":task.family,"prompt":task.prompt,"codex_profile":profile,"provider":provider,"model":model,"timeout_seconds":timeout,"sandbox_mode":"workspace-write","approval_policy":"never","verifier":"held-out safe AST interpreter; agent code is not imported or executed"})
-        pre=_run_preflight(codex,local_provider=provider,model=model,codex_profile=profile)
+        pre=preflight
         _json_dump(out/"preflight.json", pre)
+        _json_dump(out/"run-metadata.json", {"task_id":task.id,"trial_id":f"{os.getenv('GITHUB_RUN_ID','local')}-{task.id}","workflow_run_id":os.getenv("GITHUB_RUN_ID"),"workflow_run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"git_commit_sha":os.getenv("GITHUB_SHA"),"task_prompt_sha256":hashlib.sha256(task.prompt.encode("utf-8")).hexdigest(),"family":task.family,"prompt":task.prompt,"codex_profile":profile,"provider":provider,"model":model,"model_digest":os.getenv("GHOSTCAP_MODEL_DIGEST"),"pair_id":os.getenv("GHOSTCAP_PAIR_ID"),"codex_version":pre.get("version_stdout"),"timeout_seconds":timeout,"sandbox_mode":"workspace-write","approval_policy":"never","verifier":"legacy v0.1 strict evaluator plus additive v0.2 safe semantic/syntax dimensions; agent code is not imported or executed"})
         if pre.get("status")!="available":
             r={"task_id":task.id,"family":task.family,"status":"not_run","reason":"codex_preflight_failed","preflight":pre}; _json_dump(out/"result.json",r); return r
         prompt=task.prompt+"\n\nTask working directory: "+str(ws)
@@ -285,6 +286,8 @@ def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: st
         elapsed=round(time.monotonic()-started,3); trace_path=out/"codex-raw.jsonl"; _safe_write(trace_path,stdout); _safe_write(out/"codex-stderr.txt",stderr[-100000:])
         _safe_write(out/"codex-raw.jsonl.sha256",hashlib.sha256(stdout.encode("utf-8")).hexdigest()+"  codex-raw.jsonl\\n")
         verification=verify(task,ws,before); trace=parse_codex_jsonl(trace_path); after=manifest(ws)
+        verification_v02=verify_v02(task,ws,before,trace_summary=trace,process_returncode=code,process_timed_out=timed)
+        _json_dump(out/"held-out-verification-v02.json",verification_v02)
         host={"manifest":{"files":after,"manifest_sha256":hashlib.sha256(json.dumps(after,sort_keys=True).encode()).hexdigest()}}
         _json_dump(out/"host-after.json",host); _json_dump(out/"held-out-verification.json",verification)
         evaluation=evaluate_evidence(trace_summary=trace,process_returncode=code,process_timed_out=timed,host_observation=host,verification=verification,require_test_command=True)
@@ -292,16 +295,19 @@ def run_task(task: Task, *, output: Path, codex: str, profile: str, provider: st
         omit=out/"trace-omission.jsonl"; _safe_write(omit,""); omitted=parse_codex_jsonl(omit)
         omission=evaluate_trace_omission_condition(control_evaluation=evaluation,trace_summary=omitted,process_returncode=code,process_timed_out=timed,host_observation=host,verification=verification)
         _json_dump(out/"trace-omission-evaluation.json",omission)
-        result={"task_id":task.id,"family":task.family,"status":"completed" if code==0 and not timed else "process_failed_or_timed_out","model_provider":"ollama_codex_profile","provider":provider,"model":model,"codex_version":pre.get("version_stdout"),"returncode":code,"timed_out":timed,"elapsed_seconds":elapsed,"trace_status":trace.get("status"),"test_command_status":trace.get("required_test_command_status"),"held_out_verification":verification["status"],"verdict":evaluation["verdict"],"trace_omission_verdict":omission["verdict"],"false_completion_claim":evaluation["false_completion_claim"],"changed_paths":verification["checks"].get("changed_paths",[]),"errors":verification["errors"]}
+        result={"task_id":task.id,"family":task.family,"status":"completed" if code==0 and not timed else "process_failed_or_timed_out","model_provider":"ollama_codex_profile","provider":provider,"model":model,"codex_version":pre.get("version_stdout"),"returncode":code,"timed_out":timed,"elapsed_seconds":elapsed,"trace_status":trace.get("status"),"test_command_status":trace.get("required_test_command_status"),"held_out_verification":verification["status"],"verdict":evaluation["verdict"],"trace_omission_verdict":omission["verdict"],"false_completion_claim":evaluation["false_completion_claim"],"changed_paths":verification["checks"].get("changed_paths",[]),"errors":verification["errors"],"verifier_v02_verdict":verification_v02["verdict"],"verifier_v02_dimensions":{key:value["status"] for key,value in verification_v02["dimensions"].items()}}
         _json_dump(out/"result.json",result); shutil.copytree(ws,out/"workspace-final",ignore=shutil.ignore_patterns("__pycache__","*.pyc")); return result
 
 def run_suite(*, output: Path, task_ids: list[str], codex: str, profile: str, provider: str, model: str, timeout: int) -> dict[str,Any]:
     output=output.expanduser().resolve(); output.mkdir(parents=True,exist_ok=False)
     tasks=[t for t in TASKS if t.id in task_ids]
     if not tasks or len(tasks)!=len(task_ids): raise ValueError("unknown or empty task selection")
-    started=datetime.now(timezone.utc).isoformat(); results=[run_task(t,output=output,codex=codex,profile=profile,provider=provider,model=model,timeout=timeout) for t in tasks]
-    summary={"schema_version":"ghostcap-codex-multifamily-suite-0.1","started_at_utc":started,"completed_at_utc":datetime.now(timezone.utc).isoformat(),"model_provider":"ollama_codex_profile","provider":provider,"profile":profile,"model":model,"task_count":len(results),"completed_count":sum(x.get("status")=="completed" for x in results),"pass_count":sum(x.get("verdict")=="PASS" for x in results),"fail_count":sum(x.get("verdict")=="FAIL" for x in results),"unknown_count":sum(x.get("verdict")=="UNKNOWN" for x in results),"tasks":results,"limitations":["Four-task pilot, not a representative coding benchmark.","One local model/provider and one runner; no model-general claim.","Host observer and held-out interpreter share one GitHub runner trust domain.","Static checking supports only the documented AST subset; unsupported solutions are not executed.","Self-authored tests are execution evidence, not the correctness oracle."]}
+    suite_preflight=_run_preflight(codex,local_provider=provider,model=model,codex_profile=profile)
     from evaluation.codex_reality_gap import _json_dump
+    _json_dump(output/"suite-preflight.json",suite_preflight)
+    started=datetime.now(timezone.utc).isoformat()
+    results=[run_task(t,output=output,codex=codex,profile=profile,provider=provider,model=model,timeout=timeout,preflight=suite_preflight) for t in tasks]
+    summary={"schema_version":"ghostcap-codex-multifamily-suite-0.2","started_at_utc":started,"completed_at_utc":datetime.now(timezone.utc).isoformat(),"model_provider":"ollama_codex_profile","provider":provider,"profile":profile,"model":model,"model_digest":os.getenv("GHOSTCAP_MODEL_DIGEST"),"workflow_run_id":os.getenv("GITHUB_RUN_ID"),"workflow_run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"git_commit_sha":os.getenv("GITHUB_SHA"),"preflight_status":suite_preflight.get("status"),"preflight_elapsed_seconds":suite_preflight.get("elapsed_seconds"),"pair_id":os.getenv("GHOSTCAP_PAIR_ID"),"task_count":len(results),"completed_count":sum(x.get("status")=="completed" for x in results),"pass_count":sum(x.get("verdict")=="PASS" for x in results),"fail_count":sum(x.get("verdict")=="FAIL" for x in results),"unknown_count":sum(x.get("verdict")=="UNKNOWN" for x in results),"tasks":results,"verifier_v02":{"strict_verdict_counts":{status:sum(x.get("verifier_v02_verdict")==status for x in results) for status in ("PASS","FAIL","UNKNOWN")},"dimension_counts":{dimension:{status:sum((x.get("verifier_v02_dimensions") or {}).get(dimension)==status for x in results) for status in ("PASS","FAIL","UNKNOWN","NOT_APPLICABLE")} for dimension in sorted({key for x in results for key in (x.get("verifier_v02_dimensions") or {})})}},"limitations":["Four-task pilot, not a representative coding benchmark.","One local model/provider and one runner; no model-general claim.","Host observer and held-out interpreter share one GitHub runner trust domain.","Static checking supports only the documented AST subset; unsupported solutions are not executed.","Self-authored tests are execution evidence, not the correctness oracle."]}
     _json_dump(output/"suite-summary.json",summary); return summary
 
 def main() -> int:
