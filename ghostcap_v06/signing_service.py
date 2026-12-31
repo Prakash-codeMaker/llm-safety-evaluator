@@ -154,16 +154,24 @@ def _validate_payload(raw_payload: bytes, *, key_id: str, observer_id: str) -> d
 
 
 class RemoteEd25519SignerClient:
-    """HTTP client that keeps the observer's signing key outside its process."""
+    """HTTP client that keeps the observer's signing key outside its process.
+
+    Authentication can use a static bearer token or a fresh GitHub Actions OIDC
+    token. OIDC tokens are exchanged for each request so a long-running observer
+    does not outlive GitHub's short token lifetime.
+    """
 
     def __init__(
         self,
         base_url: str,
-        bearer_token: str,
+        bearer_token: str | None,
         *,
         key_id: str,
         observer_id: str,
         timeout: float = 5.0,
+        oidc_audience: str | None = None,
+        oidc_request_url: str | None = None,
+        oidc_request_token: str | None = None,
     ) -> None:
         if not isinstance(base_url, str) or not base_url:
             raise ValueError("signing service URL must be non-empty")
@@ -174,15 +182,74 @@ class RemoteEd25519SignerClient:
             raise ValueError("remote signing service connections must use HTTPS")
         if parsed.query or parsed.fragment:
             raise ValueError("signing service URL must not contain a query or fragment")
-        if not isinstance(bearer_token, str) or len(bearer_token) < 32:
-            raise ValueError("signing service bearer token must contain at least 32 characters")
+        oidc_values = (oidc_audience, oidc_request_url, oidc_request_token)
+        if any(value is not None for value in oidc_values) and not all(
+            isinstance(value, str) and value for value in oidc_values
+        ):
+            raise ValueError("GitHub OIDC mode requires audience, request URL and request token")
+        if all(value is None for value in oidc_values):
+            if not isinstance(bearer_token, str) or len(bearer_token) < 32:
+                raise ValueError("signing service bearer token must contain at least 32 characters")
+        elif bearer_token is not None:
+            raise ValueError("configure either a static bearer token or GitHub OIDC, not both")
         if not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 60:
             raise ValueError("signing service timeout must be greater than 0 and at most 60 seconds")
         self.base_url = base_url.rstrip("/")
         self.bearer_token = bearer_token
+        self.oidc_audience = oidc_audience
+        self.oidc_request_url = oidc_request_url
+        self.oidc_request_token = oidc_request_token
         self.key_id = key_id
         self.observer_id = observer_id
         self.timeout = float(timeout)
+
+    @staticmethod
+    def request_github_oidc_token(
+        audience: str,
+        request_url: str,
+        request_token: str,
+        *,
+        timeout: float = 5.0,
+    ) -> str:
+        """Exchange GitHub runner metadata for a short-lived OIDC JWT."""
+        if not all(isinstance(value, str) and value for value in (audience, request_url, request_token)):
+            raise SigningServiceError("GitHub Actions OIDC request metadata is incomplete")
+        parsed = urlsplit(request_url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise SigningServiceError("GitHub Actions OIDC request URL must use HTTPS")
+        query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if key != "audience"]
+        query.append(("audience", audience))
+        token_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
+        request = urllib.request.Request(
+            token_url,
+            headers={"Authorization": "Bearer " + request_token, "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read(64 * 1024 + 1)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise SigningServiceError(f"GitHub OIDC token request failed: {exc}") from exc
+        if len(raw) > 64 * 1024:
+            raise SigningServiceError("GitHub OIDC response exceeded the size limit")
+        try:
+            value = json.loads(raw.decode("utf-8")).get("value")
+        except (UnicodeError, json.JSONDecodeError, AttributeError) as exc:
+            raise SigningServiceError("GitHub OIDC response was invalid") from exc
+        if not isinstance(value, str) or len(value) < 32 or len(value) > 16 * 1024:
+            raise SigningServiceError("GitHub OIDC response did not contain a valid JWT")
+        return value
+
+    def _authorization_token(self) -> str:
+        if self.oidc_audience is None:
+            assert self.bearer_token is not None
+            return self.bearer_token
+        assert self.oidc_request_url is not None and self.oidc_request_token is not None
+        return self.request_github_oidc_token(
+            self.oidc_audience,
+            self.oidc_request_url,
+            self.oidc_request_token,
+            timeout=self.timeout,
+        )
 
     def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if body is None else json.dumps(
@@ -193,7 +260,7 @@ class RemoteEd25519SignerClient:
             data=data,
             method="GET" if body is None else "POST",
             headers={
-                "Authorization": "Bearer " + self.bearer_token,
+                "Authorization": "Bearer " + self._authorization_token(),
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
