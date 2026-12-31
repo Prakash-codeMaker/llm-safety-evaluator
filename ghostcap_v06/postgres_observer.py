@@ -1,8 +1,9 @@
 """Read-only PostgreSQL observer service for independently attested side effects.
 
-The observer runs as a separate process with a SELECT-only database identity and
-its own Ed25519 private key. It takes a before checkpoint, then independently
-reads trigger-maintained audit rows and the after-state before signing a receipt.
+The observer runs as a separate process with a SELECT-only database identity.
+It takes a before checkpoint, then independently reads trigger-maintained audit
+rows and the after-state before requesting a detached signature from a separately
+managed Ed25519 signing service (or using a local key in legacy deployments).
 
 The supported schema is intentionally narrow: public.orders plus
 public.ghostcap_effect_audit. This is a bounded sandbox adapter, not a generic
