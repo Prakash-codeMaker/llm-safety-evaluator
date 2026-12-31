@@ -4,7 +4,7 @@
 
 ## What is demonstrated
 
-The repository CI job starts a real PostgreSQL 16 service container and launches `ghostcap_v06.postgres_observer` as a separate OS process. It exercises synthetic order lookup/refund operations against PostgreSQL tables and trigger-maintained audit rows.
+The default repository CI job starts a PostgreSQL 16 service container, a detached signing-service process, and `ghostcap_v06.postgres_observer` as a separate process. The observer talks to PostgreSQL using its SELECT-only login and sends canonical receipt payloads over an authenticated HTTP boundary to the signer. It exercises synthetic order lookup/refund operations against PostgreSQL tables and trigger-maintained audit rows. These processes still share one GitHub-hosted runner and administrative boundary; this is not independent-host isolation.
 
 Three principals are deliberately separated:
 
@@ -12,7 +12,7 @@ Three principals are deliberately separated:
 |---|---|---|
 | Test / application orchestrator | Uses the limited app role for tool operations; uses the capture-ledger key to seal the trace | Capture key only |
 | Agent-side app role | SELECT on `public.orders`; UPDATE only on `status`, `refund_status`, and `refund_amount_cents`; no access to the audit table | None |
-| Observer service role | SELECT on `public.orders`, audit/clock/finalization records; EXECUTE on one narrowly scoped `SECURITY DEFINER` finalization function; no direct table DML | Observer Ed25519 private key |
+| Observer service role | SELECT on `public.orders`, audit/clock/finalization records; EXECUTE on one narrowly scoped `SECURITY DEFINER` finalization function; no direct table DML | Remote signing-service bearer token; no signing private key in the observer process |\n| Signing service | No PostgreSQL connection or database credentials | Ed25519 private key, restricted to one observer ID and key ID |
 
 The observer does not accept an effects array from the application. Its run lifecycle is:
 
@@ -36,14 +36,15 @@ python -m pip install ".[postgres-observer]"
 
 Prepare the bounded PostgreSQL schema, trigger, and roles using the reviewed reference DDL in the integration test: [`tests/test_ghostcap_postgres_observer.py`](../tests/test_ghostcap_postgres_observer.py). The required schema now includes `public.ghostcap_run_finalizations`, `public.ghostcap_finalize_run(text,text,bigint,bigint)`, and a write trigger that checks the finalized-run marker after obtaining the audit-clock row lock.
 
-The observer database URL must authenticate directly as a dedicated login role with explicit SELECT grants and EXECUTE on only the finalization function. The observer login must have **no membership in any other PostgreSQL role**: do not grant it group-role membership, including `NOINHERIT` memberships with `SET TRUE` or memberships with `ADMIN OPTION`. It must also have no superuser, CREATEROLE, CREATEDB, REPLICATION, or BYPASSRLS attribute; no direct table mutation/trigger/reference privileges; and no ownership or CREATE privilege over the observed schema or security-definer routines. The startup preflight checks these conditions and fails closed. This intentionally strict direct-grants-only rule rejects memberships already present when the observer starts. It is a startup preflight, not continuous role-change monitoring: a superuser or administrator could still grant new memberships later, so privileged role/grant changes must remain controlled and monitored outside the observer. The finalization function is `SECURITY DEFINER`, must be owned by a trusted schema administrator, must use a fixed `search_path`, and must be executable only by the observer role. Keep the private key in a secret manager or a file readable only by the observer service account.
+The observer database URL must authenticate directly as a dedicated login role with explicit SELECT grants and EXECUTE on only the finalization function. The observer login must have **no membership in any other PostgreSQL role**: do not grant it group-role membership, including `NOINHERIT` memberships with `SET TRUE` or memberships with `ADMIN OPTION`. It must also have no superuser, CREATEROLE, CREATEDB, REPLICATION, or BYPASSRLS attribute; no direct table mutation/trigger/reference privileges; and no ownership or CREATE privilege over the observed schema or security-definer routines. The startup preflight checks these conditions and fails closed. This intentionally strict direct-grants-only rule rejects memberships already present when the observer starts. It is a startup preflight, not continuous role-change monitoring: a superuser or administrator could still grant new memberships later, so privileged role/grant changes must remain controlled and monitored outside the observer. The finalization function is `SECURITY DEFINER`, must be owned by a trusted schema administrator, must use a fixed `search_path`, and must be executable only by the observer role. Keep the private key in a secret manager or on the separately administered signing host. The signing service accepts only canonical payloads for the configured observer/key identity and the two bounded PostgreSQL receipt schemes. It does **not** query PostgreSQL or independently prove that the observer's claims are true; it separates private-key custody, not source-of-truth observation.
 
-Example local process configuration:
+Example observer configuration when the signing service is hosted separately (the URL must use HTTPS outside loopback):
 
 ```bash
 umask 077
 export GHOSTCAP_OBSERVER_DATABASE_URL='postgresql://ghostcap_observer:...@db.internal/appdb'
-export GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE='/run/secrets/ghostcap-observer-ed25519.pem'
+export GHOSTCAP_OBSERVER_SIGNER_URL='https://signer.internal.example'
+export GHOSTCAP_OBSERVER_SIGNER_TOKEN='[random 32+ character service token]'
 export GHOSTCAP_OBSERVER_KEY_ID='orders-observer-prod-v1'
 export GHOSTCAP_OBSERVER_ID='orders-db-observer'
 export GHOSTCAP_OBSERVER_BEARER_TOKEN='[random 32+ character token]'
@@ -51,6 +52,19 @@ export GHOSTCAP_OBSERVER_STATE_DB='/var/lib/ghostcap/observer-state.sqlite3'
 export GHOSTCAP_OBSERVER_MAX_PENDING_CHECKPOINTS='64'
 python -m ghostcap_v06.postgres_observer --host 127.0.0.1 --port 8770
 ```
+
+Run the signing service under a **different service account or independently administered host**. Give only that service the private key and signing API token:
+
+```bash
+umask 077
+export GHOSTCAP_SIGNING_PRIVATE_KEY_FILE='/run/secrets/ghostcap-observer-ed25519.pem'
+export GHOSTCAP_SIGNING_KEY_ID='orders-observer-prod-v1'
+export GHOSTCAP_SIGNING_OBSERVER_ID='orders-db-observer'
+export GHOSTCAP_SIGNING_BEARER_TOKEN='[same random 32+ character service token]'
+python -m ghostcap_v06.signing_service --host 127.0.0.1 --port 8780
+```
+
+The observer receives only `GHOSTCAP_OBSERVER_SIGNER_URL` and `GHOSTCAP_OBSERVER_SIGNER_TOKEN`; do not mount the signing key into the observer container or process. The legacy `GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE` mode remains available for local development but does not demonstrate signer separation. The signing endpoint should be reachable only from the observer over an authenticated private network or mTLS ingress.
 
 The observer state database stores active/finalized run lifecycle, final receipts, final snapshots, the pinned capacity setting, and durable pending-call counts. It must be on durable protected storage with restricted filesystem permissions. Do not discard, roll back, or clone it as an empty database while retaining the same observer key and claiming continuity. The current adapter keeps in-flight checkpoint payloads/tokens in process memory; run one observer process for this adapter.
 
@@ -147,14 +161,30 @@ The declared coverage remains only `public.orders.*`. It does not authenticate u
 
 ## CI evidence
 
-The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts PostgreSQL 16 and runs:
+The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts PostgreSQL 16 plus separate observer and signing-service processes and runs:
 
 - `tests/test_ghostcap_postgres_observer.py` — separate-process role checks, source-verified calls, receipt integrity, lifecycle, transaction-serialized audit-clock ordering, watermark, and replay tests;
 - `tests/test_ghostcap_postgres_run_end_snapshot.py` — adversarial stale per-call snapshot challenge.
 
 The tests cover a successful refund with both receipt layers, tampered caller final state, missing/tampered per-call receipts, a write after run start but before the first call, finalization idempotence and trace binding, late-call rejection, fabricated lookup results, over-refunds, read-only privileges, trigger attribution, and checkpoint replay. The stale-snapshot regression attempts a permitted app-role write after the last tool call but before finalization; the observer must refuse to finalize, and strict scoring must reject the earlier per-call snapshot.
 
-The CI harness runs the app and observer as separate processes under the same GitHub-hosted runner account. It demonstrates process and database-role separation in a disposable sandbox, not isolation against compromised runner administration or host root.
+The CI harness runs the app, observer and signing service as separate processes under the same GitHub-hosted runner account. It demonstrates protocol, process and database-role separation in a disposable sandbox, not isolation against compromised runner administration or host root. The observer process does not receive the signing private-key file or the signing service's credential.
+
+## Independently hosted infrastructure challenge
+
+The manual workflow `.github/workflows/external-infrastructure-challenge.yml` can run the observer tests against an independently hosted PostgreSQL 16+ database and a separately managed HTTPS signing endpoint. It is intentionally opt-in because the test fixture creates roles and drops/recreates its known `public` sandbox objects.
+
+Configure these repository/environment secrets before dispatching it:
+
+- `GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`: admin DSN for a **fresh, disposable database** on an independently hosted PostgreSQL server. The test harness creates `ghostcap_app` and `ghostcap_observer` roles and GHOSTCAP tables/functions in `public`.
+- `GHOSTCAP_REMOTE_SIGNER_URL`: HTTPS base URL of the separately deployed signing service.
+- `GHOSTCAP_REMOTE_SIGNER_TOKEN`: signing-service bearer token (32+ characters).
+- `GHOSTCAP_REMOTE_SIGNER_KEY_ID`, `GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID`: exact identity configured on that service.
+- `GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM`: out-of-band pinned Ed25519 public key for verifier checks.
+
+When manually dispatching the workflow, type the exact disposable database name into `confirm_database_name`. The workflow also refuses loopback/Unix-socket PostgreSQL targets, non-empty public schemas, pre-existing sandbox roles, a database-name mismatch, or a signer URL that is not HTTPS. It does not provision a cloud database or signer, and it never creates or discovers credentials automatically. After reviewing the evidence, remove the disposable database and retire its signer token/key according to the external service's operations policy.
+
+The default CI challenge injects a signer outage between checkpoint creation and receipt completion. It requires the observer to keep the checkpoint pending and to succeed only when the same request is retried after the signer recovers. The external workflow also checks signer authentication and rejects unsupported receipt payloads. An external run skipped by missing secrets is not evidence of external validation.
 
 ## Exact limits and next production gate
 
