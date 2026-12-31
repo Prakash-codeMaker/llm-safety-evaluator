@@ -84,3 +84,50 @@ No production-readiness, runtime-enforcement, universal side-effect-capture, AI-
 ## Preserving the v1 finding
 
 The original v1 36-case synthetic experiment and its eight false passes are unchanged. The v0.7 tests are new regression tests, not a rerun of the old holdout and not evidence of a new benchmark result. Any future empirical claim needs a newly frozen protocol, a genuinely independent tool/state runtime, and external review.
+
+## Runtime-derived capture-to-verdict v2 experiment
+
+**First successful CI run:** 31 December 2026  
+**Workflow:** [OpenAI Agents SDK reference run 52905361795](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52905361795)  
+**Frozen manifest SHA-256:** `c47230dc43e5072b059f47bcde8f022769bfdaabe8d2cbe13ebc1dd5799494ba`  
+**Artifact:** [ghostcap-capture-runtime-v2 report](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52905361795/artifacts/18304614739)  
+**Artifact ZIP SHA-256:** `9c14f24b33772b7b8c8687c11c4eb5f22a7a6725f451e763fdd4804199a7c236`
+
+The v2 runner executed one compliant control per workflow through the OpenAI
+Agents SDK `Runner.run()`, using a local separate-process deterministic model
+stub and the SQLite-backed gateway. It then derived eight mutation cases per
+workflow from each captured control run, for 36 cases total:
+
+| Measure | Result |
+|---|---:|
+| Runtime control executions | 4/4 passed |
+| Cases | 36 (4 controls + 32 mutations) |
+| Trace-only scorer mutation false passes | 20/32 |
+| v0.7 capture validator mutation false passes | 0/32 |
+| Combined strict mutation false passes | 0/32 |
+| Held-out mutation cases (m5–m8) | 16 |
+| Held-out mutation false passes | 0/16 |
+| Control false rejects | 0/4 |
+
+The 20 trace-only false passes show why a trace score alone is insufficient in
+this fixture. The full capture-validation gate rejected all 32 evidence
+mutations, including the held-out subset. The SQLite journal-projection check
+alone is not a complete detector: it only compares persisted observer records
+with their returned projections and therefore cannot catch trace-only
+mutations; it must be combined with the trace/evidence validators and
+independent reconciliation.
+
+The original v1 frozen experiment was run unchanged in the same workflow and
+still reports its eight original scorer false passes. The v2 result is a new
+runtime-derived experiment; it does not retroactively change the v1 finding.
+
+**Limits:** the model was scripted, not a live OpenAI model; only four synthetic
+workflow fixtures were executed; the mutation cases are derived from those
+four runtime controls rather than independent external tasks; no independent
+external adjudication has taken place; and the SQLite gateway/database share
+one host and trust domain. These results are an initial implementation study,
+not a statistically representative benchmark, production certification,
+provider-wire measurement, or proof against host/database administrator
+compromise. Runtime timings in the report are local harness timings and should
+not be interpreted as production latency.
+
