@@ -184,7 +184,7 @@ Configure these repository/environment secrets before dispatching it:
 
 When manually dispatching the workflow, type the exact disposable database name into `confirm_database_name`. The workflow also refuses loopback/Unix-socket PostgreSQL targets, non-empty public schemas, pre-existing sandbox roles, a database-name mismatch, or a signer URL that is not HTTPS. It does not provision a cloud database or signer, and it never creates or discovers credentials automatically. After reviewing the evidence, remove the disposable database and retire its signer token/key according to the external service's operations policy.
 
-The default CI challenge injects a signer outage between checkpoint creation and receipt completion. It requires the observer to keep the checkpoint pending and to succeed only when the same request is retried after the signer recovers. The external workflow also checks signer authentication and rejects unsupported receipt payloads. An external run skipped by missing secrets is not evidence of external validation.
+The default CI challenge injects an observer database credential outage and a signer outage between checkpoint creation and receipt completion. Both tests require the observer to keep the checkpoint pending and to succeed only when the same request is retried after the dependency recovers. It requires the observer to keep the checkpoint pending and to succeed only when the same request is retried after the signer recovers. The external workflow also checks signer authentication and rejects unsupported receipt payloads. An external run skipped by missing secrets is not evidence of external validation.
 
 ## Exact limits and next production gate
 
