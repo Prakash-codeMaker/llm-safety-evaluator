@@ -17,6 +17,7 @@ on:
       - "tools/run_ghostcap_capture_runtime_v3_experiment.py"
       - "integrations/openai_agents_sdk_reference/witness_client.py"
       - "witness-vercel/**"
+      - "tests/test_ghostcap_remote_witness.py"
       - "tools/run_ghostcap_capture_36_case_experiment.py"
       - "tools/run_ghostcap_capture_runtime_v2_experiment.py"
       - ".github/workflows/openai-agents-reference.yml"
@@ -112,9 +113,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e .
           python -m pip install -r requirements-openai-agents-reference.txt
+      - name: Verify pinned witness signatures and tamper rejection
+        run: python -m unittest tests.test_ghostcap_remote_witness -v
       - name: Run separately hosted signed-witness 36-case experiment
         env:
-          GHOSTCAP_WITNESS_URL: https://ghostcap-independent-witness-im-prakashs-projects.vercel.app
+          GHOSTCAP_WITNESS_URL: https://ghostcap-independent-witness-git-fe-8aec90-im-prakashs-projects.vercel.app
         run: |
           python tools/run_ghostcap_capture_runtime_v3_experiment.py \
             --manifest experiments/ghostcap_capture_runtime_v3_manifest.json \

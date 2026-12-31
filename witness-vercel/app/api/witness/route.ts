@@ -268,7 +268,11 @@ function deriveState(events: EventEnvelope[]) {
   let state = JSON.parse(JSON.stringify(genesis.payload.initial_state)) as Record<string, any>;
   for (const event of events) {
     if (event.event_type === "tool_result") {
-      state = JSON.parse(JSON.stringify(event.payload.result.state_after));
+      const resultRecord = event.payload.result as Record<string, unknown>;
+      if (!resultRecord || !("state_after" in resultRecord)) {
+        throw new Error("tool result event is missing its authoritative state snapshot");
+      }
+      state = JSON.parse(JSON.stringify(resultRecord.state_after)) as Record<string, any>;
     }
   }
   return state;
