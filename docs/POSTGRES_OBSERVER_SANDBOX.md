@@ -168,7 +168,7 @@ The `postgres-observer-integration` job in `.github/workflows/tests.yml` starts 
 
 The tests cover a successful refund with both receipt layers, tampered caller final state, missing/tampered per-call receipts, a write after run start but before the first call, finalization idempotence and trace binding, late-call rejection, fabricated lookup results, over-refunds, read-only privileges, trigger attribution, and checkpoint replay. The stale-snapshot regression attempts a permitted app-role write after the last tool call but before finalization; the observer must refuse to finalize, and strict scoring must reject the earlier per-call snapshot.
 
-The CI harness runs the app, observer and signing service as separate processes under the same GitHub-hosted runner account. It demonstrates protocol, process and database-role separation in a disposable sandbox, not isolation against compromised runner administration or host root. The observer process does not receive the signing private-key file or the signing service's credential.
+The CI harness runs the app and observer under the workflow UID and, when passwordless sudo is available, transfers the signing key file to the unprivileged `nobody` UID and launches the signer under that distinct UID. On runners without sudo, it falls back to process separation only. All CI processes still share one runner host and its administrative/root trust boundary; this does not protect against a compromised runner administrator. The observer process receives neither the signing private-key path nor the signing service's private key.
 
 ## Independently hosted infrastructure challenge
 
