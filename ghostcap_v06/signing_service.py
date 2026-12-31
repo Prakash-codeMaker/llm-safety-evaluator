@@ -427,6 +427,105 @@ def _load_private_key_file(path: Path) -> bytes:
     return path.read_bytes()
 
 
+class GitHubActionsOIDCValidator:
+    """Verify short-lived GitHub Actions workload identity before signing."""
+
+    JWKS_URL = "https://token.actions.githubusercontent.com/.well-known/jwks"
+
+    def __init__(
+        self,
+        *,
+        audience: str,
+        repository: str,
+        ref: str,
+        workflow_ref: str,
+    ) -> None:
+        values = (audience, repository, ref, workflow_ref)
+        if not all(isinstance(value, str) and value for value in values):
+            raise ValueError("GitHub OIDC policy values must be non-empty")
+        self.audience = audience
+        self.repository = repository
+        self.ref = ref
+        self.workflow_ref = workflow_ref
+        self._jwks: dict[str, Any] | None = None
+        self._jwks_fetched_at = 0.0
+
+    @staticmethod
+    def _jwt_part(value: str) -> bytes:
+        return base64.b64decode(
+            value + ("=" * (-len(value) % 4)),
+            altchars=b"-_",
+            validate=True,
+        )
+
+    def _load_jwks(self, *, force: bool = False) -> dict[str, Any]:
+        if self._jwks is not None and not force and time.monotonic() - self._jwks_fetched_at < 600:
+            return self._jwks
+        request = urllib.request.Request(
+            self.JWKS_URL,
+            headers={"Accept": "application/json", "User-Agent": "ghostcap-oidc-verifier"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            raw = response.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            raise ValueError("GitHub OIDC JWKS response exceeded the size limit")
+        document = json.loads(raw.decode("utf-8"))
+        if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
+            raise ValueError("GitHub OIDC JWKS document is invalid")
+        self._jwks = document
+        self._jwks_fetched_at = time.monotonic()
+        return document
+
+    def validate(self, token: str) -> dict[str, Any]:
+        if not isinstance(token, str) or len(token) < 32 or len(token) > 16 * 1024:
+            raise ValueError("OIDC token is invalid")
+        parts = token.split(".")
+        if len(parts) != 3:
+            raise ValueError("OIDC token must be a JWT")
+        header = json.loads(self._jwt_part(parts[0]).decode("utf-8"))
+        claims = json.loads(self._jwt_part(parts[1]).decode("utf-8"))
+        if not isinstance(header, dict) or not isinstance(claims, dict):
+            raise ValueError("OIDC JWT header and claims must be objects")
+        if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
+            raise ValueError("OIDC JWT algorithm or key identifier is unsupported")
+        signature = self._jwt_part(parts[2])
+        jwks = self._load_jwks()
+        jwk = next((item for item in jwks["keys"] if item.get("kid") == header["kid"]), None)
+        if jwk is None:
+            jwks = self._load_jwks(force=True)
+            jwk = next((item for item in jwks["keys"] if item.get("kid") == header["kid"]), None)
+        if not isinstance(jwk, dict) or jwk.get("kty") != "RSA":
+            raise ValueError("OIDC signing key is not present in GitHub JWKS")
+        modulus = int.from_bytes(self._jwt_part(jwk["n"]), "big")
+        exponent = int.from_bytes(self._jwt_part(jwk["e"]), "big")
+        public_key = rsa.RSAPublicNumbers(exponent, modulus).public_key()
+        signed = (parts[0] + "." + parts[1]).encode("ascii")
+        public_key.verify(signature, signed, padding.PKCS1v15(), hashes.SHA256())
+
+        now = time.time()
+        audience = claims.get("aud")
+        audiences = audience if isinstance(audience, list) else [audience]
+        if claims.get("iss") != "https://token.actions.githubusercontent.com":
+            raise ValueError("OIDC issuer is not GitHub Actions")
+        if self.audience not in audiences:
+            raise ValueError("OIDC audience does not match")
+        if claims.get("repository") != self.repository:
+            raise ValueError("OIDC repository is not allowed")
+        if claims.get("ref") != self.ref or claims.get("workflow_ref") != self.workflow_ref:
+            raise ValueError("OIDC workflow or ref is not allowed")
+        if claims.get("sub") != f"repo:{self.repository}:ref:{self.ref}":
+            raise ValueError("OIDC subject is not allowed")
+        if claims.get("event_name") not in {"push", "workflow_dispatch"}:
+            raise ValueError("OIDC event is not allowed")
+        if not isinstance(claims.get("exp"), (int, float)) or claims["exp"] <= now - 30:
+            raise ValueError("OIDC token is expired")
+        if isinstance(claims.get("nbf"), (int, float)) and claims["nbf"] > now + 30:
+            raise ValueError("OIDC token is not yet valid")
+        if not isinstance(claims.get("iat"), (int, float)) or claims["iat"] > now + 30 or claims["iat"] < now - 600:
+            raise ValueError("OIDC token issue time is outside the accepted window")
+        return claims
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the separate GHOSTCAP Ed25519 signing service.")
     parser.add_argument("--private-key-file", type=Path, default=os.getenv("GHOSTCAP_SIGNING_PRIVATE_KEY_FILE"))
@@ -436,36 +535,77 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8780)
     parser.add_argument("--allow-remote-bind", action="store_true")
     args = parser.parse_args(argv)
+    auth_mode = os.getenv("GHOSTCAP_SIGNING_AUTH_MODE", "bearer")
     token = os.getenv("GHOSTCAP_SIGNING_BEARER_TOKEN")
     private_key_b64 = os.getenv("GHOSTCAP_SIGNING_PRIVATE_KEY_B64")
-    if (args.private_key_file is None) == (private_key_b64 is None):
-        parser.error("configure exactly one of GHOSTCAP_SIGNING_PRIVATE_KEY_FILE or GHOSTCAP_SIGNING_PRIVATE_KEY_B64")
-    if args.key_id is None or args.observer_id is None:
-        parser.error("set GHOSTCAP_SIGNING_KEY_ID and GHOSTCAP_SIGNING_OBSERVER_ID")
-    if token is None or len(token) < 32:
-        parser.error("GHOSTCAP_SIGNING_BEARER_TOKEN must contain at least 32 characters")
-    if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
-        parser.error("remote bind requires --allow-remote-bind behind TLS/mTLS ingress")
+    oidc_validator = None
+    if auth_mode not in {"bearer", "github_oidc"}:
+        parser.error("GHOSTCAP_SIGNING_AUTH_MODE must be bearer or github_oidc")
+
+    if auth_mode == "github_oidc":
+        if os.getenv("GHOSTCAP_SIGNING_EPHEMERAL_KEY") != "1":
+            parser.error("GitHub OIDC signer mode requires GHOSTCAP_SIGNING_EPHEMERAL_KEY=1")
+        if args.private_key_file is not None or private_key_b64 is not None:
+            parser.error("ephemeral GitHub OIDC mode refuses configured private-key material")
+        if args.observer_id is None:
+            parser.error("set GHOSTCAP_SIGNING_OBSERVER_ID")
+        if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
+            parser.error("remote bind requires --allow-remote-bind behind TLS/mTLS ingress")
+        try:
+            oidc_validator = GitHubActionsOIDCValidator(
+                audience=os.environ["GHOSTCAP_SIGNING_OIDC_AUDIENCE"],
+                repository=os.environ["GHOSTCAP_SIGNING_GITHUB_REPOSITORY"],
+                ref=os.environ["GHOSTCAP_SIGNING_GITHUB_REF"],
+                workflow_ref=os.environ["GHOSTCAP_SIGNING_GITHUB_WORKFLOW_REF"],
+            )
+        except (KeyError, ValueError) as exc:
+            parser.error(f"GitHub OIDC policy is incomplete: {exc}")
+        ephemeral_key = Ed25519PrivateKey.generate()
+        private_key_pem = ephemeral_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        public_key_pem = ephemeral_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        key_id = "github-oidc-" + hashlib.sha256(public_key_pem).hexdigest()[:20]
+        token = None
+    else:
+        if (args.private_key_file is None) == (private_key_b64 is None):
+            parser.error("configure exactly one of GHOSTCAP_SIGNING_PRIVATE_KEY_FILE or GHOSTCAP_SIGNING_PRIVATE_KEY_B64")
+        if args.key_id is None or args.observer_id is None:
+            parser.error("set GHOSTCAP_SIGNING_KEY_ID and GHOSTCAP_SIGNING_OBSERVER_ID")
+        if token is None or len(token) < 32:
+            parser.error("GHOSTCAP_SIGNING_BEARER_TOKEN must contain at least 32 characters")
+        if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
+            parser.error("remote bind requires --allow-remote-bind behind TLS/mTLS ingress")
+        key_id = args.key_id
+        try:
+            if private_key_b64 is not None:
+                if len(private_key_b64) > 100_000:
+                    raise ValueError("signing service base64 private key exceeds the size limit")
+                private_key_pem = base64.b64decode(
+                    private_key_b64 + ("=" * (-len(private_key_b64) % 4)),
+                    validate=True,
+                )
+                if len(private_key_pem) > 64 * 1024:
+                    raise ValueError("signing service private key exceeds 64 KiB")
+            else:
+                private_key_pem = _load_private_key_file(args.private_key_file)
+        except ValueError as exc:
+            parser.error(str(exc))
+
     try:
         from uvicorn import run
-        if private_key_b64 is not None:
-            if len(private_key_b64) > 100_000:
-                raise ValueError("signing service base64 private key exceeds the size limit")
-            private_key_pem = base64.b64decode(
-                private_key_b64 + ("=" * (-len(private_key_b64) % 4)),
-                validate=True,
-            )
-            if len(private_key_pem) > 64 * 1024:
-                raise ValueError("signing service private key exceeds 64 KiB")
-        else:
-            private_key_pem = _load_private_key_file(args.private_key_file)
         service = Ed25519SigningService(
             private_key_pem=private_key_pem,
-            key_id=args.key_id,
+            key_id=key_id,
             observer_id=args.observer_id,
             bearer_token=token,
         )
-        app = create_app(service)
+        app = create_app(service, oidc_validator=oidc_validator)
     except (ImportError, RuntimeError, ValueError) as exc:
         print(f"ghostcap-signing-service: {exc}", file=sys.stderr)
         return 2
