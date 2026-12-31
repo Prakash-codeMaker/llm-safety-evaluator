@@ -34,7 +34,7 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEljrUvjzaNkP6yMLEQzVuRt1+nhx1
 DJDlSy976johCL9u2EK9jMtwJhiA0Q==
 -----END PUBLIC KEY-----
 """
-REKOR_KEY_ID = _sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")) if "_sha256" in globals() else hashlib.sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")).hexdigest()
+REKOR_KEY_ID = hashlib.sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")).hexdigest()
 
 
 def _js_number(value: float) -> str:
