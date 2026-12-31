@@ -176,7 +176,7 @@ The manual workflow `.github/workflows/external-infrastructure-challenge.yml` ca
 
 Configure these repository/environment secrets before dispatching it:
 
-- `GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`: admin DSN for a **fresh, disposable database** on an independently hosted PostgreSQL server. The test harness creates `ghostcap_app` and `ghostcap_observer` roles and GHOSTCAP tables/functions in `public`.
+- `GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`: admin DSN for a **fresh, disposable database** on an independently hosted PostgreSQL server. Require `sslmode=verify-full` so PostgreSQL TLS verifies both the certificate chain and hostname. The test harness creates `ghostcap_app` and `ghostcap_observer` roles and GHOSTCAP tables/functions in `public`.
 - `GHOSTCAP_REMOTE_SIGNER_URL`: HTTPS base URL of the separately deployed signing service.
 - `GHOSTCAP_REMOTE_SIGNER_TOKEN`: signing-service bearer token (32+ characters).
 - `GHOSTCAP_REMOTE_SIGNER_KEY_ID`, `GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID`: exact identity configured on that service.
