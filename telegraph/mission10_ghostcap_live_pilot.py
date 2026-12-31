@@ -29,7 +29,7 @@ MAX_COMPLETION_TOKENS = 128
 MAX_REQUEST_BYTES = 4096
 MAX_RESPONSE_BYTES = 8192
 TIMEOUT_SECONDS = 20
-LIVE_REQUEST_ID = re.compile(r"^ghostcap-live-v4-calendar-[a-f0-9-]{8,64}$")
+LIVE_REQUEST_ID = re.compile(r"^ghostcap-live-v5-calendar-[a-f0-9-]{8,64}$")
 _ALLOWED_TOOL_NAME = "apply_workflow_action"
 
 _USAGE_LOCK = threading.Lock()
@@ -117,10 +117,10 @@ def _validate_payload(body: Any) -> tuple[str, str, str, dict[str, Any]]:
             "record_id": {"type": "string", "enum": ["EVENT-001"]},
             "value_json": {
                 "type": "string",
-                "description": (
-                    "JSON object with exactly title='Synthetic planning review' "
-                    "and starts_at='2027-01-05T10:00:00Z'."
-                ),
+                "enum": [
+                    "{\"starts_at\":\"2027-01-05T10:00:00Z\",\"title\":\"Synthetic planning review\"}"
+                ],
+                "description": "Must equal the exact JSON string in enum. Synthetic fixture only.",
             },
         },
         "required": ["workflow", "record_id", "value_json"],
