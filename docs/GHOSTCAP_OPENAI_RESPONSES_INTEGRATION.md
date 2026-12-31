@@ -63,7 +63,7 @@ A provider error, malformed tool protocol or incomplete model response is unscor
 Run the offline tests with:
 
 ```bash
-python -m unittest tests.test_ghostcap_v06_openai_eval
+python -m unittest discover -s tests -p "test_ghostcap_v06_openai_eval.py" -v
 ```
 
 Tests use a fake Responses API client. They do not need an API key, do not make requests, and do not establish that a live model will behave as expected.
