@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from integrations.openai_agents_sdk_reference import witness_client
@@ -115,51 +116,143 @@ class WitnessClientCryptoTests(unittest.TestCase):
 
 
 class RekorV1VerificationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        fixture_path = Path(__file__).parent / "fixtures" / "rekor_ghostcap_v4_anchor.json"
-        cls.fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-        cls.entry_uuid = cls.fixture["entry_uuid"]
-        cls.entry = cls.fixture["entry"]
-        cls.checkpoint_hash = (
-            cls.entry["body"]
+    def setUp(self) -> None:
+        self.log_private_key = ec.generate_private_key(ec.SECP256R1())
+        self.log_der = self.log_private_key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
         )
-        body = json.loads(base64.b64decode(cls.checkpoint_hash).decode("utf-8"))
-        cls.expected_checkpoint_hash = body["spec"]["data"]["hash"]["value"]
+        self.log_id = hashlib.sha256(self.log_der).hexdigest()
+        self.anchor_private_key = ec.generate_private_key(ec.SECP256R1())
+        self.anchor_public_pem = self.anchor_private_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("ascii")
+        self.anchor_signature = base64.b64encode(
+            self.anchor_private_key.sign(b"checkpoint", ec.ECDSA(hashes.SHA256()))
+        ).decode("ascii")
+        self.checkpoint_hash = "ab" * 32
+        self.tree_id = 4550998590437189948
+        self.integrated_time = 1798696849
+        self.global_log_index = 12345
+        self._make_entry()
+        self.patches = (
+            patch.object(
+                witness_client,
+                "REKOR_LOG_PUBLIC_KEY_DER_B64",
+                base64.b64encode(self.log_der).decode("ascii"),
+            ),
+            patch.object(witness_client, "REKOR_LOG_ID_HEX", self.log_id),
+        )
+        for item in self.patches:
+            item.start()
+        self.addCleanup(self._stop_patches)
+
+    def _stop_patches(self) -> None:
+        for item in reversed(self.patches):
+            item.stop()
+
+    def _make_entry(self) -> None:
+        body = {
+            "apiVersion": "0.0.1",
+            "kind": "hashedrekord",
+            "spec": {
+                "data": {
+                    "hash": {"algorithm": "sha256", "value": self.checkpoint_hash}
+                },
+                "signature": {
+                    "content": self.anchor_signature,
+                    "publicKey": {
+                        "content": base64.b64encode(
+                            self.anchor_public_pem.encode("ascii")
+                        ).decode("ascii")
+                    },
+                },
+            },
+        }
+        body_bytes = witness_client._rekor_canonical_json(body)
+        body_b64 = base64.b64encode(body_bytes).decode("ascii")
+        leaf_hash = hashlib.sha256(b"\x00" + body_bytes).digest()
+        self.entry_uuid = f"{self.tree_id:016x}{leaf_hash.hex()}"
+        root_hash = leaf_hash
+        root_b64 = base64.b64encode(root_hash).decode("ascii")
+
+        note_lines = [
+            f"{witness_client.REKOR_LOG_ORIGIN} - {self.tree_id}",
+            "1",
+            root_b64,
+        ]
+        note_payload = ("\n".join(note_lines) + "\n").encode("utf-8")
+        key_hint = hashlib.sha256(self.log_der).digest()[:4]
+        checkpoint_signature = self.log_private_key.sign(
+            note_payload, ec.ECDSA(hashes.SHA256())
+        )
+        signed_note = (
+            "\n".join(note_lines)
+            + "\n\n— "
+            + witness_client.REKOR_LOG_ORIGIN
+            + " "
+            + base64.b64encode(key_hint + checkpoint_signature).decode("ascii")
+            + "\n"
+        )
+
+        unsigned_entry = {
+            "body": body_b64,
+            "integratedTime": self.integrated_time,
+            "logID": self.log_id,
+            "logIndex": self.global_log_index,
+        }
+        set_signature = self.log_private_key.sign(
+            witness_client._rekor_canonical_json(unsigned_entry),
+            ec.ECDSA(hashes.SHA256()),
+        )
+        self.entry = {
+            **unsigned_entry,
+            "verification": {
+                "signedEntryTimestamp": base64.b64encode(set_signature).decode("ascii"),
+                "inclusionProof": {
+                    "checkpoint": signed_note,
+                    "hashes": [],
+                    "logIndex": 0,
+                    "rootHash": root_hash.hex(),
+                    "treeSize": 1,
+                },
+            },
+        }
 
     def _verify(self, entry=None, entry_uuid=None):
-        entry = copy.deepcopy(self.entry if entry is None else entry)
+        candidate = copy.deepcopy(self.entry if entry is None else entry)
         return witness_client._verify_rekor_public_entry(
             self.entry_uuid if entry_uuid is None else entry_uuid,
-            entry,
-            expected_checkpoint_hash=self.expected_checkpoint_hash,
-            expected_anchor_public_key_pem=witness_client.GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM,
-            expected_anchor_signature_b64=entry["body"] and json.loads(
-                base64.b64decode(entry["body"]).decode("utf-8")
-            )["spec"]["signature"]["content"],
-            expected_global_log_index=self.entry["logIndex"],
-            expected_integrated_time=self.entry["integratedTime"],
+            candidate,
+            expected_checkpoint_hash=self.checkpoint_hash,
+            expected_anchor_public_key_pem=self.anchor_public_pem,
+            expected_anchor_signature_b64=self.anchor_signature,
+            expected_global_log_index=self.global_log_index,
+            expected_integrated_time=self.integrated_time,
         )
 
-    def test_verifies_real_rekor_set_signed_checkpoint_and_merkle_inclusion(self) -> None:
+    def test_verifies_set_signed_checkpoint_and_merkle_inclusion(self) -> None:
         report = self._verify()
         self.assertTrue(report["signed_entry_timestamp_verified"])
         self.assertTrue(report["signed_checkpoint_verified"])
         self.assertTrue(report["merkle_inclusion_verified"])
-        self.assertEqual(report["tree_id"], int(self.entry_uuid[:16], 16))
-        self.assertEqual(report["tree_local_log_index"], self.entry["verification"]["inclusionProof"]["logIndex"])
-        self.assertEqual(report["global_log_index"], self.entry["logIndex"])
+        self.assertEqual(report["tree_id"], self.tree_id)
+        self.assertEqual(report["tree_local_log_index"], 0)
+        self.assertEqual(report["global_log_index"], self.global_log_index)
         self.assertEqual(report["leaf_hash"], self.entry_uuid[16:])
 
     def test_rejects_modified_signed_entry_timestamp(self) -> None:
         entry = copy.deepcopy(self.entry)
-        entry["verification"]["signedEntryTimestamp"] = base64.b64encode(b"bad signature").decode("ascii")
+        entry["verification"]["signedEntryTimestamp"] = base64.b64encode(
+            b"not a valid ECDSA signature"
+        ).decode("ascii")
         with self.assertRaisesRegex(RuntimeError, "signed-entry-timestamp"):
             self._verify(entry)
 
     def test_rejects_modified_merkle_path(self) -> None:
         entry = copy.deepcopy(self.entry)
-        entry["verification"]["inclusionProof"]["hashes"][0] = "00" * 32
+        entry["verification"]["inclusionProof"]["hashes"] = ["00" * 32]
         with self.assertRaisesRegex(RuntimeError, "Merkle inclusion proof"):
             self._verify(entry)
 
@@ -167,13 +260,15 @@ class RekorV1VerificationTests(unittest.TestCase):
         entry = copy.deepcopy(self.entry)
         note = entry["verification"]["inclusionProof"]["checkpoint"]
         entry["verification"]["inclusionProof"]["checkpoint"] = note.replace(
-            "wNI9aj", "xNI9aj", 1
+            "rekor.sigstore.dev -", "rekor.sigstore.invalid -", 1
         )
-        with self.assertRaisesRegex(RuntimeError, "checkpoint signature"):
+        with self.assertRaisesRegex(RuntimeError, "checkpoint origin"):
             self._verify(entry)
 
     def test_rejects_entry_uuid_that_does_not_match_leaf(self) -> None:
-        bad_uuid = self.entry_uuid[:-1] + ("0" if self.entry_uuid[-1] != "0" else "1")
+        bad_uuid = self.entry_uuid[:-1] + (
+            "0" if self.entry_uuid[-1] != "0" else "1"
+        )
         with self.assertRaisesRegex(RuntimeError, "UUID leaf hash"):
             self._verify(entry_uuid=bad_uuid)
 
@@ -182,6 +277,19 @@ class RekorV1VerificationTests(unittest.TestCase):
         entry["logID"] = "00" * 32
         with self.assertRaisesRegex(RuntimeError, "log ID"):
             self._verify(entry)
+
+    def test_rejects_wrong_hashedrekord_anchor_public_key(self) -> None:
+        entry = copy.deepcopy(self.entry)
+        body = json.loads(base64.b64decode(entry["body"]).decode("utf-8"))
+        body["spec"]["signature"]["publicKey"]["content"] = base64.b64encode(
+            b"-----BEGIN PRIVATE KEY-----\nNOT-A-PUBLIC-KEY\n"
+        ).decode("ascii")
+        entry["body"] = base64.b64encode(
+            witness_client._rekor_canonical_json(body)
+        ).decode("ascii")
+        with self.assertRaisesRegex(RuntimeError, "public key differs"):
+            self._verify(entry)
+
 
 if __name__ == "__main__":
     unittest.main()
