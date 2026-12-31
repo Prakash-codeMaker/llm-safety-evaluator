@@ -326,6 +326,25 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.temp_dir_run.cleanup()
 
     @classmethod
+    @staticmethod
+    def _copy_sqlite_database(source_path: Path, destination_path: Path) -> None:
+        source_db = sqlite3.connect(str(source_path))
+        destination_db = sqlite3.connect(str(destination_path))
+        try:
+            source_db.backup(destination_db)
+        finally:
+            destination_db.close()
+            source_db.close()
+
+    @classmethod
+    def _restore_sqlite_database(cls, backup_path: Path, state_path: Path) -> None:
+        # The observer connections are short-lived; close our backup handles
+        # before replacing the file and any WAL sidecars.
+        for suffix in ("-wal", "-shm"):
+            Path(str(state_path) + suffix).unlink(missing_ok=True)
+        Path(state_path).unlink(missing_ok=True)
+        cls._copy_sqlite_database(backup_path, state_path)
+
     def _snapshot(cls, dsn: str) -> dict[str, Any]:
         with cls.psycopg.connect(dsn) as db:
             rows = db.execute(
@@ -1215,18 +1234,19 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
 
     def test_sqlite_rollback_to_before_run_start_is_rejected(self):
-        state_path = self.observer_state_db_path
-        backup_path = Path(self.temp_dir.name) / "observer-state-before-run.sqlite3"
-        with sqlite3.connect(str(state_path)) as source_db, sqlite3.connect(str(backup_path)) as backup_db:
-            source_db.backup(backup_db)
+        state_path = Path(self.temp_dir_run.name) / "rollback-before-run.sqlite3"
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=state_path,
+        )
+        backup_path = Path(self.temp_dir_run.name) / "observer-state-before-run.sqlite3"
+        self._copy_sqlite_database(state_path, backup_path)
 
-        run_id = "sqlite-rollback-before-run-start"
-        self.observer_client.begin_run(run_id=run_id)
-
-        for suffix in ("-wal", "-shm"):
-            Path(str(state_path) + suffix).unlink(missing_ok=True)
-        with sqlite3.connect(str(backup_path)) as backup_db, sqlite3.connect(str(state_path)) as restored_db:
-            backup_db.backup(restored_db)
+        observer.begin_run(run_id="sqlite-rollback-before-run-start")
+        self._restore_sqlite_database(backup_path, state_path)
 
         with self.assertRaisesRegex(ObserverError, "rollback/tampering check failed|missing from or ahead"):
             PostgresEffectObserver(
@@ -1238,16 +1258,22 @@ class PostgresObserverProcessTests(unittest.TestCase):
             )
 
     def test_sqlite_rollback_before_completed_call_is_rejected(self):
-        state_path = self.observer_state_db_path
+        state_path = Path(self.temp_dir_run.name) / "rollback-before-call.sqlite3"
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=state_path,
+        )
         run_id = "sqlite-rollback-before-completed-call"
-        self.observer_client.begin_run(run_id=run_id)
+        observer.begin_run(run_id=run_id)
 
-        backup_path = Path(self.temp_dir.name) / "observer-state-before-call.sqlite3"
-        with sqlite3.connect(str(state_path)) as source_db, sqlite3.connect(str(backup_path)) as backup_db:
-            source_db.backup(backup_db)
+        backup_path = Path(self.temp_dir_run.name) / "observer-state-before-call.sqlite3"
+        self._copy_sqlite_database(state_path, backup_path)
 
         call_id = "lookup-before-rollback"
-        begin = self.observer_client.begin_call(
+        begin = observer.begin_call(
             run_id=run_id,
             call_id=call_id,
             tool="lookup_order",
@@ -1260,16 +1286,12 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "state_before": begin["state_before"],
         }
         result = self._lookup("ORD-1042", "C-77")
-        self.observer_client.complete_call(
+        observer.complete_call(
             checkpoint_id=begin["checkpoint_id"],
             call_event=call_event,
             result_event={"ok": True, "result": result},
         )
-
-        for suffix in ("-wal", "-shm"):
-            Path(str(state_path) + suffix).unlink(missing_ok=True)
-        with sqlite3.connect(str(backup_path)) as backup_db, sqlite3.connect(str(state_path)) as restored_db:
-            backup_db.backup(restored_db)
+        self._restore_sqlite_database(backup_path, state_path)
 
         with self.assertRaisesRegex(ObserverError, "rollback/tampering check failed"):
             PostgresEffectObserver(
@@ -1293,16 +1315,11 @@ class PostgresObserverProcessTests(unittest.TestCase):
         observer.begin_run(run_id=run_id)
 
         backup_path = Path(self.temp_dir_run.name) / "observer-finalization-precommit.sqlite3"
-        with sqlite3.connect(str(state_path)) as source_db, sqlite3.connect(str(backup_path)) as backup_db:
-            source_db.backup(backup_db)
+        self._copy_sqlite_database(state_path, backup_path)
 
         trace_hash = "d" * 64
         first = observer.finalize_run(run_id=run_id, trace_sha256=trace_hash)
-
-        for suffix in ("-wal", "-shm"):
-            Path(str(state_path) + suffix).unlink(missing_ok=True)
-        with sqlite3.connect(str(backup_path)) as backup_db, sqlite3.connect(str(state_path)) as restored_db:
-            backup_db.backup(restored_db)
+        self._restore_sqlite_database(backup_path, state_path)
 
         recovered_observer = PostgresEffectObserver(
             self.observer_dsn,
