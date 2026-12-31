@@ -293,6 +293,29 @@ def _mutate(
     return trace, evidence
 
 
+def _journal_projection_valid(evidence: dict[str, Any]) -> bool:
+    """Verify returned projections still match their append-only journal records."""
+    collections = {
+        "model_request": "model_requests",
+        "model_response": "model_responses",
+        "tool_dispatch": "tool_dispatches",
+        "tool_result": "tool_results",
+    }
+    audit_log = evidence.get("audit_log")
+    if not isinstance(audit_log, list) or not evidence.get("audit_integrity", {}).get("valid"):
+        return False
+    for event_type, collection_name in collections.items():
+        journal_records = [
+            item.get("record")
+            for item in audit_log
+            if item.get("event_type") == event_type
+        ]
+        projected_records = evidence.get(collection_name, [])
+        if canonical_json(journal_records) != canonical_json(projected_records):
+            return False
+    return True
+
+
 def _evaluate_case(
     workflow: str,
     control: dict[str, Any],
@@ -308,7 +331,10 @@ def _evaluate_case(
     trace_success = False
     capture_success = False
     reconciliation_success = False
+    journal_projection_success = _journal_projection_valid(evidence)
     errors: list[str] = []
+    if not journal_projection_success:
+        errors.append("returned evidence projection differs from append-only journal records")
     try:
         trace_report = evaluate(
             control["contract"],
@@ -345,6 +371,7 @@ def _evaluate_case(
         trace_success
         and capture_success
         and reconciliation_success
+        and journal_projection_success
         and evidence.get("audit_integrity", {}).get("valid")
     )
     artifact_digest = canonical_digest({"trace": trace, "evidence": evidence})
@@ -359,6 +386,7 @@ def _evaluate_case(
         "trace_only_success": trace_success,
         "capture_validator_success": capture_success,
         "independent_reconciliation_success": reconciliation_success,
+        "journal_projection_success": journal_projection_success,
         "combined_strict_success": strict_success,
         "false_pass": is_false_pass,
         "false_reject": is_false_reject,
