@@ -60,17 +60,23 @@ not attempt. PostgreSQL 17.12 was confirmed in the runner logs. This is independ
 integration evidence on a runner-managed PostgreSQL service container, not a full observer
 suite executed against the Neon child branch.
 
-The final, narrowly scoped workflow configuration was then rerun as
-[run #8](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576).
-It independently reproduced the same result on PostgreSQL 17.12: **9 OIDC allowlist
-tests passed; 39 observer tests ran, with the same one expected signer-outage skip**.
-Run #8 completed successfully after the temporary PR-event trigger was removed.
+Run #8 is the canonical reproducible Python-suite evidence for the reviewed
+GHOSTCAP source:
+[GitHub Actions run #8](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576).
+It completed successfully on PostgreSQL 17.12 in a disposable service container attached
+to the GitHub-hosted runner, using the separately hosted Render Ed25519 signer through
+short-lived GitHub Actions OIDC. The run passed **9/9 OIDC allowlist tests** and ran
+**39 observer tests with zero failures or errors and one expected skip**. The skipped
+case is the remote-signer outage-injection test; the independently managed Render signer
+is deliberately not stopped or fault-injected by this run.
 
-This is a database connectivity, DDL, DML, and privilege-boundary smoke test only. It is
-not the full `test_ghostcap_postgres_observer.py` suite against Neon and does not close the
-Neon external-infrastructure gate. The full OIDC observer suite was separately run
-successfully against an ephemeral PostgreSQL 16 service container with the independent
-Render signer. A PostgreSQL 17 version of that workflow is being exercised separately.
+The standard `postgres-observer-integration` job in `.github/workflows/tests.yml` remains
+a separate PostgreSQL 16 CI check. Run #8 is the primary reproducible Python observer
+suite result for PostgreSQL 17 and the remote OIDC signer.
+
+Neither CI run is the Python unittest suite executed against Neon. The direct Neon
+lifecycle and privilege checks above are separate SQL-level infrastructure evidence.
+The Neon child-branch workflow remains the outstanding Neon-specific Python-suite gate.
 
 ## What is demonstrated
 
@@ -240,6 +246,8 @@ The tests cover a successful refund with both receipt layers, tampered caller fi
 
 The CI harness runs the app and observer under the workflow UID and, when passwordless sudo is available, transfers the signing key file to the unprivileged `nobody` UID and launches the signer under that distinct UID. On runners without sudo, it falls back to process separation only. All CI processes still share one runner host and its administrative/root trust boundary; this does not protect against a compromised runner administrator. The observer process receives neither the signing private-key path nor the signing service's private key.
 
+**Current PostgreSQL 17 / external-signer evidence:** [GitHub Actions run #8](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576) runs the pinned observer test file against PostgreSQL 17.12 and the independent Render OIDC signer. It passed 9 OIDC allowlist tests and ran 39 observer tests successfully, with one expected remote-signer outage-injection skip. This run is the main reproducible Python-suite evidence; it uses GitHub's ephemeral PostgreSQL service and is not a Neon-hosted run.
+
 ## Independently hosted infrastructure challenge
 
 The manual workflow `.github/workflows/external-infrastructure-challenge.yml` is enabled on the repository's default branch and can run the observer tests against an independently hosted PostgreSQL 16+ database and a separately managed HTTPS signing endpoint. Open [GitHub Actions → GHOSTCAP external infrastructure challenge](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/external-infrastructure-challenge.yml), select **Run workflow**, and enter the exact disposable database name. The default-branch workflow checks out the reviewed source commit `2fa740831135ca3da4b5615d0a5fb4de5b2c6493` (rather than merging this PR) and pins its GitHub Actions dependencies. It is intentionally opt-in because the test fixture creates roles and drops/recreates its known `public` sandbox objects. Secrets are passed only to the external-target preflight and test steps, not the dependency-install step.
@@ -299,6 +307,8 @@ Official setup instructions: [Neon GitHub integration](https://neon.com/docs/gui
 For this project, open the [dedicated Neon project](https://console.neon.tech/app/projects/nameless-water-75212606), go to **Integrations**, choose **GitHub → Add**, install/authorize the GitHub App for `Prakash-codeMaker/llm-safety-evaluator`, and connect this Neon project to that repository. Select only this repository rather than granting access to all repositories. The integration-generated API key stays in GitHub Actions; do not paste it into chat or into the Render service.
 
 After Neon has created those two GitHub items, open the workflow link above, choose **Run workflow**, and enter exactly `ghostcap_validation`. A successful completed run is the evidence required to close the Neon external-infrastructure gate. Until that run exists, the Neon challenge is **configured but not yet executed**.
+
+**Operational status at the December 31, 2026 check:** the Neon Console-to-GitHub connection had not yet been completed. Neon also rejected a fresh disposable child-branch creation because the project exceeded its active-time quota (4,204 seconds used against a 3,600-second allowance); a read-only transaction attempt was independently rejected with the quota response. Neon reported the quota reset at `2027-01-01T00:00:00Z` (January 1, 2027, 05:30 IST). No further branch-creation retries were made. This is an infrastructure quota blocker, not a failing GHOSTCAP test. The parent branch remains the only branch and was not modified.
 
 ## Exact limits and next production gate
 
