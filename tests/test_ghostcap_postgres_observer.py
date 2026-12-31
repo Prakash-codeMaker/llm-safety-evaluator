@@ -1190,6 +1190,45 @@ class PostgresObserverProcessTests(unittest.TestCase):
         with self.assertRaisesRegex(ObserverError, "incomplete tool-call checkpoint"):
             first.finalize_run(run_id="capacity-run-one", trace_sha256="e" * 64)
 
+
+    def test_write_trigger_locks_clock_before_marker_check(self):
+        # Check the actual PL/pgSQL definition installed in the disposable
+        # PostgreSQL fixture, not a copied or hand-maintained SQL fragment.
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            definition = db.execute(
+                "SELECT pg_get_functiondef('public.ghostcap_audit_order_changes()'::regprocedure)"
+            ).fetchone()[0]
+        normalized = " ".join(definition.lower().split())
+        clock_update = normalized.index("update public.ghostcap_audit_clock")
+        marker_lookup = normalized.index("from public.ghostcap_run_finalizations")
+        audit_insert = normalized.index("insert into public.ghostcap_effect_audit")
+        self.assertLess(
+            clock_update,
+            marker_lookup,
+            "trigger must acquire the shared audit-clock lock before checking the finalization marker",
+        )
+        self.assertLess(
+            marker_lookup,
+            audit_insert,
+            "trigger must reject finalized runs before appending the effect audit row",
+        )
+
+    def test_finalizer_locks_clock_before_watermark_check_and_snapshot(self):
+        # The same installed function must serialize against writes before
+        # validating the last accepted watermark or collecting final state.
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            definition = db.execute(
+                "SELECT pg_get_functiondef('public.ghostcap_finalize_run(TEXT,TEXT,BIGINT,BIGINT)'::regprocedure)"
+            ).fetchone()[0]
+        normalized = " ".join(definition.lower().split())
+        clock_update = normalized.index("update public.ghostcap_audit_clock")
+        watermark_check = normalized.index("if current_watermark <> p_expected_watermark")
+        snapshot_read = normalized.index("select jsonb_build_object")
+        marker_insert = normalized.index("insert into public.ghostcap_run_finalizations")
+        self.assertLess(clock_update, watermark_check)
+        self.assertLess(watermark_check, snapshot_read)
+        self.assertLess(snapshot_read, marker_insert)
+
     def test_observer_preflight_rejects_non_inheriting_set_role_write_membership(self):
         elevated_role = "ghostcap_observer_set_role_writer"
         with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:

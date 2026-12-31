@@ -4,9 +4,9 @@
 
 ## Question modeled
 
-At the boundary after the observer has completed all calls it intends to attest, let **expected_watermark** be the last accepted audit-clock value. Can up to two unobserved writes to `public.orders.*`, each tagged with the same `run_id`, race with finalization and still allow the observer to issue a successful run-finalization receipt?
+At the boundary after the observer has completed all calls it intends to attest, let **expected_watermark** be the last accepted audit-clock value. Can up to three unobserved writes to `public.orders.*`, each tagged with the same `run_id`, race with finalization and still allow the observer to issue a successful run-finalization receipt?
 
-The model starts at that boundary with two possible writer transactions. Both can open before finalization; each can then contend for the same transaction-scoped audit-clock row lock. A successful write updates the singleton audit-clock row and its audit entry in the same transaction. The trigger acquires the clock-row lock before checking the durable same-run finalization marker. The finalizer acquires that same row lock, checks the expected watermark, captures the authoritative snapshot and persists the run marker and receipt in the same PostgreSQL transaction.
+The model starts at that boundary with three possible writer transactions. All three can open before finalization; each can contend for the same transaction-scoped audit-clock row lock. A successful write updates the singleton audit-clock row and its audit entry in the same transaction. The trigger must acquire the clock-row lock before checking the durable same-run finalization marker. The finalizer acquires that same row lock, checks the expected watermark, captures the authoritative snapshot and persists the run marker and receipt in the same PostgreSQL transaction.
 
 ## State and transitions
 
@@ -14,9 +14,9 @@ The executable model is `tools/ghostcap_run_finalization_model.py`. It explores 
 
 | State variable | Meaning |
 |---|---|
-| `writers` | Two independent writer states: `new`, `started`, `holding_clock`, `committed`, `rejected` or `aborted` |
+| `writers` | Three independent writer states: `new`, `started`, `checked_before_lock`, `holding_clock`, `committed`, `rejected` or `aborted` |
 | `finalizer` | `waiting`, `holding_clock`, `checked_unlocked`, `finalized` or `failed` |
-| `lock_owner` | Owner of the shared singleton clock-row lock (`writer:0`, `writer:1`, `finalizer` or none) |
+| `lock_owner` | Owner of the shared singleton clock-row lock (`writer:0`, `writer:1`, `writer:2`, `finalizer` or none) |
 | `watermark` | Committed audit-clock watermark |
 | `expected_watermark` | Watermark established by the last observer-verified call |
 | `source_version` | Abstract version of the authoritative order state |
@@ -24,7 +24,7 @@ The executable model is `tools/ghostcap_run_finalization_model.py`. It explores 
 | `marker` | Durable same-run finalization marker |
 | `writer_committed_after_finalization` | Per-writer indication of a same-run commit after the marker |
 
-The modeled schedules include both writers opening before either obtains the lock, one writer holding the lock while the other waits, either writer winning the lock, finalization competing for the lock, writer commit or abort, and delayed same-run trigger execution after finalization. The marker check occurs only after the writer has acquired the shared clock-row lock, matching the intended database ordering.
+The modeled schedules include all three writers opening before lock acquisition, each writer winning the lock, the other writers waiting, finalization competing for the lock, writer commit or abort, and delayed same-run trigger execution after finalization. In the correct protocol, each trigger checks the marker only after acquiring the shared clock-row lock.
 
 ## Safety invariants
 
@@ -36,31 +36,35 @@ Strict PASS additionally requires valid per-call receipts and a valid finalizati
 
 ## Mutation checks and concrete PostgreSQL regressions
 
-The checker deliberately removes one protocol primitive at a time. Each mutation must produce a counterexample; the unit test verifies that every mapped PostgreSQL regression method still exists in the real integration test source.
+The checker deliberately removes one protocol primitive or changes one critical ordering at a time. Each mutation must produce a counterexample; unit tests verify that mapped PostgreSQL regression methods exist.
 
-| Deliberate omission | Model-generated counterexample | Concrete PostgreSQL regression |
+| Deliberate omission or ordering fault | Model-generated counterexample | Concrete PostgreSQL regression |
 |---|---|---|
 | Shared clock-row lock in finalization | Finalizer captures an unlocked snapshot; a writer commits; finalizer then persists the stale snapshot | `test_audit_clock_serializes_concurrent_writers_in_commit_order`; `test_finalization_waits_for_uncommitted_write_then_fails_closed` |
 | Expected-watermark comparison | An unobserved writer commits before finalization; finalization accepts the changed watermark | `test_run_start_watermark_rejects_write_before_first_tool_call`; `test_finalization_waits_for_uncommitted_write_then_fails_closed` |
-| Same-run marker check | A transaction opened before finalization reaches its trigger after the marker; it commits despite finalization | `test_finalization_fence_rejects_a_delayed_same_run_write`; `test_finalization_fence_rejects_repeatable_read_writer_with_stale_snapshot` |
+| Same-run marker check omitted | A transaction opened before finalization reaches its trigger after the marker; it commits despite finalization | `test_finalization_fence_rejects_a_delayed_same_run_write`; `test_finalization_fence_rejects_repeatable_read_writer_with_stale_snapshot` |
+| Marker checked before acquiring the clock lock | Writer observes no marker, waits for the lock, then commits after finalization without rechecking | `test_write_trigger_locks_clock_before_marker_check`; `test_finalization_fence_rejects_a_delayed_same_run_write` |
+
+The two PostgreSQL function-order tests inspect `pg_get_functiondef` from the running disposable database fixture. They verify that the installed write trigger locks the audit clock before checking the marker, and that the finalizer locks the clock before the watermark check, state snapshot and marker insert.
 
 Run locally:
 
 ```bash
 python tools/ghostcap_run_finalization_model.py
 python -m unittest discover -s tests -p "test_ghostcap_run_finalization_model.py" -v
+python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
 ```
 
-The model check uses only the Python standard library. The mapped integration tests run against the disposable PostgreSQL 16 service in `.github/workflows/run-end-snapshot-challenge.yml`.
+The model check uses only the Python standard library. The PostgreSQL tests run against the disposable PostgreSQL 16 service in `.github/workflows/run-end-snapshot-challenge.yml`.
 
 ## Assumptions and limits
 
-- Exactly two possible unobserved writer transactions are explored. This is a finite interleaving bound, not an unbounded multi-transaction proof.
-- Both writers are in scope (`public.orders.*`) and carry the same run ID as the finalizer. Writes using another run ID are explicitly outside this invariant.
+- Exactly three potentially unobserved writer transactions are explored. This is a finite interleaving bound, not an unbounded multi-transaction proof.
+- All three writers are in scope (`public.orders.*`) and carry the same run ID as the finalizer. Writes using another run ID are explicitly outside this invariant.
 - The trigger is installed, enabled and not replaced; the finalization function and audit tables are not modified by a privileged administrator.
-- PostgreSQL's transaction-scoped row-lock behavior is represented as an abstract atomic lock. The executable PostgreSQL integration tests are the concrete checks for the selected schedules.
+- PostgreSQL's transaction-scoped row-lock behavior is represented as an abstract atomic lock. Function-order tests inspect the fixture's installed SQL, and integration tests exercise selected schedules.
 - The model does not encode PostgreSQL isolation levels, the full trigger/function SQL, or every possible transaction scheduling behavior. It is not a PostgreSQL semantics model checker.
 - The SQLite lifecycle database, observer host, signing key, schema ownership, replication/maintenance paths, and external systems are not modeled.
 - The model does not prove that every real-world side effect is represented by `public.orders.*`, that the orchestrator has stopped all unrelated writers, or that a compromised host cannot forge state.
 
-A clean bounded exploration means only that no violating schedule exists in this finite two-writer abstraction. It must be reported alongside, not instead of, the PostgreSQL integration results and the remaining trust-boundary limitations.
+A clean bounded exploration means only that no violating schedule exists in this finite three-writer abstraction. It must be reported alongside, not instead of, the PostgreSQL integration results and the remaining trust-boundary limitations.

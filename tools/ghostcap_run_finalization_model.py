@@ -18,21 +18,22 @@ class ModelConfig:
 
     shared_clock_lock: bool = True
     marker_check: bool = True
+    marker_check_after_lock: bool = True
     watermark_check: bool = True
 
 
 @dataclass(frozen=True)
 class State:
-    writers: tuple[str, str] = ("new", "new")  # each: new | started | holding_clock | committed | rejected | aborted
+    writers: tuple[str, str, str] = ("new", "new", "new")  # each: new | started | checked_before_lock | holding_clock | committed | rejected | aborted
     finalizer: str = "waiting"  # waiting | holding_clock | checked_unlocked | finalized | failed
-    lock_owner: str = "none"  # none | writer:0 | writer:1 | finalizer
+    lock_owner: str = "none"  # none | writer:0 | writer:1 | writer:2 | finalizer
     watermark: int = 0
     expected_watermark: int = 0  # last watermark accepted by completed observer calls
     source_version: int = 0
     snapshot_version: int | None = None
     snapshot_watermark: int | None = None
     marker: bool = False
-    writer_committed_after_finalization: tuple[bool, bool] = (False, False)
+    writer_committed_after_finalization: tuple[bool, bool, bool] = (False, False, False)
 
 
 @dataclass(frozen=True)
@@ -77,17 +78,40 @@ def successors(state: State, config: ModelConfig) -> Iterable[tuple[str, State]]
                 _replace_writer(state, index, "started"),
             )
 
-        if writer == "started" and state.lock_owner == "none":
+        # Deliberate mutant: check the marker before waiting for the shared
+        # clock lock. The transaction can observe "not finalized", then block
+        # while the finalizer commits the marker, and continue on stale data.
+        if writer == "started" and config.marker_check and not config.marker_check_after_lock:
+            if state.marker:
+                yield (
+                    f"writer[{index}].pre_lock_marker_check_rejects_write",
+                    _replace_writer(state, index, "rejected"),
+                )
+            else:
+                yield (
+                    f"writer[{index}].checks_marker_before_clock_lock",
+                    _replace_writer(state, index, "checked_before_lock"),
+                )
+
+        if writer == "started" and state.lock_owner == "none" and (
+            not config.marker_check or config.marker_check_after_lock
+        ):
             yield (
                 f"writer[{index}].trigger_acquires_shared_audit_clock_row",
                 _replace_writer(state, index, "holding_clock", lock_owner=owner),
             )
 
+        if writer == "checked_before_lock" and state.lock_owner == "none":
+            yield (
+                f"writer[{index}].acquires_clock_after_stale_marker_check",
+                _replace_writer(state, index, "holding_clock", lock_owner=owner),
+            )
+
         if writer == "holding_clock" and state.lock_owner == owner:
-            # In PostgreSQL the trigger checks the marker after acquiring the
-            # same clock-row lock used by finalization. A delayed transaction
-            # therefore waits, then sees the marker after finalization commits.
-            if config.marker_check and state.marker:
+            # Correct protocol: inspect the marker only after obtaining the
+            # same row lock that finalization uses. The early-check mutant
+            # intentionally skips this recheck after lock acquisition.
+            if config.marker_check and config.marker_check_after_lock and state.marker:
                 yield (
                     f"writer[{index}].trigger_sees_finalization_marker_and_rejects_write",
                     _replace_writer(state, index, "rejected", lock_owner="none"),
@@ -167,7 +191,7 @@ def successors(state: State, config: ModelConfig) -> Iterable[tuple[str, State]]
 
 
 def invariant_violation(state: State) -> str | None:
-    """Safety invariants for up to two same-run, in-scope writers."""
+    """Safety invariants for up to three same-run, in-scope writers."""
 
     if any(state.writer_committed_after_finalization):
         return "same_run_write_committed_after_finalization"
@@ -229,6 +253,19 @@ MUTANTS: dict[str, tuple[ModelConfig, str, tuple[str, ...]]] = {
             "PostgresObserverProcessTests.test_finalization_fence_rejects_repeatable_read_writer_with_stale_snapshot",
         ),
     ),
+    "marker_check_before_clock_lock": (
+        ModelConfig(
+            shared_clock_lock=True,
+            marker_check=True,
+            marker_check_after_lock=False,
+            watermark_check=True,
+        ),
+        "same_run_write_committed_after_finalization",
+        (
+            "PostgresObserverProcessTests.test_write_trigger_locks_clock_before_marker_check",
+            "PostgresObserverProcessTests.test_finalization_fence_rejects_a_delayed_same_run_write",
+        ),
+    ),
 }
 
 
@@ -238,9 +275,9 @@ def analyze() -> dict:
         raise AssertionError(
             f"reference protocol violates {safe.violation}: {' -> '.join(safe.trace)}"
         )
-    if safe.max_concurrent_writers != 2:
+    if safe.max_concurrent_writers != 3:
         raise AssertionError(
-            "reference exploration did not reach a state with both writer transactions open"
+            "reference exploration did not reach a state with all three writer transactions open"
         )
 
     mutant_results = {}
@@ -265,7 +302,7 @@ def analyze() -> dict:
             "violation": None,
         },
         "mutants": mutant_results,
-        "scope": "up to two concurrently open unobserved writers tagged with the finalized run ID on public.orders.*",
+        "scope": "up to three concurrently open unobserved writers tagged with the finalized run ID on public.orders.*",
     }
 
 
