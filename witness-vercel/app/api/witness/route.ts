@@ -660,8 +660,8 @@ async function handleOperation(body: any, actor: Record<string, string>) {
     if (events.some((event) => event.event_type === "rekor_anchor")) {
       throw new Error("this live-pilot run already has a Rekor anchor");
     }
-    if (runId !== LIVE_PILOT_RUN_ID) {
-      throw new Error("Rekor anchor operation is restricted to the locked live pilot");
+    if (runId !== LIVE_PILOT_RUN_ID && !runId.startsWith("ghostcap-v3-")) {
+      throw new Error("Rekor anchor operation is restricted to GHOSTCAP v3 controls and the locked live pilot");
     }
     const ecdsaPrivateB64 = process.env.REKOR_ANCHOR_PRIVATE_KEY_B64;
     if (!ecdsaPrivateB64) throw new Error("Rekor anchor signing key is not configured");
