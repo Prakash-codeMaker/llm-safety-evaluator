@@ -31,7 +31,7 @@ WITNESS_AUDIENCE = "ghostcap-witness"
 GENESIS_HASH = "0" * 64
 REKOR_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEljrUvjzaNkP6yMLEQzVuRt1+nhx1
-DJDlSy976johCL9u2EK9jMtwJhiA0Q==
+DJDlSy976johCL8PsLZEnuttXGfzdcoEUIZMUCZNfZ9u2EK9jMtwJhiA0Q==
 -----END PUBLIC KEY-----
 """
 REKOR_KEY_ID = hashlib.sha256(REKOR_PUBLIC_KEY_PEM.encode("ascii")).hexdigest()
