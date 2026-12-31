@@ -112,6 +112,103 @@ The default `state_instance_id` is SHA-256 of the absolute SQLite path. Keep it 
 
 This detects rollback only against the same retained PostgreSQL database and the same observer/state-instance identity. It does not make SQLite tamper-proof, protect against a PostgreSQL superuser/administrator or host compromise, preserve in-flight Python checkpoint tokens, or help if both the SQLite file and its PostgreSQL anchors are rolled back/deleted together. The SQL owner and trigger/schema integrity remain trust assumptions. A mismatch requires operator reconciliation; never clear the pending call or rewrite anchors by hand.
 
+## Revocation and controlled state-identity rotation
+
+### Revoking an observer identity
+
+The database owner can disable an approved pair without deleting its history:
+
+```sql
+UPDATE public.ghostcap_observer_instances
+   SET enabled = FALSE
+ WHERE observer_id = '<observer-id>'
+   AND state_instance_id = '<state-instance-id>';
+```
+
+A disabled identity is rejected at observer startup and by each of the four PostgreSQL lifecycle routines (open run, reserve call, complete call, and finalize run). Those routines share-lock the approved registry row while executing. An owner update to `enabled` therefore waits for a lifecycle SQL operation that already acquired approval, and later operations see the disabled state.
+
+**Revocation is not an emergency stop for a tool action already in flight.** It does not undo an application-side write, cancel a Python checkpoint token, or reconcile the SQLite and PostgreSQL lifecycle stores. Stop new tool admission and quiesce the observer before disabling the row. Do not revoke while a call is pending: the observer's local SQLite progress and PostgreSQL anchor are advanced in separate transactions, so a mid-call revocation can leave the run requiring operator reconciliation. A disabled identity must not be treated as safely resumable merely by re-enabling the same registry row.
+
+### Rotating a state-instance identity
+
+A state-instance rotation preserves history; it is **not** a fresh registration with an empty SQLite file. It changes the key used for the existing PostgreSQL lifecycle anchors while retaining the corresponding SQLite run database.
+
+Use this only as a planned maintenance operation:
+
+1. Stop all observer processes using the old identity, stop new tool admission, and wait for all in-flight observer/database transactions to finish. Keep the source SQLite file and its WAL state protected.
+2. Take a consistent SQLite backup with SQLite's backup API after the observer is stopped. Check that every active row has `pending_count = 0` and `pending_call_id IS NULL`. Do not rotate if a call is pending or its outcome is uncertain.
+3. As the database owner, run the following transaction. Replace the three placeholders with exact values. It takes exclusive table locks so lifecycle routines cannot race the anchor move; verifies that the old identity is enabled, the new identity is unused, and no PostgreSQL checkpoint is pending; creates the new approval; moves every old anchor (active and finalized); and disables the old approval. The existing `ghostcap_run_finalizations` rows are retained unchanged.
+
+```sql
+BEGIN;
+
+LOCK TABLE public.ghostcap_observer_instances IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE public.ghostcap_observer_run_anchors IN ACCESS EXCLUSIVE MODE;
+
+DO $rotation$
+DECLARE
+    source public.ghostcap_observer_instances%ROWTYPE;
+    old_id TEXT := '<old-state-instance-id>';
+    new_id TEXT := '<new-state-instance-id>';
+    observer TEXT := '<observer-id>';
+BEGIN
+    IF new_id = '' OR old_id = new_id THEN
+        RAISE EXCEPTION 'new observer state-instance ID is invalid';
+    END IF;
+
+    SELECT * INTO source
+      FROM public.ghostcap_observer_instances
+     WHERE observer_id = observer AND state_instance_id = old_id
+     FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'source observer identity is missing';
+    END IF;
+    IF source.enabled IS DISTINCT FROM TRUE THEN
+        RAISE EXCEPTION 'source observer identity is disabled';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM public.ghostcap_observer_instances
+         WHERE observer_id = observer AND state_instance_id = new_id
+    ) THEN
+        RAISE EXCEPTION 'target observer identity is already registered';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM public.ghostcap_observer_run_anchors
+         WHERE observer_id = observer AND state_instance_id = old_id
+           AND pending_call_id IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION 'source identity has an incomplete PostgreSQL checkpoint';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM public.ghostcap_observer_run_anchors
+         WHERE observer_id = observer AND state_instance_id = new_id
+    ) THEN
+        RAISE EXCEPTION 'target identity already has lifecycle anchors';
+    END IF;
+
+    INSERT INTO public.ghostcap_observer_instances
+        (observer_id, state_instance_id, database_name, database_role, enabled)
+    VALUES (observer, new_id, source.database_name, source.database_role, TRUE);
+
+    UPDATE public.ghostcap_observer_run_anchors
+       SET state_instance_id = new_id
+     WHERE observer_id = observer AND state_instance_id = old_id;
+
+    UPDATE public.ghostcap_observer_instances
+       SET enabled = FALSE
+     WHERE observer_id = observer AND state_instance_id = old_id;
+END
+$rotation$;
+
+COMMIT;
+```
+
+4. Deploy the exact SQLite backup with the new `GHOSTCAP_OBSERVER_STATE_INSTANCE_ID`. Start one observer only after the transaction commits. Startup must reconcile the copied local run set with the moved PostgreSQL anchors. Keep the old SQLite backup and the disabled registry row for rollback investigation; do not start a second observer under the old identity.
+5. If the new observer fails its startup checks, stop. Do not create another ID, delete anchors, or clear finalization markers to make it start; reconcile the source and target state first.
+
+This rotates the **state-instance identity only**. It does not rotate the Ed25519 signing key or change the observer ID. The operation is owner-managed and should be tested on a disposable database before any real deployment. The PostgreSQL integration regression preserves both active and finalized runs, rejects rotation with a pending checkpoint, and confirms that the old identity cannot restart after rotation.
+
 ## What is guaranteed—and what is not
 
 For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. The trigger increments a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit insert. That row lock is held until commit, serializing watermark allocation in commit order so a later-committing transaction cannot reveal an audit entry behind a previously observed `BIGSERIAL` maximum. The observer persists the clock watermark at run start and after each verified call. A change outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.
@@ -138,6 +235,8 @@ The PostgreSQL 16 integration suite covers:
 - fabricated lookup result, over-refund, role privileges, trigger attribution, and checkpoint replay;
 - durable global pending-checkpoint capacity across multiple observer instances sharing one SQLite state database;
 - observer startup rejection of a non-inheriting `SET ROLE` membership that exposes UPDATE privileges;
+- revocation of an active observer identity blocks startup and all four PostgreSQL lifecycle routines;
+- planned state-instance rotation preserves active/finalized anchors and rejects a pending checkpoint;
 - the SQLite capture-service test fixture creating a trace-bound test run-final receipt and rejecting missing or tampered per-call receipts.
 
 A green test run is maintainer-run evidence for this bounded fixture. It is not an independent security review.

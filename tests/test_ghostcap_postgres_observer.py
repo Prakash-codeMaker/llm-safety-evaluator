@@ -371,6 +371,90 @@ class PostgresObserverProcessTests(unittest.TestCase):
             )
         return instance_id
 
+    @classmethod
+    def _rotate_observer_state_instance(
+        cls,
+        observer_id: str,
+        old_instance_id: str,
+        new_instance_id: str,
+    ) -> None:
+        """Owner-only, transactional rotation after the caller has quiesced the observer."""
+        if not new_instance_id or len(new_instance_id) > 128 or old_instance_id == new_instance_id:
+            raise ValueError("new observer state-instance ID is invalid")
+        with cls.psycopg.connect(ADMIN_DSN) as db:
+            # Block lifecycle functions that read either table. Existing SQL
+            # operations finish before these locks are granted; new ones resume
+            # only after the old identity has been disabled.
+            db.execute(
+                "LOCK TABLE public.ghostcap_observer_instances IN ACCESS EXCLUSIVE MODE"
+            )
+            db.execute(
+                "LOCK TABLE public.ghostcap_observer_run_anchors IN ACCESS EXCLUSIVE MODE"
+            )
+            source = db.execute(
+                """
+                SELECT database_name, database_role, enabled
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                 FOR UPDATE
+                """,
+                (observer_id, old_instance_id),
+            ).fetchone()
+            if source is None or not source[2]:
+                raise ValueError("source observer identity is missing or disabled")
+            if db.execute(
+                """
+                SELECT 1 FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, new_instance_id),
+            ).fetchone():
+                raise ValueError("target observer identity is already registered")
+            if db.execute(
+                """
+                SELECT 1 FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s
+                   AND pending_call_id IS NOT NULL
+                 LIMIT 1
+                """,
+                (observer_id, old_instance_id),
+            ).fetchone():
+                raise ValueError("PostgreSQL lifecycle anchors contain an incomplete checkpoint")
+            if db.execute(
+                """
+                SELECT 1 FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s
+                 LIMIT 1
+                """,
+                (observer_id, new_instance_id),
+            ).fetchone():
+                raise ValueError("target observer identity already has lifecycle anchors")
+
+            db.execute(
+                """
+                INSERT INTO public.ghostcap_observer_instances
+                    (observer_id, state_instance_id, database_name, database_role, enabled)
+                VALUES (%s, %s, %s, %s, TRUE)
+                """,
+                (observer_id, new_instance_id, source[0], source[1]),
+            )
+            db.execute(
+                """
+                UPDATE public.ghostcap_observer_run_anchors
+                   SET state_instance_id = %s
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (new_instance_id, observer_id, old_instance_id),
+            )
+            db.execute(
+                """
+                UPDATE public.ghostcap_observer_instances
+                   SET enabled = FALSE
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, old_instance_id),
+            )
+
     @staticmethod
     def _copy_sqlite_database(source_path: Path, destination_path: Path) -> None:
         source_db = sqlite3.connect(str(source_path))
@@ -1460,6 +1544,245 @@ class PostgresObserverProcessTests(unittest.TestCase):
             restarted._read_run_anchor(run_id)["status"],
             "active",
         )
+
+    def test_disabled_identity_blocks_startup_and_active_run_progress(self):
+        state_path = Path(self.temp_dir_run.name) / "revoked-observer-state.sqlite3"
+        observer_id = "revocation-regression-observer"
+        instance_id = self._register_observer_instance(observer_id, state_path)
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=state_path,
+            state_instance_id=instance_id,
+        )
+        run_id = "revocation-active-run"
+        observer.begin_run(run_id=run_id)
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            changed = db.execute(
+                """
+                UPDATE public.ghostcap_observer_instances
+                   SET enabled = FALSE
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            ).rowcount
+            self.assertEqual(changed, 1)
+
+        with self.assertRaisesRegex(
+            ObserverError, "not pre-registered by the database owner"
+        ):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=observer_id,
+                state_database_path=state_path,
+                state_instance_id=instance_id,
+            )
+
+        # The run was already active when the owner revoked this identity.
+        # The next reservation and finalization both fail closed; a failed
+        # reservation releases its local slot because no token was returned.
+        with self.assertRaises(ObserverError):
+            observer.begin_call(
+                run_id=run_id,
+                call_id="revoked-call",
+                tool="lookup_order",
+                arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+            )
+        with sqlite3.connect(state_path) as local:
+            local_pending = local.execute(
+                "SELECT pending_count, pending_call_id FROM observer_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        self.assertEqual(local_pending, (0, None))
+
+        with self.assertRaises(ObserverError):
+            observer.finalize_run(run_id=run_id, trace_sha256="d" * 64)
+
+        # Exercise the independent SQL guard on all four privileged lifecycle
+        # routines, not only Python startup/reservation checks.
+        direct_calls = [
+            (
+                "SELECT public.ghostcap_open_observer_run(%s, %s, %s, %s, %s)",
+                (observer_id, instance_id, "revoked-direct-open", 0, "a" * 64),
+            ),
+            (
+                "SELECT public.ghostcap_reserve_observer_call(%s, %s, %s, %s, %s, %s)",
+                (observer_id, instance_id, run_id, "revoked-direct-reserve", 0, 0),
+            ),
+            (
+                "SELECT public.ghostcap_complete_observer_call(%s, %s, %s, %s, %s, %s, %s)",
+                (observer_id, instance_id, run_id, "revoked-direct-complete", 0, 0, 0),
+            ),
+            (
+                "SELECT * FROM public.ghostcap_finalize_run(%s, %s, %s, %s, %s, %s)",
+                (run_id, "e" * 64, 0, 0, observer_id, instance_id),
+            ),
+        ]
+        for statement, params in direct_calls:
+            with self.assertRaisesRegex(
+                self.psycopg.errors.RaiseException, "not owner-registered"
+            ):
+                with self.psycopg.connect(self.observer_dsn) as db:
+                    db.execute(statement, params)
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            anchor = db.execute(
+                """
+                SELECT status, call_count, pending_call_id
+                  FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s AND run_id = %s
+                """,
+                (observer_id, instance_id, run_id),
+            ).fetchone()
+        self.assertEqual(anchor, ("active", 0, None))
+
+    def test_owner_rotation_preserves_active_and_finalized_run_history(self):
+        source_path = Path(self.temp_dir_run.name) / "rotation-source.sqlite3"
+        rotated_path = Path(self.temp_dir_run.name) / "rotation-target.sqlite3"
+        observer_id = "state-rotation-regression-observer"
+        old_instance_id = "owner-approved-state-v1"
+        new_instance_id = "owner-approved-state-v2"
+        self._register_observer_instance(observer_id, source_path, old_instance_id)
+        source = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=source_path,
+            state_instance_id=old_instance_id,
+        )
+        active_run = "rotation-preserves-active-run"
+        finalized_run = "rotation-preserves-finalized-run"
+        finalized_trace = "f" * 64
+        source.begin_run(run_id=active_run)
+        source.begin_run(run_id=finalized_run)
+        original_finalization = source.finalize_run(
+            run_id=finalized_run, trace_sha256=finalized_trace
+        )
+        self._copy_sqlite_database(source_path, rotated_path)
+
+        with sqlite3.connect(rotated_path) as local:
+            pending = local.execute(
+                """
+                SELECT COUNT(*) FROM observer_runs
+                 WHERE status = 'active'
+                   AND (pending_count <> 0 OR pending_call_id IS NOT NULL)
+                """
+            ).fetchone()[0]
+        self.assertEqual(pending, 0)
+
+        self._rotate_observer_state_instance(
+            observer_id, old_instance_id, new_instance_id
+        )
+
+        rotated = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=rotated_path,
+            state_instance_id=new_instance_id,
+        )
+        self.assertEqual(rotated._read_run_anchor(active_run)["status"], "active")
+        self.assertEqual(rotated._read_run_anchor(finalized_run)["status"], "finalized")
+        replayed_finalization = rotated.finalize_run(
+            run_id=finalized_run, trace_sha256=finalized_trace
+        )
+        self.assertEqual(replayed_finalization["receipt"], original_finalization["receipt"])
+        completed_after_rotation = rotated.finalize_run(
+            run_id=active_run, trace_sha256="9" * 64
+        )
+        self.assertEqual(completed_after_rotation["status"], "finalized")
+
+        with self.assertRaisesRegex(
+            ObserverError, "not pre-registered by the database owner"
+        ):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=observer_id,
+                state_database_path=source_path,
+                state_instance_id=old_instance_id,
+            )
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            identities = db.execute(
+                """
+                SELECT state_instance_id, enabled
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s
+                 ORDER BY state_instance_id
+                """,
+                (observer_id,),
+            ).fetchall()
+            moved_anchors = db.execute(
+                """
+                SELECT COUNT(*) FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, new_instance_id),
+            ).fetchone()[0]
+        self.assertEqual(
+            identities,
+            [(new_instance_id, True), (old_instance_id, False)],
+        )
+        self.assertEqual(int(moved_anchors), 2)
+
+    def test_owner_rotation_refuses_an_incomplete_checkpoint(self):
+        state_path = Path(self.temp_dir_run.name) / "rotation-pending.sqlite3"
+        observer_id = "state-rotation-pending-observer"
+        old_instance_id = "pending-state-v1"
+        new_instance_id = "pending-state-v2"
+        self._register_observer_instance(observer_id, state_path, old_instance_id)
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=state_path,
+            state_instance_id=old_instance_id,
+        )
+        run_id = "rotation-refuses-pending-run"
+        observer.begin_run(run_id=run_id)
+        observer.begin_call(
+            run_id=run_id,
+            call_id="rotation-pending-call",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+        )
+        with sqlite3.connect(state_path) as local:
+            pending_count = local.execute(
+                "SELECT pending_count FROM observer_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()[0]
+        self.assertEqual(pending_count, 1)
+
+        with self.assertRaisesRegex(ValueError, "incomplete checkpoint"):
+            self._rotate_observer_state_instance(
+                observer_id, old_instance_id, new_instance_id
+            )
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            source_enabled = db.execute(
+                """
+                SELECT enabled FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, old_instance_id),
+            ).fetchone()[0]
+            pending_call_id = db.execute(
+                """
+                SELECT pending_call_id FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s AND run_id = %s
+                """,
+                (observer_id, old_instance_id, run_id),
+            ).fetchone()[0]
+        self.assertTrue(source_enabled)
+        self.assertEqual(pending_call_id, "rotation-pending-call")
 
     def test_unregistered_state_instance_cannot_be_enrolled_by_observer_role(self):
         state_path = Path(self.temp_dir_run.name) / "unregistered-state.sqlite3"
