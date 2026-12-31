@@ -1595,12 +1595,24 @@ def main(argv: list[str] | None = None) -> int:
     token = os.getenv("GHOSTCAP_OBSERVER_BEARER_TOKEN")
     signer_url = os.getenv("GHOSTCAP_OBSERVER_SIGNER_URL")
     signer_token = os.getenv("GHOSTCAP_OBSERVER_SIGNER_TOKEN")
+    signer_auth_mode = os.getenv("GHOSTCAP_OBSERVER_SIGNER_AUTH_MODE", "bearer")
+    signer_oidc_audience = os.getenv("GHOSTCAP_OBSERVER_SIGNER_OIDC_AUDIENCE")
+    oidc_request_url = os.getenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+    oidc_request_token = os.getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
     if args.key_id is None or args.database_url is None:
         parser.error("set GHOSTCAP_OBSERVER_KEY_ID and GHOSTCAP_OBSERVER_DATABASE_URL")
     if (args.private_key_file is None) == (signer_url is None):
         parser.error("configure exactly one of GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE or GHOSTCAP_OBSERVER_SIGNER_URL")
-    if signer_url is not None and (signer_token is None or len(signer_token) < 32):
-        parser.error("GHOSTCAP_OBSERVER_SIGNER_TOKEN must contain at least 32 characters when using a remote signer")
+    if signer_url is not None and signer_auth_mode not in {"bearer", "github_oidc"}:
+        parser.error("GHOSTCAP_OBSERVER_SIGNER_AUTH_MODE must be bearer or github_oidc")
+    if signer_url is not None and signer_auth_mode == "bearer" and (
+        signer_token is None or len(signer_token) < 32
+    ):
+        parser.error("GHOSTCAP_OBSERVER_SIGNER_TOKEN must contain at least 32 characters when using bearer auth")
+    if signer_url is not None and signer_auth_mode == "github_oidc" and not all(
+        (signer_oidc_audience, oidc_request_url, oidc_request_token)
+    ):
+        parser.error("GitHub OIDC signer mode requires audience and GitHub Actions OIDC request metadata")
     if token is None or len(token) < 32:
         parser.error("GHOSTCAP_OBSERVER_BEARER_TOKEN must contain at least 32 characters")
     if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
@@ -1613,9 +1625,12 @@ def main(argv: list[str] | None = None) -> int:
         if signer_url is not None:
             signer = RemoteEd25519SignerClient(
                 signer_url,
-                signer_token,
+                signer_token if signer_auth_mode == "bearer" else None,
                 key_id=args.key_id,
                 observer_id=args.observer_id,
+                oidc_audience=signer_oidc_audience if signer_auth_mode == "github_oidc" else None,
+                oidc_request_url=oidc_request_url if signer_auth_mode == "github_oidc" else None,
+                oidc_request_token=oidc_request_token if signer_auth_mode == "github_oidc" else None,
             )
             signer.health()
         else:
