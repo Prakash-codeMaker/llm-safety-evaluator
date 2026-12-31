@@ -127,7 +127,9 @@ UPDATE public.ghostcap_observer_instances
 
 A disabled identity is rejected at observer startup and by each of the four PostgreSQL lifecycle routines (open run, reserve call, complete call, and finalize run). Those routines share-lock the approved registry row while executing. An owner update to `enabled` therefore waits for a lifecycle SQL operation that already acquired approval, and later operations see the disabled state.
 
-**Revocation is not an emergency stop for a tool action already in flight.** It does not undo an application-side write, cancel a Python checkpoint token, or reconcile the SQLite and PostgreSQL lifecycle stores. Stop new tool admission and quiesce the observer before disabling the row. Do not revoke while a call is pending: the observer's local SQLite progress and PostgreSQL anchor are advanced in separate transactions, so a mid-call revocation can leave the run requiring operator reconciliation. A disabled identity must not be treated as safely resumable merely by re-enabling the same registry row.
+**Revocation is terminal, not a reversible pause.** The migration records an immutable `revoked_at` timestamp when an owner disables an identity. A database trigger and consistency constraint reject re-enabling that row or clearing its revocation marker. Existing rows that were already disabled when this migration is applied are conservatively backfilled as revoked. Register a new `state_instance_id` for a replacement identity; use the planned rotation procedure below when preserving history is required.
+
+**Revocation is not an emergency stop for a tool action already in flight.** It does not undo an application-side write, cancel a Python checkpoint token, or reconcile the SQLite and PostgreSQL lifecycle stores. Stop new tool admission and quiesce the observer before disabling the row. Do not revoke while a call is pending: the observer's local SQLite progress and PostgreSQL anchor are advanced in separate transactions, so a mid-call revocation can leave the run requiring operator reconciliation.
 
 ### Rotating a state-instance identity
 
