@@ -129,7 +129,7 @@ async def apply_workflow_action(
     ctx: ToolContext[HarnessContext],
     workflow: str,
     record_id: str,
-    value: dict[str, str],
+    value_json: str,
 ) -> str:
     """Apply one synthetic state change through the independent gateway."""
     response = await asyncio.to_thread(
