@@ -69,3 +69,15 @@ python -m unittest discover -s tests -p "test_ghostcap_v06_openai_eval.py" -v
 Tests use a fake Responses API client. They do not need an API key, do not make requests, and do not establish that a live model will behave as expected.
 
 This is a small, synthetic integration pilot—not a representative benchmark, security certification, or proof of production safety. The observer and evaluator share a controlled test process in this harness. Customer deployments need source-of-truth side-effect instrumentation, isolation of the observer and signing key, retention controls, and independent validation of task contracts. A strict pass is limited to the task contract and state paths actually observed.
+
+
+## Manual GitHub Actions run (after merge)
+
+A guarded workflow is provided at `.github/workflows/ghostcap-openai-responses-evaluation.yml`. It becomes available in the repository's Actions tab after this PR is merged to `main`.
+
+Before dispatching it:
+1. Add the OpenAI API key as the repository Actions secret named `OPENAI_API_KEY` (Settings → Secrets and variables → Actions). Do not place the key in workflow inputs, source files, issues or chat.
+2. Confirm the exact model ID is an immutable provider-documented snapshot and is available to the API project.
+3. In Actions, select **GHOSTCAP Native OpenAI Responses Evaluation** → **Run workflow**. Enter the exact model ID and explicitly confirm the snapshot. Keep the defaults for the first run: one repetition, at most five model requests and ten synthetic tool calls.
+
+The workflow runs only from the trusted `main` branch, checks for the secret before starting, uses the native Responses API runner, and uploads the report as a short-retention artifact. It does not automatically dispatch or spend API credits. The user must deliberately start the workflow. Check the current model's pricing and API access before triggering a run.
