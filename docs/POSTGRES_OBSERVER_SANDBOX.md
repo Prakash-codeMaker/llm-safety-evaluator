@@ -174,7 +174,7 @@ The CI harness runs the app and observer under the workflow UID and, when passwo
 
 ## Independently hosted infrastructure challenge
 
-The manual workflow `.github/workflows/external-infrastructure-challenge.yml` can run the observer tests against an independently hosted PostgreSQL 16+ database and a separately managed HTTPS signing endpoint. It is intentionally opt-in because the test fixture creates roles and drops/recreates its known `public` sandbox objects.
+The manual workflow `.github/workflows/external-infrastructure-challenge.yml` is enabled on the repository's default branch and can run the observer tests against an independently hosted PostgreSQL 16+ database and a separately managed HTTPS signing endpoint. Open [GitHub Actions → GHOSTCAP external infrastructure challenge](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/external-infrastructure-challenge.yml), select **Run workflow**, and enter the exact disposable database name. The default-branch workflow checks out the reviewed source commit `2fa740831135ca3da4b5615d0a5fb4de5b2c6493` (rather than merging this PR) and pins its GitHub Actions dependencies. It is intentionally opt-in because the test fixture creates roles and drops/recreates its known `public` sandbox objects. Secrets are passed only to the external-target preflight and test steps, not the dependency-install step.
 
 Provision the detached signer on the separately managed Render service created for this challenge:
 
