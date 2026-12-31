@@ -45,7 +45,7 @@ The checker deliberately removes one protocol primitive or changes one critical 
 | Same-run marker check omitted | A transaction opened before finalization reaches its trigger after the marker; it commits despite finalization | `test_finalization_fence_rejects_a_delayed_same_run_write`; `test_finalization_fence_rejects_repeatable_read_writer_with_stale_snapshot` |
 | Marker checked before acquiring the clock lock | Writer observes no marker, waits for the lock, then commits after finalization without rechecking | `test_write_trigger_locks_clock_before_marker_check`; `test_finalization_fence_rejects_a_delayed_same_run_write` |
 
-The two PostgreSQL function-order tests inspect `pg_get_functiondef` from the running disposable database fixture. They verify that the installed write trigger locks the audit clock before checking the marker, and that the finalizer locks the clock before the watermark check, state snapshot and marker insert.
+The two PostgreSQL function-order tests inspect `pg_get_functiondef` from the running disposable database fixture. They verify that the installed write trigger locks the audit clock before checking the marker, and that the finalizer locks the clock before the watermark check, state snapshot and marker insert. A separate privilege-boundary regression inspects `pg_proc` and verifies the finalizer is `SECURITY DEFINER`, uses the fixed `pg_catalog, public` search path, grants execution to `ghostcap_observer`, denies it to `ghostcap_app`, rejects a direct application-role call, and accepts a call authenticated as the observer role.
 
 Run locally:
 

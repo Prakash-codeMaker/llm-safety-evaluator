@@ -1191,6 +1191,56 @@ class PostgresObserverProcessTests(unittest.TestCase):
             first.finalize_run(run_id="capacity-run-one", trace_sha256="e" * 64)
 
 
+
+    def test_finalize_function_is_secdef_fixed_path_and_observer_only(self):
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            metadata = db.execute(
+                """
+                SELECT p.prosecdef, p.proconfig,
+                       has_function_privilege('ghostcap_observer', p.oid, 'EXECUTE'),
+                       has_function_privilege('ghostcap_app', p.oid, 'EXECUTE'),
+                       pg_get_userbyid(p.proowner)
+                  FROM pg_proc AS p
+                  JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                 WHERE n.nspname = 'public'
+                   AND p.proname = 'ghostcap_finalize_run'
+                """
+            ).fetchone()
+
+        self.assertIsNotNone(metadata)
+        self.assertTrue(metadata[0], "finalizer must run as its controlled definer")
+        config = metadata[1] or []
+        normalized_config = {str(item).replace(" ", "").lower() for item in config}
+        self.assertIn("search_path=pg_catalog,public", normalized_config)
+        self.assertTrue(metadata[2], "observer role must be allowed to execute finalization")
+        self.assertFalse(metadata[3], "application role must not execute the finalization function")
+        self.assertNotEqual(metadata[4], "ghostcap_observer")
+
+        # Verify the application role is denied at the SQL privilege boundary.
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.app_dsn) as db:
+                db.execute(
+                    """
+                    SELECT * FROM public.ghostcap_finalize_run(
+                        %s, %s, %s, %s
+                    )
+                    """,
+                    ("app-must-not-finalize", "a" * 64, 0, 0),
+                )
+
+        # Verify that the separately authenticated observer role can call it.
+        with self.psycopg.connect(self.observer_dsn) as db:
+            receipt = db.execute(
+                """
+                SELECT database_role, audit_watermark, observed_call_count
+                  FROM public.ghostcap_finalize_run(%s, %s, %s, %s)
+                """,
+                ("observer-function-access-test", "b" * 64, 0, 0),
+            ).fetchone()
+        self.assertEqual(receipt[0], "ghostcap_observer")
+        self.assertEqual(int(receipt[1]), 0)
+        self.assertEqual(int(receipt[2]), 0)
+
     def test_write_trigger_locks_clock_before_marker_check(self):
         # Check the actual PL/pgSQL definition installed in the disposable
         # PostgreSQL fixture, not a copied or hand-maintained SQL fragment.
