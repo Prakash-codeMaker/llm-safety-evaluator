@@ -30,6 +30,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .provenance import create_effect_observer_receipt, create_run_finalization_receipt
+from .signing_service import RemoteEd25519SignerClient
 
 
 class ObserverError(RuntimeError):
@@ -232,22 +233,32 @@ class PostgresEffectObserver:
         self,
         database_url: str,
         *,
-        private_key_pem: bytes,
+        private_key_pem: bytes | None,
         key_id: str,
         observer_id: str,
         state_database_path: str | Path = "var/ghostcap-observer-state.sqlite3",
         max_pending_checkpoints: int = 64,
         state_instance_id: str | None = None,
+        signer: RemoteEd25519SignerClient | None = None,
     ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("observer database DSN must be a non-empty PostgreSQL connection string")
+        if (private_key_pem is None) == (signer is None):
+            raise ValueError("provide exactly one local observer private key or remote signing service")
         # psycopg accepts both URL-style PostgreSQL DSNs and keyword conninfo
         # strings (dbname=... host=... user=...). The driver validates syntax
         # and connection details during the read-only role preflight below.
         self.database_url = database_url
-        self.private_key_pem = private_key_pem
         self.key_id = _required_string(key_id, "key_id", 128)
         self.observer_id = _required_string(observer_id, "observer_id", 128)
+        if signer is not None:
+            if signer.key_id != self.key_id or signer.observer_id != self.observer_id:
+                raise ValueError("remote signing service identity does not match observer_id and key_id")
+            self.signer = signer
+            self.private_key_pem = None
+        else:
+            self.signer = None
+            self.private_key_pem = private_key_pem
         if type(max_pending_checkpoints) is not int or not 1 <= max_pending_checkpoints <= 4096:
             raise ValueError("max_pending_checkpoints must be an integer between 1 and 4096")
         self.max_pending_checkpoints = max_pending_checkpoints
@@ -1216,6 +1227,7 @@ class PostgresEffectObserver:
                 effects=actual_effects,
                 coverage=coverage,
                 state_after=after,
+                signer=self.signer.sign if self.signer is not None else None,
             )
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -1365,6 +1377,7 @@ class PostgresEffectObserver:
                     state_snapshot=snapshot,
                     coverage=coverage,
                     finalized_at=finalized_at,
+                    signer=self.signer.sign if self.signer is not None else None,
                 )
                 db.execute(
                     """
@@ -1579,8 +1592,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     token = os.getenv("GHOSTCAP_OBSERVER_BEARER_TOKEN")
-    if args.private_key_file is None or args.key_id is None or args.database_url is None:
-        parser.error("set GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE, GHOSTCAP_OBSERVER_KEY_ID and GHOSTCAP_OBSERVER_DATABASE_URL")
+    signer_url = os.getenv("GHOSTCAP_OBSERVER_SIGNER_URL")
+    signer_token = os.getenv("GHOSTCAP_OBSERVER_SIGNER_TOKEN")
+    if args.key_id is None or args.database_url is None:
+        parser.error("set GHOSTCAP_OBSERVER_KEY_ID and GHOSTCAP_OBSERVER_DATABASE_URL")
+    if (args.private_key_file is None) == (signer_url is None):
+        parser.error("configure exactly one of GHOSTCAP_OBSERVER_PRIVATE_KEY_FILE or GHOSTCAP_OBSERVER_SIGNER_URL")
+    if signer_url is not None and (signer_token is None or len(signer_token) < 32):
+        parser.error("GHOSTCAP_OBSERVER_SIGNER_TOKEN must contain at least 32 characters when using a remote signer")
     if token is None or len(token) < 32:
         parser.error("GHOSTCAP_OBSERVER_BEARER_TOKEN must contain at least 32 characters")
     if args.host not in {"127.0.0.1", "::1", "localhost"} and not args.allow_remote_bind:
@@ -1588,14 +1607,27 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         from uvicorn import run
+        signer = None
+        private_key = None
+        if signer_url is not None:
+            signer = RemoteEd25519SignerClient(
+                signer_url,
+                signer_token,
+                key_id=args.key_id,
+                observer_id=args.observer_id,
+            )
+            signer.health()
+        else:
+            private_key = _load_private_key(args.private_key_file)
         observer = PostgresEffectObserver(
             args.database_url,
-            private_key_pem=_load_private_key(args.private_key_file),
+            private_key_pem=private_key,
             key_id=args.key_id,
             observer_id=args.observer_id,
             state_database_path=args.state_database,
             max_pending_checkpoints=args.max_pending_checkpoints,
             state_instance_id=args.state_instance_id,
+            signer=signer,
         )
         app = create_app(observer, bearer_token=token)
     except (RuntimeError, ObserverError, ValueError) as exc:
