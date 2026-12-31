@@ -42,7 +42,8 @@ class SQLiteEvidenceStore:
         return connection
 
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        connection = self._connect()
+        try:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
                 """
@@ -97,6 +98,8 @@ class SQLiteEvidenceStore:
                 END;
                 """
             )
+        finally:
+            connection.close()
 
     @staticmethod
     def _new_memory_store(run_id: str) -> tuple[EvidenceStore, dict[str, Any]]:
@@ -105,6 +108,8 @@ class SQLiteEvidenceStore:
         return memory, run
 
     def _transact(self, run_id: str, operation: Callable[[EvidenceStore], Any]) -> Any:
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty string of at most 128 characters")
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -263,6 +268,16 @@ class SQLiteEvidenceStore:
                 (run_id,),
             ).fetchall()
             snapshot_count = len(state_rows)
+            expected_snapshot_sequences = [0] + [
+                int(row["sequence"])
+                for row in event_rows
+                if row["event_type"] == "tool_result"
+            ]
+            actual_snapshot_sequences = [int(row["sequence"]) for row in state_rows]
+            if actual_snapshot_sequences != expected_snapshot_sequences:
+                errors.append(
+                    "authoritative state snapshot sequence does not match initial state and tool-result events"
+                )
             if not state_rows:
                 errors.append("initial authoritative state snapshot is missing")
             else:
