@@ -519,6 +519,7 @@ class PostgresEffectObserver:
                 approved = conn.execute(
                     """
                     SELECT enabled,
+                           revoked_at IS NULL AS not_revoked,
                            database_name = current_database()::TEXT AS database_matches,
                            database_role = session_user::TEXT AS role_matches
                       FROM public.ghostcap_observer_instances
@@ -534,6 +535,7 @@ class PostgresEffectObserver:
         if (
             approved is None
             or not bool(approved["enabled"])
+            or not bool(approved["not_revoked"])
             or not bool(approved["database_matches"])
             or not bool(approved["role_matches"])
         ):
