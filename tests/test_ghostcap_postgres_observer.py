@@ -1729,7 +1729,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(
             identities,
-            [(new_instance_id, True), (old_instance_id, False)],
+            [(old_instance_id, False), (new_instance_id, True)],
         )
         self.assertEqual(int(moved_anchors), 2)
 
