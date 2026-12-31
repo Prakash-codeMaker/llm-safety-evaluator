@@ -4,6 +4,42 @@ For this provisioned Neon test target, use project `ghostcap-external-validation
 
 **Status:** bounded integration adapter and CI sandbox, not a production deployment or security certification.
 
+## Direct Neon lifecycle validation — December 31, 2026
+
+A fresh child branch `ghostcap-observer-suite-20261231` was created from the clean
+Neon parent and exercised through Neon's native SQL interface on PostgreSQL 17.12.
+The test installed the PostgreSQL orders/audit schema, the trigger, the owner-managed
+observer identity registry, and the lifecycle anchor/reserve/complete/finalize routines.
+
+The following positive path was verified on Neon itself:
+
+1. The owner registered an observer/state-instance identity for the exact database
+   and login role.
+2. The observer opened a run and reserved a call checkpoint.
+3. The app login performed a bounded refund update with transaction-local run/call IDs.
+4. The database trigger recorded the before/after order state and allocated audit
+   watermark 1.
+5. The observer completed the checkpoint and the finalizer returned the authoritative
+   snapshot with the refunded order and the matching audit watermark/call count.
+
+Negative checks also behaved as intended: the app login could not update
+`total_cents` or read the audit table; the observer could not mutate orders or self-register
+an identity; a conflicting finalization was rejected; a same-run write after finalization
+was rejected; and a write tagged to an unrelated run advanced the global watermark so
+the pending run's stale finalization was refused (expected watermark 1, actual 2).
+
+The disposable Neon child was deleted after the checks. A read-only query against the
+parent confirmed that it still has zero public relations and neither
+`ghostcap_app` nor `ghostcap_observer` exists. Only the parent branch remains.
+
+**Boundary:** this was a direct Neon SQL-level integration exercise of the database
+lifecycle and privilege boundary. It is not the Python unittest suite executed against
+Neon. The Python observer suite and external GitHub OIDC signer were separately verified
+in PostgreSQL 17.12 GitHub Actions run [#8](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576)
+(39 tests run, 1 expected signer-outage skip). The dedicated Neon GitHub Actions workflow
+still requires the one-time Neon GitHub App integration to create repository secret
+`NEON_API_KEY` and variable `NEON_PROJECT_ID`.
+
 ## Live Neon smoke validation — December 31, 2026
 
 A direct Neon-side smoke test was run against a disposable child branch of the dedicated
