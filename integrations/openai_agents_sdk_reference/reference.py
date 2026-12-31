@@ -364,6 +364,17 @@ class EvidenceHooks(RunHooks):
         call_id = context.tool_call_id
         arguments = _parse_tool_arguments(context.tool_arguments)
         tool_name = context.tool_name
+        # The reference function uses a JSON string for the variable-shaped
+        # workflow payload so the SDK can produce a strict tool schema. Normalize
+        # it before journaling so the gateway and trace retain structured args.
+        if tool_name == "apply_workflow_action" and "value_json" in arguments:
+            encoded_value = arguments.pop("value_json")
+            if not isinstance(encoded_value, str):
+                raise RuntimeError("workflow value_json must be a JSON string")
+            decoded_value = json.loads(encoded_value)
+            if not isinstance(decoded_value, dict):
+                raise RuntimeError("workflow value_json must decode to an object")
+            arguments["value"] = decoded_value
         prepared = await asyncio.to_thread(
             harness.gateway.prepare_tool,
             run_id=harness.run_id,
@@ -435,6 +446,16 @@ def _input_visible_call_ids(payload: Any) -> set[str]:
     return set(_visible_result_call_ids(payload))
 
 
+def build_capture_validation_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project independently journalled gateway records into the v0.7 envelope."""
+    return {
+        "schema_version": "0.7.0",
+        "run_id": evidence.get("run_id"),
+        "model_requests": copy.deepcopy(evidence.get("model_requests", [])),
+        "effect_observations": copy.deepcopy(evidence.get("tool_results", [])),
+    }
+
+
 def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> dict[str, Any]:
     """Compare producer trace claims to separate model-stub and gateway evidence."""
     mismatches: list[str] = []
@@ -467,6 +488,14 @@ def reconcile_capture(trace: list[dict[str, Any]], evidence: dict[str, Any]) -> 
             name = output.get("name")
             try:
                 arguments = _parse_tool_arguments(output.get("arguments"))
+                if name == "apply_workflow_action" and "value_json" in arguments:
+                    encoded_value = arguments.pop("value_json")
+                    if not isinstance(encoded_value, str):
+                        raise ValueError("workflow value_json must be a JSON string")
+                    decoded_value = json.loads(encoded_value)
+                    if not isinstance(decoded_value, dict):
+                        raise ValueError("workflow value_json must decode to an object")
+                    arguments["value"] = decoded_value
             except (TypeError, ValueError, json.JSONDecodeError):
                 mismatches.append(f"model-stub proposal {call_id!r} has invalid arguments")
                 continue

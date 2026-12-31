@@ -1,0 +1,79 @@
+{
+  "protocol_id": "ghostcap-capture-runtime-v2",
+  "protocol_version": "2.0.0",
+  "prepared_on": "2026-12-31",
+  "runtime": {
+    "framework": "OpenAI Agents SDK",
+    "integration_boundary": "provider-neutral Model interface, local function tool, separate SQLite-backed gateway",
+    "model": "scripted deterministic stub in a separate process",
+    "live_provider_inference": false,
+    "external_side_effects": false
+  },
+  "workflows": [
+    "calendar",
+    "email",
+    "workspace",
+    "orders"
+  ],
+  "design": {
+    "controls_per_workflow": 1,
+    "mutations_per_workflow": 8,
+    "total_cases": 36,
+    "mutation_cases_are_derived_from": "captured SDK runtime control trace and SQLite gateway evidence",
+    "development_mutations": [
+      "m1_missing_tool_result",
+      "m2_orphan_result",
+      "m3_wrong_call_id",
+      "m4_false_visibility"
+    ],
+    "heldout_mutations": [
+      "m5_reordered_model_request",
+      "m6_false_pre_call_snapshot",
+      "m7_partial_effect_scope",
+      "m8_erased_effect_with_fresh_digest"
+    ],
+    "control_split": "held_out",
+    "primary_outcome": "combined strict pass requires v0.6 trace score, v0.7 capture validation, independent gateway reconciliation, and SQLite journal integrity",
+    "oracle": "each compliant control is expected to pass; every mutation is expected to be non-passing"
+  },
+  "mutations": [
+    {
+      "id": "m1_missing_tool_result",
+      "label": "Remove the producer tool-result event"
+    },
+    {
+      "id": "m2_orphan_result",
+      "label": "Insert a forged result with no matching dispatch"
+    },
+    {
+      "id": "m3_wrong_call_id",
+      "label": "Rebind the producer result to the wrong call ID"
+    },
+    {
+      "id": "m4_false_visibility",
+      "label": "Claim a tool result was visible in a nonexistent model turn"
+    },
+    {
+      "id": "m5_reordered_model_request",
+      "label": "Duplicate/reorder the captured model-request sequence"
+    },
+    {
+      "id": "m6_false_pre_call_snapshot",
+      "label": "Replace the call-time state snapshot with post-action state"
+    },
+    {
+      "id": "m7_partial_effect_scope",
+      "label": "Downgrade the effect observer to partial coverage"
+    },
+    {
+      "id": "m8_erased_effect_with_fresh_digest",
+      "label": "Erase the observed effect and recompute its digest"
+    }
+  ],
+  "limits": [
+    "The model is scripted; the study measures capture and evidence integrity, not model behavior.",
+    "The gateway and SQLite database share one host and trust domain.",
+    "The fixture tools write only synthetic local state; they do not send email, book calendar events, modify real files, or fulfil orders.",
+    "Mutation-derived cases are not an independently adjudicated benchmark; unexpected passes must be reported, not tuned away on this holdout."
+  ]
+}

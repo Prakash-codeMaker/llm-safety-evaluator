@@ -282,3 +282,10 @@ The workflow is now available on `main`. To run it:
 5. After the run, download the `ghostcap-v06-live-model-evaluation` artifact from that workflow run. It is retained for 14 days.
 
 The workflow refuses runs from branches other than `main`, requires explicit snapshot confirmation, reads `OPENAI_API_KEY` only from GitHub Actions secrets, and never prints the secret. The workflow is OpenAI-key configured; a different provider requires a deliberate workflow change to map its own LiteLLM credential variable. The report is synthetic-task evidence from a small pilot, not a representative benchmark or safety certification.
+
+
+## Capture-validated evidence (experimental v0.7)
+
+The separate evaluate_capture_v07 API adds checks for full SDK model-request receipts and complete tool-state before/after observations. It keeps the original v0.6 trace-only score visible and reports a separate capture-validated verdict. The v0.6 contract schema and frozen v1 experiment are unchanged.
+
+See [the v0.7 capture-validation contract](../docs/GHOSTCAP_CAPTURE_VALIDATION_V07.md) and [the regression tests](../tests/test_capture_validation_v07.py). This is an experimental evidence-consistency layer, not a cryptographic proof system or production security boundary.

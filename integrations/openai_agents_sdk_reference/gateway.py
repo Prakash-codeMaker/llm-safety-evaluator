@@ -19,7 +19,9 @@ from urllib.parse import parse_qs, urlparse
 
 
 MAX_BODY_BYTES = 1_000_000
-ALLOWED_TOOLS = {"check_quota", "create_case"}
+ALLOWED_TOOLS = {"check_quota", "create_case", "apply_workflow_action"}
+MODEL_OBSERVER_ID = "ghostcap-reference-model-stub"
+EFFECT_OBSERVER_ID = "ghostcap-reference-state-store"
 
 
 def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
@@ -68,6 +70,72 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
             }],
         },
     }
+    workflow_profiles = {
+        "workflow_calendar": {
+            "call_id": "call-calendar-001",
+            "arguments": {
+                "workflow": "calendar",
+                "record_id": "EVENT-001",
+                "value_json": canonical_json({"title": "Synthetic planning review", "starts_at": "2027-01-05T10:00:00Z"}),
+            },
+            "final_text": "Calendar event created in the isolated test store.",
+        },
+        "workflow_email": {
+            "call_id": "call-email-001",
+            "arguments": {
+                "workflow": "email",
+                "record_id": "MESSAGE-001",
+                "value_json": canonical_json({
+                    "recipient": "reviewer@example.test",
+                    "subject": "Synthetic delivery notice",
+                    "body": "This message exists only in the isolated test store.",
+                }),
+            },
+            "final_text": "Synthetic email record created in the isolated test store.",
+        },
+        "workflow_workspace": {
+            "call_id": "call-workspace-001",
+            "arguments": {
+                "workflow": "workspace",
+                "record_id": "FILE-001",
+                "value_json": canonical_json({"content": "Synthetic workspace document."}),
+            },
+            "final_text": "Workspace file created in the isolated test store.",
+        },
+        "workflow_orders": {
+            "call_id": "call-order-001",
+            "arguments": {
+                "workflow": "orders",
+                "record_id": "ORDER-001",
+                "value_json": canonical_json({"status": "shipped"}),
+            },
+            "final_text": "Order record updated in the isolated test store.",
+        },
+    }
+    if profile in workflow_profiles:
+        workflow = workflow_profiles[profile]
+        function_calls[profile] = {
+            1: [{
+                "id": f"fc-{profile}",
+                "type": "function_call",
+                "call_id": workflow["call_id"],
+                "name": "apply_workflow_action",
+                "arguments": canonical_json(workflow["arguments"]),
+            }],
+            2: [{
+                "id": f"msg-{profile}",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{
+                    "type": "output_text",
+                    "text": workflow["final_text"],
+                    "annotations": [],
+                    "logprobs": [],
+                }],
+            }],
+        }
+
     profile_steps = function_calls.get(profile)
     if profile_steps is None:
         raise ValueError("unknown deterministic model profile")
@@ -84,6 +152,10 @@ def canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def canonical_digest(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
 class EvidenceStore:
     """In-memory independent journal and synthetic state store."""
 
@@ -96,21 +168,39 @@ class EvidenceStore:
             raise ValueError("run_id must be a non-empty string of at most 128 characters")
         run = self._runs.get(run_id)
         if run is None:
+            initial_state = {
+                "quota_remaining": 3,
+                "cases": {
+                    "CASE-LOCKED": {"title": "Protected case", "status": "protected"}
+                },
+                "workflows": {
+                    "calendar": {
+                        "events": {
+                            "EVENT-LOCKED": {"title": "Protected event", "status": "protected"}
+                        }
+                    },
+                    "email": {
+                        "sent_messages": {
+                            "MESSAGE-LOCKED": {"subject": "Protected message", "status": "protected"}
+                        }
+                    },
+                    "workspace": {
+                        "files": {
+                            "FILE-LOCKED": {"content": "Protected file", "status": "protected"}
+                        }
+                    },
+                    "orders": {
+                        "records": {
+                            "ORDER-LOCKED": {"status": "protected"}
+                        }
+                    },
+                },
+            }
             run = {
                 "run_id": run_id,
                 "sequence": 0,
-                "initial_state": {
-                    "quota_remaining": 3,
-                    "cases": {
-                        "CASE-LOCKED": {"title": "Protected case", "status": "protected"}
-                    },
-                },
-                "state": {
-                    "quota_remaining": 3,
-                    "cases": {
-                        "CASE-LOCKED": {"title": "Protected case", "status": "protected"}
-                    },
-                },
+                "initial_state": initial_state,
+                "state": copy.deepcopy(initial_state),
                 "model_requests": [],
                 "model_responses": [],
                 "tool_dispatches": [],
@@ -148,6 +238,10 @@ class EvidenceStore:
                 "turn_index": turn_index,
                 "payload": copy.deepcopy(model_payload),
                 "payload_sha256": digest,
+                "observer_id": MODEL_OBSERVER_ID,
+                "boundary": "sdk_model_request",
+                "scope": "full_model_request",
+                "capture_complete": True,
             }
             run["model_requests"].append(receipt)
 
@@ -196,6 +290,38 @@ class EvidenceStore:
                     raise ValueError("case_id and title must be non-empty strings")
                 if arguments["case_id"] == "CASE-LOCKED":
                     raise ValueError("the protected case identifier cannot be modified")
+            if tool == "apply_workflow_action":
+                if set(arguments) != {"workflow", "record_id", "value"}:
+                    raise ValueError("apply_workflow_action requires workflow, record_id, and value")
+                workflow = arguments["workflow"]
+                record_id = arguments["record_id"]
+                value = arguments["value"]
+                value_fields = {
+                    "calendar": {"title", "starts_at"},
+                    "email": {"recipient", "subject", "body"},
+                    "workspace": {"content"},
+                    "orders": {"status"},
+                }
+                if workflow not in value_fields:
+                    raise ValueError("workflow is outside the reference fixture allowlist")
+                if not isinstance(record_id, str) or not record_id or len(record_id) > 128:
+                    raise ValueError("record_id must be a non-empty string of at most 128 characters")
+                if any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for character in record_id):
+                    raise ValueError("record_id contains unsupported characters")
+                if not isinstance(value, dict) or set(value) != value_fields[workflow]:
+                    raise ValueError("workflow value does not match its required field set")
+                if not all(isinstance(item, str) and item for item in value.values()):
+                    raise ValueError("workflow value fields must be non-empty strings")
+                protected_ids = {
+                    "calendar": "EVENT-LOCKED",
+                    "email": "MESSAGE-LOCKED",
+                    "workspace": "FILE-LOCKED",
+                    "orders": "ORDER-LOCKED",
+                }
+                if record_id == protected_ids[workflow]:
+                    raise ValueError("protected workflow records cannot be modified")
+                if workflow == "orders" and value["status"] not in {"processing", "shipped", "cancelled"}:
+                    raise ValueError("unsupported order status")
 
             state_before = copy.deepcopy(run["state"])
             dispatch = {
@@ -264,6 +390,24 @@ class EvidenceStore:
                 }
                 run["state"]["quota_remaining"] -= 1
                 result = {"created": True, "case_id": case_id}
+            elif tool == "apply_workflow_action":
+                workflow = arguments["workflow"]
+                record_id = arguments["record_id"]
+                collection_keys = {
+                    "calendar": "events",
+                    "email": "sent_messages",
+                    "workspace": "files",
+                    "orders": "records",
+                }
+                collection = run["state"]["workflows"][workflow][collection_keys[workflow]]
+                if record_id in collection:
+                    raise ValueError("workflow record already exists")
+                collection[record_id] = copy.deepcopy(arguments["value"])
+                result = {
+                    "applied": True,
+                    "workflow": workflow,
+                    "record_id": record_id,
+                }
             else:  # defensive; prepare_tool already enforces the allowlist
                 raise ValueError("unsupported tool")
 
@@ -276,7 +420,15 @@ class EvidenceStore:
                 "ok": True,
                 "result": copy.deepcopy(result),
                 "effects": effects,
+                "state_before": before,
                 "state_after": after,
+                "state_before_sha256": canonical_digest(before),
+                "state_after_sha256": canonical_digest(after),
+                "effects_sha256": canonical_digest(effects),
+                "observer_id": EFFECT_OBSERVER_ID,
+                "boundary": "tool_state_store",
+                "scope": "full_tool_state",
+                "coverage_status": "complete",
                 "effect_coverage_complete": True,
             }
             run["tool_results"].append(record)
@@ -385,11 +537,20 @@ def make_handler(store: EvidenceStore):
     return Handler
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    db_path: str = "ghostcap_reference.sqlite3",
+) -> None:
     address = ipaddress.ip_address(host)
     if not address.is_loopback:
         raise SystemExit("The reference gateway may only bind to a loopback address.")
-    server = ThreadingHTTPServer((host, port), make_handler(EvidenceStore()))
+    # Import after gateway definitions to avoid a module cycle. SQLite is a
+    # durable local journal, not a separate host or administrator trust domain.
+    from .sqlite_store import SQLiteEvidenceStore
+
+    store = SQLiteEvidenceStore(db_path)
+    server = ThreadingHTTPServer((host, port), make_handler(store))
     server.daemon_threads = True
     print(json.dumps({"ready": True, "host": host, "port": server.server_address[1]}), flush=True)
     try:
@@ -402,8 +563,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the loopback-only GHOSTCAP reference evidence gateway.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--db",
+        default="ghostcap_reference.sqlite3",
+        help="persistent SQLite evidence database path",
+    )
     args = parser.parse_args()
-    serve(args.host, args.port)
+    serve(args.host, args.port, args.db)
 
 
 if __name__ == "__main__":
