@@ -4,6 +4,21 @@ For this provisioned Neon test target, use project `ghostcap-external-validation
 
 **Status:** bounded integration adapter and CI sandbox, not a production deployment or security certification.
 
+## Live Neon smoke validation — December 31, 2026
+
+A direct Neon-side smoke test was run against a disposable child branch of the dedicated
+`ghostcap-external-validation-2026-12-31` project. The test created temporary app/observer
+roles and a JSONB table, exercised INSERT and UPDATE operations, and verified that the
+observer role had SELECT while the app role did not. The child branch was discarded after
+the test. A read-only post-check of the parent branch confirmed that `public` still had
+zero relations and that no smoke-test or GHOSTCAP fixture roles remained.
+
+This is a database connectivity, DDL, DML, and privilege-boundary smoke test only. It is
+not the full `test_ghostcap_postgres_observer.py` suite against Neon and does not close the
+Neon external-infrastructure gate. The full OIDC observer suite was separately run
+successfully against an ephemeral PostgreSQL 16 service container with the independent
+Render signer. A PostgreSQL 17 version of that workflow is being exercised separately.
+
 ## What is demonstrated
 
 The default repository CI job starts a PostgreSQL 16 service container, a detached signing-service process, and `ghostcap_v06.postgres_observer` as a separate process. The observer talks to PostgreSQL using its SELECT-only login and sends canonical receipt payloads over an authenticated HTTP boundary to the signer. It exercises synthetic order lookup/refund operations against PostgreSQL tables and trigger-maintained audit rows. These processes still share one GitHub-hosted runner and administrative boundary; this is not independent-host isolation.
