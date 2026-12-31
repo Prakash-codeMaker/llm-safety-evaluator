@@ -11,30 +11,22 @@ on:
 permissions:
   contents: read
 
+# The fixture drops/recreates a bounded public-schema sandbox. Never overlap
+# two runs against the same disposable target database.
+concurrency:
+  group: ghostcap-external-infrastructure-challenge
+  cancel-in-progress: false
+
 jobs:
   external-observer-signing-challenge:
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    env:
-      GHOSTCAP_TEST_POSTGRES_DSN: ${{ secrets.GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN }}
-      GHOSTCAP_REMOTE_SIGNER_URL: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_URL }}
-      GHOSTCAP_REMOTE_SIGNER_TOKEN: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_TOKEN }}
-      GHOSTCAP_REMOTE_SIGNER_KEY_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_KEY_ID }}
-      GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID }}
-      GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM }}
-      GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME: ${{ inputs.confirm_database_name }}
-      GHOSTCAP_REQUIRE_EXTERNAL_INFRA: "1"
     steps:
-      - name: Check out reviewed PR code (pinned commit)
+      - name: Check out repository
         uses: actions/checkout@v7
-        with:
-          # Keep the secret-bearing workflow pinned to the reviewed PR head.
-          # Update this SHA only after reviewing and validating a newer commit.
-          ref: 96f475ab47fa64c206f4c8231c21819533954229
-          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -45,6 +37,14 @@ jobs:
           python -m pip install -e ".[postgres-observer]"
 
       - name: Verify isolated external PostgreSQL target
+        env:
+          GHOSTCAP_TEST_POSTGRES_DSN: ${{ secrets.GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN }}
+          GHOSTCAP_REMOTE_SIGNER_URL: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_URL }}
+          GHOSTCAP_REMOTE_SIGNER_TOKEN: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_TOKEN }}
+          GHOSTCAP_REMOTE_SIGNER_KEY_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_KEY_ID }}
+          GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID }}
+          GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM }}
+          GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME: ${{ inputs.confirm_database_name }}
         run: |
           python - <<'PY'
           import ipaddress
@@ -118,6 +118,15 @@ jobs:
           PY
 
       - name: Run the PostgreSQL observer against external PostgreSQL and signer services
+        env:
+          GHOSTCAP_TEST_POSTGRES_DSN: ${{ secrets.GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN }}
+          GHOSTCAP_REMOTE_SIGNER_URL: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_URL }}
+          GHOSTCAP_REMOTE_SIGNER_TOKEN: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_TOKEN }}
+          GHOSTCAP_REMOTE_SIGNER_KEY_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_KEY_ID }}
+          GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID }}
+          GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM: ${{ secrets.GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM }}
+          GHOSTCAP_EXTERNAL_CONFIRM_DATABASE_NAME: ${{ inputs.confirm_database_name }}
+          GHOSTCAP_REQUIRE_EXTERNAL_INFRA: "1"
         run: |
           python -m unittest discover -s tests -p "test_ghostcap_postgres_observer.py" -v
 
