@@ -21,6 +21,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+# Running this file directly sets sys.path[0] to tools/, while integrations/
+# is a repository-local namespace. Add the repository root before importing it.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
 from agents import Agent, Runner, function_tool
 from agents.tool_context import ToolContext
 
