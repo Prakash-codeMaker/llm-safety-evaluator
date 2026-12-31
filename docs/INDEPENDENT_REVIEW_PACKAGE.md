@@ -232,3 +232,40 @@ On current PR head `ba92129163fd27fa149b1f59e387aead9ef3ca93`:
 The dependency audit remains unsuppressed and reports one known item: Pillow 13.0.0 / CVE-2026-137940. The package is transitively resolved through Streamlit from `frontend/requirements.txt`, which is included in the test environment; it is not a direct dependency of the PostgreSQL observer extra. Pillow merged the ImageMath fix upstream in PR #10641, but the PyPI package is not yet published as fixed as of this check. The release tracker schedules 13.1.0 for January 2, 2027; verify the actual PyPI artifact and advisory before updating the pin or claiming resolution. See [DEPENDENCY_SECURITY.md](DEPENDENCY_SECURITY.md).
 
 These are maintainer-run tests in a bounded synthetic PostgreSQL 16/SQLite fixture. They do not constitute independent reproduction, an external security audit, certification, production deployment, or proof against all privileged/admin/host compromise paths.
+
+
+## Immutable external-review handoff — 31 December 2026
+
+This section supersedes earlier draft references in this package when selecting the current GHOSTCAP v0.6 observer/scorer review target.
+
+### Exact source and repository state
+
+- **Core code review target:** `75caa2ccc92220c937f5b9012094eac0c3399687`. This is the exact source commit checked out by the successful PostgreSQL 17.12 + Render remote-signer GitHub Actions run [#52955467576](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576) and by the configured Neon external challenge workflow.
+- The six commits between that target and the pre-sync PR head `d3688b2a86862b823e9445db21eea6b26536dc56` changed only `docs/POSTGRES_OBSERVER_SANDBOX.md`; the GHOSTCAP observer, scorer, capture-service and signer implementation was unchanged in that interval.
+- The PR has now incorporated the current `main` head `e0680ed3c5162ac490bc792c4c03605548682ef7` through merge commit `c46f2528bc55fe8ddad99777a7b19581c099e2be`. This was a normal two-parent merge; the PR is now zero commits behind `main`. The merge also brings in the current Neon and remote-signer workflow wiring, dependency-exception guard, and content-addressed evidence-manifest utility. The manifest is a SHA-256 integrity inventory, not a digital signature or independent attestation.
+- Current PR: [#137](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137), still open and draft. CI for merge commit `c46f2528bc55fe8ddad99777a7b19581c099e2be` has started; its results must be checked before using that merge commit as the reviewed release candidate.
+
+### Validation evidence and boundaries
+
+- [Run #8](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52955467576) used PostgreSQL 17.12 in a disposable GitHub Actions service container and the independently hosted Render Ed25519 signer authenticated by short-lived GitHub Actions OIDC. It passed 9/9 OIDC allowlist tests and ran 39 observer tests successfully, with one expected skip for remote-signer outage fault injection.
+- [Direct Neon SQL lifecycle exercise](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/137#issuecomment-8252962651) verified the database-side positive and negative paths on a disposable child branch, which was deleted. The clean parent was rechecked. This was SQL-level validation, **not** the Python unittest suite against Neon.
+- The full Neon Python challenge is configured in [the Neon external challenge workflow](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/workflows/ghostcap-neon-external-challenge.yml), pinned to the core review target above. It remains unexecuted until the Neon GitHub integration provisions the repository's `NEON_API_KEY` secret and `NEON_PROJECT_ID` variable, and the project quota resets. The latest recorded quota reset is 2027-01-01 00:00 UTC (05:30 IST); active time had exceeded the 3,600-second allowance. Do not retry branch creation before reset.
+- Current merged-head checks [Tests #52998734592](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52998734592), [PostgreSQL adversarial challenges #52998734598](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52998734598), [SBOM #52998734594](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52998734594), [secret scan #52998734645](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52998734645), and [CodeQL #52998734618](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52998734618) were in progress when this handoff was written. No result is claimed until each run completes.
+
+### Reviewer assignment
+
+Please independently inspect the immutable core code target and attempt to falsify these bounded claims:
+
+1. Run start, per-call checkpoints and finalization are tied to commit-ordered database audit state; stale or unattributed in-scope writes fail closed.
+2. A separately trusted Ed25519 observer receipt is required for strict independent-effect coverage; capture-ledger integrity alone is insufficient.
+3. The observer database identity cannot use role membership or direct privileges to mutate the protected surface.
+4. Pending-checkpoint capacity, restart behavior, delayed transactions and concurrent writers preserve fail-closed semantics.
+5. The run-finalization boundary is point-in-time and depends on orchestration quiescence; the system is not a database-wide write freeze.
+
+Request exact reproduction steps, severity, impact, environmental assumptions, regression tests, and retest status. Report unsupported or unknown claims explicitly. A reviewer should not need customer credentials or production access; use synthetic data and a disposable PostgreSQL environment.
+
+### Explicit assurance limits
+
+This is a maintainer-prepared review target, not an independent audit. The current PostgreSQL adapter covers only `public.orders.*`; it does not cover arbitrary databases, payment providers, external services, superuser/host compromise, or writes outside the declared trigger surface. The observer's SQLite lifecycle state needs durable protected storage and is not immune to host-level rollback. The orchestrator must stop and await in-scope writers before finalization. The evaluator records and judges evidence after actions; it does not itself prevent unauthorized actions.
+
+No customer production pilot, completed independent review, certification, or universal agent-safety guarantee is claimed. PR #137 must remain draft until current-head CI, the Neon challenge, dependency release gate, and independent review have been addressed.
