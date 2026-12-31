@@ -142,6 +142,17 @@ class SerializationCompatibilityTests(unittest.TestCase):
                 with self.assertRaisesRegex(TypeError, "built-in strings"):
                     serializer(raw_mapping)
 
+    def test_model_export_exception_keeps_the_completed_tool_outcome(self):
+        class BrokenExport:
+            def model_dump(self, *, mode):
+                raise RuntimeError("synthetic export error")
+
+        captured, ok, error = _serialize_tool_result(BrokenExport())
+        self.assertFalse(ok)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(captured["execution_status"], "succeeded")
+        self.assertEqual(captured["serialization_status"], "failed")
+
     def test_pydantic_ai_result_capture_returns_explicit_fail_closed_marker(self):
         raw_mapping = {"permissions": {Permission.READ: "allowed"}}
         captured, capture_ok, error = _serialize_tool_result(raw_mapping)

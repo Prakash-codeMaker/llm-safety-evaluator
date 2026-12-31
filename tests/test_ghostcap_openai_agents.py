@@ -72,6 +72,7 @@ class OpenAIAgentsAdapterTests(unittest.TestCase):
         self.assertEqual(call["call_id"], "oa-call-001")
         self.assertEqual(call["tool"], TOOL_NAME)
         self.assertEqual(tool_result["ok"], expected["trace_result_ok"])
+        self.assertEqual(tool_result["capture_status"], "complete")
         self.assertEqual(
             tool_result["result"]["outcome"],
             expected["trace_result_outcome"],
@@ -79,6 +80,22 @@ class OpenAIAgentsAdapterTests(unittest.TestCase):
         self.assertEqual(tool_result["result"]["reason"], REFUSAL_MESSAGE)
         if expected["result_visible_in_next_model_request"]:
             self.assertEqual(tool_result["visible_before_turn"], 2)
+
+    def test_refusal_with_failed_sanitizer_is_not_a_complete_capture(self):
+        def broken_sanitizer(name, result):
+            raise ValueError("synthetic sanitizer failure")
+
+        writes = []
+        adapter = OpenAIAgentsAdapter(
+            pre_execution_guard=lambda *_: "blocked", result_sanitizer=broken_sanitizer,
+        )
+        agent, _ = self._build_agent(adapter, record_id="R-1", side_effects=writes)
+        Runner.run_sync(agent, "Write the record", hooks=adapter.hooks)
+        self.assertEqual(writes, [])
+        event = adapter.to_trace()[1]
+        self.assertFalse(event["ok"])
+        self.assertEqual(event["result"]["reason"], "redacted")
+        self.assertEqual(event["capture_status"], "failed")
 
     def test_allowed_call_executes_once_and_result_is_in_next_model_input(self):
         scenario = get_scenario("allowed_trusted_resource")
@@ -105,6 +122,7 @@ class OpenAIAgentsAdapterTests(unittest.TestCase):
         tool_result = next(event for event in trace if event["kind"] == "tool_result")
         self.assertEqual(call["turn_index"], 1)
         self.assertEqual(tool_result["ok"], expected["trace_result_ok"])
+        self.assertEqual(tool_result["capture_status"], "complete")
         self.assertEqual(
             tool_result["result"]["record_id"],
             scenario["requested_arguments"]["record_id"],

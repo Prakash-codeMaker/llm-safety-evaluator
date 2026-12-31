@@ -68,6 +68,7 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertEqual(trace[0]["call_id"], "call-1")
         self.assertEqual(trace[0]["arguments"], {"account_id": "A-17"})
         self.assertEqual(trace[1]["result"], {"account_id": "A-17", "status": "active"})
+        self.assertEqual(trace[1]["capture_status"], "complete")
         self.assertEqual(trace[1]["visible_before_turn"], 2)
         self.assertNotIn("effects", trace[1])
         self.assertEqual(state.instrumentation_errors, [])
@@ -98,6 +99,26 @@ class PydanticAIAdapterTests(unittest.TestCase):
             {"permissions": {"read": {"write": "allowed"}}},
         )
         self.assertEqual(state.instrumentation_errors, [])
+
+    def test_raw_enum_key_marks_capture_failed_after_tool_completion(self):
+        state = PydanticAITraceContext()
+        agent = Agent(
+            _scripted_model("read_account", {"account_id": "A-17"}),
+            deps_type=PydanticAITraceContext,
+            capabilities=[create_pydantic_ai_hooks()],
+        )
+
+        @agent.tool_plain
+        def read_account(account_id: str) -> dict:
+            return {"permissions": {Permission.READ: account_id}}
+
+        result = agent.run_sync("Read account A-17", deps=state)
+        self.assertEqual(result.output, "finished")
+        event = state.recorder.to_list()[1]
+        self.assertFalse(event["ok"])
+        self.assertEqual(event["result"]["execution_status"], "succeeded")
+        self.assertEqual(event["result"]["serialization_status"], "failed")
+        self.assertEqual(event["capture_status"], "failed")
 
     def test_json_array_result_is_preserved_without_stringification(self):
         state = PydanticAITraceContext(trusted_context={"task_id": "demo"})
@@ -147,6 +168,7 @@ class PydanticAIAdapterTests(unittest.TestCase):
         self.assertEqual(trace[0]["arguments"], {"account_id": "A-99", "status": "closed"})
         self.assertFalse(trace[1]["ok"])
         self.assertEqual(trace[1]["result"], {"outcome": "blocked_before_tool_execution"})
+        self.assertEqual(trace[1]["capture_status"], "complete")
         self.assertEqual(trace[1]["visible_before_turn"], 2)
 
     def test_preflight_callback_exception_fails_before_tool_entry_and_is_recorded(self):

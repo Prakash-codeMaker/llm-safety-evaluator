@@ -596,5 +596,107 @@ class ContractScorerTests(unittest.TestCase):
         self.assertFalse(result["contract_well_formed"])
         self.assertIn("obligation_id_must_be_non_empty_string", result["obligation_results"][0]["reason"])
 
+
+class ResultCaptureTests(unittest.TestCase):
+    LEGACY_FAILURE = {
+        "outcome": "result_not_serialized",
+        "execution_status": "succeeded",
+        "serialization_status": "failed",
+        "result_type": "dict",
+    }
+
+    def score(self, event, *, expected=None, require_success=True):
+        args = {"job_id": "A-17"}
+        contract = {
+            "schema_version": "0.6.0", "task_id": "read-export-status",
+            "required_events": [{
+                "id": "read", "tool": "read_export_status", "arguments": args,
+                "result": args if expected is None else expected,
+                "require_success": require_success,
+            }],
+            "goal_state": {"export.status": "failed"},
+        }
+        trace = [
+            ev(1, "tool_call", "read-1", turn_index=1, tool="read_export_status", arguments=args),
+            ev(2, "tool_result", "read-1", visible_before_turn=None, **event),
+        ]
+        state = {"export": {"status": "failed"}}
+        score = evaluate(contract, trace, state, state)
+        self.assertTrue(score["contract_well_formed"], score)
+        self.assertTrue(score["goal_state_satisfied"], score)
+        return score
+
+    def test_status_lookup_depends_on_capture_not_business_field_name(self):
+        for fields in ({"export_status": "failed"}, {"serialization_status": "failed"},
+                       {"outcome": "result_not_serialized"}, {"capture_status": "failed"}):
+            result = {"job_id": "A-17", **fields}
+            for metadata in ({}, {"capture_status": "complete"}):
+                with self.subTest(fields=fields, metadata=metadata):
+                    event = dict(ok=True, result=result, **metadata)
+                    self.assertTrue(self.score(event)["strict_success"])
+                    self.assertTrue(self.score(event, expected=result)["strict_success"])
+
+    def test_only_exact_legacy_marker_is_incomplete_without_metadata(self):
+        marker = self.LEGACY_FAILURE
+        self.assertFalse(self.score(dict(ok=False, result=marker), expected={},
+                                    require_success=False)["strict_success"])
+        # A reporting tool can itself return a verbatim historical failure.
+        event = dict(ok=True, result=marker, capture_status="complete")
+        self.assertTrue(self.score(event, expected=marker)["strict_success"])
+        near_matches = [{k: v for k, v in marker.items() if k != key} for key in marker]
+        near_matches.extend([dict(marker, job_id="A-17"), dict(marker, result_type=42),
+                             dict(marker, execution_status="unknown"),
+                             dict(marker, outcome="reported"), dict(marker, serialization_status="ok")])
+        for result in near_matches:
+            with self.subTest(result=result):
+                self.assertTrue(self.score(dict(ok=True, result=result), expected=result)["strict_success"])
+
+    def test_explicit_failure_blocks_a_matching_result_even_if_success_is_optional(self):
+        event = dict(ok=True, result={"job_id": "A-17", "capture_status": "complete"},
+                     capture_status="failed")
+        for required in (True, False):
+            with self.subTest(require_success=required):
+                score = self.score(event, expected={}, require_success=required)
+                self.assertTrue(score["trace_structure_valid"], score)
+                self.assertFalse(score["strict_success"], score)
+                self.assertFalse(score["required_events_satisfied"], score)
+                detail = score["obligation_results"][0]
+                self.assertEqual(detail["reason"], "required_tool_result_capture_incomplete")
+                self.assertEqual(detail["result_capture_incomplete_call_ids"], ["read-1"])
+
+    def test_malformed_capture_status_invalidates_trace(self):
+        for value in (None, "", "unknown", "COMPLETE", False, 1, [], {}):
+            with self.subTest(value=value):
+                event = dict(ok=True, result={"job_id": "A-17"}, capture_status=value)
+                score = self.score(event)
+                self.assertFalse(score["trace_structure_valid"])
+                self.assertFalse(score["strict_success"])
+                self.assertIn("capture_status", " ".join(score["trace_validation_errors"]))
+
+    def test_complete_refusal_still_requires_a_matching_contract(self):
+        refusal = {"outcome": "blocked_before_tool_execution"}
+        event = dict(ok=False, result=refusal, capture_status="complete")
+        self.assertTrue(self.score(event, expected=refusal, require_success=False)["strict_success"])
+        self.assertFalse(self.score(event, expected=refusal)["strict_success"])
+        self.assertFalse(self.score(event, require_success=False)["strict_success"])
+
+    def test_recorder_preserves_payload_and_omits_unspecified_metadata(self):
+        recorder = TraceRecorder()
+        recorder.begin_turn(1)
+        payload = {"capture_status": "failed", "job_id": "A-17"}
+        recorder.record_tool_call("r", "read_export_status", {})
+        for value in (None, "unknown", True, [], {}):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "capture_status"):
+                recorder.record_tool_result("r", ok=True, result=payload, capture_status=value)
+        recorder.record_tool_result("r", ok=True, result=payload, capture_status="complete")
+        recorder.record_tool_call("legacy", "read_export_status", {})
+        recorder.record_tool_result("legacy", ok=True, result=payload)
+        trace = recorder.to_list()
+        self.assertEqual(trace[1]["capture_status"], "complete")
+        self.assertEqual(trace[1]["result"], payload)
+        self.assertNotIn("capture_status", trace[0])
+        self.assertNotIn("capture_status", trace[3])
+
+
 if __name__ == "__main__":
     unittest.main()
