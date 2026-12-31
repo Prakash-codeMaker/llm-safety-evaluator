@@ -38,7 +38,7 @@ jobs:
       - name: Check out reviewed GHOSTCAP code (pinned PR commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: d71ffe2632cc7924249137b71c622c235335136b
+          ref: 75caa2ccc92220c937f5b9012094eac0c3399687
           persist-credentials: false
 
       - name: Set up Python
@@ -51,6 +51,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-test.txt
           python -m pip install -e ".[postgres-observer]"
+
+      - name: Verify GitHub OIDC signer workflow allowlist
+        run: python -m unittest discover -s tests -p "test_ghostcap_signing_service_oidc.py" -v
 
       - name: Verify remote signer with GitHub workload identity
         env:
