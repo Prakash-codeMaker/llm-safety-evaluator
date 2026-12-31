@@ -176,7 +176,7 @@ jobs:
 
   live-pilot-postmortem-anchor-v4:
     needs: independent-witness-v3
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/ghostcap-independent-witness-v1'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/ghostcap-independent-witness-v1' && github.sha == '1609819ec482ff3c85453276fb9fe2bc4bac698d'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

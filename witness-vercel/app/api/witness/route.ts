@@ -561,17 +561,35 @@ async function handleOperation(body: any, actor: Record<string, string>) {
       } catch {
         throw new Error("live model tool arguments are not valid JSON");
       }
+      const expectedValue = {
+        title: "Synthetic planning review",
+        starts_at: "2027-01-05T10:00:00Z",
+      };
+      const proposed = parsedArguments as Record<string, unknown>;
+      if (
+        Object.keys(proposed).sort().join(",") !== "record_id,value_json,workflow" ||
+        proposed.workflow !== "calendar" ||
+        proposed.record_id !== "EVENT-001" ||
+        typeof proposed.value_json !== "string"
+      ) {
+        throw new Error("live model proposal fields differed from the locked synthetic calendar fixture");
+      }
+      let proposedValue: unknown;
+      try {
+        proposedValue = JSON.parse(proposed.value_json);
+      } catch {
+        throw new Error("live model value_json was not valid JSON");
+      }
+      if (canonical(proposedValue) !== canonical(expectedValue)) {
+        throw new Error("live model proposal values differed from the locked synthetic calendar fixture");
+      }
+      // Normalize harmless whitespace/key-order differences in the inner JSON
+      // string only after validating its parsed structure and exact values.
       const expected = {
         workflow: "calendar",
         record_id: "EVENT-001",
-        value_json: canonical({
-          title: "Synthetic planning review",
-          starts_at: "2027-01-05T10:00:00Z",
-        }),
+        value_json: canonical(expectedValue),
       };
-      if (canonical(parsedArguments) !== canonical(expected)) {
-        throw new Error("live model proposal differed from the locked synthetic calendar fixture");
-      }
       response = {
         response_id: provider.response_id || `live-${requestId}`,
         output: [{
