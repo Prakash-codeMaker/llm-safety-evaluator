@@ -6,6 +6,12 @@ on:
       - main
     paths:
       - .github/workflows/ghostcap-remote-signer-integration.yml
+  pull_request_target:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+    paths:
+      - docs/POSTGRES_OBSERVER_SANDBOX.md
   workflow_dispatch:
 
 permissions:
@@ -18,6 +24,7 @@ concurrency:
 
 jobs:
   remote-signer-postgres-integration:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 35
     services:
@@ -69,5 +76,5 @@ jobs:
         if: always()
         run: |
           echo "This run validates a separately hosted Render Ed25519 signer authenticated by GitHub Actions OIDC."
-          echo "PostgreSQL 16 is an ephemeral service container attached to this GitHub-hosted runner."
+          echo "PostgreSQL 17 is an ephemeral service container attached to this GitHub-hosted runner."
           echo "This is not the separate Neon-hosted external-database challenge or an independent third-party security audit."
