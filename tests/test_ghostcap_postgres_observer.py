@@ -849,6 +849,127 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertFalse(report["final_state_provenance_verified"], report)
         self.assertFalse(report["strict_success"], report)
 
+
+    def _independent_finalizers(self, run_id: str):
+        state_dir = Path(self.temp_dir_run.name)
+        return [
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=self.observer_id,
+                state_database_path=state_dir / f"{run_id}-observer-{index}.sqlite3",
+            )
+            for index in range(2)
+        ]
+
+    def _run_finalizers_concurrently(self, observers, run_id: str, trace_hashes: list[str]):
+        barrier = threading.Barrier(len(observers) + 1)
+        results: list[tuple[int, dict[str, Any] | BaseException]] = []
+        results_lock = threading.Lock()
+
+        def finalize(index: int) -> None:
+            try:
+                barrier.wait(timeout=10)
+                result = observers[index].finalize_run(
+                    run_id=run_id,
+                    trace_sha256=trace_hashes[index],
+                )
+                outcome: dict[str, Any] | BaseException = result
+            except BaseException as exc:
+                outcome = exc
+            with results_lock:
+                results.append((index, outcome))
+
+        workers = [
+            threading.Thread(target=finalize, args=(index,), daemon=True)
+            for index in range(len(observers))
+        ]
+        for worker in workers:
+            worker.start()
+        barrier.wait(timeout=10)
+        for worker in workers:
+            worker.join(timeout=20)
+        self.assertTrue(
+            all(not worker.is_alive() for worker in workers),
+            "concurrent finalizer did not finish",
+        )
+        self.assertEqual(len(results), len(observers))
+        return results
+
+    def test_concurrent_finalizers_with_same_trace_return_one_durable_receipt(self):
+        run_id = "concurrent-finalize-identical-trace"
+        observers = self._independent_finalizers(run_id)
+        for observer in observers:
+            observer.begin_run(run_id=run_id)
+
+        trace_hash = "a" * 64
+        outcomes = self._run_finalizers_concurrently(
+            observers,
+            run_id,
+            [trace_hash, trace_hash],
+        )
+        failures = [(index, value) for index, value in outcomes if isinstance(value, BaseException)]
+        successes = [(index, value) for index, value in outcomes if isinstance(value, dict)]
+        self.assertEqual(failures, [], failures)
+        self.assertEqual(len(successes), 2)
+
+        first = successes[0][1]
+        second = successes[1][1]
+        self.assertEqual(first["status"], "finalized")
+        self.assertEqual(second["status"], "finalized")
+        self.assertEqual(first["receipt"], second["receipt"])
+        self.assertEqual(first["state_snapshot"], second["state_snapshot"])
+
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            marker = db.execute(
+                """
+                SELECT trace_sha256, observed_call_count, audit_watermark
+                  FROM public.ghostcap_run_finalizations
+                 WHERE run_id = %s
+                """,
+                (run_id,),
+            ).fetchall()
+        self.assertEqual(len(marker), 1)
+        self.assertEqual(marker[0][0], trace_hash)
+        self.assertEqual(int(marker[0][1]), 0)
+
+    def test_concurrent_finalizers_with_different_traces_allow_exactly_one_winner(self):
+        run_id = "concurrent-finalize-conflicting-traces"
+        observers = self._independent_finalizers(run_id)
+        for observer in observers:
+            observer.begin_run(run_id=run_id)
+
+        traces = ["b" * 64, "c" * 64]
+        outcomes = self._run_finalizers_concurrently(observers, run_id, traces)
+        successes = [(index, value) for index, value in outcomes if isinstance(value, dict)]
+        failures = [(index, value) for index, value in outcomes if isinstance(value, BaseException)]
+        self.assertEqual(len(successes), 1, outcomes)
+        self.assertEqual(len(failures), 1, outcomes)
+        self.assertIsInstance(failures[0][1], ObserverError)
+
+        winner_index = successes[0][0]
+        winner_trace = traces[winner_index]
+        with self.psycopg.connect(ADMIN_DSN) as db:
+            markers = db.execute(
+                """
+                SELECT trace_sha256
+                  FROM public.ghostcap_run_finalizations
+                 WHERE run_id = %s
+                """,
+                (run_id,),
+            ).fetchall()
+        self.assertEqual([row[0] for row in markers], [winner_trace])
+
+        # The losing trace remains a conflict when retried; it cannot replace
+        # the immutable PostgreSQL marker or receive the winner's receipt.
+        loser_index = failures[0][0]
+        with self.assertRaises(ObserverError):
+            observers[loser_index].finalize_run(
+                run_id=run_id,
+                trace_sha256=traces[loser_index],
+            )
+
     def test_run_finalization_is_durable_idempotent_and_rejects_late_calls(self):
         run_id, evidence, _final_state, receipt = self._run_refund()
         trace_sha256 = evidence["trace_signature"]["trace_sha256"]

@@ -62,7 +62,7 @@ The finalization payload is signed with the observer's Ed25519 key and includes:
 - signed coverage metadata identifying source, scope, state path, database, observer role, and audit watermark;
 - explicit finalization boundary metadata, completed observer-call count, and a timestamp.
 
-The observer stores the final receipt and snapshot in a local SQLite state database. Repeating finalization for the same run and trace returns the same receipt. Attempting to finalize the run against another trace, open a new call after finalization, or reopen the same run ID is rejected. The state database must be on durable protected storage and retained with the observer's trust configuration; losing or rolling it back weakens the one-time lifecycle guarantee and must be treated as a trust-boundary incident.
+The observer stores the final receipt and snapshot in a local SQLite state database. Repeating finalization for the same run and trace returns the same receipt. Attempting to finalize the run against another trace, open a new call after finalization, or reopen the same run ID is rejected. Concurrent finalization requests from independent observer instances using separate local lifecycle databases are serialized by the PostgreSQL audit-clock row: identical trace hashes converge on one immutable database marker and the same receipt, while competing trace hashes have exactly one winner and the other request is rejected. This is covered by explicit two-observer concurrency regressions. The state database must be on durable protected storage and retained with the observer's trust configuration; losing or rolling it back weakens the one-time lifecycle guarantee and must be treated as a trust-boundary incident.
 
 ## Observer login-role requirements
 
