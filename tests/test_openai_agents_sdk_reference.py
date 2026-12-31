@@ -233,6 +233,7 @@ class OpenAIAgentsReferenceTests(unittest.TestCase):
                 target_call_id in error and (
                     "no captured request contains it" in error
                     or "differs from the recorded tool result" in error
+                    or "first appears at turn" in error
                 )
                 for error in capture_report["capture_validation"]["errors"]
             ),
