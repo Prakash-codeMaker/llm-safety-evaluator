@@ -114,7 +114,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             "observer_id": os.getenv("GHOSTCAP_REMOTE_SIGNER_OBSERVER_ID"),
             "public_key": os.getenv("GHOSTCAP_REMOTE_SIGNER_PUBLIC_KEY_PEM"),
         }
-        configured_remote = [value is not None for value in remote_values.values()]
+        configured_remote = [bool(value) for value in remote_values.values()]
         if any(configured_remote) and not all(configured_remote):
             raise RuntimeError("remote signer configuration is partial; all five GHOSTCAP_REMOTE_SIGNER_* values are required")
         cls.remote_signer_mode = all(configured_remote)
