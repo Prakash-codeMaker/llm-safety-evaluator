@@ -43,8 +43,8 @@ against compromise of the Vercel account.
 
 ## v3 experiment result
 
-GitHub Actions run: [52908665336](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52908665336)  
-Artifact: [ghostcap-capture-runtime-v3-independent-witness](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52908665336/artifacts/18306313735)
+GitHub Actions run: [52909025146](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52909025146) — completed successfully  
+Artifact: [ghostcap-capture-runtime-v3-independent-witness](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52909025146/artifacts/18305838845)
 
 | Measure | Result |
 |---|---:|
@@ -104,3 +104,5 @@ with `GHOSTCAP_WITNESS_URL` set to the approved deployment URL and a GitHub
 Actions OIDC environment exposing the audience `ghostcap-witness` token
 exchange variables. The normal CI workflow restricts the remote run to pushes
 on the dedicated branch and uploads the JSON report as an Actions artifact.
+The latest completed workflow run passed both the reference and independent-
+witness jobs.
