@@ -83,7 +83,7 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $function$
 BEGIN
-    IF TG_OP = 'DELETE' THEN
+    IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
         RAISE EXCEPTION 'GHOSTCAP observer identity records are retained; revoke and replace instead';
     END IF;
 
@@ -131,6 +131,13 @@ DROP TRIGGER IF EXISTS ghostcap_observer_instance_revocation_guard
 CREATE TRIGGER ghostcap_observer_instance_revocation_guard
 BEFORE INSERT OR UPDATE OR DELETE ON public.ghostcap_observer_instances
 FOR EACH ROW
+EXECUTE FUNCTION public.ghostcap_guard_observer_instance_revocation();
+
+DROP TRIGGER IF EXISTS ghostcap_observer_instance_truncate_guard
+    ON public.ghostcap_observer_instances;
+CREATE TRIGGER ghostcap_observer_instance_truncate_guard
+BEFORE TRUNCATE ON public.ghostcap_observer_instances
+FOR EACH STATEMENT
 EXECUTE FUNCTION public.ghostcap_guard_observer_instance_revocation();
 
 REVOKE ALL ON FUNCTION public.ghostcap_guard_observer_instance_revocation()
