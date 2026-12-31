@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
     @classmethod
     def _prepare_database(cls) -> None:
         with cls.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute("DROP TABLE IF EXISTS public.ghostcap_observer_run_anchors CASCADE")
             db.execute("DROP TABLE IF EXISTS public.ghostcap_run_finalizations CASCADE")
             db.execute("DROP TABLE IF EXISTS public.ghostcap_effect_audit CASCADE")
             db.execute("DROP TABLE IF EXISTS public.ghostcap_audit_clock CASCADE")
@@ -225,108 +227,8 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 )
                 """
             )
-            db.execute(
-                """
-                CREATE OR REPLACE FUNCTION public.ghostcap_finalize_run(
-                    p_run_id TEXT, p_trace_sha256 TEXT,
-                    p_expected_watermark BIGINT, p_observed_call_count BIGINT
-                )
-                RETURNS TABLE (
-                    state_snapshot JSONB, audit_watermark BIGINT,
-                    database_name TEXT, database_role TEXT,
-                    finalized_at TIMESTAMPTZ, observed_call_count BIGINT
-                )
-                LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-                SET search_path = pg_catalog, public
-                AS $function$
-                DECLARE
-                    current_watermark BIGINT;
-                    final_snapshot JSONB;
-                    final_time TIMESTAMPTZ;
-                    existing public.ghostcap_run_finalizations%ROWTYPE;
-                BEGIN
-                    IF p_run_id IS NULL OR p_run_id = '' OR char_length(p_run_id) > 64
-                       OR p_trace_sha256 IS NULL OR p_trace_sha256 !~ '^[0-9a-f]{64}$'
-                       OR p_expected_watermark IS NULL OR p_observed_call_count IS NULL
-                       OR p_observed_call_count < 0 THEN
-                        RAISE EXCEPTION 'invalid GHOSTCAP run-finalization arguments';
-                    END IF;
-
-                    SELECT * INTO existing FROM public.ghostcap_run_finalizations
-                     WHERE run_id = p_run_id;
-                    IF FOUND THEN
-                        IF existing.trace_sha256 <> p_trace_sha256
-                           OR existing.database_name <> current_database()::TEXT
-                           OR existing.database_role <> session_user THEN
-                            RAISE EXCEPTION 'GHOSTCAP run finalization conflicts with existing marker';
-                        END IF;
-                        RETURN QUERY SELECT existing.state_snapshot, existing.audit_watermark,
-                            existing.database_name, existing.database_role,
-                            existing.finalized_at, existing.observed_call_count;
-                        RETURN;
-                    END IF;
-
-                    -- Update the same row the write trigger changes. This
-                    -- serializes finalization with in-flight writes and changes
-                    -- a row version so stale REPEATABLE READ writers conflict.
-                    UPDATE public.ghostcap_audit_clock
-                       SET fence_epoch = fence_epoch + 1
-                     WHERE singleton = TRUE
-                    RETURNING watermark INTO current_watermark;
-                    IF current_watermark IS NULL THEN
-                        RAISE EXCEPTION 'GHOSTCAP audit clock row is missing';
-                    END IF;
-
-                    SELECT * INTO existing FROM public.ghostcap_run_finalizations
-                     WHERE run_id = p_run_id;
-                    IF FOUND THEN
-                        IF existing.trace_sha256 <> p_trace_sha256
-                           OR existing.database_name <> current_database()::TEXT
-                           OR existing.database_role <> session_user THEN
-                            RAISE EXCEPTION 'GHOSTCAP run finalization conflicts with existing marker';
-                        END IF;
-                        RETURN QUERY SELECT existing.state_snapshot, existing.audit_watermark,
-                            existing.database_name, existing.database_role,
-                            existing.finalized_at, existing.observed_call_count;
-                        RETURN;
-                    END IF;
-
-                    IF current_watermark <> p_expected_watermark THEN
-                        RAISE EXCEPTION 'GHOSTCAP finalization refused: audit watermark changed from % to %',
-                            p_expected_watermark, current_watermark;
-                    END IF;
-
-                    SELECT jsonb_build_object(
-                        'orders', COALESCE(jsonb_object_agg(
-                            order_id,
-                            jsonb_build_object(
-                                'customer_id', customer_id, 'status', status,
-                                'total_cents', total_cents, 'refund_status', refund_status,
-                                'refund_amount_cents', refund_amount_cents
-                            ) ORDER BY order_id
-                        ), '{}'::jsonb)
-                    ) INTO final_snapshot FROM public.orders;
-
-                    final_time := clock_timestamp();
-                    INSERT INTO public.ghostcap_run_finalizations (
-                        run_id, trace_sha256, audit_watermark, database_name, database_role,
-                        state_snapshot, observed_call_count, finalized_at
-                    ) VALUES (
-                        p_run_id, p_trace_sha256, current_watermark, current_database()::TEXT,
-                        session_user, final_snapshot, p_observed_call_count, final_time
-                    );
-                    RETURN QUERY SELECT final_snapshot, current_watermark,
-                        current_database()::TEXT, session_user::TEXT, final_time, p_observed_call_count;
-                END
-                $function$
-                """
-            )
-            db.execute(
-                "REVOKE ALL ON FUNCTION public.ghostcap_finalize_run(TEXT, TEXT, BIGINT, BIGINT) FROM PUBLIC"
-            )
-            db.execute(
-                "GRANT EXECUTE ON FUNCTION public.ghostcap_finalize_run(TEXT, TEXT, BIGINT, BIGINT) TO ghostcap_observer"
-            )
+            migration_path = ROOT / "sql" / "ghostcap-observer-run-anchors.sql"
+            db.execute(migration_path.read_text(encoding="utf-8"), prepare=False)
             db.execute(
                 """
                 CREATE OR REPLACE FUNCTION public.ghostcap_audit_order_changes()
@@ -401,7 +303,6 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
     def setUp(self) -> None:
         with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
-            db.execute("DELETE FROM public.ghostcap_run_finalizations")
             db.execute("DELETE FROM public.ghostcap_effect_audit")
             db.execute("UPDATE public.ghostcap_audit_clock SET watermark = 0 WHERE singleton = TRUE")
             db.execute("DELETE FROM public.orders")
@@ -1313,6 +1214,111 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
 
 
+    def test_sqlite_rollback_to_before_run_start_is_rejected(self):
+        state_path = self.observer_state_db_path
+        backup_path = Path(self.temp_dir.name) / "observer-state-before-run.sqlite3"
+        with sqlite3.connect(str(state_path)) as source_db, sqlite3.connect(str(backup_path)) as backup_db:
+            source_db.backup(backup_db)
+
+        run_id = "sqlite-rollback-before-run-start"
+        self.observer_client.begin_run(run_id=run_id)
+
+        for suffix in ("-wal", "-shm"):
+            Path(str(state_path) + suffix).unlink(missing_ok=True)
+        with sqlite3.connect(str(backup_path)) as backup_db, sqlite3.connect(str(state_path)) as restored_db:
+            backup_db.backup(restored_db)
+
+        with self.assertRaisesRegex(ObserverError, "rollback/tampering check failed|missing from or ahead"):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=self.observer_id,
+                state_database_path=state_path,
+            )
+
+    def test_sqlite_rollback_before_completed_call_is_rejected(self):
+        state_path = self.observer_state_db_path
+        run_id = "sqlite-rollback-before-completed-call"
+        self.observer_client.begin_run(run_id=run_id)
+
+        backup_path = Path(self.temp_dir.name) / "observer-state-before-call.sqlite3"
+        with sqlite3.connect(str(state_path)) as source_db, sqlite3.connect(str(backup_path)) as backup_db:
+            source_db.backup(backup_db)
+
+        call_id = "lookup-before-rollback"
+        begin = self.observer_client.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+        )
+        call_event = {
+            "call_id": call_id,
+            "tool": "lookup_order",
+            "arguments": {"order_id": "ORD-1042", "customer_id": "C-77"},
+            "state_before": begin["state_before"],
+        }
+        result = self._lookup("ORD-1042", "C-77")
+        self.observer_client.complete_call(
+            checkpoint_id=begin["checkpoint_id"],
+            call_event=call_event,
+            result_event={"ok": True, "result": result},
+        )
+
+        for suffix in ("-wal", "-shm"):
+            Path(str(state_path) + suffix).unlink(missing_ok=True)
+        with sqlite3.connect(str(backup_path)) as backup_db, sqlite3.connect(str(state_path)) as restored_db:
+            backup_db.backup(restored_db)
+
+        with self.assertRaisesRegex(ObserverError, "rollback/tampering check failed"):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=self.observer_id,
+                state_database_path=state_path,
+            )
+
+    def test_same_trace_recovers_crash_after_postgres_finalization_before_sqlite_commit(self):
+        state_path = Path(self.temp_dir_run.name) / "observer-finalization-recovery.sqlite3"
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=state_path,
+        )
+        run_id = "sqlite-finalization-crash-recovery"
+        observer.begin_run(run_id=run_id)
+
+        backup_path = Path(self.temp_dir_run.name) / "observer-finalization-precommit.sqlite3"
+        with sqlite3.connect(str(state_path)) as source_db, sqlite3.connect(str(backup_path)) as backup_db:
+            source_db.backup(backup_db)
+
+        trace_hash = "d" * 64
+        first = observer.finalize_run(run_id=run_id, trace_sha256=trace_hash)
+
+        for suffix in ("-wal", "-shm"):
+            Path(str(state_path) + suffix).unlink(missing_ok=True)
+        with sqlite3.connect(str(backup_path)) as backup_db, sqlite3.connect(str(state_path)) as restored_db:
+            backup_db.backup(restored_db)
+
+        recovered_observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=state_path,
+        )
+        recovered = recovered_observer.finalize_run(
+            run_id=run_id,
+            trace_sha256=trace_hash,
+        )
+        self.assertEqual(recovered["receipt"], first["receipt"])
+        self.assertEqual(recovered["state_snapshot"], first["state_snapshot"])
+        self.assertEqual(recovered["status"], "finalized")
+
     def test_finalize_function_is_secdef_fixed_path_and_observer_only(self):
         with self.psycopg.connect(ADMIN_DSN) as db:
             metadata = db.execute(
@@ -1337,30 +1343,53 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertFalse(metadata[3], "application role must not execute the finalization function")
         self.assertNotEqual(metadata[4], "ghostcap_observer")
 
-        # Verify the application role is denied at the SQL privilege boundary.
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.app_dsn) as db:
+                db.execute(
+                    "INSERT INTO public.ghostcap_observer_run_anchors "
+                    "(observer_id, state_instance_id, run_id, initial_audit_watermark, "
+                    "last_audit_watermark, database_name, database_role, initial_state_sha256) "
+                    "VALUES ('app', 'app', 'app', 0, 0, current_database(), current_user, %s)",
+                    ("a" * 64,),
+                )
+
+        # The application role must not execute the SECURITY DEFINER routine.
         with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
             with self.psycopg.connect(self.app_dsn) as db:
                 db.execute(
                     """
                     SELECT * FROM public.ghostcap_finalize_run(
-                        %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s
                     )
                     """,
-                    ("app-must-not-finalize", "a" * 64, 0, 0),
+                    (
+                        "app-must-not-finalize",
+                        "a" * 64,
+                        0,
+                        0,
+                        self.observer_id,
+                        "app-test-instance",
+                    ),
                 )
 
-        # Verify that the separately authenticated observer role can call it.
-        with self.psycopg.connect(self.observer_dsn) as db:
-            receipt = db.execute(
-                """
-                SELECT database_role, audit_watermark, observed_call_count
-                  FROM public.ghostcap_finalize_run(%s, %s, %s, %s)
-                """,
-                ("observer-function-access-test", "b" * 64, 0, 0),
-            ).fetchone()
-        self.assertEqual(receipt[0], "ghostcap_observer")
-        self.assertEqual(int(receipt[1]), 0)
-        self.assertEqual(int(receipt[2]), 0)
+        # A separately constructed observer must open a PostgreSQL anchor
+        # before the six-argument finalizer will accept its run.
+        state_path = Path(self.temp_dir_run.name) / "secdef-observer-state.sqlite3"
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=state_path,
+        )
+        opened = observer.begin_run(run_id="observer-function-access-test")
+        finalized = observer.finalize_run(
+            run_id="observer-function-access-test",
+            trace_sha256="b" * 64,
+        )
+        self.assertEqual(finalized["status"], "finalized")
+        self.assertEqual(finalized["receipt"]["coverage"]["observed_call_count"], 0)
+        self.assertEqual(opened["audit_watermark"], finalized["receipt"]["coverage"]["audit_watermark_before"])
 
     def test_write_trigger_locks_clock_before_marker_check(self):
         # Check the actual PL/pgSQL definition installed in the disposable
@@ -1389,7 +1418,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         # validating the last accepted watermark or collecting final state.
         with self.psycopg.connect(ADMIN_DSN) as db:
             definition = db.execute(
-                "SELECT pg_get_functiondef('public.ghostcap_finalize_run(TEXT,TEXT,BIGINT,BIGINT)'::regprocedure)"
+                "SELECT pg_get_functiondef('public.ghostcap_finalize_run(TEXT,TEXT,BIGINT,BIGINT,TEXT,TEXT)'::regprocedure)"
             ).fetchone()[0]
         normalized = " ".join(definition.lower().split())
         clock_update = normalized.index("update public.ghostcap_audit_clock")

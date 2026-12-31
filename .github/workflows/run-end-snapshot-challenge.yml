@@ -7,6 +7,7 @@ on:
       - "tests/test_ghostcap_postgres_run_end_snapshot.py"
       - "tests/test_ghostcap_postgres_observer.py"
       - "tests/test_ghostcap_run_finalization_model.py"
+      - "sql/ghostcap-observer-run-anchors.sql"
       - "tools/ghostcap_run_finalization_model.py"
       - "docs/GHOSTCAP_RUN_FINALIZATION_MODEL.md"
       - "docs/INDEPENDENT_MODEL_REPRODUCTION_CHALLENGE.md"

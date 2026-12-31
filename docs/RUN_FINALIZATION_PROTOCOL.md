@@ -78,6 +78,22 @@ Inside `BEGIN IMMEDIATE`, `begin_call` sums `pending_count` across active runs b
 
 There is no automatic checkpoint expiry. After a crash, an unfinished durable slot remains occupied and finalization fails closed. This is intentional: the tool action may already have happened, and automatically clearing the slot could hide an unresolved side effect. Recovery requires operator reconciliation of the authoritative source-system state and corresponding audit records; do not delete or rewrite pending rows ad hoc. This cap bounds outstanding checkpoint state but does not, by itself, provide HTTP rate limiting, general denial-of-service protection, or rollback resistance for the SQLite file.
 
+## SQLite lifecycle rollback detection
+
+The lifecycle database is still a local SQLite file, but the observer now maintains a separate monotonic run-progress anchor in PostgreSQL for each `observer_id` and `state_instance_id`. The anchor is advanced through narrowly scoped `SECURITY DEFINER` functions; the observer login receives SELECT and EXECUTE only, never direct table writes.
+
+The anchor records run start identity and watermark, the last accepted audit watermark, completed-call count, the pending call ID, and finalization status/trace hash. The observer compares its complete local run set with the anchor set at startup, and checks the corresponding anchor before accepting or completing a call and before finalization. A SQLite restore that removes a run, rewinds a completed call, changes the pending call, changes the run identity, or rolls back finalization is rejected. A crash after PostgreSQL commits finalization but before the local SQLite cache is updated is recoverable only by retrying finalization with the exact same trace hash; the PostgreSQL marker remains authoritative.
+
+### Rollout and recovery
+
+Apply [`sql/ghostcap-observer-run-anchors.sql`](../sql/ghostcap-observer-run-anchors.sql) as the database owner after the existing orders, audit-clock, effect-audit, and run-finalization tables exist and before starting the new observer version. The migration replaces the old four-argument finalizer with the six-argument anchor-aware routine and grants the observer role only SELECT on the anchor table plus EXECUTE on the four scoped routines.
+
+The new code intentionally does **not** auto-enrol old SQLite lifecycle rows into PostgreSQL: doing so would trust the very local state being protected. For an existing deployment, reconcile every active/incomplete run against the source database and capture ledger, retain required finalized evidence, then provision a fresh trusted SQLite lifecycle database for the new anchored observer. Do not delete PostgreSQL anchors or finalization markers to get the service to start.
+
+The default `state_instance_id` is SHA-256 of the absolute SQLite path. Keep the path stable across restarts and restores. When a deliberate path change is required, configure the same stable `GHOSTCAP_OBSERVER_STATE_INSTANCE_ID` value on the replacement service and preserve that anchor identity; changing the ID is not a recovery mechanism.
+
+This detects rollback only against the same retained PostgreSQL database and the same observer/state-instance identity. It does not make SQLite tamper-proof, protect against a PostgreSQL superuser/administrator or host compromise, preserve in-flight Python checkpoint tokens, or help if both the SQLite file and its PostgreSQL anchors are rolled back/deleted together. The SQL owner and trigger/schema integrity remain trust assumptions. A mismatch requires operator reconciliation; never clear the pending call or rewrite anchors by hand.
+
 ## What is guaranteed—and what is not
 
 For this adapter, the declared surface is only `public.orders.*`, backed by the trigger-maintained `public.ghostcap_effect_audit`. The trigger increments a singleton `public.ghostcap_audit_clock` row in the same transaction as each audit insert. That row lock is held until commit, serializing watermark allocation in commit order so a later-committing transaction cannot reveal an audit entry behind a previously observed `BIGSERIAL` maximum. The observer persists the clock watermark at run start and after each verified call. A change outside a verified call makes the next call or finalization fail closed. The observer does not infer missing writes as harmless.

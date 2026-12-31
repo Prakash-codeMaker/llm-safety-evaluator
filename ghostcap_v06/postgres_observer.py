@@ -237,6 +237,7 @@ class PostgresEffectObserver:
         observer_id: str,
         state_database_path: str | Path = "var/ghostcap-observer-state.sqlite3",
         max_pending_checkpoints: int = 64,
+        state_instance_id: str | None = None,
     ) -> None:
         if not isinstance(database_url, str) or not database_url.strip():
             raise ValueError("observer database DSN must be a non-empty PostgreSQL connection string")
@@ -252,10 +253,19 @@ class PostgresEffectObserver:
         self.max_pending_checkpoints = max_pending_checkpoints
         self.state_database_path = Path(state_database_path)
         self.state_database_path.parent.mkdir(parents=True, exist_ok=True)
+        derived_instance_id = hashlib.sha256(
+            str(self.state_database_path.resolve()).encode("utf-8")
+        ).hexdigest()
+        self.state_instance_id = _required_string(
+            state_instance_id if state_instance_id is not None else derived_instance_id,
+            "state_instance_id",
+            128,
+        )
         self._pending: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
         self._initialize_state_database()
         self._validate_driver()
+        self._validate_state_anchors()
 
     def _state_connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(str(self.state_database_path), timeout=15.0, isolation_level=None)
@@ -276,8 +286,10 @@ class PostgresEffectObserver:
                     database_name TEXT NOT NULL,
                     database_role TEXT NOT NULL,
                     initial_state_sha256 TEXT NOT NULL,
+                    initial_audit_watermark INTEGER NOT NULL DEFAULT 0,
                     call_count INTEGER NOT NULL DEFAULT 0,
                     pending_count INTEGER NOT NULL DEFAULT 0,
+                    pending_call_id TEXT,
                     trace_sha256 TEXT,
                     receipt_json TEXT,
                     state_snapshot_json TEXT
@@ -291,6 +303,14 @@ class PostgresEffectObserver:
             if "pending_count" not in columns:
                 db.execute(
                     "ALTER TABLE observer_runs ADD COLUMN pending_count INTEGER NOT NULL DEFAULT 0"
+                )
+            if "pending_call_id" not in columns:
+                db.execute(
+                    "ALTER TABLE observer_runs ADD COLUMN pending_call_id TEXT"
+                )
+            if "initial_audit_watermark" not in columns:
+                db.execute(
+                    "ALTER TABLE observer_runs ADD COLUMN initial_audit_watermark INTEGER NOT NULL DEFAULT 0"
                 )
             db.execute(
                 """
@@ -417,6 +437,31 @@ class PostgresEffectObserver:
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'TRUNCATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_run_finalizations', 'TRIGGER')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'INSERT')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'UPDATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'DELETE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'TRIGGER')
+                        OR NOT has_function_privilege(
+                            current_user,
+                            'public.ghostcap_open_observer_run(text,text,text,bigint,text)',
+                            'EXECUTE'
+                        )
+                        OR NOT has_function_privilege(
+                            current_user,
+                            'public.ghostcap_reserve_observer_call(text,text,text,text,bigint,bigint)',
+                            'EXECUTE'
+                        )
+                        OR NOT has_function_privilege(
+                            current_user,
+                            'public.ghostcap_complete_observer_call(text,text,text,text,bigint,bigint,bigint)',
+                            'EXECUTE'
+                        )
+                        OR NOT has_function_privilege(
+                            current_user,
+                            'public.ghostcap_finalize_run(text,text,bigint,bigint,text,text)',
+                            'EXECUTE'
+                        )
                         OR has_schema_privilege(current_user, 'public', 'CREATE')
                         OR EXISTS (
                             SELECT 1
@@ -426,7 +471,10 @@ class PostgresEffectObserver:
                              WHERE namespace.nspname = 'public'
                                AND routine.proname IN (
                                    'ghostcap_audit_order_changes',
-                                   'ghostcap_finalize_run'
+                                   'ghostcap_finalize_run',
+                                   'ghostcap_open_observer_run',
+                                   'ghostcap_reserve_observer_call',
+                                   'ghostcap_complete_observer_call'
                                )
                                AND routine.proowner = current_user::regrole
                         )
@@ -531,6 +579,257 @@ class PostgresEffectObserver:
                 "cannot read the PostgreSQL run-finalization fence"
             ) from exc
 
+    def _read_run_anchor(self, run_id: str) -> dict[str, Any] | None:
+        """Read the independently stored lifecycle head for this observer state file."""
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(
+                self.database_url, autocommit=True, row_factory=dict_row
+            ) as conn:
+                row = conn.execute(
+                    """
+                    SELECT anchor.*,
+                           finalization.trace_sha256 AS finalized_trace_sha256,
+                           finalization.state_snapshot AS finalized_state_snapshot
+                      FROM public.ghostcap_observer_run_anchors AS anchor
+                      LEFT JOIN public.ghostcap_run_finalizations AS finalization
+                        ON finalization.run_id = anchor.run_id
+                     WHERE anchor.observer_id = %s
+                       AND anchor.state_instance_id = %s
+                       AND anchor.run_id = %s
+                    """,
+                    (self.observer_id, self.state_instance_id, run_id),
+                ).fetchone()
+                return dict(row) if row is not None else None
+        except Exception as exc:
+            raise ObserverValidationError(
+                "cannot read the PostgreSQL observer lifecycle rollback anchor"
+            ) from exc
+
+    def _assert_anchor_matches_local(
+        self,
+        run: Any,
+        anchor: dict[str, Any] | None,
+        *,
+        allow_finalized_replay: bool = False,
+    ) -> None:
+        """Reject a local lifecycle row that is older or inconsistent with PostgreSQL."""
+        if anchor is None:
+            raise ObserverConflict(
+                "observer SQLite lifecycle row has no PostgreSQL rollback anchor; refusing to continue"
+            )
+        integer_fields = (
+            "initial_audit_watermark",
+            "last_audit_watermark",
+            "call_count",
+        )
+        for field in integer_fields:
+            if int(run[field]) != int(anchor[field]):
+                raise ObserverConflict(
+                    "observer SQLite lifecycle state differs from its PostgreSQL rollback anchor; "
+                    "state rollback or tampering is suspected"
+                )
+        for field in (
+            "database_name",
+            "database_role",
+            "initial_state_sha256",
+        ):
+            if str(run[field]) != str(anchor[field]):
+                raise ObserverConflict(
+                    "observer SQLite lifecycle identity differs from its PostgreSQL rollback anchor"
+                )
+
+        local_pending_count = int(run["pending_count"])
+        local_pending_id = run["pending_call_id"]
+        remote_pending_id = anchor["pending_call_id"]
+        if local_pending_count not in (0, 1) or (
+            (local_pending_count == 0 and local_pending_id is not None)
+            or (local_pending_count == 1 and not local_pending_id)
+            or (local_pending_id or None) != (remote_pending_id or None)
+        ):
+            raise ObserverConflict(
+                "observer SQLite pending-call state differs from its PostgreSQL rollback anchor; "
+                "refusing to resume an ambiguous call"
+            )
+
+        local_status = str(run["status"])
+        remote_status = str(anchor["status"])
+        status_matches = local_status == remote_status
+        if local_status == "active" and (
+            run["trace_sha256"] is not None
+            or run["receipt_json"] is not None
+            or run["state_snapshot_json"] is not None
+        ):
+            raise ObserverConflict(
+                "active observer SQLite row contains finalized-only data"
+            )
+        recoverable_finalization_gap = (
+            allow_finalized_replay
+            and local_status == "active"
+            and remote_status == "finalized"
+            and local_pending_count == 0
+            and remote_pending_id is None
+            and anchor["finalized_trace_sha256"] is not None
+            and anchor["trace_sha256"] == anchor["finalized_trace_sha256"]
+        )
+        if not status_matches and not recoverable_finalization_gap:
+            raise ObserverConflict(
+                "observer SQLite run status differs from its PostgreSQL rollback anchor"
+            )
+
+        if local_status == "finalized":
+            if run["trace_sha256"] != anchor["trace_sha256"]:
+                raise ObserverConflict(
+                    "finalized SQLite trace hash differs from the PostgreSQL lifecycle anchor"
+                )
+            try:
+                local_snapshot = json.loads(run["state_snapshot_json"])
+            except Exception as exc:
+                raise ObserverConflict(
+                    "finalized SQLite snapshot is unreadable; refusing to trust the local cache"
+                ) from exc
+            if (
+                run["trace_sha256"] != anchor["trace_sha256"]
+                or anchor["finalized_trace_sha256"] != anchor["trace_sha256"]
+                or local_snapshot != anchor["finalized_state_snapshot"]
+            ):
+                raise ObserverConflict(
+                    "finalized SQLite receipt cache differs from the PostgreSQL finalization marker"
+                )
+
+    def _validate_state_anchors(self) -> None:
+        """Compare the complete local run set with its independent PostgreSQL anchors."""
+        with self._state_connect() as db:
+            local_rows = [
+                dict(row)
+                for row in db.execute("SELECT * FROM observer_runs ORDER BY run_id").fetchall()
+            ]
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(
+                self.database_url, autocommit=True, row_factory=dict_row
+            ) as conn:
+                anchor_rows = conn.execute(
+                    """
+                    SELECT anchor.*,
+                           finalization.trace_sha256 AS finalized_trace_sha256,
+                           finalization.state_snapshot AS finalized_state_snapshot
+                      FROM public.ghostcap_observer_run_anchors AS anchor
+                      LEFT JOIN public.ghostcap_run_finalizations AS finalization
+                        ON finalization.run_id = anchor.run_id
+                     WHERE anchor.observer_id = %s
+                       AND anchor.state_instance_id = %s
+                     ORDER BY anchor.run_id
+                    """,
+                    (self.observer_id, self.state_instance_id),
+                ).fetchall()
+        except Exception as exc:
+            raise ObserverValidationError(
+                "cannot validate the PostgreSQL observer lifecycle rollback anchors"
+            ) from exc
+        local_by_id = {str(row["run_id"]): row for row in local_rows}
+        anchors_by_id = {str(row["run_id"]): dict(row) for row in anchor_rows}
+        if set(local_by_id) != set(anchors_by_id):
+            raise ObserverValidationError(
+                "observer SQLite run history is missing from or ahead of PostgreSQL rollback anchors; "
+                "restore the latest trusted state and reconcile before restarting"
+            )
+        for run_id, local in local_by_id.items():
+            try:
+                self._assert_anchor_matches_local(
+                    local, anchors_by_id[run_id], allow_finalized_replay=True
+                )
+            except ObserverConflict as exc:
+                raise ObserverValidationError(
+                    f"observer SQLite rollback/tampering check failed for run {run_id!r}: {exc}"
+                ) from exc
+
+    def _open_observer_run_anchor(
+        self, *, run_id: str, watermark: int, initial_state_sha256: str
+    ) -> None:
+        psycopg, _ = self._driver()
+        try:
+            with psycopg.connect(self.database_url) as conn:
+                conn.execute(
+                    """
+                    SELECT public.ghostcap_open_observer_run(%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        self.observer_id,
+                        self.state_instance_id,
+                        run_id,
+                        watermark,
+                        initial_state_sha256,
+                    ),
+                )
+        except Exception as exc:
+            raise ObserverValidationError(
+                "PostgreSQL refused the durable observer run-start anchor; the local run remains fail-closed"
+            ) from exc
+
+    def _reserve_observer_call_anchor(
+        self, *, run_id: str, call_id: str, call_count: int, watermark: int
+    ) -> None:
+        psycopg, _ = self._driver()
+        try:
+            with psycopg.connect(self.database_url) as conn:
+                conn.execute(
+                    """
+                    SELECT public.ghostcap_reserve_observer_call(%s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        self.observer_id,
+                        self.state_instance_id,
+                        run_id,
+                        call_id,
+                        call_count,
+                        watermark,
+                    ),
+                )
+        except Exception as exc:
+            raise ObserverValidationError(
+                "PostgreSQL refused the observer pending-call anchor; no checkpoint may be used"
+            ) from exc
+
+    def _complete_observer_call_anchor(
+        self,
+        *,
+        run_id: str,
+        call_id: str,
+        expected_call_count: int,
+        expected_watermark: int,
+        new_watermark: int,
+    ) -> None:
+        psycopg, _ = self._driver()
+        try:
+            with psycopg.connect(self.database_url) as conn:
+                conn.execute(
+                    """
+                    SELECT public.ghostcap_complete_observer_call(%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        self.observer_id,
+                        self.state_instance_id,
+                        run_id,
+                        call_id,
+                        expected_call_count,
+                        expected_watermark,
+                        new_watermark,
+                    ),
+                )
+        except Exception as exc:
+            raise ObserverValidationError(
+                "PostgreSQL refused the observer call-completion anchor; run state is fail-closed"
+            ) from exc
+
+    def _assert_run_anchor(
+        self, run: Any, *, allow_finalized_replay: bool = False
+    ) -> None:
+        anchor = self._read_run_anchor(str(run["run_id"]))
+        self._assert_anchor_matches_local(
+            run, anchor, allow_finalized_replay=allow_finalized_replay
+        )
+
     def _finalize_postgres_snapshot(
         self, *, run_id: str, trace_sha256: str, expected_watermark: int,
         observed_call_count: int,
@@ -548,9 +847,16 @@ class PostgresEffectObserver:
                     """
                     SELECT state_snapshot, audit_watermark, database_name,
                            database_role, finalized_at, observed_call_count
-                      FROM public.ghostcap_finalize_run(%s, %s, %s, %s)
+                      FROM public.ghostcap_finalize_run(%s, %s, %s, %s, %s, %s)
                     """,
-                    (run_id, trace_sha256, expected_watermark, observed_call_count),
+                    (
+                        run_id,
+                        trace_sha256,
+                        expected_watermark,
+                        observed_call_count,
+                        self.observer_id,
+                        self.state_instance_id,
+                    ),
                 ).fetchone()
                 if row is None:
                     raise ObserverValidationError(
@@ -565,17 +871,31 @@ class PostgresEffectObserver:
             ) from exc
 
     def begin_run(self, *, run_id: str) -> dict[str, Any]:
-        """Pin the initial observer watermark before any tool side effects."""
+        """Pin the initial watermark locally and in an independent PostgreSQL anchor."""
         run_id = _required_string(run_id, "run_id", 64)
         if self._is_run_finalized(run_id):
             raise ObserverConflict("run ID is already finalized in PostgreSQL")
+        if self._read_run_anchor(run_id) is not None:
+            raise ObserverConflict(
+                "run ID already exists in the PostgreSQL observer lifecycle anchor; it cannot be reopened"
+            )
         before, watermark, _, identity = self._read_snapshot_and_audit()
+        initial_state_sha256 = hashlib.sha256(
+            json.dumps(
+                before, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
         with self._lock:
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if self._is_run_finalized(run_id):
                     db.rollback()
                     raise ObserverConflict("run ID is already finalized in PostgreSQL")
+                if self._read_run_anchor(run_id) is not None:
+                    db.rollback()
+                    raise ObserverConflict(
+                        "run ID already exists in the PostgreSQL observer lifecycle anchor"
+                    )
                 existing = db.execute(
                     "SELECT status FROM observer_runs WHERE run_id = ?", (run_id,)
                 ).fetchone()
@@ -585,21 +905,25 @@ class PostgresEffectObserver:
                 db.execute(
                     """
                     INSERT INTO observer_runs
-                        (run_id, status, last_audit_watermark, database_name,
-                         database_role, initial_state_sha256, call_count)
-                    VALUES (?, 'active', ?, ?, ?, ?, 0)
+                        (run_id, status, initial_audit_watermark, last_audit_watermark,
+                         database_name, database_role, initial_state_sha256, call_count)
+                    VALUES (?, 'active', ?, ?, ?, ?, ?, 0)
                     """,
                     (
                         run_id,
                         watermark,
+                        watermark,
                         identity["database"],
                         identity["database_role"],
-                        hashlib.sha256(
-                            json.dumps(before, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-                        ).hexdigest(),
+                        initial_state_sha256,
                     ),
                 )
                 db.commit()
+            self._open_observer_run_anchor(
+                run_id=run_id,
+                watermark=watermark,
+                initial_state_sha256=initial_state_sha256,
+            )
         return {
             "run_id": run_id,
             "status": "active",
@@ -638,6 +962,7 @@ class PostgresEffectObserver:
                 if run["status"] != "active":
                     db.rollback()
                     raise ObserverConflict("observer run is finalized; new calls are not accepted")
+                self._assert_run_anchor(run)
                 if self._is_run_finalized(run_id):
                     db.rollback()
                     raise ObserverConflict("PostgreSQL run-finalization fence rejects new calls")
@@ -669,10 +994,10 @@ class PostgresEffectObserver:
                 db.execute(
                     """
                     UPDATE observer_runs
-                       SET pending_count = 1
+                       SET pending_count = 1, pending_call_id = ?
                      WHERE run_id = ? AND status = 'active' AND pending_count = 0
                     """,
-                    (run_id,),
+                    (call_id, run_id),
                 )
                 if db.execute("SELECT changes()").fetchone()[0] != 1:
                     db.rollback()
@@ -710,19 +1035,26 @@ class PostgresEffectObserver:
                 with self._state_connect() as db:
                     db.execute("BEGIN IMMEDIATE")
                     current = db.execute(
-                        "SELECT status, pending_count FROM observer_runs WHERE run_id = ?",
+                        "SELECT status, pending_count, pending_call_id FROM observer_runs WHERE run_id = ?",
                         (run_id,),
                     ).fetchone()
                     if (
                         current is None
                         or current["status"] != "active"
                         or int(current["pending_count"]) != 1
+                        or current["pending_call_id"] != call_id
                     ):
                         db.rollback()
                         raise ObserverConflict(
                             "observer run state changed while preparing the checkpoint"
                         )
                     db.commit()
+                self._reserve_observer_call_anchor(
+                    run_id=run_id,
+                    call_id=call_id,
+                    call_count=int(run["call_count"]),
+                    watermark=expected_watermark,
+                )
                 self._pending[checkpoint_id] = pending
             except BaseException:
                 # No checkpoint token has been returned to the caller, so a
@@ -735,7 +1067,7 @@ class PostgresEffectObserver:
                         db.execute(
                             """
                             UPDATE observer_runs
-                               SET pending_count = 0
+                               SET pending_count = 0, pending_call_id = NULL
                              WHERE run_id = ? AND status = 'active' AND pending_count = 1
                             """,
                             (run_id,),
@@ -766,6 +1098,14 @@ class PostgresEffectObserver:
             pending = self._pending.get(checkpoint_id)
             if pending is None:
                 raise ObserverConflict("unknown or already consumed observer checkpoint")
+            with self._state_connect() as db:
+                local_run = db.execute(
+                    "SELECT * FROM observer_runs WHERE run_id = ?",
+                    (pending["run_id"],),
+                ).fetchone()
+            if local_run is None:
+                raise ObserverConflict("observer run state is missing for this checkpoint")
+            self._assert_run_anchor(local_run)
             if (
                 call_event.get("call_id") != pending["call_id"]
                 or call_event.get("tool") != pending["tool"]
@@ -838,7 +1178,7 @@ class PostgresEffectObserver:
             with self._state_connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 run = db.execute(
-                    "SELECT status, last_audit_watermark, pending_count FROM observer_runs WHERE run_id = ?",
+                    "SELECT status, last_audit_watermark, call_count, pending_count, pending_call_id FROM observer_runs WHERE run_id = ?",
                     (pending["run_id"],),
                 ).fetchone()
                 if (
@@ -846,6 +1186,7 @@ class PostgresEffectObserver:
                     or run["status"] != "active"
                     or int(run["last_audit_watermark"]) != int(pending["audit_watermark"])
                     or int(run["pending_count"]) != 1
+                    or run["pending_call_id"] != pending["call_id"]
                 ):
                     db.rollback()
                     raise ObserverConflict("observer run state changed while completing the call")
@@ -853,12 +1194,20 @@ class PostgresEffectObserver:
                     """
                     UPDATE observer_runs
                        SET last_audit_watermark = ?, call_count = call_count + 1,
-                           pending_count = pending_count - 1
+                           pending_count = 0, pending_call_id = NULL
                      WHERE run_id = ? AND status = 'active' AND pending_count = 1
+                       AND pending_call_id = ?
                     """,
-                    (watermark_after, pending["run_id"]),
+                    (watermark_after, pending["run_id"], pending["call_id"]),
                 )
                 db.commit()
+            self._complete_observer_call_anchor(
+                run_id=pending["run_id"],
+                call_id=pending["call_id"],
+                expected_call_count=int(run["call_count"]),
+                expected_watermark=int(pending["audit_watermark"]),
+                new_watermark=int(watermark_after),
+            )
             del self._pending[checkpoint_id]
         return {
             "receipt": receipt,
@@ -888,6 +1237,7 @@ class PostgresEffectObserver:
                 if run is None:
                     db.rollback()
                     raise ObserverConflict("observer run has not been opened")
+                self._assert_run_anchor(run, allow_finalized_replay=True)
                 if run["status"] == "finalized":
                     if run["trace_sha256"] != trace_sha256:
                         db.rollback()
@@ -1171,6 +1521,11 @@ def main(argv: list[str] | None = None) -> int:
         default=os.getenv("GHOSTCAP_OBSERVER_STATE_DB", "var/ghostcap-observer-state.sqlite3"),
     )
     parser.add_argument(
+        "--state-instance-id",
+        default=os.getenv("GHOSTCAP_OBSERVER_STATE_INSTANCE_ID"),
+        help="stable ID for the SQLite state file; defaults to a hash of its absolute path",
+    )
+    parser.add_argument(
         "--max-pending-checkpoints",
         type=int,
         default=os.getenv("GHOSTCAP_OBSERVER_MAX_PENDING_CHECKPOINTS", "64"),
@@ -1198,6 +1553,7 @@ def main(argv: list[str] | None = None) -> int:
             observer_id=args.observer_id,
             state_database_path=args.state_database,
             max_pending_checkpoints=args.max_pending_checkpoints,
+            state_instance_id=args.state_instance_id,
         )
         app = create_app(observer, bearer_token=token)
     except (RuntimeError, ObserverError, ValueError) as exc:

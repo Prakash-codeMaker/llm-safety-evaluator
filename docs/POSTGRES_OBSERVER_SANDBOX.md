@@ -173,3 +173,10 @@ Before a customer pilot:
 - have an independent reviewer verify the threat model, key custody, trigger coverage, race conditions, replay behavior, and failure handling.
 
 This work provides a testable reference for one bounded PostgreSQL workflow. It does not establish general side-effect completeness or certify GHOSTCAP as safe.
+
+## Required lifecycle-anchor migration
+
+Before starting this observer revision, apply [`sql/ghostcap-observer-run-anchors.sql`](../sql/ghostcap-observer-run-anchors.sql) as the database owner after the base `public.orders`, `public.ghostcap_audit_clock`, `public.ghostcap_effect_audit`, and `public.ghostcap_run_finalizations` objects have been created. The migration installs the monotonic observer-run anchor table and its narrowly scoped fixed-`search_path` `SECURITY DEFINER` routines. The observer role receives SELECT on the anchor table and EXECUTE on the routines, not direct INSERT/UPDATE/DELETE privileges.
+
+Older SQLite lifecycle databases are not automatically trusted or enrolled. Reconcile existing runs first and provision a fresh trusted state database for this version. See the run-finalization protocol for restore and same-trace crash-recovery behavior.
+
