@@ -451,14 +451,17 @@ class GitHubActionsOIDCValidator:
         repository: str,
         ref: str,
         workflow_ref: str,
+        additional_workflow_refs: tuple[str, ...] = (),
     ) -> None:
-        values = (audience, repository, ref, workflow_ref)
+        values = (audience, repository, ref, workflow_ref, *additional_workflow_refs)
         if not all(isinstance(value, str) and value for value in values):
             raise ValueError("GitHub OIDC policy values must be non-empty")
+        if any(value.strip() != value for value in additional_workflow_refs):
+            raise ValueError("GitHub OIDC workflow refs must not contain surrounding whitespace")
         self.audience = audience
         self.repository = repository
         self.ref = ref
-        self.workflow_ref = workflow_ref
+        self.workflow_refs = frozenset((workflow_ref, *additional_workflow_refs))
         self._jwks: dict[str, Any] | None = None
         self._jwks_fetched_at = 0.0
 
@@ -523,7 +526,7 @@ class GitHubActionsOIDCValidator:
             raise ValueError("OIDC audience does not match")
         if claims.get("repository") != self.repository:
             raise ValueError("OIDC repository is not allowed")
-        if claims.get("ref") != self.ref or claims.get("workflow_ref") != self.workflow_ref:
+        if claims.get("ref") != self.ref or claims.get("workflow_ref") not in self.workflow_refs:
             raise ValueError("OIDC workflow or ref is not allowed")
         if claims.get("sub") != f"repo:{self.repository}:ref:{self.ref}":
             raise ValueError("OIDC subject is not allowed")
@@ -569,6 +572,10 @@ def main(argv: list[str] | None = None) -> int:
                 repository=os.environ["GHOSTCAP_SIGNING_GITHUB_REPOSITORY"],
                 ref=os.environ["GHOSTCAP_SIGNING_GITHUB_REF"],
                 workflow_ref=os.environ["GHOSTCAP_SIGNING_GITHUB_WORKFLOW_REF"],
+                additional_workflow_refs=tuple(
+                    value for value in os.getenv("GHOSTCAP_SIGNING_GITHUB_WORKFLOW_REFS", "").split(",")
+                    if value
+                ),
             )
         except (KeyError, ValueError) as exc:
             parser.error(f"GitHub OIDC policy is incomplete: {exc}")
