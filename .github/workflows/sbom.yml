@@ -9,6 +9,8 @@ on:
       - "backend/requirements.txt"
       - "frontend/requirements.txt"
   push:
+    branches:
+      - "research/ghostcap-verifier-v0-2"
     tags:
       - "v*"
 
