@@ -278,7 +278,7 @@ class RekorV1VerificationTests(unittest.TestCase):
         key_hint = hashlib.sha256(self.log_der).digest()[:4]
         signature = self.log_private_key.sign(note_payload, ec.ECDSA(hashes.SHA256()))
         checkpoint = (
-            "\n".join(note_lines) + "\\n\\n— "
+            "\n".join(note_lines) + "\n\n— "
             + witness_client.REKOR_LOG_ORIGIN + " "
             + base64.b64encode(key_hint + signature).decode("ascii") + "\n"
         )
