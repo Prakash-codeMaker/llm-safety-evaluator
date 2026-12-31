@@ -54,3 +54,8 @@ The witness route in this branch now parses `value_json`, validates the exact ex
 - The public Rekor entry contains a digest and signature, not the prompt or model output.
 
 See [GHOSTCAP Live Runtime v5](GHOSTCAP_LIVE_RUNTIME_V5.md) for the rotated signing key, full Rekor proof checks, and fresh one-shot pilot gate.
+
+## Later key-disclosure correction
+
+A subsequent inspection found that the old v4 Rekor `hashedrekord` record's `publicKey.content` contained private-key material. That ECDSA key has been revoked and replaced. The old Rekor record is immutable and remains public; it is retained only as a historical log entry, not a trusted current GHOSTCAP signature. The v5 implementation pins a fresh ECDSA-P256 public key and keeps its private counterpart in a branch-scoped sensitive Vercel environment variable. No new live run is enabled until the replacement Vercel route is deployed.
+

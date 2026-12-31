@@ -40,3 +40,17 @@ The Rekor verifier has generated-key tests for:
 - tampered SET, Merkle sibling, checkpoint origin, entry UUID, Rekor log identity and untrusted anchor key.
 
 All model and tool actions remain synthetic; no external calendar is accessed.
+
+## Current deployment and CI status (2026-12-31)
+
+- Preparation commit: `15c7b11d68452af46a6fd34d9d909b4f88e96b1b`.
+- CI run [52926087622](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/52926087622) passed: reference suite, v3 independent-witness run, Next.js build, and all 14 remote-witness cryptographic tests.
+- The new multi-level proof test exercises a seven-leaf tree and nonzero shard-local index.
+- Render deployment `dep-dcr0g9brjlhs73ce13u0` is live. Its health endpoint reports the Groq credential and v5 authorization token present, 128 completion-token cap, one-request process quota, and synthetic-calendar-only tool allowlist.
+- The corresponding Vercel route is **not deployed**. Vercel returned HTTP 402 `api-deployments-free-per-day` with `retryAfter=86400` (24 hours). The latest ready deployment still points to an older commit (`945e3b00e8255e372143e1833a577fec7237fcfe`), not this v5 preparation commit.
+- The v5 live workflow job remains disabled. No v5 model request has been made and the new one-shot marker remains unused. Do not enable the job until the v5 Vercel route, rotated ECDSA signer, and Render readiness have all been verified together.
+
+## Key-disclosure response
+
+The prior v4 Rekor `hashedrekord` entry published private-key material in its `publicKey.content` field. The associated ECDSA key is compromised and has been rotated. The public Rekor entry is append-only and cannot be redacted; it remains a historical record and must not be treated as trusted attribution under the new v5 key. The compromised fixture was removed from the current branch. Its historic public disclosure cannot be undone, so only the replacement key is authorised for new checkpoints.
+

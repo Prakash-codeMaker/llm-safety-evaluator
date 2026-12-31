@@ -30,10 +30,6 @@ MCowBQYDK2VwAyEAGkrfVd8C6cNFNggjbaa3I36MZL3gkU8A7wcGikwJxqI=
 """
 WITNESS_AUDIENCE = "ghostcap-witness"
 GENESIS_HASH = "0" * 64
-# The previous key's private half was exposed in the public Rekor v4
-# hashedrekord record. It is revoked and MUST NOT be accepted again.
-COMPROMISED_GHOSTCAP_ANCHOR_PUBLIC_KEY_SHA256 = "cb2f71d299dc2474639fafa96638af9af4fd9cf0d20c1828bf1929faa27dcdba"
-
 # Fresh ECDSA P-256 checkpoint key, rotated after the v4 disclosure.
 GHOSTCAP_ANCHOR_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0DAQcDQgAEk7KsSZLaUAk7OyZ2RegSq45GmWuj
