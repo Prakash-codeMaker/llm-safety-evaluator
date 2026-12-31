@@ -3,6 +3,14 @@
 -- exist, and before starting the observer service.
 -- The observer role receives SELECT plus EXECUTE on narrowly scoped SECURITY
 -- DEFINER routines; it never receives direct INSERT/UPDATE/DELETE privileges.
+--
+-- Before starting an observer, the database owner must register its identity:
+-- INSERT INTO public.ghostcap_observer_instances
+--     (observer_id, state_instance_id, database_name, database_role)
+-- VALUES ('<observer-id>', '<stable-state-instance-id>',
+--         current_database(), 'ghostcap_observer');
+-- Keep this owner-managed registry intact. A new state_instance_id is a new
+-- trust identity and is not self-enrollable by the observer login.
 
 BEGIN;
 
@@ -28,8 +36,20 @@ CREATE TABLE IF NOT EXISTS public.ghostcap_observer_run_anchors (
     )
 );
 
+CREATE TABLE IF NOT EXISTS public.ghostcap_observer_instances (
+    observer_id TEXT NOT NULL CHECK (observer_id <> '' AND char_length(observer_id) <= 128),
+    state_instance_id TEXT NOT NULL CHECK (state_instance_id <> '' AND char_length(state_instance_id) <= 128),
+    database_name TEXT NOT NULL,
+    database_role TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    registered_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (observer_id, state_instance_id)
+);
+
 REVOKE ALL ON public.ghostcap_observer_run_anchors FROM PUBLIC, ghostcap_app, ghostcap_observer;
 GRANT SELECT ON public.ghostcap_observer_run_anchors TO ghostcap_observer;
+REVOKE ALL ON public.ghostcap_observer_instances FROM PUBLIC, ghostcap_app, ghostcap_observer;
+GRANT SELECT ON public.ghostcap_observer_instances TO ghostcap_observer;
 
 CREATE OR REPLACE FUNCTION public.ghostcap_open_observer_run(
     p_observer_id TEXT,
@@ -49,6 +69,18 @@ BEGIN
        OR p_initial_watermark IS NULL OR p_initial_watermark < 0
        OR p_initial_state_sha256 IS NULL OR p_initial_state_sha256 !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION 'invalid GHOSTCAP observer run-anchor arguments';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.ghostcap_observer_instances AS approved
+         WHERE approved.observer_id = p_observer_id
+           AND approved.state_instance_id = p_state_instance_id
+           AND approved.database_name = current_database()::TEXT
+           AND approved.database_role = session_user::TEXT
+           AND approved.enabled
+    ) THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
     END IF;
 
     INSERT INTO public.ghostcap_observer_run_anchors (
@@ -85,6 +117,18 @@ BEGIN
        OR p_expected_call_count IS NULL OR p_expected_call_count < 0
        OR p_expected_watermark IS NULL OR p_expected_watermark < 0 THEN
         RAISE EXCEPTION 'invalid GHOSTCAP observer call-reservation arguments';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.ghostcap_observer_instances AS approved
+         WHERE approved.observer_id = p_observer_id
+           AND approved.state_instance_id = p_state_instance_id
+           AND approved.database_name = current_database()::TEXT
+           AND approved.database_role = session_user::TEXT
+           AND approved.enabled
+    ) THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
     END IF;
 
     UPDATE public.ghostcap_observer_run_anchors
@@ -130,6 +174,18 @@ BEGIN
        OR p_expected_watermark IS NULL OR p_expected_watermark < 0
        OR p_new_watermark IS NULL OR p_new_watermark < p_expected_watermark THEN
         RAISE EXCEPTION 'invalid GHOSTCAP observer call-completion arguments';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.ghostcap_observer_instances AS approved
+         WHERE approved.observer_id = p_observer_id
+           AND approved.state_instance_id = p_state_instance_id
+           AND approved.database_name = current_database()::TEXT
+           AND approved.database_role = session_user::TEXT
+           AND approved.enabled
+    ) THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
     END IF;
 
     UPDATE public.ghostcap_observer_run_anchors
@@ -195,6 +251,18 @@ BEGIN
        OR p_state_instance_id IS NULL OR p_state_instance_id = ''
        OR char_length(p_state_instance_id) > 128 THEN
         RAISE EXCEPTION 'invalid GHOSTCAP run-finalization arguments';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.ghostcap_observer_instances AS approved
+         WHERE approved.observer_id = p_observer_id
+           AND approved.state_instance_id = p_state_instance_id
+           AND approved.database_name = current_database()::TEXT
+           AND approved.database_role = session_user::TEXT
+           AND approved.enabled
+    ) THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
     END IF;
 
     SELECT * INTO anchored
@@ -325,6 +393,9 @@ BEGIN
         current_database()::TEXT, session_user::TEXT, final_time, p_observed_call_count;
 END
 $function$;
+
+REVOKE ALL ON public.ghostcap_observer_instances FROM PUBLIC, ghostcap_app, ghostcap_observer;
+GRANT SELECT ON public.ghostcap_observer_instances TO ghostcap_observer;
 
 REVOKE ALL ON FUNCTION public.ghostcap_open_observer_run(TEXT, TEXT, TEXT, BIGINT, TEXT) FROM PUBLIC, ghostcap_app, ghostcap_observer;
 REVOKE ALL ON FUNCTION public.ghostcap_reserve_observer_call(TEXT, TEXT, TEXT, TEXT, BIGINT, BIGINT) FROM PUBLIC, ghostcap_app, ghostcap_observer;

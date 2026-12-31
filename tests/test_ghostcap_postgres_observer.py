@@ -6,6 +6,7 @@ database role and its own Ed25519 private-key file.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import socket
@@ -83,6 +84,9 @@ class PostgresObserverProcessTests(unittest.TestCase):
             cls.port = listener.getsockname()[1]
         cls.token = "observer-test-token-" + ("x" * 40)
         cls.observer_state_db_path = Path(cls.temp_dir.name) / "observer-state.sqlite3"
+        cls._register_observer_instance(
+            cls.observer_id, cls.observer_state_db_path
+        )
         env = os.environ.copy()
         # The observer must never inherit the administrator DSN used by this
         # test harness. Its only database credential is the SELECT-only role.
@@ -148,6 +152,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
     @classmethod
     def _prepare_database(cls) -> None:
         with cls.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute("DROP TABLE IF EXISTS public.ghostcap_observer_instances CASCADE")
             db.execute("DROP TABLE IF EXISTS public.ghostcap_observer_run_anchors CASCADE")
             db.execute("DROP TABLE IF EXISTS public.ghostcap_run_finalizations CASCADE")
             db.execute("DROP TABLE IF EXISTS public.ghostcap_effect_audit CASCADE")
@@ -326,6 +331,46 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.temp_dir_run.cleanup()
 
     @classmethod
+    def _state_instance_id(cls, state_path: Path, configured_id: str | None = None) -> str:
+        if configured_id is not None:
+            return configured_id
+        return hashlib.sha256(
+            str(Path(state_path).resolve()).encode("utf-8")
+        ).hexdigest()
+
+    @classmethod
+    def _register_observer_instance(
+        cls,
+        observer_id: str,
+        state_path: Path,
+        state_instance_id: str | None = None,
+    ) -> str:
+        instance_id = cls._state_instance_id(state_path, state_instance_id)
+        with cls.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute(
+                """
+                INSERT INTO public.ghostcap_observer_instances
+                    (observer_id, state_instance_id, database_name, database_role)
+                VALUES (%s, %s, current_database(), 'ghostcap_observer')
+                ON CONFLICT (observer_id, state_instance_id) DO NOTHING
+                """,
+                (observer_id, instance_id),
+            )
+            database_name = db.info.dbname
+            registered = db.execute(
+                """
+                SELECT database_name, database_role, enabled
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            ).fetchone()
+        if registered != (database_name, "ghostcap_observer", True):
+            raise AssertionError(
+                "owner-managed observer instance registration conflicts with the requested identity"
+            )
+        return instance_id
+
     @staticmethod
     def _copy_sqlite_database(source_path: Path, destination_path: Path) -> None:
         source_db = sqlite3.connect(str(source_path))
@@ -772,16 +817,20 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
     def _independent_finalizers(self, run_id: str):
         state_dir = Path(self.temp_dir_run.name)
-        return [
-            PostgresEffectObserver(
-                self.observer_dsn,
-                private_key_pem=self.observer_private_key,
-                key_id=self.observer_key_id,
-                observer_id=self.observer_id,
-                state_database_path=state_dir / f"{run_id}-observer-{index}.sqlite3",
+        observers = []
+        for index in range(2):
+            state_path = state_dir / f"{run_id}-observer-{index}.sqlite3"
+            self._register_observer_instance(self.observer_id, state_path)
+            observers.append(
+                PostgresEffectObserver(
+                    self.observer_dsn,
+                    private_key_pem=self.observer_private_key,
+                    key_id=self.observer_key_id,
+                    observer_id=self.observer_id,
+                    state_database_path=state_path,
+                )
             )
-            for index in range(2)
-        ]
+        return observers
 
     def _run_finalizers_concurrently(self, observers, run_id: str, trace_hashes: list[str]):
         barrier = threading.Barrier(len(observers) + 1)
@@ -1164,6 +1213,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
     def test_unfinished_checkpoints_have_a_durable_global_capacity_limit(self):
         state_path = Path(self.temp_dir.name) / "observer-capacity-state.sqlite3"
+        self._register_observer_instance("capacity-test-observer", state_path)
         first = PostgresEffectObserver(
             self.observer_dsn,
             private_key_pem=self.observer_private_key,
@@ -1235,6 +1285,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
     def test_sqlite_rollback_to_before_run_start_is_rejected(self):
         state_path = Path(self.temp_dir_run.name) / "rollback-before-run.sqlite3"
+        self._register_observer_instance(self.observer_id, state_path)
         observer = PostgresEffectObserver(
             self.observer_dsn,
             private_key_pem=self.observer_private_key,
@@ -1259,6 +1310,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
     def test_sqlite_rollback_before_completed_call_is_rejected(self):
         state_path = Path(self.temp_dir_run.name) / "rollback-before-call.sqlite3"
+        self._register_observer_instance(self.observer_id, state_path)
         observer = PostgresEffectObserver(
             self.observer_dsn,
             private_key_pem=self.observer_private_key,
@@ -1304,6 +1356,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
 
     def test_same_trace_recovers_crash_after_postgres_finalization_before_sqlite_commit(self):
         state_path = Path(self.temp_dir_run.name) / "observer-finalization-recovery.sqlite3"
+        self._register_observer_instance(self.observer_id, state_path)
         observer = PostgresEffectObserver(
             self.observer_dsn,
             private_key_pem=self.observer_private_key,
@@ -1335,6 +1388,150 @@ class PostgresObserverProcessTests(unittest.TestCase):
         self.assertEqual(recovered["receipt"], first["receipt"])
         self.assertEqual(recovered["state_snapshot"], first["state_snapshot"])
         self.assertEqual(recovered["status"], "finalized")
+
+    def test_anchor_migration_is_idempotent_and_preserves_registered_runs(self):
+        state_path = Path(self.temp_dir_run.name) / "migration-idempotence.sqlite3"
+        observer_id = "migration-idempotence-observer"
+        instance_id = self._register_observer_instance(observer_id, state_path)
+        observer = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=state_path,
+            state_instance_id=instance_id,
+        )
+        run_id = "migration-idempotence-active-run"
+        observer.begin_run(run_id=run_id)
+
+        migration = (ROOT / "sql" / "ghostcap-observer-run-anchors.sql").read_text(
+            encoding="utf-8"
+        )
+        with self.psycopg.connect(ADMIN_DSN, autocommit=True) as db:
+            db.execute(migration, prepare=False)
+            db.execute(migration, prepare=False)
+            registered = db.execute(
+                """
+                SELECT database_name, database_role, enabled
+                  FROM public.ghostcap_observer_instances
+                 WHERE observer_id = %s AND state_instance_id = %s
+                """,
+                (observer_id, instance_id),
+            ).fetchone()
+            anchor = db.execute(
+                """
+                SELECT status, call_count, last_audit_watermark
+                  FROM public.ghostcap_observer_run_anchors
+                 WHERE observer_id = %s AND state_instance_id = %s AND run_id = %s
+                """,
+                (observer_id, instance_id, run_id),
+            ).fetchone()
+            database_name = db.execute(
+                "SELECT current_database()"
+            ).fetchone()[0]
+            privileges = db.execute(
+                """
+                SELECT has_function_privilege(
+                    'ghostcap_observer',
+                    'public.ghostcap_finalize_run(text,text,bigint,bigint,text,text)',
+                    'EXECUTE'
+                ),
+                has_table_privilege('ghostcap_observer',
+                    'public.ghostcap_observer_instances', 'SELECT'),
+                has_table_privilege('ghostcap_observer',
+                    'public.ghostcap_observer_instances', 'INSERT')
+                """
+            ).fetchone()
+
+        self.assertEqual(registered, (database_name, "ghostcap_observer", True))
+        self.assertEqual(anchor[0], "active")
+        self.assertEqual(int(anchor[1]), 0)
+        self.assertEqual(privileges, (True, True, False))
+
+        restarted = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=observer_id,
+            state_database_path=state_path,
+            state_instance_id=instance_id,
+        )
+        self.assertEqual(
+            restarted._read_run_anchor(run_id)["status"],
+            "active",
+        )
+
+    def test_unregistered_state_instance_cannot_be_enrolled_by_observer_role(self):
+        state_path = Path(self.temp_dir_run.name) / "unregistered-state.sqlite3"
+        unregistered_id = "not-approved-by-database-owner"
+        with self.assertRaisesRegex(
+            ObserverError, "not pre-registered by the database owner"
+        ):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=self.observer_id,
+                state_database_path=state_path,
+                state_instance_id=unregistered_id,
+            )
+
+        # Bypass the Python startup check and exercise the database routine:
+        # the read-only observer role still cannot self-enrol this identity.
+        with self.assertRaises(self.psycopg.errors.RaiseException):
+            with self.psycopg.connect(self.observer_dsn) as db:
+                db.execute(
+                    """
+                    SELECT public.ghostcap_open_observer_run(
+                        %s, %s, %s, %s, %s
+                    )
+                    """,
+                    (
+                        self.observer_id,
+                        unregistered_id,
+                        "unregistered-instance-direct-call",
+                        0,
+                        "a" * 64,
+                    ),
+                )
+
+    def test_registered_state_instance_id_survives_file_relocation_but_not_identity_change(self):
+        original_path = Path(self.temp_dir_run.name) / "state-original.sqlite3"
+        relocated_path = Path(self.temp_dir_run.name) / "state-relocated.sqlite3"
+        stable_id = "approved-stable-state-instance-v1"
+        self._register_observer_instance(self.observer_id, original_path, stable_id)
+        original = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=original_path,
+            state_instance_id=stable_id,
+        )
+        original.begin_run(run_id="registered-state-relocation-run")
+        self._copy_sqlite_database(original_path, relocated_path)
+
+        relocated = PostgresEffectObserver(
+            self.observer_dsn,
+            private_key_pem=self.observer_private_key,
+            key_id=self.observer_key_id,
+            observer_id=self.observer_id,
+            state_database_path=relocated_path,
+            state_instance_id=stable_id,
+        )
+        self.assertIsNotNone(relocated._read_run_anchor("registered-state-relocation-run"))
+
+        with self.assertRaisesRegex(
+            ObserverError, "not pre-registered by the database owner"
+        ):
+            PostgresEffectObserver(
+                self.observer_dsn,
+                private_key_pem=self.observer_private_key,
+                key_id=self.observer_key_id,
+                observer_id=self.observer_id,
+                state_database_path=Path(self.temp_dir_run.name) / "state-new-identity.sqlite3",
+                state_instance_id="unapproved-replacement-identity",
+            )
 
     def test_finalize_function_is_secdef_fixed_path_and_observer_only(self):
         with self.psycopg.connect(ADMIN_DSN) as db:
@@ -1370,6 +1567,14 @@ class PostgresObserverProcessTests(unittest.TestCase):
                     ("a" * 64,),
                 )
 
+        with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+            with self.psycopg.connect(self.observer_dsn) as db:
+                db.execute(
+                    "INSERT INTO public.ghostcap_observer_instances "
+                    "(observer_id, state_instance_id, database_name, database_role) "
+                    "VALUES ('forged-observer', 'forged-instance', current_database(), current_user)"
+                )
+
         # The application role must not execute the SECURITY DEFINER routine.
         with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
             with self.psycopg.connect(self.app_dsn) as db:
@@ -1392,6 +1597,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
         # A separately constructed observer must open a PostgreSQL anchor
         # before the six-argument finalizer will accept its run.
         state_path = Path(self.temp_dir_run.name) / "secdef-observer-state.sqlite3"
+        self._register_observer_instance(self.observer_id, state_path)
         observer = PostgresEffectObserver(
             self.observer_dsn,
             private_key_pem=self.observer_private_key,

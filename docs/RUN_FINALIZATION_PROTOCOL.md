@@ -86,11 +86,29 @@ The anchor records run start identity and watermark, the last accepted audit wat
 
 ### Rollout and recovery
 
-Apply [`sql/ghostcap-observer-run-anchors.sql`](../sql/ghostcap-observer-run-anchors.sql) as the database owner after the existing orders, audit-clock, effect-audit, and run-finalization tables exist and before starting the new observer version. The migration replaces the old four-argument finalizer with the six-argument anchor-aware routine and grants the observer role only SELECT on the anchor table plus EXECUTE on the four scoped routines.
+Apply [`sql/ghostcap-observer-run-anchors.sql`](../sql/ghostcap-observer-run-anchors.sql) as the database owner after the existing orders, audit-clock, effect-audit, and run-finalization tables exist and before starting the new observer version. The migration replaces the old four-argument finalizer with the six-argument anchor-aware routine and creates an owner-managed `public.ghostcap_observer_instances` registry. The observer role receives SELECT on the registry and anchor table plus EXECUTE on the four scoped routines, but no direct mutation privileges.
 
-The new code intentionally does **not** auto-enrol old SQLite lifecycle rows into PostgreSQL: doing so would trust the very local state being protected. For an existing deployment, reconcile every active/incomplete run against the source database and capture ledger, retain required finalized evidence, then provision a fresh trusted SQLite lifecycle database for the new anchored observer. Do not delete PostgreSQL anchors or finalization markers to get the service to start.
+**Register each approved observer/state-instance pair as the database owner before starting it.** For the default identity, calculate the value from the absolute SQLite path:
 
-The default `state_instance_id` is SHA-256 of the absolute SQLite path. Keep the path stable across restarts and restores. When a deliberate path change is required, configure the same stable `GHOSTCAP_OBSERVER_STATE_INSTANCE_ID` value on the replacement service and preserve that anchor identity; changing the ID is not a recovery mechanism.
+```sh
+python -c "import hashlib,pathlib; print(hashlib.sha256(str(pathlib.Path('var/ghostcap-observer-state.sqlite3').resolve()).encode()).hexdigest())"
+```
+
+Then insert that value and the configured observer ID into the registry:
+
+```sql
+INSERT INTO public.ghostcap_observer_instances
+    (observer_id, state_instance_id, database_name, database_role)
+VALUES
+    ('<observer-id>', '<calculated-or-explicit-stable-id>',
+     current_database(), 'ghostcap_observer');
+```
+
+The observer login cannot register new identities, enable them, or modify the registry. Multiple local state instances may be approved under one observer ID when intentionally needed, but each must be registered by the database owner. Changing `GHOSTCAP_OBSERVER_STATE_INSTANCE_ID` to an unregistered value now fails at startup and is also rejected by the PostgreSQL lifecycle routines.
+
+The new code intentionally does **not** auto-enrol old SQLite lifecycle rows into PostgreSQL: doing so would trust the very local state being protected. For an existing deployment, reconcile every active/incomplete run against the source database and capture ledger, retain required finalized evidence, then provision a fresh trusted SQLite lifecycle database and register its identity before starting the new observer. Do not delete PostgreSQL anchors or finalization markers to get the service to start.
+
+The default `state_instance_id` is SHA-256 of the absolute SQLite path. Keep it stable across restarts and restores. When relocating a valid state file, reuse its already approved stable ID through `GHOSTCAP_OBSERVER_STATE_INSTANCE_ID`; the local history must travel with it. A different ID is a new trust identity and requires explicit database-owner registration. Registration must never be treated as a way to recover stale or missing state.
 
 This detects rollback only against the same retained PostgreSQL database and the same observer/state-instance identity. It does not make SQLite tamper-proof, protect against a PostgreSQL superuser/administrator or host compromise, preserve in-flight Python checkpoint tokens, or help if both the SQLite file and its PostgreSQL anchors are rolled back/deleted together. The SQL owner and trigger/schema integrity remain trust assumptions. A mismatch requires operator reconciliation; never clear the pending call or rewrite anchors by hand.
 

@@ -265,6 +265,7 @@ class PostgresEffectObserver:
         self._lock = threading.RLock()
         self._initialize_state_database()
         self._validate_driver()
+        self._validate_state_instance_registration()
         self._validate_state_anchors()
 
     def _state_connect(self) -> sqlite3.Connection:
@@ -442,6 +443,12 @@ class PostgresEffectObserver:
                         OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'DELETE')
                         OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'TRUNCATE')
                         OR has_table_privilege(current_user, 'public.ghostcap_observer_run_anchors', 'TRIGGER')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_instances', 'INSERT')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_instances', 'UPDATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_instances', 'DELETE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_instances', 'TRUNCATE')
+                        OR has_table_privilege(current_user, 'public.ghostcap_observer_instances', 'TRIGGER')
+                        OR NOT has_table_privilege(current_user, 'public.ghostcap_observer_instances', 'SELECT')
                         OR NOT has_function_privilege(
                             current_user,
                             'public.ghostcap_open_observer_run(text,text,text,bigint,text)',
@@ -501,6 +508,39 @@ class PostgresEffectObserver:
             )
         if not user:
             raise ObserverValidationError("observer database identity is unavailable")
+
+    def _validate_state_instance_registration(self) -> None:
+        """Require the database owner to approve this durable SQLite identity."""
+        psycopg, dict_row = self._driver()
+        try:
+            with psycopg.connect(
+                self.database_url, autocommit=True, row_factory=dict_row
+            ) as conn:
+                approved = conn.execute(
+                    """
+                    SELECT enabled,
+                           database_name = current_database()::TEXT AS database_matches,
+                           database_role = session_user::TEXT AS role_matches
+                      FROM public.ghostcap_observer_instances
+                     WHERE observer_id = %s
+                       AND state_instance_id = %s
+                    """,
+                    (self.observer_id, self.state_instance_id),
+                ).fetchone()
+        except Exception as exc:
+            raise ObserverValidationError(
+                "cannot verify the owner-managed observer state-instance registry; apply the lifecycle-anchor migration"
+            ) from exc
+        if (
+            approved is None
+            or not bool(approved["enabled"])
+            or not bool(approved["database_matches"])
+            or not bool(approved["role_matches"])
+        ):
+            raise ObserverValidationError(
+                "observer/state-instance identity is not pre-registered by the database owner "
+                "for this database and login role"
+            )
 
     def _read_snapshot_and_audit(
         self, audit_after: int | None = None

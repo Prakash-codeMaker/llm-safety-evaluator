@@ -176,7 +176,11 @@ This work provides a testable reference for one bounded PostgreSQL workflow. It 
 
 ## Required lifecycle-anchor migration
 
-Before starting this observer revision, apply [`sql/ghostcap-observer-run-anchors.sql`](../sql/ghostcap-observer-run-anchors.sql) as the database owner after the base `public.orders`, `public.ghostcap_audit_clock`, `public.ghostcap_effect_audit`, and `public.ghostcap_run_finalizations` objects have been created. The migration installs the monotonic observer-run anchor table and its narrowly scoped fixed-`search_path` `SECURITY DEFINER` routines. The observer role receives SELECT on the anchor table and EXECUTE on the routines, not direct INSERT/UPDATE/DELETE privileges.
+Before starting this observer revision, apply [`sql/ghostcap-observer-run-anchors.sql`](../sql/ghostcap-observer-run-anchors.sql) as the database owner after the base `public.orders`, `public.ghostcap_audit_clock`, `public.ghostcap_effect_audit`, and `public.ghostcap_run_finalizations` objects have been created. The migration installs the monotonic observer-run anchor table, the owner-managed `public.ghostcap_observer_instances` registry and fixed-`search_path` `SECURITY DEFINER` routines.
 
-Older SQLite lifecycle databases are not automatically trusted or enrolled. Reconcile existing runs first and provision a fresh trusted state database for this version. See the run-finalization protocol for restore and same-trace crash-recovery behavior.
+The database owner must register the exact `observer_id` and `state_instance_id` pair in `ghostcap_observer_instances` for the target database and the `ghostcap_observer` login before service startup. The observer receives SELECT and EXECUTE only; it cannot enroll a new identity, alter the registry or mutate anchor rows. A new unregistered ID is rejected by both startup preflight and PostgreSQL routines. Deliberate replicas or separate state files require separate owner-created registry rows.
+
+The default state ID is the SHA-256 hash of the absolute SQLite path. For relocation, use the same already-approved stable ID and move the matching SQLite file; do not create a fresh ID to bypass a mismatch.
+
+Older SQLite lifecycle databases are not automatically trusted or enrolled. Reconcile existing runs first and provision a fresh trusted state database, then register the chosen identity. See the run-finalization protocol for the owner-registration SQL and restore/recovery behavior.
 
