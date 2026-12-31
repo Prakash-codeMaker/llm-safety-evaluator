@@ -180,7 +180,7 @@ The detached signer service currently deployed at `https://ghostcap-external-sig
 
 ### Secretless remote-signer integration route
 
-The default-branch workflow `.github/workflows/ghostcap-remote-signer-integration.yml` runs the PostgreSQL observer suite against an ephemeral PostgreSQL 16 service container and the separately hosted Render signer. It obtains short-lived GitHub Actions OIDC tokens with `id-token: write`; the Render service validates GitHub's issuer/JWKS plus the exact repository, `refs/heads/main`, workflow path, and audience. The observer process requests a fresh token for each remote signing call.
+The default-branch workflow `.github/workflows/ghostcap-remote-signer-integration.yml` runs the PostgreSQL observer suite against an ephemeral PostgreSQL 16 service container and the separately hosted Render signer. It obtains short-lived GitHub Actions OIDC tokens with `id-token: write`; the Render service validates GitHub's issuer/JWKS plus the exact repository, `refs/heads/main`, the two explicitly allowlisted workflow paths, and the fixed audience. The observer process requests a fresh token for each remote signing call.
 
 Render is configured with non-secret policy values only:
 
@@ -190,13 +190,14 @@ Render is configured with non-secret policy values only:
 - `GHOSTCAP_SIGNING_OIDC_AUDIENCE=ghostcap-remote-signer-integration`
 - repository `Prakash-codeMaker/llm-safety-evaluator`
 - ref `refs/heads/main`
-- workflow ref `Prakash-codeMaker/llm-safety-evaluator/.github/workflows/ghostcap-remote-signer-integration.yml@refs/heads/main`
+- primary workflow ref `Prakash-codeMaker/llm-safety-evaluator/.github/workflows/ghostcap-remote-signer-integration.yml@refs/heads/main`
+- additional exact workflow allowlist entry `GHOSTCAP_SIGNING_GITHUB_WORKFLOW_REFS=Prakash-codeMaker/llm-safety-evaluator/.github/workflows/ghostcap-neon-external-challenge.yml@refs/heads/main`
 
 No private key or long-lived signing token is configured in Render or GitHub. The Render process creates an Ed25519 key in memory on startup and returns its public key only from the OIDC-authenticated identity endpoint. A restart or redeploy creates a new key and key ID; this route is for CI validation, not persistent production identity or cross-run key pinning.
 
-The new workflow checks out the reviewed PR source commit `33d6920abdefe417184573fb979ae5bc3863626b` rather than merging the PR. Its PostgreSQL endpoint is a disposable service container attached to the GitHub runner, **not** the separately hosted Neon database. It therefore tests the independent Render signing boundary and observer/database integration, but it does not replace the legacy external-PostgreSQL challenge.
+The remote-signer integration workflow checks out the reviewed PR source commit `75caa2ccc92220c937f5b9012094eac0c3399687` rather than merging the PR. Its PostgreSQL endpoint is a disposable service container attached to the GitHub runner, **not** the separately hosted Neon database. It therefore tests the independent Render signing boundary and observer/database integration, but it does not replace the legacy external-PostgreSQL challenge.
 
-The legacy manual workflow above still requires a separate bearer-mode signer and protected secrets (`GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`, signer URL/token/identity, and pinned public key) before it can validate Neon or another independent PostgreSQL host. Those secrets have not been configured, and the current OIDC-only Render service must not be used as that bearer-mode signer.
+The legacy manual workflow above still requires a separate bearer-mode signer and protected secrets (`GHOSTCAP_EXTERNAL_POSTGRES_ADMIN_DSN`, signer URL/token/identity, and pinned public key) before it can validate a separately hosted PostgreSQL endpoint. Those secrets have not been configured, and the current OIDC-only Render service must not be used as that bearer-mode signer. The dedicated Neon project uses the child-branch workflow described below instead.
 
 The default CI challenge injects an observer database credential outage and a signer outage between checkpoint creation and receipt completion. Both tests require the observer to keep the checkpoint pending and to succeed only when the same request is retried after the dependency recovers. It requires the observer to keep the checkpoint pending and to succeed only when the same request is retried after the signer recovers. The external workflow also checks signer authentication and rejects unsupported receipt payloads. An external run skipped by missing secrets is not evidence of external validation.
 
