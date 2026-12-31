@@ -51,33 +51,6 @@ GRANT SELECT ON public.ghostcap_observer_run_anchors TO ghostcap_observer;
 REVOKE ALL ON public.ghostcap_observer_instances FROM PUBLIC, ghostcap_app, ghostcap_observer;
 GRANT SELECT ON public.ghostcap_observer_instances TO ghostcap_observer;
 
--- Serialize owner revocation with each lifecycle database operation. The
--- FOR SHARE row lock is held until the outer lifecycle function's transaction
--- ends, so disabling an identity waits for an already-authorized DB operation.
-CREATE OR REPLACE FUNCTION public.ghostcap_require_observer_instance(
-    p_observer_id TEXT,
-    p_state_instance_id TEXT
-)
-RETURNS VOID
-LANGUAGE plpgsql VOLATILE
-SET search_path = pg_catalog, public
-AS $function$
-BEGIN
-    PERFORM 1
-      FROM public.ghostcap_observer_instances AS approved
-     WHERE approved.observer_id = p_observer_id
-       AND approved.state_instance_id = p_state_instance_id
-       AND approved.database_name = current_database()::TEXT
-       AND approved.database_role = session_user::TEXT
-       AND approved.enabled
-     FOR SHARE;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
-    END IF;
-END
-$function$;
-
 CREATE OR REPLACE FUNCTION public.ghostcap_open_observer_run(
     p_observer_id TEXT,
     p_state_instance_id TEXT,
@@ -98,7 +71,20 @@ BEGIN
         RAISE EXCEPTION 'invalid GHOSTCAP observer run-anchor arguments';
     END IF;
 
-    PERFORM public.ghostcap_require_observer_instance(p_observer_id, p_state_instance_id);
+    -- Hold the owner-approved identity row stable until this lifecycle
+    -- transaction ends. Disabling the registry row waits for this operation.
+    PERFORM 1
+      FROM public.ghostcap_observer_instances AS approved
+     WHERE approved.observer_id = p_observer_id
+       AND approved.state_instance_id = p_state_instance_id
+       AND approved.database_name = current_database()::TEXT
+       AND approved.database_role = session_user::TEXT
+       AND approved.enabled
+     FOR SHARE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
+    END IF;
 
     INSERT INTO public.ghostcap_observer_run_anchors (
         observer_id, state_instance_id, run_id,
@@ -136,7 +122,20 @@ BEGIN
         RAISE EXCEPTION 'invalid GHOSTCAP observer call-reservation arguments';
     END IF;
 
-    PERFORM public.ghostcap_require_observer_instance(p_observer_id, p_state_instance_id);
+    -- Hold the owner-approved identity row stable until this lifecycle
+    -- transaction ends. Disabling the registry row waits for this operation.
+    PERFORM 1
+      FROM public.ghostcap_observer_instances AS approved
+     WHERE approved.observer_id = p_observer_id
+       AND approved.state_instance_id = p_state_instance_id
+       AND approved.database_name = current_database()::TEXT
+       AND approved.database_role = session_user::TEXT
+       AND approved.enabled
+     FOR SHARE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
+    END IF;
 
     UPDATE public.ghostcap_observer_run_anchors
        SET pending_call_id = p_call_id,
@@ -183,7 +182,20 @@ BEGIN
         RAISE EXCEPTION 'invalid GHOSTCAP observer call-completion arguments';
     END IF;
 
-    PERFORM public.ghostcap_require_observer_instance(p_observer_id, p_state_instance_id);
+    -- Hold the owner-approved identity row stable until this lifecycle
+    -- transaction ends. Disabling the registry row waits for this operation.
+    PERFORM 1
+      FROM public.ghostcap_observer_instances AS approved
+     WHERE approved.observer_id = p_observer_id
+       AND approved.state_instance_id = p_state_instance_id
+       AND approved.database_name = current_database()::TEXT
+       AND approved.database_role = session_user::TEXT
+       AND approved.enabled
+     FOR SHARE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
+    END IF;
 
     UPDATE public.ghostcap_observer_run_anchors
        SET call_count = call_count + 1,
@@ -250,7 +262,20 @@ BEGIN
         RAISE EXCEPTION 'invalid GHOSTCAP run-finalization arguments';
     END IF;
 
-    PERFORM public.ghostcap_require_observer_instance(p_observer_id, p_state_instance_id);
+    -- Hold the owner-approved identity row stable until this lifecycle
+    -- transaction ends. Disabling the registry row waits for this operation.
+    PERFORM 1
+      FROM public.ghostcap_observer_instances AS approved
+     WHERE approved.observer_id = p_observer_id
+       AND approved.state_instance_id = p_state_instance_id
+       AND approved.database_name = current_database()::TEXT
+       AND approved.database_role = session_user::TEXT
+       AND approved.enabled
+     FOR SHARE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'GHOSTCAP observer/state-instance identity is not owner-registered for this database role';
+    END IF;
 
     SELECT * INTO anchored
       FROM public.ghostcap_observer_run_anchors
@@ -384,7 +409,6 @@ $function$;
 REVOKE ALL ON public.ghostcap_observer_instances FROM PUBLIC, ghostcap_app, ghostcap_observer;
 GRANT SELECT ON public.ghostcap_observer_instances TO ghostcap_observer;
 
-REVOKE ALL ON FUNCTION public.ghostcap_require_observer_instance(TEXT, TEXT) FROM PUBLIC, ghostcap_app, ghostcap_observer;
 REVOKE ALL ON FUNCTION public.ghostcap_open_observer_run(TEXT, TEXT, TEXT, BIGINT, TEXT) FROM PUBLIC, ghostcap_app, ghostcap_observer;
 REVOKE ALL ON FUNCTION public.ghostcap_reserve_observer_call(TEXT, TEXT, TEXT, TEXT, BIGINT, BIGINT) FROM PUBLIC, ghostcap_app, ghostcap_observer;
 REVOKE ALL ON FUNCTION public.ghostcap_complete_observer_call(TEXT, TEXT, TEXT, TEXT, BIGINT, BIGINT, BIGINT) FROM PUBLIC, ghostcap_app, ghostcap_observer;
