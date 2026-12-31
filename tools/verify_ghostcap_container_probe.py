@@ -95,10 +95,10 @@ def container_errors(inspect_data: Any) -> list[str]:
 
     mounts = container.get("Mounts") or []
     mount_map = {item.get("Destination"): item for item in mounts if isinstance(item, dict)}
-    probe_mount = mount_map.get("/probe")
+    probe_mount = mount_map.get("/probe/ghostcap_container_probe.js")
     evidence_mount = mount_map.get("/evidence")
     if not probe_mount or probe_mount.get("RW") is not False:
-        errors.append("/probe must be mounted read-only")
+        errors.append("guest probe script must be mounted read-only")
     if not evidence_mount or evidence_mount.get("RW") is not True:
         errors.append("/evidence must be the only writable bind mount")
     unexpected_writable_binds = [
