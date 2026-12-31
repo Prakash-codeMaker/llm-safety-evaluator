@@ -1496,7 +1496,7 @@ class PostgresObserverProcessTests(unittest.TestCase):
             db.execute(migration, prepare=False)
             registered = db.execute(
                 """
-                SELECT database_name, database_role, enabled
+                SELECT database_name, database_role, enabled, revoked_at
                   FROM public.ghostcap_observer_instances
                  WHERE observer_id = %s AND state_instance_id = %s
                 """,
@@ -1926,11 +1926,10 @@ class PostgresObserverProcessTests(unittest.TestCase):
                 """,
                 (second_observer_id,),
             ).fetchone()
-        self.assertEqual(
-            second_rows,
-            [(second_old_id, False, second_rows[0][2]), (second_new_id, True, None)],
-        )
+        self.assertEqual(len(second_rows), 2)
+        self.assertEqual(second_rows[0][0:2], (second_old_id, False))
         self.assertIsNotNone(second_rows[0][2])
+        self.assertEqual(second_rows[1], (second_new_id, True, None))
         self.assertEqual(second_anchor, (second_new_id, "active"))
 
     def test_disabled_identity_blocks_startup_and_active_run_progress(self):
