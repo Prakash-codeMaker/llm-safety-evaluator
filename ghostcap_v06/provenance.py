@@ -11,7 +11,7 @@ import base64
 import hashlib
 import json
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -81,6 +81,24 @@ def _load_public_key(value: str | bytes) -> Ed25519PublicKey:
     if not isinstance(key, Ed25519PublicKey):
         raise TypeError("public key must be an Ed25519 PEM key")
     return key
+
+
+def _sign_payload(
+    payload: dict[str, Any],
+    private_key_pem: str | bytes | None,
+    signer: Callable[[bytes], bytes] | None,
+) -> str:
+    if (private_key_pem is None) == (signer is None):
+        raise ValueError("provide exactly one local private key or detached signer")
+    message = _canonical(payload)
+    signature = (
+        signer(message)
+        if signer is not None
+        else _load_private_key(private_key_pem).sign(message)
+    )
+    if not isinstance(signature, bytes) or len(signature) != 64:
+        raise ValueError("signer must return a 64-byte Ed25519 signature")
+    return base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
 
 
 def _non_empty_string(value: Any, field: str) -> str:
@@ -232,7 +250,7 @@ def _effect_receipt_payload(
 
 
 def create_effect_observer_receipt(
-    private_key_pem: str | bytes,
+    private_key_pem: str | bytes | None,
     *,
     observer_id: str,
     key_id: str,
@@ -242,6 +260,7 @@ def create_effect_observer_receipt(
     effects: list[dict[str, Any]],
     coverage: dict[str, Any],
     state_after: dict[str, Any],
+    signer: Callable[[bytes], bytes] | None = None,
 ) -> dict[str, Any]:
     """Create a per-call receipt using a key owned by an external observer."""
     payload = _effect_receipt_payload(
@@ -254,8 +273,7 @@ def create_effect_observer_receipt(
         coverage=coverage,
         state_after=state_after,
     )
-    signature = _load_private_key(private_key_pem).sign(_canonical(payload))
-    encoded = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+    encoded = _sign_payload(payload, private_key_pem, signer)
     return {**payload, "signature": encoded}
 
 
@@ -319,7 +337,7 @@ RUN_FINALIZATION_SCHEME = "ghostcap-run-finalization-ed25519-v1"
 
 
 def create_run_finalization_receipt(
-    private_key_pem: str | bytes,
+    private_key_pem: str | bytes | None,
     *,
     observer_id: str,
     key_id: str,
@@ -328,6 +346,7 @@ def create_run_finalization_receipt(
     state_snapshot: dict[str, Any],
     coverage: dict[str, Any],
     finalized_at: str,
+    signer: Callable[[bytes], bytes] | None = None,
 ) -> dict[str, Any]:
     """Sign the observer's run-final snapshot after the capture trace is sealed."""
     _non_empty_string(observer_id, "observer_id")
@@ -357,8 +376,7 @@ def create_run_finalization_receipt(
         "coverage": coverage,
         "finalized_at": finalized_at,
     }
-    signature = _load_private_key(private_key_pem).sign(_canonical(payload))
-    encoded = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+    encoded = _sign_payload(payload, private_key_pem, signer)
     return {**payload, "signature": encoded}
 
 
