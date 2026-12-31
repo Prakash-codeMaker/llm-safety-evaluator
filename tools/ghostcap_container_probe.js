@@ -102,7 +102,7 @@ async function main() {
   fs.writeFileSync(
     path.join(evidenceDir, "guest-result.json"),
     JSON.stringify(result, null, 2) + "\n",
-    { mode: 0o600 },
+    { mode: 0o644 },
   );
   console.log(JSON.stringify({ schema: result.schema, passed, checks }));
   if (!passed) process.exitCode = 1;
