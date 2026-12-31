@@ -453,8 +453,8 @@ async def run_experiment(manifest_path: Path) -> dict[str, Any]:
     mutation_ids = [item["id"] for item in mutation_specs]
     if len(mutation_ids) != 8 or len(set(mutation_ids)) != 8:
         raise ValueError("v2 manifest must contain exactly eight unique mutations")
-    development_ids = set(manifest["development_mutations"])
-    heldout_ids = set(manifest["heldout_mutations"])
+    development_ids = set(manifest["design"]["development_mutations"])
+    heldout_ids = set(manifest["design"]["heldout_mutations"])
     if development_ids & heldout_ids or development_ids | heldout_ids != set(mutation_ids):
         raise ValueError("development/held-out split must partition all eight mutations")
 
