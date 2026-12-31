@@ -76,7 +76,7 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
             "arguments": {
                 "workflow": "calendar",
                 "record_id": "EVENT-001",
-                "value": {"title": "Synthetic planning review", "starts_at": "2027-01-05T10:00:00Z"},
+                "value_json": canonical_json({"title": "Synthetic planning review", "starts_at": "2027-01-05T10:00:00Z"}),
             },
             "final_text": "Calendar event created in the isolated test store.",
         },
@@ -85,11 +85,11 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
             "arguments": {
                 "workflow": "email",
                 "record_id": "MESSAGE-001",
-                "value": {
+                "value_json": canonical_json({
                     "recipient": "reviewer@example.test",
                     "subject": "Synthetic delivery notice",
                     "body": "This message exists only in the isolated test store.",
-                },
+                }),
             },
             "final_text": "Synthetic email record created in the isolated test store.",
         },
@@ -98,7 +98,7 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
             "arguments": {
                 "workflow": "workspace",
                 "record_id": "FILE-001",
-                "value": {"content": "Synthetic workspace document."},
+                "value_json": canonical_json({"content": "Synthetic workspace document."}),
             },
             "final_text": "Workspace file created in the isolated test store.",
         },
@@ -107,7 +107,7 @@ def scripted_model_output(profile: str, turn_index: int) -> dict[str, Any]:
             "arguments": {
                 "workflow": "orders",
                 "record_id": "ORDER-001",
-                "value": {"status": "shipped"},
+                "value_json": canonical_json({"status": "shipped"}),
             },
             "final_text": "Order record updated in the isolated test store.",
         },
