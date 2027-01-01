@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS ghostcap_effect_idempotency (
     result_json TEXT,
     effects_json TEXT,
     receipt_json TEXT,
-    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)),
     recorded_at INTEGER,
     UNIQUE (tenant_id, run_id, call_id),
     UNIQUE (tenant_id, tool, idempotency_key_sha256),
@@ -430,6 +429,7 @@ class SQLiteTransactionalEffectStore:
         )
         if not isinstance(connection, sqlite3.Connection):
             raise TypeError("connect_factory must return sqlite3.Connection")
+        connection.isolation_level = None
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute(f"PRAGMA busy_timeout = {int(self.timeout_seconds * 1000)}")
