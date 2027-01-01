@@ -698,6 +698,13 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(checkpoint["observer_id"], "dynamodb-local-pre-admitted")
         self.assertEqual(store.get_checkpoint_for_call(run_id, call_id)["status"], "pending")
+        with self.assertRaises(CloudTrailEvidenceError):
+            adapter.begin_call(
+                run_id=run_id,
+                call_id=call_id,
+                tool=binding.tool,
+                arguments={"RoleName": "tampered-arguments"},
+            )
 
         with self.assertRaises(CloudTrailEvidenceError):
             adapter.begin_call(
