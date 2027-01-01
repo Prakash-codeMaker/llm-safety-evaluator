@@ -8,6 +8,7 @@ provider lookup before another submission is allowed.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -192,8 +193,8 @@ def enqueue_external_effect(
     if len(payload_bytes) > 64 * 1024:
         raise ValueError("external provider payload exceeds the 64 KiB outbox limit")
     payload_copy = json.loads(payload_bytes.decode("utf-8"))
-    payload_sha256 = __import__("hashlib").sha256(payload_bytes).hexdigest()
-    idempotency_sha256 = __import__("hashlib").sha256(idempotency_key.encode("utf-8")).hexdigest()
+    payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+    idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
     now = time.time()
     outbox_id = uuid.uuid4().hex
 
@@ -235,16 +236,6 @@ def enqueue_external_effect(
     ).fetchone()
     if row is None:
         raise ExternalEffectOutboxError("outbox row could not be read after insertion")
-    if (
-        row[2] != identity.run_id
-        and (
-            row[3] != identity.principal_id
-            or row[5] != tool
-            or row[7] != operation
-            or row[10] != payload_sha256
-        )
-    ):
-        raise ExternalEffectOutboxConflict("business idempotency key is bound to a different external effect")
     if (
         row[3] != identity.principal_id
         or row[5] != tool
