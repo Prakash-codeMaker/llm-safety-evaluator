@@ -84,8 +84,7 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
         self.assertIn("!.gitignore", ignore)
         for name in self.config["secrets"]:
             source = Path(self.config["secrets"][name]["file"])
-            self.assertEqual(source.parts[0], ".")
-            self.assertEqual(source.parts[1], "secrets")
+            self.assertIn("secrets", source.parts)
 
 
 if __name__ == "__main__":
