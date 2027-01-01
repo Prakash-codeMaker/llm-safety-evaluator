@@ -79,8 +79,8 @@ def _validate_json_value(value: Any, *, depth: int = 0) -> None:
         raise ValueError("tool arguments exceed the maximum JSON nesting depth")
     if type(value) is dict:
         for key, child in value.items():
-            if not isinstance(key, str) or not key:
-                raise ValueError("tool argument object keys must be non-empty strings")
+            if not isinstance(key, str) or not key or "." in key:
+                raise ValueError("JSON object keys must be non-empty strings without dots")
             _validate_json_value(child, depth=depth + 1)
         return
     if type(value) is list:
@@ -174,8 +174,10 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
             f"rules[{index}].allowed_argument_paths",
             allow_empty=True,
         )
+        if "required_argument_paths" not in rule:
+            raise ValueError(f"rules[{index}].required_argument_paths must be explicit")
         required_argument_paths = _path_list(
-            rule.get("required_argument_paths", []),
+            rule.get("required_argument_paths"),
             f"rules[{index}].required_argument_paths",
             allow_empty=True,
         )
@@ -472,6 +474,13 @@ class ActionAuthorizationGate:
                     )
                 except Exception:
                     trusted_context = None
+                if isinstance(trusted_context, dict):
+                    try:
+                        _validate_json_value(trusted_context)
+                        if len(_canonical(trusted_context)) > 131072:
+                            raise ValueError("trusted context exceeds 128 KiB")
+                    except (TypeError, ValueError, RecursionError):
+                        trusted_context = None
                 if not isinstance(trusted_context, dict):
                     self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
