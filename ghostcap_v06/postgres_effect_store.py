@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS public.ghostcap_effect_idempotency (
     call_id TEXT NOT NULL,
     principal_id TEXT NOT NULL,
     tool TEXT NOT NULL,
+    idempotency_key_sha256 CHAR(64) NOT NULL,
     arguments_sha256 CHAR(64) NOT NULL,
     authorization_decision_sha256 CHAR(64) NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('PENDING', 'COMMITTED')),
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS public.ghostcap_effect_idempotency (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     recorded_at TIMESTAMPTZ,
     PRIMARY KEY (tenant_id, run_id, call_id),
+    UNIQUE (tenant_id, tool, idempotency_key_sha256),
     CHECK (
         (status = 'PENDING' AND result_json IS NULL AND effects_json IS NULL
          AND receipt_json IS NULL AND recorded_at IS NULL)
@@ -195,6 +197,7 @@ def _receipt_body(
     call_id: str,
     tool: str,
     arguments_sha256: str,
+    idempotency_key_sha256: str,
     authorization_decision_sha256: str,
     database_name: str,
     transaction_id: str,
@@ -213,6 +216,7 @@ def _receipt_body(
         "call_id": call_id,
         "tool": tool,
         "arguments_sha256": arguments_sha256,
+        "idempotency_key_sha256": idempotency_key_sha256,
         "authorization_decision_sha256": authorization_decision_sha256,
         "database_name": database_name,
         "postgres_transaction_id": transaction_id,
@@ -251,7 +255,7 @@ def verify_postgres_effect_receipt(
     body = receipt.get("body")
     required_fields = {
         "issuer_id", "key_id", "run_id", "principal_id", "tenant_id", "call_id",
-        "tool", "arguments_sha256", "authorization_decision_sha256",
+        "tool", "arguments_sha256", "idempotency_key_sha256", "authorization_decision_sha256",
         "database_name", "postgres_transaction_id", "result_sha256",
         "effects_sha256", "state_before_sha256", "state_after_sha256", "recorded_at",
     }
@@ -259,7 +263,7 @@ def verify_postgres_effect_receipt(
         raise ValueError("effect receipt body has missing or unsupported fields")
     if body.get("issuer_id") != issuer_id or body.get("key_id") != key_id:
         raise ValueError("effect receipt key binding mismatch")
-    for field in ("arguments_sha256", "authorization_decision_sha256", "result_sha256", "effects_sha256"):
+    for field in ("arguments_sha256", "idempotency_key_sha256", "authorization_decision_sha256", "result_sha256", "effects_sha256"):
         if type(body.get(field)) is not str or not _DIGEST.fullmatch(body[field]):
             raise ValueError(f"effect receipt {field} is malformed")
     for field in ("state_before_sha256", "state_after_sha256"):
@@ -359,6 +363,7 @@ class PostgresTransactionalEffectStore:
         identity: PostgresEffectIdentity,
         call_id: str,
         tool: str,
+        idempotency_key: str,
         arguments: dict[str, Any],
         authorization_decision: Any,
         execute: Executor,
@@ -367,13 +372,14 @@ class PostgresTransactionalEffectStore:
     ) -> PostgresEffectExecution:
         if not isinstance(identity, PostgresEffectIdentity):
             raise TypeError("identity must be a host-authenticated PostgresEffectIdentity")
-        for name, value in (("call_id", call_id), ("tool", tool)):
+        for name, value in (("call_id", call_id), ("tool", tool), ("idempotency_key", idempotency_key)):
             if type(value) is not str or not value or len(value) > _IDENTITY_LIMIT:
                 raise ValueError(f"{name} is invalid")
         if not callable(execute) or not callable(state_snapshot) or not callable(effect_observer):
             raise TypeError("execute, state_snapshot and effect_observer callbacks are mandatory")
         arguments_obj = _json_object(arguments, "arguments")
         arguments_sha256 = _digest(arguments_obj)
+        idempotency_key_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         decision = _decision_payload(
             authorization_decision,
             identity=identity,
@@ -397,46 +403,63 @@ class PostgresTransactionalEffectStore:
                 cursor.execute(
                     """
                     INSERT INTO public.ghostcap_effect_idempotency
-                    (tenant_id, run_id, call_id, principal_id, tool, arguments_sha256,
-                     authorization_decision_sha256, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'PENDING')
+                    (tenant_id, run_id, call_id, principal_id, tool, idempotency_key_sha256,
+                     arguments_sha256, authorization_decision_sha256, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'PENDING')
                     ON CONFLICT (tenant_id, run_id, call_id) DO NOTHING
                     RETURNING call_id
                     """,
                     (
                         identity.tenant_id, identity.run_id, call_id,
-                        identity.principal_id, tool, arguments_sha256,
-                        authorization_decision_sha256,
+                        identity.principal_id, tool, idempotency_key_sha256,
+                        arguments_sha256, authorization_decision_sha256,
                     ),
                 )
                 inserted = cursor.fetchone() is not None
                 if not inserted:
                     cursor.execute(
                         """
-                        SELECT principal_id, tool, arguments_sha256,
+                        SELECT tenant_id, run_id, call_id, principal_id, tool,
+                               idempotency_key_sha256, arguments_sha256,
                                authorization_decision_sha256, status,
                                result_json, effects_json, receipt_json
                         FROM public.ghostcap_effect_idempotency
-                        WHERE tenant_id = %s AND run_id = %s AND call_id = %s
+                        WHERE tenant_id = %s
+                          AND ((run_id = %s AND call_id = %s)
+                               OR (tool = %s AND idempotency_key_sha256 = %s))
                         FOR UPDATE
                         """,
-                        (identity.tenant_id, identity.run_id, call_id),
+                        (
+                            identity.tenant_id, identity.run_id, call_id,
+                            tool, idempotency_key_sha256,
+                        ),
                     )
-                    row = cursor.fetchone()
-                    if row is None:
+                    rows = cursor.fetchall()
+                    if not rows:
                         raise PostgresEffectStoreError("idempotency row disappeared after conflict")
-                    existing = _row_dict(cursor, row)
-                    expected = (
-                        identity.principal_id, tool, arguments_sha256,
-                        authorization_decision_sha256,
+                    if len(rows) != 1:
+                        raise PostgresEffectIdempotencyConflict(
+                            "call ID and business idempotency key resolve to different actions"
+                        )
+                    existing = _row_dict(cursor, rows[0])
+                    same_call = (
+                        existing["run_id"] == identity.run_id
+                        and existing["call_id"] == call_id
                     )
-                    actual = (
+                    expected_action = (
+                        identity.principal_id, tool, idempotency_key_sha256, arguments_sha256,
+                    )
+                    actual_action = (
                         existing["principal_id"], existing["tool"],
-                        existing["arguments_sha256"], existing["authorization_decision_sha256"],
+                        existing["idempotency_key_sha256"], existing["arguments_sha256"],
                     )
-                    if actual != expected:
+                    if actual_action != expected_action:
                         raise PostgresEffectIdempotencyConflict(
                             "idempotency key is already bound to a different action"
+                        )
+                    if same_call and existing["authorization_decision_sha256"] != authorization_decision_sha256:
+                        raise PostgresEffectIdempotencyConflict(
+                            "a repeated call ID has a different authorization decision"
                         )
                     if existing["status"] != "COMMITTED":
                         raise PostgresEffectStoreError("an incomplete idempotency row requires operator review")
@@ -454,8 +477,9 @@ class PostgresTransactionalEffectStore:
                             "tenant_id": identity.tenant_id,
                             "call_id": call_id,
                             "tool": tool,
-                            "arguments_sha256": arguments_sha256,
-                            "authorization_decision_sha256": authorization_decision_sha256,
+                            "arguments_sha256": existing["arguments_sha256"],
+                            "idempotency_key_sha256": existing["idempotency_key_sha256"],
+                            "authorization_decision_sha256": existing["authorization_decision_sha256"],
                         },
                     )
                     return PostgresEffectExecution(
@@ -503,6 +527,7 @@ class PostgresTransactionalEffectStore:
                     call_id=call_id,
                     tool=tool,
                     arguments_sha256=arguments_sha256,
+                    idempotency_key_sha256=idempotency_key_sha256,
                     authorization_decision_sha256=authorization_decision_sha256,
                     database_name=str(database_name),
                     transaction_id=str(transaction_id),
