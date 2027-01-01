@@ -135,3 +135,24 @@ The Compose file is intentionally local-only at the host boundary. It does
 not provision an IdP, mint OIDC tokens, create production policy/signing keys,
 configure customer DNS, deploy to a cloud account or certify production
 readiness.
+
+
+### KMS signing and external-provider outbox
+
+The witness, SQLite effect store and PostgreSQL effect store accept an
+Ed25519Signer. The AWS KMS implementation in ghostcap_v06/signing.py uses an
+immutable Ed25519 KMS key ARN, the default AWS workload credential chain and
+locally verifies every returned signature. Install the aws-kms extra; grant
+kms:GetPublicKey and kms:Sign on the exact key ARN. KMS RAW receipt signing is
+limited to 4096 bytes; oversized receipts are rejected rather than silently
+pre-hashed. The local Compose template uses file-backed PEM keys by default.
+For a KMS deployment, remove those private-key file mounts and provide a
+workload role; do not keep a duplicate PEM secret in the service container.
+
+For external business APIs, use ghostcap_v06/external_effects.py. Enqueue the
+provider request through the active SQLiteEffectTransaction; that writes the
+outbox row in the same commit as the local effect. A separately scheduled
+ExternalEffectWorker then calls an operator-supplied provider adapter using
+the stable outbox_id as the provider's idempotency key. Ambiguous outcomes are
+reconciled by provider lookup; only a confirmed NOT_FOUND can be retried.
+This repository does not include a live payment-provider adapter or keys.
