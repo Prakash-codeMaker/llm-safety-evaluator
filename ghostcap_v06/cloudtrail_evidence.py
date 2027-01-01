@@ -891,8 +891,14 @@ class CloudTrailManagementEventObserverAdapter:
             }
 
         existing_closure = self.store.get_run_closure(run_id)
-        if existing_closure is None and not self.store.has_run(run_id):
-            raise CloudTrailEvidenceError("run has not been opened")
+        run_status_reader = getattr(self.store, "get_run_status", None)
+        run_status = run_status_reader(run_id) if callable(run_status_reader) else None
+        if (
+            existing_closure is None
+            and not self.store.has_run(run_id)
+            and run_status != "closing"
+        ):
+            raise CloudTrailEvidenceError("run has not been opened or is already closed")
 
         trace_calls: dict[str, dict[str, Any]] = {}
         trace_results: dict[str, list[dict[str, Any]]] = {}
