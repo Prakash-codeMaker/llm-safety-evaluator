@@ -287,6 +287,124 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
                     process.join(timeout=5)
             output.close()
 
+    def test_run_close_requires_completed_checkpoints_and_exact_checkpoint_set(self):
+        snapshot = {"cloudtrail_run": {"run_id": RUN}}
+        receipt = {"scheme": "test-run-close", "signature": "signed"}
+        anchor_record = {
+            "run_id": RUN,
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "state_snapshot": snapshot,
+            "receipt": receipt,
+        }
+        with self.assertRaisesRegex(CloudTrailStoreError, "pending or anchoring"):
+            self.store.prepare_run_close(
+                run_id=RUN,
+                trace_sha256="a" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=["checkpoint-1"],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=anchor_record,
+            )
+        with self.assertRaisesRegex(CloudTrailStoreError, "checkpoint set changed"):
+            self.store.prepare_run_close(
+                run_id=RUN,
+                trace_sha256="a" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=[],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=anchor_record,
+            )
+
+    def test_run_close_atomically_fences_calls_and_survives_restart(self):
+        record = make_claim()
+        self.make_prepared_claim()
+        proof = {
+            "anchor_type": "s3_object_lock_compliance",
+            "claim_sha256": "c" * 64,
+        }
+        self.store.complete_checkpoint(
+            checkpoint_id="checkpoint-1",
+            anchor_proof=proof,
+            result={"status": "verified_effect"},
+        )
+        snapshot = {"cloudtrail_run": {"run_id": RUN, "call_count": 1}}
+        receipt = {"scheme": "test-run-close", "signature": "signed"}
+        anchor_record = {
+            "run_id": RUN,
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "state_snapshot": snapshot,
+            "receipt": receipt,
+        }
+        prepared = self.store.prepare_run_close(
+            run_id=RUN,
+            trace_sha256="a" * 64,
+            trace_call_manifest_sha256="b" * 64,
+            expected_checkpoint_ids=["checkpoint-1"],
+            state_snapshot=snapshot,
+            receipt=receipt,
+            anchor_record=anchor_record,
+        )
+        self.assertEqual(prepared["status"], "anchoring")
+        self.assertFalse(self.store.has_run(RUN))
+        with self.assertRaisesRegex(CloudTrailStoreError, "closing or has already"):
+            self.make_checkpoint()
+        with self.assertRaisesRegex(CloudTrailStoreError, "already closed or not active"):
+            self.store.create_or_get_run(RUN)
+
+        anchor_proof = {
+            "anchor_type": "s3_object_lock_compliance_run_finalization",
+            "claim_sha256": "d" * 64,
+        }
+        closed = self.store.complete_run_close(run_id=RUN, anchor_proof=anchor_proof)
+        self.assertEqual(closed["status"], "closed")
+        second = SQLiteCloudTrailEvidenceStore(self.path)
+        restored = second.get_run_closure(RUN)
+        self.assertEqual(restored["trace_sha256"], "a" * 64)
+        self.assertEqual(restored["anchor_proof"], anchor_proof)
+        self.assertEqual(restored["state_snapshot"], snapshot)
+        with self.assertRaisesRegex(CloudTrailStoreError, "already closed or not active"):
+            second.create_or_get_run(RUN)
+
+    def test_run_close_replay_cannot_change_trace_or_manifest(self):
+        self.make_prepared_claim()
+        self.store.complete_checkpoint(
+            checkpoint_id="checkpoint-1",
+            anchor_proof={"anchor": "proof"},
+            result={"status": "verified_effect"},
+        )
+        snapshot = {"cloudtrail_run": {"run_id": RUN}}
+        receipt = {"scheme": "test-run-close", "signature": "signed"}
+        record = {
+            "run_id": RUN,
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "state_snapshot": snapshot,
+            "receipt": receipt,
+        }
+        self.store.prepare_run_close(
+            run_id=RUN,
+            trace_sha256="a" * 64,
+            trace_call_manifest_sha256="b" * 64,
+            expected_checkpoint_ids=["checkpoint-1"],
+            state_snapshot=snapshot,
+            receipt=receipt,
+            anchor_record=record,
+        )
+        with self.assertRaisesRegex(CloudTrailStoreError, "replay differs"):
+            self.store.prepare_run_close(
+                run_id=RUN,
+                trace_sha256="e" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=["checkpoint-1"],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=record,
+            )
+
     def test_simultaneous_first_start_creates_one_usable_database(self):
         startup_path = Path(self.temp.name) / "simultaneous-start.sqlite3"
         args = [(startup_path, worker_id) for worker_id in range(4)]
