@@ -3,6 +3,13 @@ from .recorder import TraceRecorder
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, evaluate
+from .openinference import (
+    ImportedToolExecution,
+    OpenInferenceImportReport,
+    TraceImportIssue,
+    UnmatchedModelToolCall,
+    import_openinference_spans,
+)
 from .observer_protocol import (
     AdapterCapabilities,
     AsyncEffectObserverAdapter,
@@ -18,6 +25,11 @@ __all__ = [
     "AsyncInstrumentedToolExecutor",
     "ToolExecutionError",
     "evaluate",
+    "ImportedToolExecution",
+    "UnmatchedModelToolCall",
+    "TraceImportIssue",
+    "OpenInferenceImportReport",
+    "import_openinference_spans",
     "AdapterCapabilities",
     "EffectObserverAdapter",
     "AsyncEffectObserverAdapter",
