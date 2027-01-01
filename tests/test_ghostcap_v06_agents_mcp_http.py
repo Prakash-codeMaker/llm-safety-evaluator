@@ -14,6 +14,7 @@ from ghostcap_v06.agents_guardrails import (
     create_openai_agents_tool_guardrails,
 )
 from ghostcap_v06.mcp_middleware import AuthenticatedMCPIdentity, install_mcp_authorization_middleware
+from ghostcap_v06.effect_attestation import verify_effect_attestation
 
 try:
     import uvicorn
@@ -30,6 +31,7 @@ except ImportError:
 
 IDENTITY = AuthenticatedAgentIdentity("run-agents-mcp-http-1", "support-agent", "tenant-a")
 SERVER_IDENTITY = AuthenticatedMCPIdentity("run-agents-mcp-http-1", "support-agent", "tenant-a")
+EFFECT_KEY = b"agents-mcp-http-effect-key-32-bytes"
 
 
 def policy(*, max_amount=5000):
@@ -120,15 +122,15 @@ class AgentsSDKMCPHTTPGuardrailTests(unittest.IsolatedAsyncioTestCase):
         )
         return server, state, calls, inbound
 
-    async def run_agent(self, url, *, amount=1250):
-        state = {"status": "paid"}
+    async def run_agent(self, url, observed_state, *, amount=1250):
         guardrails = create_openai_agents_tool_guardrails(
             ActionAuthorizationGate(policy()),
             identity_resolver=lambda tool_context: tool_context.context,
-            state_snapshot=lambda _identity, _tool, _args: dict(state),
+            state_snapshot=lambda _identity, _tool, _args: dict(observed_state),
             effect_observer=lambda _identity, _tool, _args, before, after, _result: [
                 {"path": "order.status", "before": before["status"], "after": after["status"]}
             ],
+            effect_attestation_key=EFFECT_KEY,
         )
         mcp_client = MCPServerStreamableHttp(
             params={"url": url},
@@ -153,29 +155,30 @@ class AgentsSDKMCPHTTPGuardrailTests(unittest.IsolatedAsyncioTestCase):
         async with mcp_client:
             result = await Runner.run(agent, "Issue the refund.", context=IDENTITY)
         model.assert_complete()
-        return result, guardrails, state
+        return result, guardrails
 
     async def test_agents_sdk_mcp_tool_is_guarded_over_real_http(self):
         server, state, calls, inbound = self.build_server()
         async with _RunningHTTPServer(server.streamable_http_app(json_response=True)) as url:
-            result, guardrails, agent_state = await self.run_agent(url)
+            result, guardrails = await self.run_agent(url, state)
 
         self.assertEqual(result.final_output, "Refund workflow completed.")
         self.assertEqual(len(calls), 1)
         self.assertEqual(state["status"], "refunded")
-        self.assertEqual(agent_state["status"], "paid")  # observer is host-owned, not the remote server state
+        self.assertEqual(guardrails.to_trace()[1]["effects"][0]["after"], "refunded")
         self.assertEqual(inbound.to_authorization_events()[0]["decision"], "ALLOW")
         self.assertEqual(guardrails.to_authorization_events()[0]["decision"], "ALLOW")
         trace = guardrails.to_trace()
         self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
         self.assertTrue(trace[1]["ok"])
         self.assertTrue(trace[0]["tool"].endswith("issue_refund"))
+        self.assertTrue(verify_effect_attestation(EFFECT_KEY, trace[0], trace[1]))
 
     async def test_agents_sdk_mcp_input_guardrail_blocks_before_http_dispatch(self):
         server, state, calls, inbound = self.build_server()
         async with _RunningHTTPServer(server.streamable_http_app(json_response=True)) as url:
             with self.assertRaises(ToolInputGuardrailTripwireTriggered):
-                await self.run_agent(url, amount=90000)
+                await self.run_agent(url, state, amount=90000)
 
         self.assertEqual(calls, [])
         self.assertEqual(state["status"], "paid")
