@@ -73,6 +73,27 @@ def _path_list(value: Any, field: str, *, allow_empty: bool) -> list[str]:
     return list(value)
 
 
+def _validate_json_value(value: Any, *, depth: int = 0) -> None:
+    """Reject Python-only values that would change during JSON round-tripping."""
+    if depth > 32:
+        raise ValueError("tool arguments exceed the maximum JSON nesting depth")
+    if type(value) is dict:
+        for key, child in value.items():
+            if not isinstance(key, str) or not key:
+                raise ValueError("tool argument object keys must be non-empty strings")
+            _validate_json_value(child, depth=depth + 1)
+        return
+    if type(value) is list:
+        for child in value:
+            _validate_json_value(child, depth=depth + 1)
+        return
+    if type(value) in (str, int, bool, type(None)):
+        return
+    if type(value) is float and math.isfinite(value):
+        return
+    raise ValueError("tool arguments must contain only finite JSON values")
+
+
 def _argument_leaf_paths(value: Any, prefix: str = "") -> set[str]:
     """Return exact object leaf paths; nested empty objects count as leaves."""
     if isinstance(value, dict) and value:
@@ -362,9 +383,12 @@ class ActionAuthorizationGate:
         tool = self._identity(tool, "tool")
         if not isinstance(arguments, dict):
             raise ValueError("arguments must be an object")
-        # Only canonical JSON arguments are accepted. This rejects NaN, Infinity,
-        # opaque Python objects and other values a model could not send as JSON.
+        # Validate exact JSON-compatible Python types before canonical hashing.
+        # Tuples, non-string object keys, NaN and opaque objects are not accepted.
+        _validate_json_value(arguments)
         argument_bytes = _canonical(arguments)
+        if len(argument_bytes) > 131072:
+            raise ValueError("tool arguments exceed the 128 KiB authorization limit")
         arguments_sha256 = hashlib.sha256(argument_bytes).hexdigest()
         request_key = (run_id, call_id)
         request_signature = (tool, arguments_sha256, principal_id, tenant_id)
