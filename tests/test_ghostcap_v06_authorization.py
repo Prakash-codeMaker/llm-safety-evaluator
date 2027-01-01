@@ -28,6 +28,7 @@ def policy():
                     "customer_id": "verified.customer_id",
                 },
                 "max_calls_per_run": 2,
+                "approval_required": False,
             },
             {
                 "id": "refund-write",
@@ -272,6 +273,7 @@ class AuthorizationPolicyTests(unittest.TestCase):
                 "allowed_argument_paths": ["mode"],
                 "required_argument_paths": ["mode"],
                 "allowed_values": {"mode": [True]},
+            "approval_required": False,
             }],
         }
         gate = ActionAuthorizationGate(doc)
@@ -283,6 +285,18 @@ class AuthorizationPolicyTests(unittest.TestCase):
         int_decision = gate.authorize(call_id="int", arguments={"mode": 1}, **base)
         self.assertEqual(bool_decision.decision, "ALLOW")
         self.assertEqual(int_decision.reason_code, "argument_value_not_allowed")
+
+    def test_policy_requires_explicit_approval_mode(self):
+        doc = deepcopy(policy())
+        del doc["rules"][0]["approval_required"]
+        with self.assertRaisesRegex(ValueError, "approval_required must be explicit"):
+            ActionAuthorizationGate(doc)
+
+    def test_idempotency_argument_must_be_in_the_allowed_argument_set(self):
+        doc = deepcopy(policy())
+        doc["rules"][1]["idempotency_argument"] = "unapproved_id"
+        with self.assertRaisesRegex(ValueError, "must reference an allowed dotted path"):
+            ActionAuthorizationGate(doc)
 
     def test_policy_requires_explicit_tenant_allowlist(self):
         doc = deepcopy(policy())
