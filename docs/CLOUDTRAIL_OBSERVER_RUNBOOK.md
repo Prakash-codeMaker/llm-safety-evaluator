@@ -30,7 +30,59 @@ Official references:
 - [Working with Event History and limitations](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html)
 - [CloudTrail security best practices](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html)
 
-For an ongoing record, data events, or records beyond 90 days, configure and independently validate a CloudTrail trail or event data store. This adapter does not validate the S3 CloudTrail log-file digest/signature chain.
+For an ongoing record, data events, or records beyond 90 days, configure and independently validate a CloudTrail trail or event data store. The per-call Event History adapter still does not establish run-wide completeness. A separate, bounded signed-digest verifier is now available for validating delivered log-file integrity; it does not turn the absence of a matching event into proof that no effect occurred.
+
+
+## Bounded CloudTrail signed digest-chain integrity validation
+
+The optional `CloudTrailDigestChainValidator` validates the AWS-signed digest chain for one configured, non-organization, single-Region trail. It verifies the current digest's RSA signature, walks the previous-digest hash/signature links back to the requested delivery-time interval, and fetches every referenced log file to verify its SHA-256 hash over the uncompressed content. It checks the configured trail's logging status and basic management-event selectors before accepting the chain.
+
+AWS creates a digest containing the log files delivered during the preceding hour; the digest signature is stored in S3 object metadata, and the digest includes the previous digest's signature. The `digestStartTime` and `digestEndTime` fields refer to the time CloudTrail delivered log files, not the `eventTime` inside an API event. See the [AWS digest structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html), [custom validation algorithm](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-custom-validation.html), and [digest integrity overview](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html).
+
+The validator is deliberately constrained:
+- It supports a single-Region, non-organization trail with log-file validation enabled and basic event selectors. Advanced event selectors are currently rejected rather than approximated.
+- Each required event source must be included for management write events by the configured selector set.
+- If any backfill digest file is present in the trail's digest prefix, the validator returns an error. Backfill digests use a separate chain and are not silently ignored.
+- It validates a bounded *delivery-time* interval of at most 31 days. This is not an event-time interval, a source-side run-end fence, or proof that no late event will arrive.
+- Empty digest files are valid integrity evidence for a delivery interval, but they do not prove absence of a particular business effect.
+- The report explicitly sets `event_completeness = not_established` and `negative_effect_assertions_supported = false`. `CloudTrailManagementEventObserverAdapter.finalize_run()` remains UNKNOWN.
+
+### Optional IAM configuration
+
+The Terraform module accepts an optional `cloudtrail_digest_source` object. Uncomment and populate the example in `infra/cloudtrail-anchor/terraform.tfvars.example` to grant the observer read-only access to:
+- the configured trail's `DescribeTrails`, `GetTrailStatus` and `GetEventSelectors` metadata;
+- regional CloudTrail `ListPublicKeys` and `DescribeTrails` calls;
+- `s3:ListBucket` for only the configured digest/log prefixes;
+- `s3:GetObject` for only those digest/log prefixes.
+
+No CloudTrail or source-bucket write permission is added. If the source bucket belongs to another account, its bucket policy must also allow the observer role to list the specified prefixes and read the referenced objects. If the bucket uses SSE-KMS, configure the optional `kms_key_arn` and ensure the KMS key policy permits decrypt for this observer through S3. The source log bucket is distinct from the GHOSTCAP Object Lock claim-anchor bucket.
+
+### Example
+
+```python
+import boto3
+from ghostcap_v06 import CloudTrailDigestChainValidator
+
+region = "us-east-1"
+validator = CloudTrailDigestChainValidator(
+    boto3.client("cloudtrail", region_name=region),
+    boto3.client("s3", region_name=region),
+    trail_arn="arn:aws:cloudtrail:us-east-1:123456789012:trail/ghostcap-staging-trail",
+    expected_account_id="123456789012",
+    region=region,
+    required_event_sources=("iam.amazonaws.com",),
+)
+
+report = validator.validate_delivery_interval(
+    start_time="2027-01-01T00:00:00Z",
+    end_time="2027-01-01T02:00:00Z",
+)
+assert report["status"] == "integrity_verified"
+assert report["event_completeness"] == "not_established"
+assert report["negative_effect_assertions_supported"] is False
+```
+
+The `proof_sha256` is a digest of the returned report for exact report identification; it is not a GHOSTCAP signing receipt. The AWS digest signatures authenticate the delivered digest chain and the referenced log-file hashes. They do not authenticate the agent's run trace, prove every AWS event was captured, or prove that the absence of an event means the effect did not occur. The AWS CLI likewise validates only log files referenced by digest files; see [AWS CLI validate-logs](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-cli.html).
 
 ## Provision the immutable S3 anchor
 
