@@ -346,7 +346,16 @@ class SQLiteCloudTrailEvidenceStore:
                 ("result_json", result_json),
             )
             if row["status"] in ("anchoring", "completed"):
-                if any(row[name] != value for name, value in fields):
+                # Completion adds the verified external anchor proof to
+                # result_json. A worker that prepared the same immutable claim
+                # before another worker completed it must not treat that
+                # expected transition as a changed replay.
+                comparable_fields = (
+                    fields
+                    if row["status"] == "anchoring"
+                    else tuple((name, value) for name, value in fields if name != "result_json")
+                )
+                if any(row[name] != value for name, value in comparable_fields):
                     db.rollback()
                     raise CloudTrailStoreError("CloudTrail checkpoint replay differs from its prepared anchor claim")
                 db.commit()
