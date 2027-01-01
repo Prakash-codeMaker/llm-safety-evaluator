@@ -44,6 +44,10 @@ class FakeDynamoDBTable:
         self.items = {}
         self.lock = threading.RLock()
         self.fail_checkpoint_update_once = False
+        self.fail_run_meta_close_once = False
+        self.pause_next_call_checkpoint_put = False
+        self.call_checkpoint_put_paused = threading.Event()
+        self.resume_call_checkpoint_put = threading.Event()
         self.rate_reservations = []
         self.name = "ghostcap-fake-table"
 
@@ -64,6 +68,15 @@ class FakeDynamoDBTable:
             return {"Item": copy.deepcopy(item)} if item is not None else {}
 
     def put_item(self, *, Item, ConditionExpression=None):
+        pause = False
+        if isinstance(Item.get("SK"), str) and Item["SK"].startswith("CALL#"):
+            with self.lock:
+                pause = self.pause_next_call_checkpoint_put
+                self.pause_next_call_checkpoint_put = False
+            if pause:
+                self.call_checkpoint_put_paused.set()
+                if not self.resume_call_checkpoint_put.wait(timeout=10):
+                    raise RuntimeError("timed out waiting to resume admitted call checkpoint write")
         with self.lock:
             key = self._key(Item)
             if ConditionExpression and key in self.items:
@@ -139,6 +152,9 @@ class FakeDynamoDBTable:
             if "closed_at" in UpdateExpression and Key.get("SK") == "META":
                 if item.get("status") != "closing":
                     raise ConditionalCheckFailedException()
+                if self.fail_run_meta_close_once:
+                    self.fail_run_meta_close_once = False
+                    raise RuntimeError("simulated interruption before META closed transition")
                 values = ExpressionAttributeValues
                 item["status"] = values[":closed"]
                 item["closed_at"] = values[":closed_at"]
