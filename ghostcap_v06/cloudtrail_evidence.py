@@ -666,7 +666,16 @@ class CloudTrailManagementEventObserverAdapter:
         if not isinstance(anchored_result, Mapping):
             return False
         event = anchored_result.get("event")
-        if not isinstance(event, Mapping):
+        if not isinstance(event, Mapping) or any(
+            event.get(event_field) != record.get(record_field)
+            for event_field, record_field in (
+                ("event_id", "event_id"),
+                ("event_sha256", "event_sha256"),
+                ("request_id", "request_id"),
+                ("account_id", "account_id"),
+                ("region", "region"),
+            )
+        ):
             return False
         effects = receipt.get("effects")
         if not isinstance(effects, list) or len(effects) != 1 or not isinstance(effects[0], Mapping):
