@@ -37,6 +37,8 @@ before using it for real business actions.
      characters.
    - effect-private-key.pem — a different Ed25519 private PEM for effect
      receipts.
+   - razorpay-webhook-secret — the current webhook secret on line one; add
+     previous secrets on subsequent lines only during the provider retry window.
    - policy-issuer-public-key.pem — public key that signed the policy bundle.
    - signed-policy-bundle.json — bundle signed by the independent policy
      issuer, not by the witness or effect-service key.
