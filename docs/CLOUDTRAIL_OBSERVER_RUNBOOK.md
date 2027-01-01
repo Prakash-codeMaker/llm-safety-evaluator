@@ -135,17 +135,21 @@ The signer example assumes an independently deployed signing-service client. Do 
 
 principal_arn may match the event's direct userIdentity ARN or its STS session issuer ARN. For assumed roles, configure the stable IAM role ARN from sessionContext.sessionIssuer.arn, not an ephemeral session ARN. Confirm the real CloudTrail record shape before enabling a binding.
 
-An adapter instance targets exactly one AWS Region. Create a separate CloudTrail client/adapter for each Region. The adapter paces LookupEvents requests within one process; a horizontally scaled deployment needs a shared rate limiter because AWS applies the lookup quota per account and Region.
+An adapter instance targets exactly one AWS Region. Create a separate CloudTrail client/adapter for each Region. LookupEvents pacing is delegated to the configured checkpoint store: SQLite coordinates workers on one host, while the DynamoDB backend coordinates workers sharing one table. AWS applies the lookup quota per account and Region.
 
-## Same-host multi-process deployment boundary
+## Shared multi-host deployment backend
 
-The SQLite evidence store supports multiple observer processes on the **same host** when every process opens the exact same database path. SQLite WAL and transactional `BEGIN IMMEDIATE` operations serialize run/call creation and event claims. A race-safe first-start path retries transient SQLite busy/locked errors while creating the database schema.
+SQLite remains appropriate for a single host. Its WAL database and local lock sidecars support multiple processes on that host; do not put them on NFS/EFS or use them as a cross-host lock.
 
-CloudTrail LookupEvents pacing is also coordinated across processes on that host. The store creates a restrictive account/Region-specific `.lookup.*.lock` sidecar next to the SQLite database. The OS file lock is held across the provider request; the next allowed request time is written and fsynced before the API call, so a crashed process releases the lock but leaves its reservation. All worker processes must use the same database path and consistent `page_delay_seconds` configuration.
+For horizontally scaled observers, use DynamoDBCloudTrailEvidenceStore instead. Configure every worker with the same DynamoDB Table resource (same table name and AWS Region) and pass that store into CloudTrailManagementEventObserverAdapter. The table must have a String partition key named PK and a String sort key named SK. The Terraform module provisions this table, enables point-in-time recovery and deletion protection, and attaches an inline IAM policy to the configured observer role. The role gets only DescribeTable, GetItem, PutItem, UpdateItem and Scan on the table; CloudTrail LookupEvents permission remains a separate read-only grant.
 
-**Do not place this SQLite database or its lock sidecars on NFS/EFS or use it as a shared multi-host coordination mechanism.** SQLite WAL and this OS-lock implementation are validated for same-host processes on a local filesystem, not for cross-host locking semantics. A horizontally scaled deployment needs a service-managed transactional evidence store and a distributed account/Region rate limiter (for example, DynamoDB conditional updates or a dedicated coordination service). The current S3 Object Lock anchor continues to enforce claim uniqueness across hosts, but it does not coordinate CloudTrail API request rates.
+Run/call checkpoints use conditional puts. A second worker attempting the same run/call reads back the winning checkpoint and verifies the tool, arguments and trusted binding. Event identity is reserved with one conditional put at the account/Region/EventId key before the checkpoint is advanced to anchoring. If a process crashes between those two writes, the exact same retry recognizes the event reservation and finishes the checkpoint update; a different claim fails closed. S3 Object Lock remains the independent immutable external event/call claim and is not replaced by DynamoDB.
 
-CI runs actual separate processes for simultaneous first database creation, same-run/call checkpoint races, duplicate event claim races, and shared rate-limit slot allocation. These are same-host process tests, not a multi-host or network-filesystem test.
+Distributed LookupEvents pacing uses conditional UpdateItem on one account/Region rate item. The store reserves a start slot at the requested interval plus a default 0.1-second clock-skew margin. With the adapter's default 0.5-second page delay, reservations are spaced at 0.6 seconds. All hosts must use synchronized UTC clocks (chrony/NTP), and their maximum pairwise skew must remain below the configured margin. The rate slot is reserved before the API call; the context does not hold a distributed lease during the network request.
+
+The pending-anchor count is currently a paginated table scan; use it as a low-frequency diagnostic rather than a high-volume metrics endpoint. The table is shared coordination state, not a WORM archive. IAM separation, backups, point-in-time recovery and the independent S3 COMPLIANCE claims are still required.
+
+CI validates the backend against a thread-safe in-memory DynamoDB Table double, including competing store instances, checkpoint races, event-claim races, retry after an event reservation, and shared rate-slot contention. This does not replace an AWS-account staging test. The repository has not created or applied the table in a real AWS account.
 ## Call lifecycle
 
 Open the run and checkpoint immediately before dispatching the actual tool:
