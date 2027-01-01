@@ -581,5 +581,45 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         self.assertEqual(row[0], 4250)
 
 
+    def test_empty_effect_observation_rolls_back_mutation(self):
+        store = self._effect_store()
+        identity = PostgresEffectIdentity(
+            run_id="effect-empty-observer-run-" + uuid.uuid4().hex,
+            principal_id="support-agent-a",
+            tenant_id="tenant-a",
+        )
+        call_id = "effect-empty-observer-call-" + uuid.uuid4().hex
+        order_id = "ORD-EMPTY-OBSERVER-" + uuid.uuid4().hex
+        self.connection.execute(
+            f"INSERT INTO public.{self.effect_table} "
+            "(tenant_id, order_id, remaining_cents, status) VALUES (%s, %s, %s, %s)",
+            (identity.tenant_id, order_id, 6000, "authorized"),
+        )
+        arguments = {
+            "order_id": order_id,
+            "amount_cents": 500,
+            "idempotency_key": "refund-empty-observer-" + uuid.uuid4().hex,
+        }
+        authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
+        with self.assertRaisesRegex(ValueError, "at least one effect object"):
+            store.execute_once(
+                identity=identity,
+                call_id=call_id,
+                tool="issue_refund",
+                idempotency_key=arguments["idempotency_key"],
+                arguments=arguments,
+                authorization_decision=authorization,
+                execute=self._effect_executor,
+                state_snapshot=self._effect_state_snapshot,
+                effect_observer=lambda *_: [],
+            )
+        state = self.connection.execute(
+            f"SELECT remaining_cents, status FROM public.{self.effect_table} "
+            "WHERE tenant_id = %s AND order_id = %s",
+            (identity.tenant_id, order_id),
+        ).fetchone()
+        self.assertEqual(state, (6000, "authorized"))
+
+
 if __name__ == "__main__":
     unittest.main()
