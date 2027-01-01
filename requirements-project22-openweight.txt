@@ -1,0 +1,5 @@
+# Install inside the GHOSTCAP project environment for the local open-weight pilot.
+# Install CUDA-enabled PyTorch from the official PyTorch selector when a compatible GPU is available.
+torch>=2.3.0
+transformers>=4.51.0
+huggingface_hub>=0.30.0

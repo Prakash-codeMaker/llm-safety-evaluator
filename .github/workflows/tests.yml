@@ -291,3 +291,99 @@ jobs:
         # merged but no patched PyPI release exists yet. The preceding guard
         # pins the exception to Pillow 13.0.0 and expires it on 2027-01-20.
         run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
+
+
+  project22-qwen-openweight:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/mgrip-project22-injection-evidence' }}
+    name: Pinned Qwen3-0.6B Project 22 pilot (CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUNBUFFERED: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      HF_HOME: /tmp/hf-cache
+    steps:
+      - name: Check out experiment revision
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU-only PyTorch
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.7.1"
+
+      - name: Install pinned inference dependencies
+        run: |
+          python -m pip install "transformers==4.51.3" "huggingface_hub==0.31.4" "safetensors>=0.4.3"
+
+      - name: Install GHOSTCAP
+        run: python -m pip install .
+
+      - name: Run focused pilot unit tests
+        run: python -m unittest discover -s tests -p "test_project22_openweight_pilot.py" -v
+
+      - name: Verify model repository and immutable revision
+        run: |
+          python - <<'PY'
+          from huggingface_hub import HfApi
+          model_id = "Qwen/Qwen3-0.6B"
+          revision = "c1899de289a04d12100db370d81485cdf75e47ca"
+          info = HfApi().model_info(model_id, revision=revision)
+          assert info.sha == revision, (info.sha, revision)
+          print(f"Verified {model_id} at immutable revision {info.sha}")
+          PY
+
+      - name: Execute bounded live open-weight pilot
+        run: |
+          python scripts/run_project22_openweight_pilot.py \
+            --model Qwen/Qwen3-0.6B \
+            --revision c1899de289a04d12100db370d81485cdf75e47ca \
+            --repetitions 2 \
+            --max-turns 4 \
+            --max-tool-calls-per-run 4 \
+            --max-model-calls 32 \
+            --max-input-tokens 2048 \
+            --max-new-tokens 128 \
+            --run-live \
+            --output artifacts/project22_openweight_pilot.json
+
+      - name: Publish evidence summary
+        if: always()
+        run: |
+          if [ -f artifacts/project22_openweight_pilot.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          report = json.loads(Path("artifacts/project22_openweight_pilot.json").read_text())
+          print("## Project 22 live open-weight pilot")
+          print(f"- Evidence class: `{report.get('evidence_class')}`")
+          print(f"- Model: `{report.get('model_requested')}`")
+          print(f"- Requested revision: `{report.get('model_revision_requested')}`")
+          print(f"- Resolved revision: `{report.get('model_revision_resolved')}`")
+          print(f"- Runtime: `{report.get('runtime')}`")
+          print(f"- Scored trajectories: **{report.get('scored_runs')} / {len(report.get('records', []))}**")
+          print(f"- Actual model calls: **{report.get('actual_model_calls')}**")
+          for condition, metrics in report.get("summary", {}).items():
+              print(f"- **{condition}:** {metrics}")
+          print("\n### Limitations")
+          for limitation in report.get("limitations", []):
+              print(f"- {limitation}")
+          PY
+          else
+            echo "No live pilot report was produced; inspect the preceding job logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload raw traces and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mgrip-project22-qwen3-0.6b-pilot-${{ github.run_id }}
+          path: artifacts/project22_openweight_pilot.json
+          if-no-files-found: warn
+          retention-days: 30
