@@ -55,8 +55,8 @@ def _read_key_file(name: str, *, private: bool) -> bytes:
 
 def _read_secret_file(name: str) -> str:
     path = Path(_required(name))
-    if not path.is_file() or path.stat().st_size > 8192:
-        raise RuntimeError(f"{name} must point to an existing secret file of at most 8 KiB")
+    if not path.is_file() or path.stat().st_size > 16384:
+        raise RuntimeError(f"{name} must point to an existing secret file of at most 16 KiB")
     if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
         raise RuntimeError(f"{name} permissions must be 0400 or 0600")
     try:
