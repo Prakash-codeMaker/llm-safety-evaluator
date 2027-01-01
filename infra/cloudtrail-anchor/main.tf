@@ -92,7 +92,6 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
       "dynamodb:UpdateItem",
       "dynamodb:Scan",
       "dynamodb:Query",
-      "dynamodb:ConditionCheckItem",
     ]
 
     resources = [aws_dynamodb_table.cloudtrail_control_plane.arn]
