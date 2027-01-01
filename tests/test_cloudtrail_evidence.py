@@ -138,8 +138,10 @@ class CloudTrailObserverTests(unittest.TestCase):
         }
         self.result_event = {
             "ok": True,
-            "result": {"role_name": RESOURCE_NAME},
-            "aws_request_id": "request-123",
+            "result": {
+                "role_name": RESOURCE_NAME,
+                "ResponseMetadata": {"RequestId": "request-123"},
+            },
         }
 
     def make_adapter(self, client, **kwargs):
@@ -255,7 +257,8 @@ class CloudTrailObserverTests(unittest.TestCase):
         self.assertIsNone(result["receipt"])
 
     def test_wrong_aws_request_id_does_not_match(self):
-        wrong = dict(self.result_event, aws_request_id="request-other")
+        wrong = copy.deepcopy(self.result_event)
+        wrong["result"]["ResponseMetadata"]["RequestId"] = "request-other"
         result = self.adapter.complete_call(
             checkpoint_id=self.checkpoint["checkpoint_id"],
             call_event=self.call_event,
