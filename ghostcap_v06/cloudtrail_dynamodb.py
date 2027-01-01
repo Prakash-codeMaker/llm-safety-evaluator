@@ -474,7 +474,7 @@ class DynamoDBCloudTrailEvidenceStore:
         account_id: str,
         region: str,
         min_interval_seconds: float,
-    ) -> Iterator[None]:
+    ) -> Iterator[float]:
         """Atomically reserve a shared account/Region request slot.
 
         All hosts use DynamoDB conditional UpdateItem to reserve monotonically
