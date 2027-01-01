@@ -352,6 +352,16 @@ class ActionAuthorizationGate:
         """Return a detached policy copy; callers cannot mutate live decisions."""
         return deepcopy(self._policy)
 
+    @property
+    def has_decision_witness(self) -> bool:
+        """Whether an independent decision-witness callback is configured."""
+        return self._decision_witness is not None
+
+    @property
+    def requires_decision_witness(self) -> bool:
+        """Whether ALLOW decisions fail closed unless the witness returns evidence."""
+        return self._require_decision_witness
+
     def _decision(
         self,
         *,
@@ -391,8 +401,8 @@ class ActionAuthorizationGate:
                     receipt = evidence_method(event.to_dict(), evidence)
                 else:
                     receipt = self._decision_witness(event.to_dict())
-                if not isinstance(receipt, dict):
-                    raise ValueError("authorization witness returned a non-object receipt")
+                if not isinstance(receipt, dict) or not receipt:
+                    raise ValueError("authorization witness returned an empty or non-object receipt")
                 event = replace(event, witness_receipt=deepcopy(receipt))
             except Exception:
                 # A decision is only actionable after the separate witness has
