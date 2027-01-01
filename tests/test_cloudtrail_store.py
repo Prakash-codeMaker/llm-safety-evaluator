@@ -78,7 +78,7 @@ class FakeS3ObjectLockClient:
 
 
 
-def _process_initialize_database(path, barrier, output, worker_id):
+def _process_initialize_database(path, worker_id, barrier, output):
     try:
         barrier.wait(timeout=20)
         store = SQLiteCloudTrailEvidenceStore(path)
@@ -100,7 +100,7 @@ def _process_initialize_database(path, barrier, output, worker_id):
         output.put(("error", worker_id, type(exc).__name__, str(exc)))
 
 
-def _process_create_same_checkpoint(path, barrier, output, worker_id):
+def _process_create_same_checkpoint(path, worker_id, barrier, output):
     try:
         barrier.wait(timeout=20)
         store = SQLiteCloudTrailEvidenceStore(path)
@@ -130,7 +130,7 @@ def _process_create_same_checkpoint(path, barrier, output, worker_id):
         output.put(("error", worker_id, type(exc).__name__, str(exc)))
 
 
-def _process_claim_same_event(path, barrier, output, run_id, call_id, checkpoint_id):
+def _process_claim_same_event(path, run_id, call_id, checkpoint_id, barrier, output):
     try:
         barrier.wait(timeout=20)
         store = SQLiteCloudTrailEvidenceStore(path)
