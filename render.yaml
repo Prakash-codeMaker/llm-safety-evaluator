@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: ghostcap-razorpay-webhook-staging
+    runtime: python
+    plan: 0.5c-512mb
+    region: singapore
+    repo: https://github.com/Prakash-codeMaker/llm-safety-evaluator
+    branch: feat/ghostcap-action-authorization-gate
+    autoDeployTrigger: off
+    buildCommand: pip install ".[sqlite-effect-service]"
+    startCommand: uvicorn ghostcap_v06.razorpay_webhook_service:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    numInstances: 1
+    disk:
+      name: ghostcap-webhook-state
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: GHOSTCAP_EFFECT_DB_PATH
+        value: /var/data/orders.sqlite3
+      - key: GHOSTCAP_RAZORPAY_WEBHOOK_SECRET
+        generateValue: true
