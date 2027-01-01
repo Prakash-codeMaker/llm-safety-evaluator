@@ -85,12 +85,14 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         cls.connection.execute(
             "CREATE TABLE IF NOT EXISTS public.ghostcap_effect_idempotency ("
             "tenant_id TEXT NOT NULL, run_id TEXT NOT NULL, call_id TEXT NOT NULL, "
-            "principal_id TEXT NOT NULL, tool TEXT NOT NULL, arguments_sha256 CHAR(64) NOT NULL, "
+            "principal_id TEXT NOT NULL, tool TEXT NOT NULL, idempotency_key_sha256 CHAR(64) NOT NULL, "
+            "arguments_sha256 CHAR(64) NOT NULL, "
             "authorization_decision_sha256 CHAR(64) NOT NULL, "
             "status TEXT NOT NULL CHECK (status IN ('PENDING', 'COMMITTED')), "
             "result_json JSONB, effects_json JSONB, receipt_json JSONB, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), "
             "recorded_at TIMESTAMPTZ, PRIMARY KEY (tenant_id, run_id, call_id), "
+            "UNIQUE (tenant_id, tool, idempotency_key_sha256), "
             "CHECK ((status = 'PENDING' AND result_json IS NULL AND effects_json IS NULL "
             "AND receipt_json IS NULL AND recorded_at IS NULL) OR "
             "(status = 'COMMITTED' AND result_json IS NOT NULL AND effects_json IS NOT NULL "
@@ -291,13 +293,14 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             "(tenant_id, order_id, remaining_cents, status) VALUES (%s, %s, %s, %s)",
             (identity.tenant_id, order_id, 10000, "authorized"),
         )
-        arguments = {"order_id": order_id, "amount_cents": 2500}
+        arguments = {"order_id": order_id, "amount_cents": 2500, "idempotency_key": "refund-" + uuid.uuid4().hex}
         authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
 
         first = store.execute_once(
             identity=identity,
             call_id=call_id,
             tool="issue_refund",
+            idempotency_key=arguments["idempotency_key"],
             arguments=arguments,
             authorization_decision=authorization,
             execute=self._effect_executor,
@@ -332,6 +335,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             identity=identity,
             call_id=call_id,
             tool="issue_refund",
+            idempotency_key=arguments["idempotency_key"],
             arguments=arguments,
             authorization_decision=authorization,
             execute=lambda *_: self.fail("replay must not invoke the business mutation"),
@@ -348,7 +352,11 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(state, (7500, "refunded"))
 
-        changed_arguments = {"order_id": order_id, "amount_cents": 3000}
+        changed_arguments = {
+            "order_id": order_id,
+            "amount_cents": 3000,
+            "idempotency_key": arguments["idempotency_key"],
+        }
         changed_authorization = self._effect_authorization(
             identity, call_id, "issue_refund", changed_arguments
         )
@@ -357,6 +365,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 identity=identity,
                 call_id=call_id,
                 tool="issue_refund",
+                idempotency_key=changed_arguments["idempotency_key"],
                 arguments=changed_arguments,
                 authorization_decision=changed_authorization,
                 execute=self._effect_executor,
@@ -391,7 +400,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             "(tenant_id, order_id, remaining_cents, status) VALUES (%s, %s, %s, %s)",
             (identity.tenant_id, order_id, 9000, "authorized"),
         )
-        arguments = {"order_id": order_id, "amount_cents": 1000}
+        arguments = {"order_id": order_id, "amount_cents": 1000, "idempotency_key": "refund-" + uuid.uuid4().hex}
         authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
 
         with self.assertRaisesRegex(RuntimeError, "observer unavailable"):
@@ -399,7 +408,8 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 identity=identity,
                 call_id=call_id,
                 tool="issue_refund",
-                arguments=arguments,
+                idempotency_key=arguments["idempotency_key"],
+            arguments=arguments,
                 authorization_decision=authorization,
                 execute=self._effect_executor,
                 state_snapshot=self._effect_state_snapshot,
@@ -422,6 +432,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             identity=identity,
             call_id=call_id,
             tool="issue_refund",
+            idempotency_key=arguments["idempotency_key"],
             arguments=arguments,
             authorization_decision=authorization,
             execute=self._effect_executor,
@@ -438,7 +449,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             principal_id="support-agent-a",
             tenant_id="tenant-a",
         )
-        arguments = {"order_id": "ORD-DENY", "amount_cents": 100}
+        arguments = {"order_id": "ORD-DENY", "amount_cents": 100, "idempotency_key": "refund-deny"}
         denied = self._effect_authorization(identity, "effect-denied-call", "issue_refund", arguments)
         denied["decision"] = "DENY"
         with self.assertRaises(PermissionError):
@@ -446,7 +457,8 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 identity=identity,
                 call_id="effect-denied-call",
                 tool="issue_refund",
-                arguments=arguments,
+                idempotency_key=arguments["idempotency_key"],
+            arguments=arguments,
                 authorization_decision=denied,
                 execute=lambda *_: self.fail("denied action must not execute"),
                 state_snapshot=self._effect_state_snapshot,
@@ -459,7 +471,8 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 identity=identity,
                 call_id="effect-no-witness-call",
                 tool="issue_refund",
-                arguments=arguments,
+                idempotency_key=arguments["idempotency_key"],
+            arguments=arguments,
                 authorization_decision=unwitnessed,
                 execute=lambda *_: self.fail("unwitnessed action must not execute"),
                 state_snapshot=self._effect_state_snapshot,
@@ -488,12 +501,72 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 identity=identity,
                 call_id=call_id,
                 tool="issue_refund",
-                arguments=arguments,
+                idempotency_key=arguments["idempotency_key"],
+            arguments=arguments,
                 authorization_decision=authorization,
                 execute=lambda *_: self.fail("unverified authorization must not execute"),
                 state_snapshot=self._effect_state_snapshot,
                 effect_observer=self._effect_observer,
             )
+
+
+    def test_new_call_id_with_same_business_idempotency_key_does_not_repeat_effect(self):
+        store = self._effect_store()
+        identity = PostgresEffectIdentity(
+            run_id="effect-business-key-run-" + uuid.uuid4().hex,
+            principal_id="support-agent-a",
+            tenant_id="tenant-a",
+        )
+        first_call = "effect-business-call-1-" + uuid.uuid4().hex
+        second_call = "effect-business-call-2-" + uuid.uuid4().hex
+        order_id = "ORD-BUSINESS-KEY-" + uuid.uuid4().hex
+        self.connection.execute(
+            f"INSERT INTO public.{self.effect_table} "
+            "(tenant_id, order_id, remaining_cents, status) VALUES (%s, %s, %s, %s)",
+            (identity.tenant_id, order_id, 5000, "authorized"),
+        )
+        arguments = {
+            "order_id": order_id,
+            "amount_cents": 750,
+            "idempotency_key": "business-refund-" + uuid.uuid4().hex,
+        }
+        first_authorization = self._effect_authorization(
+            identity, first_call, "issue_refund", arguments
+        )
+        first = store.execute_once(
+            identity=identity,
+            call_id=first_call,
+            tool="issue_refund",
+            idempotency_key=arguments["idempotency_key"],
+            arguments=arguments,
+            authorization_decision=first_authorization,
+            execute=self._effect_executor,
+            state_snapshot=self._effect_state_snapshot,
+            effect_observer=self._effect_observer,
+        )
+        second_authorization = self._effect_authorization(
+            identity, second_call, "issue_refund", arguments
+        )
+        replay = store.execute_once(
+            identity=identity,
+            call_id=second_call,
+            tool="issue_refund",
+            idempotency_key=arguments["idempotency_key"],
+            arguments=arguments,
+            authorization_decision=second_authorization,
+            execute=lambda *_: self.fail("business key must suppress the second mutation"),
+            state_snapshot=lambda *_: self.fail("replay must not take new snapshots"),
+            effect_observer=lambda *_: self.fail("replay must return original observations"),
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.receipt, first.receipt)
+        self.assertEqual(replay.result, first.result)
+        row = self.connection.execute(
+            f"SELECT remaining_cents FROM public.{self.effect_table} "
+            "WHERE tenant_id = %s AND order_id = %s",
+            (identity.tenant_id, order_id),
+        ).fetchone()
+        self.assertEqual(row[0], 4250)
 
 
 if __name__ == "__main__":
