@@ -126,13 +126,15 @@ The current PostgreSQL orders adapter is the first implementation of this lifecy
 
 ## Observer-ledger closure is distinct from source-side run finalization
 
-The AWS CloudTrail adapter now has a bounded trace-bound observer-ledger close for its SQLite backend. It verifies the supplied trace digest, reconciles every registered CloudTrail-bound tool call/result one-to-one with a completed positive-event checkpoint, re-reads each per-call Object Lock claim, atomically fences new local calls, and stores a signed run-close receipt in a third Object Lock object.
+The AWS CloudTrail adapter has a bounded trace-bound observer-ledger close for both SQLite and the shared DynamoDB backend. It verifies the supplied trace digest, reconciles every registered CloudTrail-bound tool call/result one-to-one with a completed positive-event checkpoint, re-reads each per-call Object Lock claim, fences new call IDs, and stores a signed close receipt in a third Object Lock object.
 
 The receipt proves only that the declared registered-call subset of the supplied trace matches the observer's completed and re-verified checkpoint ledger. It is not a claim that all effects in the source system have been observed. The trace digest and call-manifest digest are both signed; consumers must independently validate the receipt against the same sealed trace and pinned observer key.
 
-SQLite uses `BEGIN IMMEDIATE` for the close fence. DynamoDB uses `TransactWriteItems` to change the run item from `active` to `closing`, while new checkpoint admission uses a transaction that condition-checks the same run item remains `active` and inserts the checkpoint. A strongly consistent `Query` of the run partition then confirms the full admitted call set. The shared backend's run and close receipt are persisted through a second transaction. The adapter advertises this separately as `supports_observer_ledger_closure`; it continues to declare `supports_run_finalization = false` and `supports_negative_effect_assertions = false`.
+SQLite uses `BEGIN IMMEDIATE`. DynamoDB uses its run META item as a single serialization point: call admission conditionally adds a unique call ID to a bounded String Set while the run is active; closure conditionally changes that same item to `closing`. A strongly consistent Query then checks that the admitted set matches the complete checkpoint partition. A call ID admitted before the fence may finish its checkpoint PutItem afterward, allowing crash recovery; no new ID can be admitted after closing begins. The admitted-call manifest is bounded to 1,000 IDs, and the serialized close item is bounded to 350,000 bytes before the fence.
 
-This distinction is intentional: a durable observer-ledger close is useful for binding what was observed to the sealed trace, but it does not create a source-side watermark. The product must not infer source-event completeness, absence of effects, or whole-run PASS from it.
+The immutable S3 close claim is persisted first. DynamoDB then updates the CLOSE item to `closed` and the META item to `closed` in two recoverable single-item writes. A retry completes a partially applied close before reporting success; no cross-item atomicity is claimed. The adapter advertises this independently as `supports_observer_ledger_closure`. It continues to declare `supports_run_finalization = false` and `supports_negative_effect_assertions = false`.
+
+This distinction is intentional: a durable observer-ledger close binds what was observed to the sealed trace, but it does not create a source-side watermark. The product must not infer source-event completeness, absence of effects, or whole-run PASS from it.
 
 ## AWS CloudTrail signed digest integrity boundary
 
