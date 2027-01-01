@@ -85,7 +85,11 @@ class FakeKmsClient:
         signature = self.private.sign(message)
         if self.wrong_signature:
             signature = b"\x00" * 64
-        return {"Signature": signature}
+        return {
+            "KeyId": self.key_arn,
+            "SigningAlgorithm": "ED25519_SHA_512",
+            "Signature": signature,
+        }
 
 
 class AwsKmsEd25519SignerTests(unittest.TestCase):
@@ -123,6 +127,20 @@ class AwsKmsEd25519SignerTests(unittest.TestCase):
             with self.subTest(options=options):
                 with self.assertRaisesRegex(SigningConfigurationError, expected):
                     AwsKmsEd25519Signer(kms_client=FakeKmsClient(**options), key_arn=KMS_KEY_ARN)
+
+    def test_rejects_sign_response_that_names_a_different_key_or_algorithm(self):
+        class MisboundKmsClient(FakeKmsClient):
+            def sign(self, **kwargs):
+                result = super().sign(**kwargs)
+                result["KeyId"] = "arn:aws:kms:ap-south-1:123456789012:key/other"
+                return result
+
+        signer = AwsKmsEd25519Signer(
+            kms_client=MisboundKmsClient(),
+            key_arn=KMS_KEY_ARN,
+        )
+        with self.assertRaisesRegex(SigningOperationError, "does not match"):
+            signer.sign(b"message")
 
     def test_limits_raw_kms_message_size_and_does_not_call_kms_for_oversized_data(self):
         kms = FakeKmsClient()
