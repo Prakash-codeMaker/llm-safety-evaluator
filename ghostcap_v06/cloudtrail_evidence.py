@@ -27,7 +27,7 @@ from .cloudtrail_store import (
     canonical_sha256,
 )
 from .observer_protocol import AdapterCapabilities
-from .provenance import create_effect_observer_receipt
+from .provenance import create_effect_observer_receipt, create_run_finalization_receipt
 
 
 MAX_CLOUDTRAIL_EVENT_BYTES = 1_048_576
@@ -257,7 +257,9 @@ class CloudTrailManagementEventObserverAdapter:
                 rate_mode,
                 "s3_object_lock_compliance_event_claim",
                 "s3_object_lock_compliance_call_claim",
+                "s3_object_lock_compliance_run_closure_claim",
                 "ed25519_observer_receipt",
+                "ed25519_trace_bound_observer_ledger_close",
             ),
             consistency_model=consistency,
             supports_per_call_observation=True,
@@ -277,7 +279,10 @@ class CloudTrailManagementEventObserverAdapter:
                 "DynamoDB control-plane durability and rate coordination depend on the configured table, IAM policy, region and AWS availability",
                 "the S3 bucket must have Object Lock and versioning enabled with a restrictive bucket policy",
                 "a local SQLite rollback can lose local state, but cannot silently reuse an anchored event or run/call during retention",
-                "run finalization and negative-effect assertions remain unsupported",
+                "observer-ledger closure is available only with the SQLite backend and is not a CloudTrail source-side run watermark",
+                "a closed observer ledger certifies only the registered CloudTrail-bound calls present in the sealed trace; it does not prove that all AWS effects or delayed events were captured",
+                "the trace call manifest is derived from the supplied sealed trace; the verifier must independently check the close receipt against the same trace",
+                "negative-effect assertions remain unsupported",
                 "the signed GHOSTCAP receipt does not validate CloudTrail S3 log-file digest/signature chains",
             ),
         )
@@ -822,15 +827,392 @@ class CloudTrailManagementEventObserverAdapter:
             }
         return self._resume_anchor(prepared)
 
-    def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
+    def finalize_run(
+        self,
+        *,
+        run_id: str,
+        trace_sha256: str,
+        trace: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Close the registered observer call ledger, not the AWS event stream.
+
+        When the sealed trace is supplied, its canonical digest is checked and
+        its CloudTrail-bound tool calls are reconciled one-to-one with completed
+        positive-event checkpoints. A SQLite transaction then fences new calls;
+        a third S3 Object Lock claim anchors the signed close receipt.
+
+        This is intentionally named an observer-ledger close: CloudTrail has no
+        per-agent-run source-side watermark, so source-event completeness and
+        negative-effect assertions remain unsupported.
+        """
         run_id = self._required_id(run_id, "run_id")
-        if not self.store.has_run(run_id):
-            raise CloudTrailEvidenceError("run has not been opened")
         if not isinstance(trace_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", trace_sha256):
             raise CloudTrailEvidenceError("trace_sha256 must be a lowercase SHA-256 digest")
+
+        close_methods = (
+            "list_run_checkpoints",
+            "get_run_closure",
+            "prepare_run_close",
+            "complete_run_close",
+        )
+        if any(not callable(getattr(self.store, method, None)) for method in close_methods):
+            return {
+                "status": "unknown",
+                "run_id": run_id,
+                "reason": "store_does_not_support_atomic_observer_ledger_closure",
+                "source_event_completeness": "not_established",
+                "negative_effect_assertions_supported": False,
+                "receipt": None,
+            }
+        if trace is None:
+            return {
+                "status": "unknown",
+                "run_id": run_id,
+                "reason": "sealed_trace_required_for_observer_ledger_closure",
+                "source_event_completeness": "not_established",
+                "negative_effect_assertions_supported": False,
+                "receipt": None,
+            }
+        if not isinstance(trace, list) or any(not isinstance(item, dict) for item in trace):
+            raise TypeError("trace must be a list of trace-event objects")
+
+        try:
+            observed_trace_sha256 = canonical_sha256(trace)
+        except CloudTrailStoreError as exc:
+            raise CloudTrailEvidenceError(str(exc)) from exc
+        if observed_trace_sha256 != trace_sha256:
+            return {
+                "status": "unknown",
+                "run_id": run_id,
+                "reason": "sealed_trace_digest_mismatch",
+                "source_event_completeness": "not_established",
+                "negative_effect_assertions_supported": False,
+                "receipt": None,
+            }
+
+        existing_closure = self.store.get_run_closure(run_id)
+        if existing_closure is None and not self.store.has_run(run_id):
+            raise CloudTrailEvidenceError("run has not been opened")
+
+        trace_calls: dict[str, dict[str, Any]] = {}
+        trace_results: dict[str, list[dict[str, Any]]] = {}
+        for item in trace:
+            kind = item.get("kind")
+            if kind == "tool_call" and item.get("tool") in self.tool_bindings:
+                call_id = item.get("call_id")
+                if not isinstance(call_id, str) or not _IDENTIFIER.fullmatch(call_id):
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "trace_has_malformed_cloudtrail_call_id",
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                if call_id in trace_calls:
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "trace_has_duplicate_cloudtrail_tool_call",
+                        "call_id": call_id,
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                if not isinstance(item.get("arguments"), dict) or not isinstance(item.get("state_before"), dict):
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "trace_cloudtrail_call_missing_arguments_or_observer_checkpoint",
+                        "call_id": call_id,
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                trace_calls[call_id] = {
+                    "call_event": {
+                        "call_id": call_id,
+                        "tool": item["tool"],
+                        "arguments": item["arguments"],
+                        "state_before": item["state_before"],
+                    },
+                    "tool": item["tool"],
+                }
+            elif kind == "tool_result":
+                call_id = item.get("call_id")
+                if isinstance(call_id, str):
+                    trace_results.setdefault(call_id, []).append(item)
+
+        checkpoints = self.store.list_run_checkpoints(run_id)
+        checkpoint_by_call = {item["call_id"]: item for item in checkpoints}
+        manifest: list[dict[str, Any]] = []
+        for call_id, captured in trace_calls.items():
+            results = trace_results.get(call_id, [])
+            if len(results) != 1:
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "trace_cloudtrail_call_has_missing_or_duplicate_result",
+                    "call_id": call_id,
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            result_event_raw = results[0]
+            if type(result_event_raw.get("ok")) is not bool or not isinstance(result_event_raw.get("result"), dict):
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "trace_cloudtrail_tool_result_is_malformed",
+                    "call_id": call_id,
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            result_event = {
+                "ok": result_event_raw["ok"],
+                "result": result_event_raw["result"],
+            }
+            try:
+                call_hash = canonical_sha256(captured["call_event"])
+                result_hash = canonical_sha256(result_event)
+            except CloudTrailStoreError as exc:
+                raise CloudTrailEvidenceError(str(exc)) from exc
+
+            checkpoint = checkpoint_by_call.get(call_id)
+            if checkpoint is None:
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "trace_contains_cloudtrail_call_without_observer_checkpoint",
+                    "call_id": call_id,
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            if (
+                checkpoint["tool"] != captured["tool"]
+                or checkpoint["arguments"] != captured["call_event"]["arguments"]
+                or checkpoint["state_before"] != captured["call_event"]["state_before"]
+                or checkpoint["call_event_sha256"] != call_hash
+                or checkpoint["result_event_sha256"] != result_hash
+            ):
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "sealed_trace_call_result_differs_from_observer_checkpoint",
+                    "call_id": call_id,
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            manifest.append({
+                "call_id": call_id,
+                "tool": captured["tool"],
+                "call_event_sha256": call_hash,
+                "result_event_sha256": result_hash,
+            })
+
+        if set(checkpoint_by_call) != set(trace_calls):
+            return {
+                "status": "unknown",
+                "run_id": run_id,
+                "reason": "observer_checkpoint_set_does_not_match_sealed_trace",
+                "trace_call_count": len(trace_calls),
+                "checkpoint_count": len(checkpoints),
+                "receipt": None,
+                "source_event_completeness": "not_established",
+                "negative_effect_assertions_supported": False,
+            }
+
+        manifest.sort(key=lambda item: item["call_id"])
+        try:
+            manifest_sha256 = canonical_sha256(manifest)
+        except CloudTrailStoreError as exc:
+            raise CloudTrailEvidenceError(str(exc)) from exc
+
+        if existing_closure is not None:
+            if (
+                existing_closure["trace_sha256"] != trace_sha256
+                or existing_closure["trace_call_manifest_sha256"] != manifest_sha256
+            ):
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "run_already_closed_against_different_trace_or_call_manifest",
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            closure = existing_closure
+        else:
+            call_summaries: list[dict[str, Any]] = []
+            for checkpoint in checkpoints:
+                if checkpoint["status"] != "completed":
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "run_contains_pending_or_anchoring_cloudtrail_checkpoint",
+                        "call_id": checkpoint["call_id"],
+                        "checkpoint_status": checkpoint["status"],
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                if (
+                    not isinstance(checkpoint.get("result"), dict)
+                    or checkpoint["result"].get("status") != "verified_effect"
+                    or checkpoint["result"].get("effect_observed") is not True
+                    or not isinstance(checkpoint.get("anchor_record"), dict)
+                    or not isinstance(checkpoint.get("anchor_proof"), dict)
+                ):
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "completed_checkpoint_lacks_positive_effect_or_external_claim",
+                        "call_id": checkpoint["call_id"],
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                try:
+                    self.anchor.verify(checkpoint["anchor_record"], checkpoint["anchor_proof"])
+                except CloudTrailAnchorError as exc:
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "per_call_external_anchor_reverification_failed",
+                        "call_id": checkpoint["call_id"],
+                        "diagnostic": str(exc),
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                event = checkpoint["result"].get("event", {})
+                call_summaries.append({
+                    "call_id": checkpoint["call_id"],
+                    "tool": checkpoint["tool"],
+                    "account_id": checkpoint["account_id"],
+                    "region": checkpoint["region"],
+                    "event_id": checkpoint["event_id"],
+                    "event_sha256": checkpoint["event_sha256"],
+                    "request_id": checkpoint["request_id"],
+                    "call_event_sha256": checkpoint["call_event_sha256"],
+                    "result_event_sha256": checkpoint["result_event_sha256"],
+                    "anchor_claim_sha256": checkpoint["anchor_proof"].get("claim_sha256"),
+                    "event_source": event.get("event_source"),
+                    "event_name": event.get("event_name"),
+                })
+
+            state_snapshot = {
+                "cloudtrail_run": {
+                    "run_id": run_id,
+                    "trace_sha256": trace_sha256,
+                    "trace_call_manifest_sha256": manifest_sha256,
+                    "registered_tool_names": sorted(self.tool_bindings),
+                    "registered_call_count": len(call_summaries),
+                    "calls": sorted(call_summaries, key=lambda item: item["call_id"]),
+                    "closure_kind": "observer_ledger_only",
+                }
+            }
+            scope = (
+                "positive CloudTrail management-event claims for the exact "
+                "registered tool-call set in the sealed trace; no assertion "
+                "about other AWS activity or event absence"
+            )
+            coverage = {
+                "complete": True,
+                "source": "GHOSTCAP durable SQLite CloudTrail observer checkpoint ledger",
+                "scope": scope,
+                "state_path": "cloudtrail_run",
+                "assertion_kind": "observer_ledger_closure_only",
+                "completeness_semantics": "complete only for the registered CloudTrail-bound calls present in the supplied sealed trace",
+                "trace_digest_verified_by_observer": True,
+                "trace_call_manifest_sha256": manifest_sha256,
+                "registered_call_count": len(call_summaries),
+                "all_registered_calls_completed": True,
+                "all_per_call_immutable_claims_reverified": True,
+                "cloudtrail_event_completeness": "not_established",
+                "source_side_run_watermark": "unavailable",
+                "negative_effect_assertions_supported": False,
+            }
+            receipt = create_run_finalization_receipt(
+                None,
+                observer_id=self.observer_id,
+                key_id=self.key_id,
+                run_id=run_id,
+                trace_sha256_value=trace_sha256,
+                state_snapshot=state_snapshot,
+                coverage=coverage,
+                finalized_at=self._now().isoformat(),
+                signer=self.signer,
+            )
+            anchor_record = {
+                "run_id": run_id,
+                "trace_sha256": trace_sha256,
+                "trace_call_manifest_sha256": manifest_sha256,
+                "observer_id": self.observer_id,
+                "key_id": self.key_id,
+                "state_snapshot": state_snapshot,
+                "receipt": receipt,
+            }
+            try:
+                closure = self.store.prepare_run_close(
+                    run_id=run_id,
+                    trace_sha256=trace_sha256,
+                    trace_call_manifest_sha256=manifest_sha256,
+                    expected_checkpoint_ids=sorted(item["checkpoint_id"] for item in checkpoints),
+                    state_snapshot=state_snapshot,
+                    receipt=receipt,
+                    anchor_record=anchor_record,
+                )
+            except CloudTrailStoreError as exc:
+                # Another finalizer may have won with a slightly different
+                # receipt timestamp. Reuse its durable record only when the
+                # trace and exact normalized call manifest match.
+                winner = self.store.get_run_closure(run_id)
+                if (
+                    winner is None
+                    or winner["trace_sha256"] != trace_sha256
+                    or winner["trace_call_manifest_sha256"] != manifest_sha256
+                ):
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "atomic_observer_ledger_close_preparation_failed",
+                        "diagnostic": str(exc),
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                closure = winner
+
+        try:
+            proof = self.anchor.claim_run_finalization(closure["anchor_record"])
+            closed = self.store.complete_run_close(run_id=run_id, anchor_proof=proof)
+            self.anchor.verify_run_finalization(closed["anchor_record"], proof)
+        except (CloudTrailAnchorError, CloudTrailStoreError) as exc:
+            return {
+                "status": "unknown",
+                "run_id": run_id,
+                "reason": "observer_ledger_close_anchor_pending_or_conflicting",
+                "checkpoint_status": "anchoring",
+                "diagnostic": str(exc),
+                "receipt": None,
+                "source_event_completeness": "not_established",
+                "negative_effect_assertions_supported": False,
+            }
+
         return {
-            "status": "unknown",
+            "status": "observer_ledger_closed",
             "run_id": run_id,
-            "reason": "cloudtrail_event_history_has_no_source_side_run_watermark",
-            "receipt": None,
+            "trace_sha256": trace_sha256,
+            "trace_call_manifest_sha256": manifest_sha256,
+            "registered_call_count": len(manifest),
+            "receipt": closed["receipt"],
+            "state_snapshot": closed["state_snapshot"],
+            "external_anchor": closed["anchor_proof"],
+            "source_event_completeness": "not_established",
+            "negative_effect_assertions_supported": False,
+            "assurance_boundary": "observer-ledger closure only; not a CloudTrail source-side completeness or negative-effect proof",
         }
