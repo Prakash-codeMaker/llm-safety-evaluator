@@ -114,6 +114,9 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
             worker_secret_targets,
             {"razorpay_key_id", "razorpay_key_secret"},
         )
+        effect_secret_targets = {item["target"] for item in effect["secrets"]}
+        self.assertIn("razorpay_webhook_secret", effect_secret_targets)
+        self.assertNotIn("razorpay_webhook_secret", worker_secret_targets)
         self.assertNotIn("effect_private_key", worker_secret_targets)
         self.assertNotIn("witness_private_key", worker_secret_targets)
         self.assertNotIn("witness_bearer_token", worker_secret_targets)
