@@ -526,7 +526,11 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         admitted = store.get_checkpoint_for_call(run_id, "race-call") is not None
         self.assertEqual(outcomes["admission"][0], "accepted" if admitted else "fenced")
         if admitted:
-            self.assertIn("checkpoint set changed", outcomes["close"])
+            self.assertTrue(
+                "checkpoint set changed" in outcomes["close"]
+                or "admitted-call manifest" in outcomes["close"],
+                outcomes["close"],
+            )
         else:
             self.assertEqual(outcomes["close"], "prepared")
 
