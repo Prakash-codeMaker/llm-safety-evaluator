@@ -618,6 +618,51 @@ pin its public key. The agent runtime must hold only a short-lived delegated
 client credential and the effect service's public verification key, never the
 SQLite file or effect private key.
 
+## Razorpay refund provider and external-effect finalization
+
+The provider-neutral transactional outbox in ghostcap_v06/external_effects.py
+is now connected to a concrete Razorpay normal-refund adapter in
+ghostcap_v06/razorpay.py. The adapter calls POST
+/v1/payments/:id/refund, uses the provider-generated stable outbox ID as both
+the X-Refund-Idempotency header and the refund receipt field, and keeps the
+same amount, payment ID and body across every retry. It supports normal
+refunds only; instant refunds, payouts, captures and transfers require
+separate adapter contracts.
+
+Razorpay documents X-Refund-Idempotency for normal and instant refund requests.
+The key must be at least 10 characters and contain only alphanumeric
+characters, underscores or hyphens. The same key and identical request body
+must be reused for retries. A 409 can indicate a request with that key is
+already in progress or a conflicting idempotency request; GHOSTCAP therefore
+moves the outbox record to reconciliation instead of blindly resubmitting.
+The adapter maps processed to SUCCEEDED, pending to PENDING and failed to
+FAILED. A response that does not match the exact payment, amount, receipt or
+refund ID is treated as ambiguous.
+
+Reconciliation fetches paginated refunds for the exact payment ID and matches
+the exact receipt, payment ID and amount. The adapter returns NOT_FOUND only
+after exhausting the provider listing; an incomplete page horizon, malformed
+response, API outage, missing receipt or mismatching refund yields UNKNOWN.
+Only confirmed NOT_FOUND can requeue the same outbox operation with the same
+provider idempotency key.
+
+The reference operation no longer marks an order refunded when the agent
+submits the request. It atomically writes a PENDING provider outbox record and
+sets the local pending_refund_id marker alongside the normal GHOSTCAP effect
+ledger and signed receipt. A separate deployment worker dispatches and
+reconciles the provider call. It changes remaining_cents and the order status
+to refunded only after a provider-processed result is durably recorded. A
+provider-confirmed failed refund clears the pending marker without debiting
+the order. A finalization ledger makes worker restarts idempotent.
+
+The Compose reference adds an external-effect-worker container sharing the
+effect database volume. It receives only Razorpay API credentials, not
+witness/effect signing keys, OIDC tokens or witness credentials. Razorpay keys
+are read from file-backed secrets and must be provisioned out of band. The
+adapter and worker have deterministic HTTP-stub tests, but no live Razorpay
+credentials were supplied and no live Test Mode or production API call has
+been made. A real staging run remains necessary before handling customer funds.
+
 ## OIDC-backed service identity
 
 The effect service includes OIDCIdentityResolver in
