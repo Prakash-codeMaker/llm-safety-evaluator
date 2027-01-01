@@ -1,0 +1,135 @@
+# GHOSTCAP separated witness + SQLite effect-service reference stack
+
+This directory contains a **reference deployment**, not a preconfigured
+customer environment. It runs the authorization witness and SQLite
+system-of-record effect service in separate containers, with separate named
+data volumes and private signing keys. Only the Caddy TLS gateway publishes a
+host port, bound to 127.0.0.1:8443 for local validation.
+
+The effect service example implements a tenant-scoped SQLite order refund.
+Replace its order schema and callbacks with operator-owned business logic
+before using it for real business actions.
+
+## Trust and process boundaries
+
+- authorization-witness owns its SQLite journal and Ed25519 signing key.
+- sqlite-effect-service owns the business database and a different Ed25519
+  signing key. It verifies the witness public key and never needs the witness
+  private key or witness bearer token.
+- The effect service validates OIDC bearer tokens against an HTTPS JWKS
+  endpoint, exact issuer and exact audience. Principal is read from sub;
+  tenant and run ID are read from the configured signed claims.
+- The service containers have no published host ports. Caddy is the only
+  published entry point and uses an internal development CA.
+- Docker's bridge network provides container reachability. It is not a
+  substitute for production network policy, workload identity or host hardening.
+
+## Provisioning
+
+1. Create a deployment-only secrets directory. Generate Ed25519 keys with
+   your approved key-management process. Keep production private keys in a
+   secret manager or HSM; do not generate production keys in a developer
+   checkout or commit key material.
+2. Place these files into deploy/compose/secrets:
+   - witness-private-key.pem — witness Ed25519 private PEM.
+   - witness-public-key.pem — matching witness public PEM.
+   - witness-bearer-token — random witness service credential, at least 32
+     characters.
+   - effect-private-key.pem — a different Ed25519 private PEM for effect
+     receipts.
+   - policy-issuer-public-key.pem — public key that signed the policy bundle.
+   - signed-policy-bundle.json — bundle signed by the independent policy
+     issuer, not by the witness or effect-service key.
+3. The local Compose stack runs app containers as UID/GID 10001. For
+   file-backed Compose secrets, ensure these files are readable by that UID
+   and not group/world-readable. On a Linux deployment host, for example:
+
+       sudo chown 10001:10001 deploy/compose/secrets/*
+       sudo chmod 0400 deploy/compose/secrets/*
+
+   Some Compose implementations mount file-backed secrets using the source
+   file's host permissions. Confirm readability inside the containers before
+   first use. On Kubernetes or a cloud platform, use its native secret manager
+   and workload identity instead.
+4. Copy .env.example to .env in this directory and set witness IDs, effect
+   database/key IDs, policy SHA-256, and OIDC issuer, audience and HTTPS JWKS
+   URL. GHOSTCAP_EFFECT_POLICY_SHA256 must match the normalized policy
+   snapshot in the signed bundle.
+5. Configure the IdP to issue short-lived RS256 access tokens for audience
+   ghostcap-effects with these claims:
+   - sub: authenticated principal ID.
+   - tenant_id: tenant ID.
+   - ghostcap_run_id: immutable run ID for the agent execution.
+   Tokens must have iss, aud, iat and exp. The resolver rejects token lifetimes
+   beyond the configured maximum (300 seconds by default).
+6. Ensure the signed policy rule for issue_refund permits only its intended
+   arguments, pins the appropriate principal and tenant, limits amount_cents,
+   and defines idempotency_argument as idempotency_key. The service pins the
+   policy digest and independently verifies the witness decision.
+7. Start the reference stack:
+
+       docker compose --env-file .env -f compose.yaml up --build -d
+
+8. The local TLS gateway listens at https://localhost:8443. Copy its local root
+   certificate from the Caddy data volume and verify its fingerprint through
+   a separate trusted administrative channel before installing it into the
+   agent CA trust store:
+
+       docker compose --env-file .env -f compose.yaml cp tls-gateway:/data/caddy/pki/authorities/local/root.crt ./caddy-local-root.crt
+
+   This internal CA is for local development and controlled integration only.
+   It is not a publicly trusted production CA. Replace it with your
+   organization's TLS/mTLS ingress, DNS and certificate chain in production.
+
+## Agent-side endpoints and trust pins
+
+- Witness client base URL: https://localhost:8443/witness
+- Effect client base URL: https://localhost:8443/effects
+- Witness client pins witness public key, witness ID and key ID.
+- Effect client pins effect-service public key, issuer ID/key ID and expected
+  database ID.
+- Configure AuthorizationWitnessClient with the witness bearer credential
+  from the agent secret manager. Configure SQLiteEffectServiceClient with a
+  token provider returning a short-lived OIDC access token for the exact
+  principal, tenant, run and ghostcap-effects audience.
+- Never put private effect/witness keys, SQLite data volumes or witness
+  signing capability in the agent runtime.
+
+## Example order data
+
+The reference app creates its schema but does not seed business records. Add
+orders through the system's controlled ingestion/admin path, not an
+unauthenticated seed endpoint. Minimum example row:
+
+    INSERT INTO orders
+      (tenant_id, order_id, remaining_cents, status)
+    VALUES ('tenant-42', 'ORD-001', 25000, 'authorized');
+
+The only registered operation is issue_refund. It updates the row and records
+the before/after observation, idempotency row and signed effect receipt in one
+SQLite transaction. This sample does not connect to a payment processor and
+does not move money.
+
+## Production changes required before a real rollout
+
+- Replace the development Caddy CA with a production TLS/mTLS ingress,
+  verified identity propagation and network policies.
+- Use workload identity or mTLS for service-to-service authentication. The
+  witness bearer file is a compatibility option, not a complete production
+  identity architecture.
+- Use an HSM/KMS-backed signing-key lifecycle, rotation, revocation, backups
+  and disaster recovery. The current library loads PEM keys from files.
+- Protect and restore the two SQLite volumes independently; validate storage
+  durability and the database locking model.
+- Replace the sample orders adapter with the actual authoritative data model.
+  For external payment APIs, use provider-native idempotency, a transactional
+  outbox and independent reconciliation. This transaction cannot make a
+  remote payment API call atomic.
+- Complete an operator security review, penetration test and monitored pilot.
+
+## Scope
+
+The Compose file is intentionally local-only at the host boundary. It does
+not provision an IdP, mint OIDC tokens, create production policy/signing keys,
+configure customer DNS, deploy to a cloud account or certify production
+readiness.
