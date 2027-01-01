@@ -125,6 +125,7 @@ services:
       GHOSTCAP_AUTH_WITNESS_MAX_AGE_SECONDS: ${GHOSTCAP_AUTH_WITNESS_MAX_AGE_SECONDS:-300}
       GHOSTCAP_AUTH_WITNESS_FUTURE_SKEW_SECONDS: ${GHOSTCAP_AUTH_WITNESS_FUTURE_SKEW_SECONDS:-30}
       GHOSTCAP_EFFECT_PORT: "8791"
+      GHOSTCAP_RAZORPAY_WEBHOOK_SECRET_FILE: /run/secrets/razorpay_webhook_secret
     volumes:
       - effect_data:/var/lib/ghostcap-effect
     secrets:
@@ -132,6 +133,8 @@ services:
         target: witness_public_key
       - source: effect_private_key
         target: effect_private_key
+      - source: razorpay_webhook_secret
+        target: razorpay_webhook_secret
     expose:
       - "8791"
     depends_on:
@@ -240,6 +243,8 @@ secrets:
     file: ./secrets/razorpay-key-id
   razorpay_key_secret:
     file: ./secrets/razorpay-key-secret
+  razorpay_webhook_secret:
+    file: ./secrets/razorpay-webhook-secret
 
 volumes:
   witness_data:
