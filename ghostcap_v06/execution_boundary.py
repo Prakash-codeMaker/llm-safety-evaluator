@@ -528,7 +528,7 @@ class ProviderIndependentExecutionBoundary:
             @wraps(handler)
             async def async_wrapped(*args: Any, **kwargs: Any) -> Any:
                 identity, call_id, arguments = await self._resolve_async(args, kwargs, signature)
-                decision = await asyncio.to_thread(self._authorize, identity, call_id, tool, arguments)
+                await asyncio.to_thread(self._authorize, identity, call_id, tool, arguments)
                 trace_call_id = self._trace_call_id(identity, call_id)
                 before = await self._snapshot_async(identity, tool, arguments, "before")
                 self._record_call(trace_call_id, tool, arguments, before)
