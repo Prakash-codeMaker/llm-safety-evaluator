@@ -182,9 +182,9 @@ class RazorpayRefundWebhookHandler:
             raise RazorpayWebhookRequestError("invalid refund receipt")
         if status != expected_status:
             raise RazorpayWebhookRequestError("refund event and resource status disagree")
-        # The reference order service stores INR minor units only.
-        if currency != "INR":
-            raise RazorpayWebhookRequestError("reference refund service accepts INR refunds only")
+        # Unsupported but well-formed currencies are quarantined by handle()
+        # after signature verification and event extraction, not treated as
+        # malformed transport payloads.
         return event_type, {
             "id": refund_id,
             "payment_id": payment_id,
