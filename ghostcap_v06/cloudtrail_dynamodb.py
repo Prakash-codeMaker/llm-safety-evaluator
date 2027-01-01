@@ -25,6 +25,7 @@ from .cloudtrail_store import CloudTrailStoreError, canonical_json
 _ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
 _REGION = re.compile(r"^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$")
 _REQUIRED_TABLE_METHODS = ("get_item", "put_item", "update_item", "scan")
+_MAX_DYNAMODB_RUN_CLOSE_ITEM_BYTES = 350_000
 _CLAIM_IDENTITY_FIELDS = (
     "account_id",
     "region",
@@ -364,6 +365,7 @@ class DynamoDBCloudTrailEvidenceStore:
             raise ValueError("run_id must be a non-empty identifier of at most 256 characters")
         items: list[dict[str, Any]] = []
         start_key = None
+        seen_cursors: set[tuple[str, str]] = set()
         while True:
             request: dict[str, Any] = {
                 "KeyConditionExpression": "#pk = :pk AND begins_with(#sk, :prefix)",
@@ -384,6 +386,12 @@ class DynamoDBCloudTrailEvidenceStore:
             start_key = response.get("LastEvaluatedKey")
             if not start_key:
                 break
+            if not isinstance(start_key, Mapping):
+                raise CloudTrailStoreError("DynamoDB run checkpoint query returned an invalid continuation key")
+            cursor = (start_key.get("PK"), start_key.get("SK"))
+            if not all(isinstance(part, str) for part in cursor) or cursor in seen_cursors:
+                raise CloudTrailStoreError("DynamoDB run checkpoint query returned a repeated continuation key")
+            seen_cursors.add(cursor)
             if len(items) > 100_000:
                 raise CloudTrailStoreError("DynamoDB run checkpoint query exceeded its safety bound")
         rows = [self._checkpoint_row(item) for item in items]
@@ -762,6 +770,25 @@ class DynamoDBCloudTrailEvidenceStore:
             raise CloudTrailStoreError("run-close anchor record does not match its receipt and snapshot")
 
         ids_json = canonical_json(sorted(expected_checkpoint_ids))
+        snapshot_json = canonical_json(state_snapshot)
+        receipt_json = canonical_json(receipt)
+        anchor_record_json = canonical_json(anchor_record)
+        close_key = {"PK": f"RUN#{run_id}", "SK": "CLOSE"}
+        close_item = {
+            **close_key,
+            "run_id": run_id,
+            "trace_sha256": trace_sha256,
+            "trace_call_manifest_sha256": trace_call_manifest_sha256,
+            "checkpoint_ids_json": ids_json,
+            "state_snapshot_json": snapshot_json,
+            "receipt_json": receipt_json,
+            "anchor_record_json": anchor_record_json,
+            "status": "anchoring",
+        }
+        if len(canonical_json(close_item).encode("utf-8")) > _MAX_DYNAMODB_RUN_CLOSE_ITEM_BYTES:
+            raise CloudTrailStoreError(
+                "DynamoDB run-close record exceeds the bounded serialized item-size limit"
+            )
         freeze_seed = canonical_json({
             "run_id": run_id,
             "trace_sha256": trace_sha256,
@@ -813,18 +840,6 @@ class DynamoDBCloudTrailEvidenceStore:
         if any(item["status"] != "completed" for item in checkpoints):
             raise CloudTrailStoreError("run contains pending or anchoring CloudTrail checkpoints")
 
-        close_key = {"PK": f"RUN#{run_id}", "SK": "CLOSE"}
-        close_item = {
-            **close_key,
-            "run_id": run_id,
-            "trace_sha256": trace_sha256,
-            "trace_call_manifest_sha256": trace_call_manifest_sha256,
-            "checkpoint_ids_json": ids_json,
-            "state_snapshot_json": canonical_json(state_snapshot),
-            "receipt_json": canonical_json(receipt),
-            "anchor_record_json": canonical_json(anchor_record),
-            "status": "anchoring",
-        }
         try:
             self.table.put_item(
                 Item=close_item,
