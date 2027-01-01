@@ -156,6 +156,9 @@ services:
   tls-gateway:
     image: caddy:2.9-alpine
     user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=1000,gid=1000
     depends_on:
       authorization-witness:
         condition: service_healthy
