@@ -94,6 +94,7 @@ class DeploymentExampleTests(unittest.TestCase):
                     connection.close()
                 self.assertIn("orders", tables)
                 self.assertIn("ghostcap_effect_idempotency", tables)
+                self.assertIn("ghostcap_external_effect_outbox", tables)
                 if os.name == "posix":
                     import stat
                     self.assertEqual(
