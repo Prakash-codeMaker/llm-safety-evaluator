@@ -620,8 +620,65 @@ class CloudTrailManagementEventObserverAdapter:
                     return False
         return True
 
+    @staticmethod
+    def _checkpoint_matches_anchor_record(checkpoint: Mapping[str, Any]) -> bool:
+        """Bind mutable checkpoint columns/results back to the immutable S3 claim.
+
+        The S3 object proves the exact anchor_record bytes. It does not, by
+        itself, prove that separately stored SQLite/DynamoDB columns or the
+        denormalized result JSON still describe that same record.
+        """
+        record = checkpoint.get("anchor_record")
+        result = checkpoint.get("result")
+        if not isinstance(record, Mapping) or not isinstance(result, dict):
+            return False
+
+        identity_fields = (
+            "account_id",
+            "region",
+            "event_id",
+            "event_sha256",
+            "request_id",
+            "run_id",
+            "call_id",
+            "tool",
+            "call_event_sha256",
+            "result_event_sha256",
+        )
+        if any(record.get(field) != checkpoint.get(field) for field in identity_fields):
+            return False
+        if record.get("receipt") != checkpoint.get("receipt"):
+            return False
+        if result.get("receipt") != checkpoint.get("receipt"):
+            return False
+
+        # The immutable record is prepared before the S3 proof is attached to
+        # the returned result. Strip only that later-added field and require
+        # every other result field to match byte-for-byte at the JSON-value
+        # level. This catches self-consistent edits to mutable event metadata.
+        result_without_external_proof = dict(result)
+        external_proof = result_without_external_proof.pop("external_anchor", None)
+        if record.get("result") != result_without_external_proof:
+            return False
+
+        if checkpoint.get("status") == "completed":
+            return (
+                isinstance(checkpoint.get("anchor_proof"), Mapping)
+                and external_proof == checkpoint.get("anchor_proof")
+            )
+        if checkpoint.get("status") == "anchoring":
+            return external_proof is None and checkpoint.get("anchor_proof") is None
+        return False
+
     def _resume_anchor(self, checkpoint: dict[str, Any]) -> dict[str, Any]:
         """Retry an immutable two-key claim after a crash or transient S3 failure."""
+        if not self._checkpoint_matches_anchor_record(checkpoint):
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "checkpoint_identity_differs_from_immutable_anchor",
+                "receipt": None,
+            }
         try:
             proof = self.anchor.claim(checkpoint["anchor_record"])
             result = dict(checkpoint["result"])
@@ -688,6 +745,13 @@ class CloudTrailManagementEventObserverAdapter:
                     "effect_observed": None,
                     "reason": "external_anchor_verification_failed",
                     "diagnostic": str(exc),
+                    "receipt": None,
+                }
+            if not self._checkpoint_matches_anchor_record(checkpoint):
+                return {
+                    "status": "unknown",
+                    "effect_observed": None,
+                    "reason": "checkpoint_identity_differs_from_immutable_anchor",
                     "receipt": None,
                 }
             return copy.deepcopy(checkpoint["result"])
@@ -1159,6 +1223,16 @@ class CloudTrailManagementEventObserverAdapter:
                     "reason": "per_call_external_anchor_reverification_failed",
                     "call_id": checkpoint["call_id"],
                     "diagnostic": str(exc),
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            if not self._checkpoint_matches_anchor_record(checkpoint):
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "checkpoint_identity_differs_from_immutable_anchor",
+                    "call_id": checkpoint["call_id"],
                     "receipt": None,
                     "source_event_completeness": "not_established",
                     "negative_effect_assertions_supported": False,
