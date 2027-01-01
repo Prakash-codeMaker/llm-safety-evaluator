@@ -24,7 +24,6 @@ from .cloudtrail_anchor import (
 )
 from .cloudtrail_store import (
     CloudTrailStoreError,
-    SQLiteCloudTrailEvidenceStore,
     canonical_sha256,
 )
 from .observer_protocol import AdapterCapabilities
@@ -147,13 +146,13 @@ def _principal_arns(event: Mapping[str, Any]) -> set[str]:
 
 
 class CloudTrailManagementEventObserverAdapter:
-    """Durable positive-effect observer backed by SQLite and S3 Object Lock.
+    """Durable positive-effect observer backed by a checkpoint store and S3.
 
-    The local SQLite store provides WAL-backed crash recovery. An independent
-    S3 Object Lock COMPLIANCE bucket reserves each (account, Region, EventId)
-    and each (account, Region, run_id, call_id) for the configured retention
-    period. A completed call is returned as verified only while both external
-    claims can be read back and validated.
+    SQLite is suitable for a single host. DynamoDB conditional writes provide
+    shared multi-host checkpoints and account/Region rate-slot reservations.
+    An independent S3 Object Lock COMPLIANCE bucket reserves each
+    (account, Region, EventId) and (account, Region, run_id, call_id) for the
+    configured retention period.
     """
 
     def __init__(
@@ -161,7 +160,7 @@ class CloudTrailManagementEventObserverAdapter:
         client: Any,
         *,
         tool_bindings: Mapping[str, CloudTrailToolBinding],
-        store: SQLiteCloudTrailEvidenceStore,
+        store: Any,
         anchor: S3ObjectLockCloudTrailAnchor,
         observer_id: str,
         key_id: str,
@@ -173,8 +172,18 @@ class CloudTrailManagementEventObserverAdapter:
     ) -> None:
         if not callable(getattr(client, "lookup_events", None)):
             raise TypeError("client must expose the read-only lookup_events operation")
-        if not isinstance(store, SQLiteCloudTrailEvidenceStore):
-            raise TypeError("store must be a SQLiteCloudTrailEvidenceStore instance")
+        required_store_methods = (
+            "create_or_get_run",
+            "has_run",
+            "create_or_get_checkpoint",
+            "get_checkpoint_for_call",
+            "get_checkpoint",
+            "prepare_anchor_claim",
+            "complete_checkpoint",
+            "lookup_rate_slot",
+        )
+        if any(not callable(getattr(store, method, None)) for method in required_store_methods):
+            raise TypeError("store must implement the CloudTrail evidence checkpoint-store contract")
         if not isinstance(anchor, S3ObjectLockCloudTrailAnchor):
             raise TypeError("anchor must be an S3ObjectLockCloudTrailAnchor instance")
         if not isinstance(tool_bindings, Mapping) or not tool_bindings:
@@ -225,9 +234,18 @@ class CloudTrailManagementEventObserverAdapter:
             f"aws.cloudtrail.management_event:{tool}"
             for tool in sorted(self.tool_bindings)
         )
+        backend_id = getattr(self.store, "backend_id", "sqlite_wal")
+        if backend_id == "dynamodb_shared_control_plane":
+            checkpoint_mode = "dynamodb_conditional_shared_checkpoint"
+            rate_mode = "dynamodb_distributed_account_region_rate_reservation"
+            consistency = "regional_event_history_plus_shared_dynamodb_checkpoint_and_external_worm_claim"
+        else:
+            checkpoint_mode = "sqlite_wal_durable_checkpoint"
+            rate_mode = "sqlite_same_host_account_region_rate_lock"
+            consistency = "regional_event_history_plus_durable_local_checkpoint_and_external_worm_claim"
         return AdapterCapabilities(
             adapter_id="aws.cloudtrail.management-event",
-            adapter_version="0.2.0",
+            adapter_version="0.3.0",
             source_kind="cloud_audit",
             source_system="AWS CloudTrail Event History",
             effect_scopes=scopes,
@@ -235,12 +253,13 @@ class CloudTrailManagementEventObserverAdapter:
                 "aws_cloudtrail_lookup_events",
                 "regional_resource_name_filter",
                 "paginated_management_event_record",
-                "sqlite_wal_durable_checkpoint",
+                checkpoint_mode,
+                rate_mode,
                 "s3_object_lock_compliance_event_claim",
                 "s3_object_lock_compliance_call_claim",
                 "ed25519_observer_receipt",
             ),
-            consistency_model="regional_event_history_plus_durable_local_checkpoint_and_external_worm_claim",
+            consistency_model=consistency,
             supports_per_call_observation=True,
             supports_run_finalization=False,
             supports_negative_effect_assertions=False,
@@ -254,6 +273,8 @@ class CloudTrailManagementEventObserverAdapter:
                 "CloudTrail event delivery and visibility are eventually consistent",
                 "one exact tool/action/resource/principal binding is required for each supported tool",
                 "S3 Object Lock protects unique event and run/call claims only for the configured retention period",
+                "DynamoDB shared checkpoints and rate reservations use client UTC clocks; keep observer hosts synchronized with NTP",
+                "DynamoDB control-plane durability and rate coordination depend on the configured table, IAM policy, region and AWS availability",
                 "the S3 bucket must have Object Lock and versioning enabled with a restrictive bucket policy",
                 "a local SQLite rollback can lose local state, but cannot silently reuse an anchored event or run/call during retention",
                 "run finalization and negative-effect assertions remain unsupported",
