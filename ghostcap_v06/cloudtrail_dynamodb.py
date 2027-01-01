@@ -225,8 +225,8 @@ class DynamoDBCloudTrailEvidenceStore:
 
     @staticmethod
     def _call_key(run_id: str, call_id: str) -> dict[str, str]:
-        if not isinstance(call_id, str) or not call_id.strip() or len(call_id) > 256:
-            raise ValueError("call_id must be a non-empty identifier of at most 256 characters")
+        if not isinstance(call_id, str) or not call_id.strip() or len(call_id) > _MAX_DYNAMODB_CALL_ID_LENGTH:
+            raise ValueError(f"call_id must be a non-empty identifier of at most {_MAX_DYNAMODB_CALL_ID_LENGTH} characters")
         return {"PK": f"RUN#{run_id}", "SK": f"CALL#{call_id}"}
 
     @staticmethod
@@ -411,9 +411,100 @@ class DynamoDBCloudTrailEvidenceStore:
         query_start_time: str,
         state_before: dict[str, Any],
     ) -> dict[str, Any]:
+        """Durably enroll a call ID, then persist its checkpoint.
+
+        The run META item is the single-item serialization point shared with
+        run closure. An atomic conditional ADD records the call ID only while
+        status=active. A pre-enrolled call may finish its checkpoint write after
+        the run changes to closing; no new call ID can be enrolled then.
+        """
         call_key = self._call_key(run_id, call_id)
+        if not isinstance(checkpoint_id, str) or not checkpoint_id.strip():
+            raise ValueError("checkpoint_id must be a non-empty identifier")
+        if not isinstance(tool, str) or not tool.strip():
+            raise ValueError("tool must be a non-empty identifier")
+        if not isinstance(arguments, dict) or not isinstance(binding, dict) or not isinstance(state_before, dict):
+            raise TypeError("arguments, binding and state_before must be objects")
+
         arguments_json = canonical_json(arguments)
         binding_json = canonical_json(binding)
+        state_before_json = canonical_json(state_before)
+        expected_identity = {
+            "tool": tool,
+            "arguments_json": arguments_json,
+            "binding_json": binding_json,
+            "resource_name": resource_name,
+            "resource_arn": resource_arn,
+            "query_start_time": query_start_time,
+            "state_before_json": state_before_json,
+        }
+
+        existing = self._get(call_key)
+        if existing is not None:
+            if any(existing.get(field) != value for field, value in expected_identity.items()):
+                raise CloudTrailStoreError(
+                    "call ID already has a different durable CloudTrail checkpoint"
+                )
+            self._ensure_checkpoint_pointer(existing)
+            row = self._checkpoint_row(existing)
+            if row is None:
+                raise CloudTrailStoreError("DynamoDB checkpoint could not be read back")
+            return row
+
+        run_key = self._run_key(run_id)
+        run_item = self._get(run_key)
+        if run_item is None:
+            raise CloudTrailStoreError("CloudTrail run has not been opened")
+        run_status = run_item.get("status")
+        admitted = self._admitted_call_ids(run_item)
+
+        if call_id not in admitted:
+            if run_status != "active":
+                raise CloudTrailStoreError(
+                    "CloudTrail run is closing or closed; this call was not admitted before the close fence"
+                )
+            if len(admitted) >= _MAX_DYNAMODB_ADMITTED_CALL_IDS:
+                raise CloudTrailStoreError(
+                    "DynamoDB run has reached its bounded admitted-call capacity"
+                )
+            try:
+                # A single atomic write both checks active state and records
+                # this call ID. Closure updates this same META item, so the
+                # two operations are serialized across every observer host.
+                self.table.update_item(
+                    Key=run_key,
+                    UpdateExpression="ADD admitted_call_ids :call_ids",
+                    ConditionExpression="#status = :active",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={
+                        ":active": "active",
+                        ":call_ids": {call_id},
+                    },
+                )
+            except Exception as exc:
+                latest = self._get(run_key)
+                latest_status = latest.get("status") if latest is not None else None
+                latest_admitted = self._admitted_call_ids(latest) if latest is not None else set()
+                if call_id not in latest_admitted or latest_status not in ("active", "closing"):
+                    raise CloudTrailStoreError(
+                        "DynamoDB run admission was fenced by a concurrent close or failed"
+                    ) from exc
+                # A lost response after a committed UpdateItem is safe: the
+                # read-back proves this exact call ID was already enrolled.
+                admitted = latest_admitted
+            else:
+                latest = self._get(run_key)
+                latest_admitted = self._admitted_call_ids(latest)
+                if call_id not in latest_admitted:
+                    raise CloudTrailStoreError(
+                        "DynamoDB call admission was not durably read back"
+                    )
+                admitted = latest_admitted
+        elif run_status == "closed":
+            raise CloudTrailStoreError(
+                "CloudTrail run is closed; a missing checkpoint cannot be admitted retroactively"
+            )
+
         checkpoint = {
             **call_key,
             "checkpoint_id": checkpoint_id,
@@ -423,64 +514,29 @@ class DynamoDBCloudTrailEvidenceStore:
             "arguments_json": arguments_json,
             "binding_json": binding_json,
             "resource_name": resource_name,
-            "resource_arn": resource_arn,
             "query_start_time": query_start_time,
-            "state_before_json": canonical_json(state_before),
+            "state_before_json": state_before_json,
             "status": "pending",
         }
-        token_seed = canonical_json({
-            "run_id": run_id,
-            "call_id": call_id,
-            "checkpoint_id": checkpoint_id,
-            "tool": tool,
-            "arguments_json": arguments_json,
-            "binding_json": binding_json,
-        })
+        if resource_arn is not None:
+            checkpoint["resource_arn"] = resource_arn
         try:
-            self._transact_write(
-                [
-                    {
-                        "Update": {
-                            "Key": self._run_key(run_id),
-                            "UpdateExpression": "SET admission_token = :admission_token",
-                            "ConditionExpression": "#status = :active",
-                            "ExpressionAttributeNames": {"#status": "status"},
-                            "ExpressionAttributeValues": {
-                                ":active": "active",
-                                ":admission_token": call_id,
-                            },
-                        }
-                    },
-                    {
-                        "Put": {
-                            "Item": checkpoint,
-                            "ConditionExpression": "attribute_not_exists(PK)",
-                        }
-                    },
-                ],
-                token_seed="checkpoint-admission:" + token_seed,
+            self.table.put_item(
+                Item=checkpoint,
+                ConditionExpression="attribute_not_exists(PK)",
             )
             stored = checkpoint
-        except CloudTrailStoreError as exc:
-            # A competing identical creator may have committed first. Read it
-            # back before treating the transaction cancellation as a fence.
+        except Exception as exc:
+            if not _is_conditional_failure(exc):
+                raise CloudTrailStoreError("DynamoDB call checkpoint creation failed") from exc
             stored = self._get(call_key)
-            if stored is not None:
-                if (
-                    stored.get("tool") != tool
-                    or stored.get("arguments_json") != arguments_json
-                    or stored.get("binding_json") != binding_json
-                ):
-                    raise CloudTrailStoreError(
-                        "call ID already has a different durable CloudTrail checkpoint"
-                    ) from exc
-            else:
-                run_status = self.get_run_status(run_id)
-                if run_status != "active":
-                    raise CloudTrailStoreError(
-                        "CloudTrail run is closing or has already been closed; new calls are fenced"
-                    ) from exc
-                raise
+            if stored is None or any(
+                stored.get(field) != value for field, value in expected_identity.items()
+            ):
+                raise CloudTrailStoreError(
+                    "call ID already has a different durable CloudTrail checkpoint"
+                ) from exc
+
         self._ensure_checkpoint_pointer(stored)
         row = self._checkpoint_row(stored)
         if row is None:
