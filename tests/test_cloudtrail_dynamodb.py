@@ -297,7 +297,22 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
         self.assertEqual(recovered["receipt"], make_claim()["receipt"])
 
     def test_changed_prepared_claim_is_rejected(self):
-        self.make_prepared_claim()
+        first_receipt = {
+            "scheme": "test-observer-receipt",
+            "observer_id": "observer-a",
+            "key_id": "key-a",
+            "run_id": RUN,
+            "call_id": CALL,
+            "tool": "iam.create_role",
+            "arguments_sha256": "a" * 64,
+            "result_sha256": "b" * 64,
+            "state_before_sha256": "c" * 64,
+            "signature": "first-signature",
+        }
+        self.make_prepared_claim(receipt=first_receipt)
+        other_key_receipt = dict(first_receipt, key_id="key-b")
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_prepared_claim(receipt=other_key_receipt)
         with self.assertRaises(CloudTrailStoreError):
             self.make_prepared_claim(event_sha256="9" * 64)
 
