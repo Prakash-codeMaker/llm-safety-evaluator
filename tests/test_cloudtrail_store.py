@@ -54,6 +54,7 @@ class FakeS3ObjectLockClient:
             ),
             "mode": kwargs["ObjectLockMode"],
             "version_id": f"v{self.put_count}",
+            "etag": '"fake-etag-" + str(self.put_count) + '"',
         }
         return {"VersionId": f"v{self.put_count}"}
 
@@ -65,6 +66,7 @@ class FakeS3ObjectLockClient:
         response = {
             "Body": io.BytesIO(body),
             "VersionId": item["version_id"],
+            "ETag": item["etag"],
             "ObjectLockMode": item["mode"],
             "ObjectLockRetainUntilDate": item["retain_until"],
         }
