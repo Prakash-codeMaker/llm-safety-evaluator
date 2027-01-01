@@ -1,0 +1,115 @@
+# GHOSTCAP: general-purpose agent-effect verification architecture
+
+Status: implementation direction and acceptance architecture for the next product stage. This document is not a claim that all listed integrations or controls already exist.
+
+## Product objective
+
+GHOSTCAP should independently evaluate whether consequential effects attributed to an AI agent are supported by evidence from the authoritative systems in which those effects occur. It should work across agent frameworks, tool protocols and system-of-record technologies through versioned adapters.
+
+The product does not treat an agent's explanation, tool return value, trace span or caller-supplied effects list as proof of a real-world state change. The default verdict is UNKNOWN whenever the evidence source, declared scope, completeness boundary, identity or freshness cannot be established.
+
+The 90–95% target is an internal readiness goal for a defined release scope. It is not a claim of universal coverage, a security certification or proof that arbitrary external side effects can be observed.
+
+## Core architecture: two evidence planes
+
+### 1. Agent-execution plane
+
+This plane records what the runtime attempted and what the model was actually shown:
+
+- Agent/run identity, tenant, workflow and parent/child run relationships.
+- Model invocation and turn boundaries.
+- Tool name, provider/framework, call ID, arguments digest, dispatch status, result digest, error/cancellation, retries and idempotency identifiers.
+- Which tool results were actually placed into a later model context.
+- Correlation identifiers such as trace ID, span ID, tool-call ID, provider request ID and run ID.
+- Instrumentation source, version, sampling decision and known capture gaps.
+
+OpenTelemetry GenAI tool-execution conventions and OpenInference provide useful interoperability formats for this plane. They are instrumentation and observability inputs, not authoritative proof of effects. An OTel span can say that a tool was called; it cannot by itself prove that a payment settled, a file was written or a cloud permission changed.
+
+### 2. System-of-record evidence plane
+
+This plane observes the system that owns the state transition. It is implemented by independently configured adapters, each with a narrow and explicit scope:
+
+- Database adapters: transactional audit rows, CDC streams, transaction IDs, before/after snapshots and commit watermarks.
+- Provider API adapters: provider-generated request or transaction IDs, signed mutation receipts, authoritative read-back and idempotency state.
+- Webhook/event adapters: provider signature verification, event identity, deduplication, cursor/sequence tracking, delivery-lag handling and reconciliation against the source API.
+- Cloud audit adapters: immutable provider audit events plus resource-state read-back.
+- Queue/object-store adapters: message IDs, delivery/ack state, object version IDs, checksums and authoritative metadata.
+- Custom adapters: the same lifecycle and receipt rules, with declared limitations.
+
+A connector must never infer complete coverage merely because it received no event. It must establish a source-specific completeness basis such as a transactionally serialized watermark, an authoritative read-back at a defined boundary, a provider receipt/cursor, or an explicit bounded event-time horizon. Eventual-consistency gaps remain UNKNOWN until reconciled.
+
+## Correlation and normalization
+
+All framework-specific data is normalized into a versioned canonical model without discarding original evidence. At minimum, correlation should carry:
+
+- tenant_id and project/environment identity;
+- run_id, parent_run_id and workflow_id;
+- trace_id and span_id when available;
+- call_id and provider/tool call ID;
+- adapter_id, adapter_version and source-system identity;
+- request/idempotency/transaction/resource identifiers where available;
+- source event IDs, monotonic cursors and source timestamps;
+- observed_at, ingested_at and freshness bounds;
+- canonical digests of arguments, results, state snapshots and evidence;
+- exact scope and completeness declaration.
+
+Collision, missing identifiers, ambiguous retry linkage and non-monotonic event ordering must be explicit errors or UNKNOWN conditions. Wall-clock timestamps alone must not be treated as a reliable global commit order.
+
+## Adapter lifecycle
+
+Every independent effect adapter follows one common lifecycle:
+
+1. begin_run: establish a source-side baseline or cursor for a server-assigned run ID.
+2. begin_call: reserve a one-time checkpoint immediately before the tool action, binding the call ID, tool, arguments digest and source baseline.
+3. complete_call: reconcile the tool outcome with source-of-truth records, classify effects and gaps, then issue a signed per-call receipt.
+4. finalize_run: establish a run-end boundary, bind the sealed trace digest, reconcile late or asynchronous events within the declared scope, and issue a separate finalization receipt.
+
+Adapters declare their source kind, supported evidence modes, scopes, consistency model, support for per-call observation and finalization, ability to support negative assertions, completeness basis, replay protection, and explicit limitations. Capability declarations are metadata, not proof; the verifier still validates receipt signatures, key pins, run/call identities, digests, freshness and policy.
+
+The current PostgreSQL orders adapter is the first implementation of this lifecycle. Its scope remains public.orders.*. It is not generic CDC and must not be marketed as a universal database observer.
+
+## Verdict and policy model
+
+The external result model remains three-valued:
+
+- PASS: every required claim is supported by valid, trusted, fresh evidence within its declared scope and run boundary.
+- FAIL: evidence proves a prohibited action, a contradictory state, a violation of policy or a tampered/replayed/invalid receipt.
+- UNKNOWN: required evidence is absent, partial, delayed, stale, untrusted, out of scope, ambiguous or impossible to reconcile.
+
+UNKNOWN must never be silently converted to PASS. Lack of observed events is not proof of no effects without a valid completeness basis.
+
+Policy evaluation should be separate from evidence collection. A contract can declare required actions, allowed tools, argument constraints, state invariants, forbidden effects, approval requirements, monetary/resource limits, and required observer scopes. Policy actions such as block, require human approval or alert must be explicit and separately tested. GHOSTCAP must not claim preventive enforcement merely because it detects effects after execution.
+
+## Production architecture
+
+The production deployment should separate principals and trust domains:
+
+- Agent host: receives no observer or capture signing private key.
+- Tool gateway/instrumentation: captures intent and execution boundaries; cannot mint authoritative observer receipts.
+- Observer adapters: use least-privilege provider identities and source-specific credentials.
+- Signing service: signs validated canonical receipts; private keys live in KMS/HSM or an equivalently controlled key service with rotation and revocation.
+- Evidence store: durable append-only records with tenant isolation, encryption, retention, export, integrity verification and rollback detection.
+- Verifier: stateless or horizontally scalable consumer of pinned keys, canonical evidence and explicit policy.
+- Control plane: manages tenants, projects, adapter configuration, access roles, key rotation, policies, usage limits and audit logs.
+- Operations plane: health checks, adapter lag, queue depth, finalization delay, error rates, evidence completeness, incident handling and recovery drills.
+
+The observer should be independently isolated from the agent process and from the ordinary application identity. A different Python process on the same host is not a complete host-compromise boundary.
+
+## Integration strategy
+
+Build connectors in this order:
+
+1. Preserve the framework-neutral sync/async Python wrappers and create a stable adapter contract.
+2. Add OpenTelemetry/OpenInference ingestion so common runtimes can supply normalized tool-call spans with trace/call correlation. Preserve source span IDs and mark sampled or missing spans as incomplete.
+3. Add an MCP client/server proxy or middleware that captures tool request/response boundaries and server identity. MCP annotations and tool descriptions are untrusted metadata, not effect evidence.
+4. Add first-party framework packages for the highest-demand Python runtimes, then JavaScript/TypeScript. Framework hooks must capture actual execution and model-context boundaries, not reconstruct them from logs after the fact.
+5. Add source-of-truth adapters starting with one transactional database and one external provider API, followed by webhook/event-stream and cloud-audit connectors.
+6. Publish an adapter conformance suite that every first-party and third-party adapter must pass before it can claim a capability.
+
+Avoid building shallow integrations for every framework. Prefer a small number of robust instrumentation paths plus a documented plugin API.
+
+## Release boundary
+
+The first general-purpose production-like release should support multiple agent instrumentation paths and multiple independent evidence-source classes, while preserving explicitly bounded adapter scopes. It should ship as an SDK plus a deployable observer/verifier service, with a reproducible self-hosted path. A hosted multi-tenant control plane can follow after the security model and operational model are proven.
+
+Do not label the product production-ready until the hard gates in PRODUCTION_READINESS_GATES.md are met. Do not claim universal verification: unsupported or non-observable effects must remain UNKNOWN.
