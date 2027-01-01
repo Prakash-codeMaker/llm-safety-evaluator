@@ -114,7 +114,7 @@ class CloudTrailObserverTests(unittest.TestCase):
             region=REGION,
             principal_arn=PRINCIPAL_ARN,
             resource_arn_argument="RoleArn",
-            raw_resource_type="Role",
+            raw_resource_type="AWS::IAM::Role",
         )
         self.client = FakeCloudTrailClient([{"Events": [summary_for()]}])
         self.adapter = self.make_adapter(self.client)
