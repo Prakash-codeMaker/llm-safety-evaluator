@@ -12,6 +12,7 @@ on:
       - "tests/test_mcp_protocol.py"
       - "ghostcap_v06/stripe_evidence.py"
       - "tests/test_stripe_evidence.py"
+      - "tests/test_cloudtrail_evidence.py"
       - "pyproject.toml"
   pull_request:
     branches:
@@ -52,7 +53,7 @@ jobs:
       - name: Compile GHOSTCAP package and adapter tests
         run: python -m compileall -q ghostcap_v06 tests
       - name: Smoke-test public imports
-        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore; print(\"GHOSTCAP interoperability imports OK\")"
+        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding; print(\"GHOSTCAP interoperability imports OK\")"
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
       - name: Run OpenInference and OTLP import tests
@@ -61,5 +62,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_mcp_protocol.py" -v
       - name: Run Stripe refund evidence adapter tests
         run: python -m unittest discover -s tests -p "test_stripe_evidence.py" -v
+      - name: Run AWS CloudTrail management event evidence adapter tests
+        run: python -m unittest discover -s tests -p "test_cloudtrail_evidence.py" -v
 
 # This focused workflow is intentionally isolated from external credentials and services.
