@@ -339,3 +339,8 @@ The workflow is now available on `main`. To run it:
 5. After the run, download the `ghostcap-v06-live-model-evaluation` artifact from that workflow run. It is retained for 14 days.
 
 The workflow refuses runs from branches other than `main`, requires explicit snapshot confirmation, reads `OPENAI_API_KEY` only from GitHub Actions secrets, and never prints the secret. The workflow is OpenAI-key configured; a different provider requires a deliberate workflow change to map its own LiteLLM credential variable. The report is synthetic-task evidence from a small pilot, not a representative benchmark or safety certification.
+
+
+### Transactional system-of-record effect stores
+
+GHOSTCAP includes PostgreSQL and SQLite transactional effect-store adapters with independent authorization-witness verification, business idempotency and Ed25519 system-of-record receipts. See `docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md` for their operating constraints and deployment requirements.
