@@ -150,6 +150,12 @@ class DynamoDBCloudTrailEvidenceStore:
         if not callable(getattr(table, "query", None)):
             raise TypeError("table must expose the DynamoDB Query operation")
         self.table = table
+        transaction_client = getattr(getattr(table, "meta", None), "client", None)
+        if transaction_client is None and callable(getattr(table, "transact_write_items", None)):
+            transaction_client = table
+        self.supports_atomic_run_close = callable(
+            getattr(transaction_client, "transact_write_items", None)
+        ) and callable(getattr(table, "query", None))
         self.rate_limit_wait_seconds = float(rate_limit_wait_seconds)
         self.rate_limit_clock_skew_margin_seconds = float(rate_limit_clock_skew_margin_seconds)
         self._clock = clock or time.time
