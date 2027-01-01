@@ -48,6 +48,27 @@ class FakeObserverAdapter:
 
 
 class ObserverProtocolTests(unittest.TestCase):
+    def test_observer_ledger_closure_is_independent_of_source_finalization(self):
+        capabilities = AdapterCapabilities(
+            adapter_id="test.cloud-audit",
+            adapter_version="1",
+            source_kind="cloud_audit",
+            source_system="Example Audit Stream",
+            effect_scopes=("audit.management_event",),
+            evidence_modes=("signed_call_claim", "trace_bound_observer_ledger_close"),
+            consistency_model="eventually_consistent_positive_observation",
+            supports_per_call_observation=True,
+            supports_run_finalization=False,
+            supports_observer_ledger_closure=True,
+            supports_negative_effect_assertions=False,
+            supports_replay_protection=True,
+            completeness_basis=(),
+            limitations=("observer-ledger closure is not a source-side event watermark",),
+        )
+        self.assertTrue(capabilities.supports_observer_ledger_closure)
+        self.assertFalse(capabilities.supports_run_finalization)
+        self.assertFalse(capabilities.supports_negative_effect_assertions)
+
     def test_negative_assertions_require_complete_scope_and_finalization(self):
         with self.assertRaisesRegex(ValueError, "run finalization"):
             AdapterCapabilities(
