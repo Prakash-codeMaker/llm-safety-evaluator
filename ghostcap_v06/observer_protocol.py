@@ -60,11 +60,11 @@ class AdapterCapabilities:
     consistency_model: str
     supports_per_call_observation: bool
     supports_run_finalization: bool
-    supports_observer_ledger_closure: bool = False
     supports_negative_effect_assertions: bool = False
     supports_replay_protection: bool = False
     completeness_basis: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
+    supports_observer_ledger_closure: bool = False
 
     def __post_init__(self) -> None:
         for field in ("adapter_id", "adapter_version", "source_system", "consistency_model"):
