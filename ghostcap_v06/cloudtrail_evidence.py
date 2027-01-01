@@ -573,8 +573,9 @@ class CloudTrailManagementEventObserverAdapter:
             return False
         if event.get("errorCode") not in (None, "") or event.get("errorMessage") not in (None, ""):
             return False
-        category = event.get("eventCategory")
-        if category is not None and category != "Management":
+        # CloudTrail eventCategory is required on current event records;
+        # missing metadata must not be inferred to mean a management event.
+        if event.get("eventCategory") != "Management":
             return False
         if binding.principal_arn not in _principal_arns(event):
             return False
