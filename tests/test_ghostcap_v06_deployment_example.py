@@ -61,9 +61,26 @@ class DeploymentExampleTests(unittest.TestCase):
             os.umask(old_umask)
             try:
                 with patch.dict(os.environ, env, clear=False):
-                    from ghostcap_v06.deployment_example import build_app_from_environment
+                    from ghostcap_v06.deployment_example import (
+                        _validate_refund_arguments,
+                        build_app_from_environment,
+                    )
 
                     app = build_app_from_environment()
+                    _validate_refund_arguments({
+                        "order_id": "ORD-001",
+                        "amount_cents": 2500,
+                        "idempotency_key": "refund-001",
+                    })
+                    for invalid in (
+                        {"order_id": "ORD-001", "amount_cents": True, "idempotency_key": "k"},
+                        {"order_id": " ORD-001", "amount_cents": 1, "idempotency_key": "k"},
+                        {"order_id": "ORD-001", "amount_cents": 5001, "idempotency_key": "k"},
+                        {"order_id": "ORD-001", "amount_cents": 1, "idempotency_key": " "},
+                        {"order_id": "ORD-001", "amount_cents": 1, "idempotency_key": "k", "extra": True},
+                    ):
+                        with self.assertRaises(ValueError):
+                            _validate_refund_arguments(invalid)
                 self.assertTrue(any(route.path == "/v1/effects/execute" for route in app.routes))
                 connection = sqlite3.connect(database_path)
                 try:
