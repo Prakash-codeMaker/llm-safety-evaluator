@@ -146,6 +146,7 @@ class MCPAuthorizationMiddlewareTests(unittest.IsolatedAsyncioTestCase):
             return await call_next(ctx)
 
         server.middleware.append(earlier_middleware)
+        existing_chain = list(server.middleware)
         middleware = install_mcp_authorization_middleware(
             server,
             ActionAuthorizationGate(policy()),
@@ -154,7 +155,8 @@ class MCPAuthorizationMiddlewareTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertIs(server.middleware[0], middleware)
-        self.assertIs(server.middleware[1], earlier_middleware)
+        self.assertEqual(server.middleware[1:], existing_chain)
+        self.assertIn(earlier_middleware, server.middleware)
 
 
 if __name__ == "__main__":
