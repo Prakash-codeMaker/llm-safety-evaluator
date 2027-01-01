@@ -301,3 +301,75 @@ class S3ObjectLockCloudTrailAnchor:
                         "external S3 anchor proof metadata differs from the current locked object"
                     )
         return True
+
+
+    @staticmethod
+    def _run_finalization_key(record: Mapping[str, Any], prefix: str) -> str:
+        run_id = record.get("run_id")
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 256:
+            raise CloudTrailAnchorError("run-finalization claim requires a bounded run_id")
+        return f"{prefix}/runs/{_key_digest(run_id)}.json"
+
+    def claim_run_finalization(self, record: Mapping[str, Any]) -> dict[str, Any]:
+        """Anchor one trace-bound observer-ledger closure using a third WORM object.
+
+        This claim protects the observer's exact closed call ledger. It does
+        not assert that CloudTrail delivered every AWS event or support
+        negative-effect claims.
+        """
+        if not isinstance(record, Mapping):
+            raise TypeError("run-finalization record must be a mapping")
+        for field in ("trace_sha256", "trace_call_manifest_sha256"):
+            value = record.get(field)
+            if not isinstance(value, str) or not _SHA256.fullmatch(value):
+                raise CloudTrailAnchorError(f"{field} must be a lowercase SHA-256 digest")
+        if not isinstance(record.get("receipt"), Mapping):
+            raise CloudTrailAnchorError("run-finalization claim must contain its signed receipt")
+        if not isinstance(record.get("state_snapshot"), Mapping):
+            raise CloudTrailAnchorError("run-finalization claim must contain its observer state snapshot")
+
+        normalized = dict(record)
+        normalized["schema"] = "ghostcap-cloudtrail-observer-ledger-close-v1"
+        body = _canonical_json(normalized)
+        if len(body) > self.max_claim_bytes:
+            raise CloudTrailAnchorError("run-finalization claim exceeds the configured size limit")
+        key = self._run_finalization_key(normalized, self.prefix)
+        stored = self._write_once(key, body)
+        return {
+            "anchor_type": "s3_object_lock_compliance_run_finalization",
+            "namespace": self.namespace,
+            "claim_sha256": _sha256_bytes(body),
+            "run_object": stored,
+        }
+
+    def verify_run_finalization(
+        self,
+        record: Mapping[str, Any],
+        proof: Mapping[str, Any],
+    ) -> bool:
+        """Re-read and verify the exact immutable observer-ledger close object."""
+        if not isinstance(record, Mapping) or not isinstance(proof, Mapping):
+            raise CloudTrailAnchorError("run-finalization verification arguments are invalid")
+        normalized = dict(record)
+        normalized["schema"] = "ghostcap-cloudtrail-observer-ledger-close-v1"
+        body = _canonical_json(normalized)
+        if len(body) > self.max_claim_bytes:
+            raise CloudTrailAnchorError("run-finalization claim exceeds the configured size limit")
+        key = self._run_finalization_key(normalized, self.prefix)
+        if (
+            proof.get("anchor_type") != "s3_object_lock_compliance_run_finalization"
+            or proof.get("namespace") != self.namespace
+            or proof.get("claim_sha256") != _sha256_bytes(body)
+            or not isinstance(proof.get("run_object"), Mapping)
+            or proof["run_object"].get("key") != key
+        ):
+            raise CloudTrailAnchorError("run-finalization anchor proof does not identify this exact claim")
+
+        stored = self._read_locked_object(key)
+        if stored["body"] != body:
+            raise CloudTrailAnchorConflict("external S3 run-finalization claim differs from local evidence")
+        recorded = proof["run_object"]
+        for field in ("version_id", "etag", "retain_until", "object_lock_mode"):
+            if recorded.get(field) != stored.get(field):
+                raise CloudTrailAnchorConflict("run-finalization anchor metadata differs from the locked object")
+        return True
