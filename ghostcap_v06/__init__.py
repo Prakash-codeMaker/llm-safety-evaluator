@@ -11,6 +11,12 @@ from .openinference import (
     UnmatchedModelToolCall,
     import_openinference_spans,
 )
+from .cloudtrail_anchor import (
+    CloudTrailAnchorConflict,
+    CloudTrailAnchorError,
+    S3ObjectLockCloudTrailAnchor,
+)
+from .cloudtrail_store import CloudTrailStoreError, SQLiteCloudTrailEvidenceStore
 from .cloudtrail_evidence import (
     CloudTrailEvidenceError,
     CloudTrailManagementEventObserverAdapter,
@@ -61,6 +67,11 @@ __all__ = [
     "SQLiteStripeEvidenceStore",
     "StripeStoreError",
     "CloudTrailEvidenceError",
+    "CloudTrailAnchorConflict",
+    "CloudTrailAnchorError",
+    "S3ObjectLockCloudTrailAnchor",
+    "CloudTrailStoreError",
+    "SQLiteCloudTrailEvidenceStore",
     "CloudTrailManagementEventObserverAdapter",
     "CloudTrailToolBinding",
     "StripeEvidenceError",
