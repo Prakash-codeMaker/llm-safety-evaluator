@@ -1,0 +1,501 @@
+"""Integration tests against the AWS DynamoDB Local service.
+
+These tests use boto3 and the actual DynamoDB HTTP API against the official
+Amazon DynamoDB Local container. They do not contact or mutate AWS accounts.
+Set DYNAMODB_ENDPOINT_URL to enable them.
+"""
+from __future__ import annotations
+
+import copy
+import io
+import json
+import os
+import threading
+import time
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import boto3
+from botocore.config import Config
+
+from ghostcap_v06.cloudtrail_anchor import S3ObjectLockCloudTrailAnchor
+from ghostcap_v06.cloudtrail_dynamodb import DynamoDBCloudTrailEvidenceStore
+from ghostcap_v06.cloudtrail_evidence import (
+    CloudTrailManagementEventObserverAdapter,
+    CloudTrailToolBinding,
+)
+from ghostcap_v06.cloudtrail_store import CloudTrailStoreError
+
+
+ACCOUNT = "123456789012"
+REGION = "us-east-1"
+PRINCIPAL = "arn:aws:iam::123456789012:role/ghostcap-observer"
+
+
+class FakeCloudTrailClient:
+    def __init__(self, event_summary, *, region=REGION):
+        self.event_summary = copy.deepcopy(event_summary)
+        self.meta = SimpleNamespace(region_name=region)
+        self.requests = []
+
+    def lookup_events(self, **kwargs):
+        self.requests.append(copy.deepcopy(kwargs))
+        return {"Events": [copy.deepcopy(self.event_summary)]}
+
+
+class FakeS3ObjectLockClient:
+    """Local deterministic S3 anchor double; no AWS S3 endpoint is used."""
+
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, **kwargs):
+        identity = (kwargs["Bucket"], kwargs["Key"])
+        if kwargs.get("IfNoneMatch") != "*" or kwargs.get("ObjectLockMode") != "COMPLIANCE":
+            raise AssertionError("S3 claims must use conditional COMPLIANCE writes")
+        if identity in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        self.objects[identity] = {
+            "body": bytes(kwargs["Body"]),
+            "mode": kwargs["ObjectLockMode"],
+            "retain_until": kwargs["ObjectLockRetainUntilDate"],
+            "version_id": f"version-{len(self.objects) + 1}",
+            "etag": '"local-etag"',
+        }
+        return {"VersionId": self.objects[identity]["version_id"]}
+
+    def get_object(self, *, Bucket, Key):
+        item = self.objects.get((Bucket, Key))
+        if item is None:
+            raise RuntimeError("NoSuchKey")
+        return {
+            "Body": io.BytesIO(item["body"]),
+            "ObjectLockMode": item["mode"],
+            "ObjectLockRetainUntilDate": item["retain_until"],
+            "VersionId": item["version_id"],
+            "ETag": item["etag"],
+        }
+
+
+class FailOnceAfterEventReservationTable:
+    """Inject a single checkpoint-update failure after a real event PutItem."""
+
+    def __init__(self, table):
+        self.table = table
+        self.failed = False
+
+    def get_item(self, **kwargs):
+        return self.table.get_item(**kwargs)
+
+    def put_item(self, **kwargs):
+        return self.table.put_item(**kwargs)
+
+    def scan(self, **kwargs):
+        return self.table.scan(**kwargs)
+
+    def update_item(self, **kwargs):
+        if not self.failed and "SET #status = :anchoring" in kwargs.get("UpdateExpression", ""):
+            self.failed = True
+            raise RuntimeError("simulated worker crash after event reservation")
+        return self.table.update_item(**kwargs)
+
+
+class DynamoDBLocalIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.endpoint = os.environ.get("DYNAMODB_ENDPOINT_URL")
+        if not cls.endpoint:
+            raise unittest.SkipTest("DYNAMODB_ENDPOINT_URL is not configured")
+
+        config = Config(
+            connect_timeout=2,
+            read_timeout=3,
+            retries={"max_attempts": 1, "mode": "standard"},
+        )
+        cls.client = boto3.client(
+            "dynamodb",
+            region_name=REGION,
+            endpoint_url=cls.endpoint,
+            aws_access_key_id="local-testing-only",
+            aws_secret_access_key="local-testing-only",
+            config=config,
+        )
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                cls.client.list_tables()
+                break
+            except Exception:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
+
+        cls.table_name = "ghostcap-local-" + uuid.uuid4().hex[:12]
+        cls.client.create_table(
+            TableName=cls.table_name,
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        waiter_deadline = time.monotonic() + 30
+        while True:
+            status = cls.client.describe_table(TableName=cls.table_name)["Table"]["TableStatus"]
+            if status == "ACTIVE":
+                break
+            if time.monotonic() >= waiter_deadline:
+                raise RuntimeError("DynamoDB Local table did not become ACTIVE")
+            time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "client", None) is not None and getattr(cls, "table_name", None):
+            try:
+                cls.client.delete_table(TableName=cls.table_name)
+            except Exception:
+                pass
+
+    @classmethod
+    def make_table(cls):
+        resource = boto3.resource(
+            "dynamodb",
+            region_name=REGION,
+            endpoint_url=cls.endpoint,
+            aws_access_key_id="local-testing-only",
+            aws_secret_access_key="local-testing-only",
+            config=Config(
+                connect_timeout=2,
+                read_timeout=3,
+                retries={"max_attempts": 1, "mode": "standard"},
+            ),
+        )
+        return resource.Table(cls.table_name)
+
+    @classmethod
+    def make_store(cls, table=None, **kwargs):
+        return DynamoDBCloudTrailEvidenceStore(
+            table or cls.make_table(),
+            rate_limit_wait_seconds=20,
+            **kwargs,
+        )
+
+    def make_checkpoint(
+        self,
+        store,
+        *,
+        run_id,
+        call_id,
+        checkpoint_id,
+        arguments=None,
+        binding=None,
+    ):
+        arguments = arguments or {"RoleName": "integration-role"}
+        binding = binding or {
+            "tool": "iam.create_role",
+            "event_source": "iam.amazonaws.com",
+            "event_name": "CreateRole",
+            "resource_type": "Role",
+            "resource_argument": "RoleName",
+            "account_id": ACCOUNT,
+            "region": REGION,
+            "principal_arn": PRINCIPAL,
+        }
+        store.create_or_get_run(run_id)
+        return store.create_or_get_checkpoint(
+            checkpoint_id=checkpoint_id,
+            run_id=run_id,
+            call_id=call_id,
+            tool="iam.create_role",
+            arguments=arguments,
+            binding=binding,
+            resource_name=arguments["RoleName"],
+            resource_arn=None,
+            query_start_time="2027-01-01T00:00:00+00:00",
+            state_before={"source": "dynamodb-local-integration"},
+        )
+
+    def make_prepared_claim(
+        self,
+        store,
+        checkpoint_id,
+        *,
+        run_id,
+        call_id,
+        event_id="local-event-1",
+    ):
+        record = {
+            "account_id": ACCOUNT,
+            "region": REGION,
+            "event_id": event_id,
+            "event_sha256": "1" * 64,
+            "request_id": "request-local-1",
+            "run_id": run_id,
+            "call_id": call_id,
+            "tool": "iam.create_role",
+            "call_event_sha256": "2" * 64,
+            "result_event_sha256": "3" * 64,
+            "receipt": {"scheme": "test", "signature": "local"},
+            "result": {"status": "verified_effect"},
+        }
+        return store.prepare_anchor_claim(
+            checkpoint_id=checkpoint_id,
+            account_id=record["account_id"],
+            region=record["region"],
+            event_id=record["event_id"],
+            event_sha256=record["event_sha256"],
+            request_id=record["request_id"],
+            call_event_sha256=record["call_event_sha256"],
+            result_event_sha256=record["result_event_sha256"],
+            anchor_record=record,
+            receipt=record["receipt"],
+            result=record["result"],
+        )
+
+    def test_conditional_checkpoint_creation_and_readback_use_real_dynamodb_api(self):
+        store = self.make_store()
+        run_id = "local-run-" + uuid.uuid4().hex
+        first = self.make_checkpoint(
+            store,
+            run_id=run_id,
+            call_id="call-1",
+            checkpoint_id="checkpoint-first",
+        )
+        second = self.make_checkpoint(
+            self.make_store(),
+            run_id=run_id,
+            call_id="call-1",
+            checkpoint_id="checkpoint-generated-again",
+        )
+        self.assertEqual(first["checkpoint_id"], second["checkpoint_id"])
+        self.assertEqual(second["status"], "pending")
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_checkpoint(
+                self.make_store(),
+                run_id=run_id,
+                call_id="call-1",
+                checkpoint_id="checkpoint-conflicting",
+                arguments={"RoleName": "different-role"},
+            )
+
+    def test_competing_clients_reserve_one_checkpoint_for_same_run_and_call(self):
+        run_id = "local-race-run-" + uuid.uuid4().hex
+        self.make_store().create_or_get_run(run_id)
+        barrier = threading.Barrier(8)
+
+        def worker(index):
+            store = self.make_store()
+            barrier.wait(timeout=10)
+            row = self.make_checkpoint(
+                store,
+                run_id=run_id,
+                call_id="same-call",
+                checkpoint_id=f"candidate-{index}",
+            )
+            return row["checkpoint_id"]
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            outcomes = list(executor.map(worker, range(8)))
+        self.assertEqual(len(set(outcomes)), 1)
+        stored = self.make_store().get_checkpoint_for_call(run_id, "same-call")
+        self.assertEqual(stored["checkpoint_id"], outcomes[0])
+
+    def test_competing_clients_cannot_reserve_same_event_for_different_calls(self):
+        store = self.make_store()
+        first_run = "event-race-a-" + uuid.uuid4().hex
+        second_run = "event-race-b-" + uuid.uuid4().hex
+        first = self.make_checkpoint(
+            store,
+            run_id=first_run,
+            call_id="call-a",
+            checkpoint_id="checkpoint-a",
+        )
+        second = self.make_checkpoint(
+            store,
+            run_id=second_run,
+            call_id="call-b",
+            checkpoint_id="checkpoint-b",
+        )
+        barrier = threading.Barrier(2)
+
+        def worker(checkpoint, run_id, call_id):
+            local_store = self.make_store()
+            barrier.wait(timeout=10)
+            try:
+                self.make_prepared_claim(
+                    local_store,
+                    checkpoint["checkpoint_id"],
+                    run_id=run_id,
+                    call_id=call_id,
+                    event_id="one-shared-event",
+                )
+                return "ok"
+            except CloudTrailStoreError:
+                return "conflict"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(
+                lambda args: worker(*args),
+                [
+                    (first, first_run, "call-a"),
+                    (second, second_run, "call-b"),
+                ],
+            ))
+        self.assertCountEqual(outcomes, ["ok", "conflict"])
+
+    def test_exact_retry_recovers_after_real_event_reservation(self):
+        run_id = "local-recovery-" + uuid.uuid4().hex
+        row = self.make_checkpoint(
+            self.make_store(),
+            run_id=run_id,
+            call_id="call-1",
+            checkpoint_id="recovery-checkpoint",
+        )
+        proxy = FailOnceAfterEventReservationTable(self.make_table())
+        failing_store = self.make_store(table=proxy)
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_prepared_claim(
+                failing_store,
+                row["checkpoint_id"],
+                run_id=run_id,
+                call_id="call-1",
+                event_id="reserved-before-failure",
+            )
+        self.assertEqual(
+            self.make_store().get_checkpoint(row["checkpoint_id"])["status"],
+            "pending",
+        )
+        recovered = self.make_prepared_claim(
+            self.make_store(),
+            row["checkpoint_id"],
+            run_id=run_id,
+            call_id="call-1",
+            event_id="reserved-before-failure",
+        )
+        self.assertEqual(recovered["status"], "anchoring")
+
+    def test_distributed_rate_reservations_are_atomic_across_boto_clients(self):
+        barrier = threading.Barrier(6)
+
+        def worker(_index):
+            store = self.make_store()
+            barrier.wait(timeout=10)
+            with store.lookup_rate_slot(
+                account_id=ACCOUNT,
+                region=REGION,
+                min_interval_seconds=0.02,
+            ) as reserved_at:
+                return reserved_at
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            reservations = sorted(executor.map(worker, range(6)))
+        self.assertEqual(len(reservations), 6)
+        gaps = [
+            reservations[index + 1] - reservations[index]
+            for index in range(len(reservations) - 1)
+        ]
+        # 20ms requested interval plus 100ms default clock-skew margin.
+        self.assertTrue(all(gap >= 0.10 - 0.01 for gap in gaps), gaps)
+
+    def test_complete_cloudtrail_effect_uses_real_dynamodb_and_s3_claim_protocol(self):
+        now = datetime.now(timezone.utc)
+        run_id = "local-adapter-run-" + uuid.uuid4().hex
+        call_id = "local-adapter-call"
+        role_name = "ghostcap-local-integration-role"
+        event = {
+            "eventVersion": "1.09",
+            "eventTime": now.isoformat().replace("+00:00", "Z"),
+            "eventSource": "iam.amazonaws.com",
+            "eventName": "CreateRole",
+            "awsRegion": REGION,
+            "userIdentity": {
+                "type": "AssumedRole",
+                "arn": "arn:aws:sts::123456789012:assumed-role/ghostcap-observer/local",
+                "sessionContext": {"sessionIssuer": {"arn": PRINCIPAL}},
+            },
+            "requestParameters": {"roleName": role_name},
+            "responseElements": {"role": {"roleName": role_name}},
+            "requestID": "local-request-id",
+            "eventID": "local-event-id-" + uuid.uuid4().hex,
+            "readOnly": "false",
+            "eventType": "AwsApiCall",
+            "managementEvent": True,
+            "recipientAccountId": ACCOUNT,
+            "eventCategory": "Management",
+        }
+        summary = {
+            "EventId": event["eventID"],
+            "EventName": "CreateRole",
+            "EventSource": "iam.amazonaws.com",
+            "EventTime": now,
+            "Resources": [{"ResourceType": "Role", "ResourceName": role_name}],
+            "CloudTrailEvent": json.dumps(event),
+        }
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn=PRINCIPAL,
+        )
+        s3_client = FakeS3ObjectLockClient()
+        anchor = S3ObjectLockCloudTrailAnchor(
+            s3_client,
+            bucket="ghostcap-dynamodb-local-anchor",
+            namespace="integration",
+            retention_days=30,
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient(summary),
+            tool_bindings={binding.tool: binding},
+            store=self.make_store(),
+            anchor=anchor,
+            observer_id="dynamodb-local-integration",
+            key_id="test-key",
+            signer=lambda _payload: b"s" * 64,
+            clock=lambda: now,
+            page_delay_seconds=0,
+        )
+        adapter.begin_run(run_id=run_id)
+        checkpoint = adapter.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool=binding.tool,
+            arguments={"RoleName": role_name},
+        )
+        result = adapter.complete_call(
+            checkpoint_id=checkpoint["checkpoint_id"],
+            call_event={
+                "call_id": call_id,
+                "tool": binding.tool,
+                "arguments": {"RoleName": role_name},
+                "state_before": checkpoint["state_before"],
+            },
+            result_event={
+                "ok": True,
+                "result": {
+                    "role_name": role_name,
+                    "ResponseMetadata": {"RequestId": "local-request-id"},
+                },
+            },
+        )
+        self.assertEqual(result["status"], "verified_effect")
+        self.assertTrue(result["effect_observed"])
+        self.assertEqual(len(s3_client.objects), 2)
+        persisted = self.make_store().get_checkpoint(checkpoint["checkpoint_id"])
+        self.assertEqual(persisted["status"], "completed")
+        self.assertEqual(persisted["event_id"], event["eventID"])
+
+
+if __name__ == "__main__":
+    unittest.main()
