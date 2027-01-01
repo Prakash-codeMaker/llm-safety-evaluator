@@ -437,6 +437,9 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
             result=result,
         )
         self.assertEqual(completed["status"], "completed")
+        replayed_prepare = self.make_prepared_claim()
+        self.assertEqual(replayed_prepare["status"], "completed")
+        self.assertEqual(replayed_prepare["result"], result)
         self.assertEqual(
             self.store.complete_checkpoint(
                 checkpoint_id="checkpoint-1",
