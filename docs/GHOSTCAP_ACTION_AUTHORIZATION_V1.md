@@ -266,6 +266,24 @@ authentication process is correct. The source service must enforce authorization
 before signing. Clock synchronization, key rotation/revocation, issuer availability,
 and external anti-rollback anchoring remain deployment responsibilities.
 
+## PostgreSQL-backed source-context issuer
+
+The reference issuer in ghostcap_v06/postgres_context_issuer.py runs as a separate source-authority service. Its HTTP endpoint accepts only run_id, tool, and arguments; it rejects principal or tenant fields in the caller's JSON. A mandatory identity_resolver must authenticate a signed user credential or mTLS identity and return AuthenticatedSourceIdentity. That independently resolved identity is used for both the source lookup and signed attestation.
+
+The operator supplies one fixed SQL SELECT at service startup. The issuer executes it in a PostgreSQL BEGIN READ ONLY transaction with a bounded statement timeout. Agent arguments are bound as parameters such as %(arg_order_id)s; authenticated values use %(principal_id)s, %(tenant_id)s, %(run_id)s, and %(tool)s. The query selects only the columns intended for policy evaluation, rejects zero or multiple matching rows, and signs only those fields. Use a dedicated TLS PostgreSQL role with SELECT-only access to schema-qualified, narrow views; query text, DSN and private keys are service configuration, never agent input.
+
+Install with pip install .[postgres-context-issuer] or pip install -r requirements-postgres-context-issuer.txt. Keep the source issuer private key and database credentials in its own secret manager. Its audience and policy digest must match the witness ID and pinned policy bundle. Example operator-owned SQL:
+
+    SELECT order_id, customer_id
+    FROM support_authorized_orders
+    WHERE order_id = %(arg_order_id)s
+      AND tenant_id = %(tenant_id)s
+      AND principal_id = %(principal_id)s
+
+Use PostgresContextIssuerClient as the trusted-context provider. Prefer an authorization-header provider that retrieves an already authenticated per-request credential from the host session; do not mint credentials from principal/tenant strings passed to the provider.
+
+The identity resolver is an explicit integration seam: this package does not pretend to implement your identity provider. It must verify credentials cryptographically or through the host's trusted mTLS boundary, and must not derive identity from request JSON, agent arguments, or an unverified header. The source issuer and witness should use separate credentials, hosts/processes and signing keys. Context returned to the runtime and witness is transient request evidence; configure ingress, tracing and logs not to capture request bodies.
+
 ## Required next work before production claims
 
 - Make the witness database highly available and externally backed up. Strict mode already persists its own per-run counters, call replay records and idempotency reservations atomically in the witness SQLite transaction; the runtime gate's local counters remain process-local, while the shared witness is the authoritative second check.
