@@ -14,6 +14,10 @@ on:
       - "tests/test_stripe_evidence.py"
       - "tests/test_cloudtrail_evidence.py"
       - "tests/test_cloudtrail_store.py"
+      - "tests/test_cloudtrail_dynamodb.py"
+      - "infra/cloudtrail-anchor/**"
+      - "tests/test_cloudtrail_dynamodb.py"
+      - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
   pull_request:
     branches:
@@ -69,6 +73,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_cloudtrail_evidence.py" -v
       - name: Run durable CloudTrail store and Object Lock anchor tests
         run: python -m unittest discover -s tests -p "test_cloudtrail_store.py" -v
+      - name: Run shared DynamoDB CloudTrail control plane tests
+        run: python -m unittest discover -s tests -p "test_cloudtrail_dynamodb.py" -v
 
 # This focused workflow is intentionally isolated from external credentials and services.
 
