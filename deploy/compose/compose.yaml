@@ -1,0 +1,260 @@
+services:
+  volume-init:
+    image: busybox:1.36
+    user: "0:0"
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p /witness /effect /caddy-data /caddy-config
+        chown -R 10001:10001 /witness /effect
+        chown -R 1000:1000 /caddy-data /caddy-config
+    volumes:
+      - witness_data:/witness
+      - effect_data:/effect
+      - caddy_data:/caddy-data
+      - caddy_config:/caddy-config
+    restart: "no"
+
+  authorization-witness:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=10001,gid=10001
+    command:
+      - python
+      - -m
+      - ghostcap_v06.authorization_witness
+      - --database
+      - /var/lib/ghostcap-witness/witness.sqlite3
+      - --private-key-file
+      - /run/secrets/witness_private_key
+      - --witness-id
+      - ${GHOSTCAP_AUTH_WITNESS_ID:?set GHOSTCAP_AUTH_WITNESS_ID in .env}
+      - --key-id
+      - ${GHOSTCAP_AUTH_WITNESS_KEY_ID:?set GHOSTCAP_AUTH_WITNESS_KEY_ID in .env}
+      - --policy-bundle-file
+      - /run/secrets/signed_policy_bundle
+      - --policy-issuer-id
+      - ${GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_ID:?set policy issuer ID in .env}
+      - --policy-issuer-key-id
+      - ${GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_KEY_ID:?set policy issuer key ID in .env}
+      - --policy-issuer-public-key-file
+      - /run/secrets/policy_issuer_public_key
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8790"
+    environment:
+      GHOSTCAP_AUTH_WITNESS_PRIVATE_NETWORK_BIND: "true"
+      GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN_FILE: /run/secrets/witness_bearer_token
+    volumes:
+      - witness_data:/var/lib/ghostcap-witness
+    secrets:
+      - source: witness_private_key
+        target: witness_private_key
+      - source: witness_bearer_token
+        target: witness_bearer_token
+      - source: signed_policy_bundle
+        target: signed_policy_bundle
+      - source: policy_issuer_public_key
+        target: policy_issuer_public_key
+    expose:
+      - "8790"
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    networks:
+      - ghostcap_witness
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  sqlite-effect-service:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=10001,gid=10001
+    command:
+      - uvicorn
+      - ghostcap_v06.deployment_example:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8791"
+      - --no-access-log
+    environment:
+      GHOSTCAP_AUTH_WITNESS_ID: ${GHOSTCAP_AUTH_WITNESS_ID:?set GHOSTCAP_AUTH_WITNESS_ID in .env}
+      GHOSTCAP_AUTH_WITNESS_KEY_ID: ${GHOSTCAP_AUTH_WITNESS_KEY_ID:?set GHOSTCAP_AUTH_WITNESS_KEY_ID in .env}
+      GHOSTCAP_AUTH_WITNESS_PUBLIC_KEY_FILE: /run/secrets/witness_public_key
+      GHOSTCAP_EFFECT_DB_PATH: /var/lib/ghostcap-effect/orders.sqlite3
+      GHOSTCAP_EFFECT_DATABASE_ID: ${GHOSTCAP_EFFECT_DATABASE_ID:?set GHOSTCAP_EFFECT_DATABASE_ID in .env}
+      GHOSTCAP_EFFECT_ISSUER_ID: ${GHOSTCAP_EFFECT_ISSUER_ID:?set GHOSTCAP_EFFECT_ISSUER_ID in .env}
+      GHOSTCAP_EFFECT_KEY_ID: ${GHOSTCAP_EFFECT_KEY_ID:?set GHOSTCAP_EFFECT_KEY_ID in .env}
+      GHOSTCAP_EFFECT_POLICY_SHA256: ${GHOSTCAP_EFFECT_POLICY_SHA256:?set GHOSTCAP_EFFECT_POLICY_SHA256 in .env}
+      GHOSTCAP_EFFECT_PRIVATE_KEY_FILE: /run/secrets/effect_private_key
+      GHOSTCAP_EFFECT_KMS_KEY_ARN: ${"$"}{GHOSTCAP_EFFECT_KMS_KEY_ARN:-}
+      AWS_REGION: ${"$"}{AWS_REGION:-ap-south-1}
+      GHOSTCAP_OIDC_ISSUER: ${GHOSTCAP_OIDC_ISSUER:?set GHOSTCAP_OIDC_ISSUER in .env}
+      GHOSTCAP_OIDC_AUDIENCE: ${GHOSTCAP_OIDC_AUDIENCE:?set GHOSTCAP_OIDC_AUDIENCE in .env}
+      GHOSTCAP_OIDC_JWKS_URL: ${GHOSTCAP_OIDC_JWKS_URL:?set GHOSTCAP_OIDC_JWKS_URL in .env}
+      GHOSTCAP_OIDC_TENANT_CLAIM: ${GHOSTCAP_OIDC_TENANT_CLAIM:-tenant_id}
+      GHOSTCAP_OIDC_RUN_ID_CLAIM: ${GHOSTCAP_OIDC_RUN_ID_CLAIM:-ghostcap_run_id}
+      GHOSTCAP_OIDC_MAX_TOKEN_LIFETIME_SECONDS: ${GHOSTCAP_OIDC_MAX_TOKEN_LIFETIME_SECONDS:-300}
+      GHOSTCAP_OIDC_LEEWAY_SECONDS: ${GHOSTCAP_OIDC_LEEWAY_SECONDS:-10}
+      GHOSTCAP_AUTH_WITNESS_MAX_AGE_SECONDS: ${GHOSTCAP_AUTH_WITNESS_MAX_AGE_SECONDS:-300}
+      GHOSTCAP_AUTH_WITNESS_FUTURE_SKEW_SECONDS: ${GHOSTCAP_AUTH_WITNESS_FUTURE_SKEW_SECONDS:-30}
+      GHOSTCAP_EFFECT_PORT: "8791"
+      GHOSTCAP_RAZORPAY_WEBHOOK_SECRET_FILE: /run/secrets/razorpay_webhook_secret
+    volumes:
+      - effect_data:/var/lib/ghostcap-effect
+    secrets:
+      - source: witness_public_key
+        target: witness_public_key
+      - source: effect_private_key
+        target: effect_private_key
+      - source: razorpay_webhook_secret
+        target: razorpay_webhook_secret
+    expose:
+      - "8791"
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    networks:
+      - ghostcap_effect
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8791/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  external-effect-worker:
+    profiles:
+      - razorpay-worker
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=10001,gid=10001
+    command:
+      - python
+      - -m
+      - ghostcap_v06.deployment_worker
+    environment:
+      GHOSTCAP_EFFECT_DB_PATH: /var/lib/ghostcap-effect/orders.sqlite3
+      GHOSTCAP_RAZORPAY_KEY_ID_FILE: /run/secrets/razorpay_key_id
+      GHOSTCAP_RAZORPAY_KEY_SECRET_FILE: /run/secrets/razorpay_key_secret
+      GHOSTCAP_RAZORPAY_BASE_URL: \${GHOSTCAP_RAZORPAY_BASE_URL:-https://api.razorpay.com}
+      GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS: \${GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS:-10}
+      GHOSTCAP_RAZORPAY_RETRY_DELAY_SECONDS: \${GHOSTCAP_RAZORPAY_RETRY_DELAY_SECONDS:-10}
+      GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS: \${GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS:-30}
+      GHOSTCAP_RAZORPAY_BATCH_SIZE: \${GHOSTCAP_RAZORPAY_BATCH_SIZE:-25}
+    volumes:
+      - effect_data:/var/lib/ghostcap-effect
+    secrets:
+      - source: razorpay_key_id
+        target: razorpay_key_id
+      - source: razorpay_key_secret
+        target: razorpay_key_secret
+    depends_on:
+      sqlite-effect-service:
+        condition: service_healthy
+    networks:
+      - ghostcap_effect
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  tls-gateway:
+    image: caddy:2.9-alpine
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=1000,gid=1000
+    depends_on:
+      authorization-witness:
+        condition: service_healthy
+      sqlite-effect-service:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - ghostcap_witness
+      - ghostcap_effect
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+secrets:
+  witness_private_key:
+    file: ./secrets/witness-private-key.pem
+  witness_bearer_token:
+    file: ./secrets/witness-bearer-token
+  signed_policy_bundle:
+    file: ./secrets/signed-policy-bundle.json
+  policy_issuer_public_key:
+    file: ./secrets/policy-issuer-public-key.pem
+  witness_public_key:
+    file: ./secrets/witness-public-key.pem
+  effect_private_key:
+    file: ./secrets/effect-private-key.pem
+  razorpay_key_id:
+    file: ./secrets/razorpay-key-id
+  razorpay_key_secret:
+    file: ./secrets/razorpay-key-secret
+  razorpay_webhook_secret:
+    file: ./secrets/razorpay-webhook-secret
+
+volumes:
+  witness_data:
+  effect_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  ghostcap_witness:
+    internal: true
+    driver: bridge
+  ghostcap_effect:
+    driver: bridge

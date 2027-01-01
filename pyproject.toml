@@ -22,6 +22,15 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.optional-dependencies]
+context-attestation = ["cryptography>=50.0.0,<52"]
+sqlite-effect-store = ["cryptography>=50.0.0,<52"]
+sqlite-effect-service = ["cryptography>=50.0.0,<52", "fastapi>=0.110,<1.0", "uvicorn>=0.30,<1.0", "PyJWT[crypto]>=2.10,<3"]
+aws-kms = ["boto3>=1.40.69,<2"]
+postgres-context-issuer = ["cryptography>=50.0.0,<52", "psycopg[binary]>=3.2,<4", "fastapi>=0.110,<1.0"]
+mcp-server = ["mcp>=2.4.1,<2.5.0; python_version >= \"3.11\"", "uvicorn>=0.30,<1; python_version >= \"3.11\""]
+openai-agents-adapter = ["openai-agents>=0.30.0,<0.31.0"]
+
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
 

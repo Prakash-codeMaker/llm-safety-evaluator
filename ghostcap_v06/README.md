@@ -339,3 +339,54 @@ The workflow is now available on `main`. To run it:
 5. After the run, download the `ghostcap-v06-live-model-evaluation` artifact from that workflow run. It is retained for 14 days.
 
 The workflow refuses runs from branches other than `main`, requires explicit snapshot confirmation, reads `OPENAI_API_KEY` only from GitHub Actions secrets, and never prints the secret. The workflow is OpenAI-key configured; a different provider requires a deliberate workflow change to map its own LiteLLM credential variable. The report is synthetic-task evidence from a small pilot, not a representative benchmark or safety certification.
+
+
+### Transactional system-of-record effect stores
+
+GHOSTCAP includes PostgreSQL and SQLite transactional effect-store adapters with independent authorization-witness verification, business idempotency and Ed25519 system-of-record receipts. See `docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md` for their operating constraints and deployment requirements.
+
+
+### Separately hosted SQLite effect service
+
+GHOSTCAP v0.6 also includes an authenticated HTTP boundary for a separately
+operated SQLite system of record, an OIDC/JWKS identity resolver, and a
+reference multi-container deployment in deploy/compose. The deployment is
+experimental and must be adapted to the operator's real schema, identity
+provider, key management and ingress. It includes an opt-in Razorpay
+normal-refund adapter and a signed refund-webhook receiver; neither the
+sample nor its tests certify a merchant deployment or move real funds.
+
+
+### External-provider execution and reconciliation
+
+A transactional outbox can be enqueued within SQLiteEffectTransaction so the
+local state change and provider work item commit or roll back together.
+ExternalEffectWorker dispatches through a provider adapter using a stable
+generated outbox idempotency key, then reconciles ambiguous responses by
+querying the provider. GHOSTCAP includes a Razorpay normal-refund adapter in
+ghostcap_v06/razorpay.py and a separate reference worker in
+ghostcap_v06/deployment_worker.py. The adapter's HTTP contract is tested with
+deterministic stubs; no Razorpay API credentials or live provider API calls
+are included in CI. The effect service also exposes a signed webhook receiver
+for `refund.processed` and `refund.failed`, using raw-body HMAC verification,
+event-ID deduplication and an atomic outbox/order/finalization transaction.
+The receiver quarantines unmatched or contradictory signed events without
+mutating orders. The Compose worker uses an explicit opt-in profile so payment
+dispatch is not enabled by the default stack. See the provider and deployment
+sections in docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md and deploy/compose/README.md.
+
+
+### Razorpay normal-refund adapter
+
+GHOSTCAP now includes a provider-specific Razorpay normal-refund adapter
+(ghostcap_v06/razorpay.py) and a separate reference dispatcher/reconciler
+(ghostcap_v06/deployment_worker.py). The outbox-generated ID is reused as the
+X-Refund-Idempotency header and refund receipt. The worker reconciles by
+payment ID and exact receipt reference, and only finalizes a local order after
+Razorpay reports the refund as processed. Pending and failed states remain
+distinct. A processed partial refund deducts only its confirmed amount and
+leaves the order authorized while a refundable balance remains; the order
+becomes refunded only when the remaining balance reaches zero. The effect
+service also exposes the signature-verified Razorpay refund webhook described
+in the deployment guide. Tests use local HTTP stubs and never contact a live
+Razorpay account.

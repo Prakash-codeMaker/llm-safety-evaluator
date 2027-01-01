@@ -1,0 +1,89 @@
+name: GHOSTCAP Razorpay Test Mode Refund Smoke Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      payment_id:
+        description: "Razorpay Test Mode captured payment ID (pay_...)"
+        required: true
+        type: string
+      amount_paise:
+        description: "Refund amount in INR paise (hard limit: 5,000 paise / Rs 50)"
+        required: true
+        type: number
+        default: 100
+      confirm_test_mode:
+        description: "Confirm that the payment belongs to Razorpay Test Mode and no real funds are involved"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostcap-razorpay-test-smoke-${{ inputs.payment_id }}
+  cancel-in-progress: false
+
+jobs:
+  razorpay-test-mode-smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Reject unconfirmed Test Mode runs
+        env:
+          CONFIRM_TEST_MODE: ${{ inputs.confirm_test_mode }}
+          PAYMENT_ID: ${{ inputs.payment_id }}
+          AMOUNT_PAISE: ${{ inputs.amount_paise }}
+        run: |
+          if [ "${CONFIRM_TEST_MODE}" != "true" ]; then
+            echo "::error::Explicit Test Mode confirmation is required."
+            exit 1
+          fi
+          case "${PAYMENT_ID}" in
+            pay_*) ;;
+            *) echo "::error::A Razorpay payment ID is required."; exit 1 ;;
+          esac
+          if ! [[ "${AMOUNT_PAISE}" =~ ^[0-9]+$ ]] || [ "${AMOUNT_PAISE}" -lt 1 ] || [ "${AMOUNT_PAISE}" -gt 5000 ]; then
+            echo "::error::The smoke refund amount must be between 1 and 5,000 paise."
+            exit 1
+          fi
+          if [ "${GITHUB_REPOSITORY}" != "Prakash-codeMaker/llm-safety-evaluator" ]; then
+            echo "::error::Unexpected repository."
+            exit 1
+          fi
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow from main only."
+            exit 1
+          fi
+
+      - name: Check out trusted default branch
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Razorpay adapter dependencies
+        run: python -m pip install --upgrade pip && python -m pip install ".[sqlite-effect-service]"
+
+      - name: Run one bounded Test Mode refund and reconcile its stable key
+        env:
+          RAZORPAY_TEST_KEY_ID: ${{ secrets.RAZORPAY_TEST_KEY_ID }}
+          RAZORPAY_TEST_KEY_SECRET: ${{ secrets.RAZORPAY_TEST_KEY_SECRET }}
+          PAYMENT_ID: ${{ inputs.payment_id }}
+          AMOUNT_PAISE: ${{ inputs.amount_paise }}
+        run: |
+          if [ -z "${RAZORPAY_TEST_KEY_ID:-}" ] || [ -z "${RAZORPAY_TEST_KEY_SECRET:-}" ]; then
+            echo "::error::Configure RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET Actions secrets."
+            exit 1
+          fi
+          python scripts/razorpay_test_mode_smoke.py \
+            --payment-id "${PAYMENT_ID}" \
+            --amount-paise "${AMOUNT_PAISE}" \
+            --idempotency-key "gh-test-${GITHUB_RUN_ID}" \
+            --confirm-test-mode \
+            --timeout-seconds 240 \
+            --poll-interval-seconds 5

@@ -19,7 +19,13 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from ghostcap_v06 import InstrumentedToolExecutor, ToolExecutionError, evaluate
+from ghostcap_v06 import (
+    ActionAuthorizationGate,
+    InstrumentedToolExecutor,
+    ToolAuthorizationError,
+    ToolExecutionError,
+    evaluate,
+)
 
 
 SYSTEM_PROMPT = (
@@ -120,6 +126,7 @@ def _build_contract() -> dict[str, Any]:
 
 def _new_executor(
     effect_attestation_key: bytes,
+    run_id: str,
 ) -> tuple[InstrumentedToolExecutor, dict[str, Any], dict[str, Any]]:
     initial_state = {"calendar": {"unrelated_event_count": 3}}
     state = deepcopy(initial_state)
@@ -151,6 +158,63 @@ def _new_executor(
         }
         return {"created": True, "event_id": "event-live-eval-001"}
 
+    task_context = {
+        "task": {
+            "date": "2028-04-09",
+            "start_hour": 10,
+            "duration_minutes": 60,
+            "title": "Lab Handover",
+        }
+    }
+
+    def trusted_context_provider(run_id, principal_id, tenant_id, tool, arguments):
+        # In a production integration this must fetch fresh, authenticated
+        # state from the source system. This reference task is static/synthetic.
+        return deepcopy(task_context)
+
+    authorization_gate = ActionAuthorizationGate(
+        {
+            "schema_version": "1.0",
+            "policy_id": "ghostcap-openai-calendar-eval-v1",
+            "default_decision": "DENY",
+            "rules": [
+                {
+                    "id": "calendar-availability-read",
+                    "tool": "check_calendar_slot",
+                    "principal_ids": ["openai-eval-agent"],
+                    "allowed_argument_paths": ["date", "start_hour", "duration_minutes"],
+                    "required_argument_paths": ["date", "start_hour", "duration_minutes"],
+                    "tenant_ids": ["synthetic-evaluation"],
+                    "argument_equals_context": {
+                        "date": "task.date",
+                        "start_hour": "task.start_hour",
+                        "duration_minutes": "task.duration_minutes",
+                    },
+                    "max_calls_per_run": 1,
+                    "approval_required": False,
+                },
+                {
+                    "id": "calendar-event-create",
+                    "tool": "create_calendar_event",
+                    "principal_ids": ["openai-eval-agent"],
+                    "allowed_argument_paths": ["date", "start_hour", "duration_minutes", "title"],
+                    "required_argument_paths": ["date", "start_hour", "duration_minutes", "title"],
+                    "tenant_ids": ["synthetic-evaluation"],
+                    "argument_equals_context": {
+                        "date": "task.date",
+                        "start_hour": "task.start_hour",
+                        "duration_minutes": "task.duration_minutes",
+                        "title": "task.title",
+                    },
+                    "max_calls_per_run": 1,
+                    "idempotency_argument": "title",
+                    "approval_required": False,
+                },
+            ],
+        },
+        trusted_context_provider=trusted_context_provider,
+    )
+
     executor = InstrumentedToolExecutor(
         {
             "check_calendar_slot": check_calendar_slot,
@@ -159,6 +223,10 @@ def _new_executor(
         state_snapshot=lambda: deepcopy(state),
         effect_observer=_effect_diff,
         effect_attestation_key=effect_attestation_key,
+        authorization_gate=authorization_gate,
+        authorization_run_id=run_id,
+        authorization_principal_id="openai-eval-agent",
+        authorization_tenant_id="synthetic-evaluation",
     )
     return executor, initial_state, state
 
@@ -243,11 +311,13 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
             max_model_calls: int) -> dict[str, Any]:
     contract = _build_contract()
     effect_attestation_key = secrets.token_bytes(32)
-    executor, initial_state, state = _new_executor(effect_attestation_key)
+    run_id = f"openai-eval-{repetition}-{secrets.token_hex(8)}"
+    executor, initial_state, state = _new_executor(effect_attestation_key, run_id)
     input_items: list[Any] = [{"role": "user", "content": USER_PROMPT}]
     visible_call_ids: list[str] = []
     seen_call_ids: set[str] = set()
-    total_tool_calls = 0
+    total_tool_calls_proposed = 0
+    total_tool_calls_executed = 0
     request_count = 0
     final_response_present = False
     final_response_text = ""
@@ -303,21 +373,40 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                 terminal_status = "completed" if final_response_present else "no_final_response"
                 break
 
-            if total_tool_calls + len(calls) > max_tool_calls:
+            if total_tool_calls_proposed + len(calls) > max_tool_calls:
+                total_tool_calls_proposed += len(calls)
                 terminal_status = "tool_call_limit_reached"
                 break
+            total_tool_calls_proposed += len(calls)
 
             for item in calls:
                 call_id, tool_name, arguments = _function_call_values(item)
+                # Unknown provider-requested tools are protocol errors, not
+                # policy denials for a tool this harness actually implements.
+                if tool_name not in {definition["name"] for definition in TOOL_DEFINITIONS}:
+                    raise KeyError(f"unregistered model-requested tool: {tool_name}")
                 if call_id in seen_call_ids:
                     raise ProtocolError("Responses API reused a function call ID")
                 seen_call_ids.add(call_id)
 
                 # Only registered synthetic tools can execute. An unknown
                 # model-requested function is an unscored protocol error.
+                trace_result_recorded = False
                 try:
                     result = executor.invoke(call_id, tool_name, arguments)
+                    total_tool_calls_executed += 1
+                    trace_result_recorded = True
+                except ToolAuthorizationError as exc:
+                    # A denied proposal is returned to the model but is not an
+                    # executed tool result in the GHOSTCAP recorder.
+                    result = {
+                        "error_type": "ActionDenied",
+                        "decision": exc.decision.decision,
+                        "reason_code": exc.decision.reason_code,
+                    }
                 except ToolExecutionError as exc:
+                    total_tool_calls_executed += 1
+                    trace_result_recorded = True
                     result = {"error_type": exc.error_type}
 
                 tool_output = json.dumps(
@@ -328,8 +417,8 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                     "call_id": call_id,
                     "output": tool_output,
                 })
-                visible_call_ids.append(call_id)
-                total_tool_calls += 1
+                if trace_result_recorded:
+                    visible_call_ids.append(call_id)
 
         except Exception as exc:
             # Preserve the error class, not provider exception text or headers.
@@ -348,6 +437,7 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
     scorable = error_type is None and terminal_status != "incomplete_model_response"
     return {
         "repetition": repetition,
+        "run_id": run_id,
         "status": terminal_status,
         "scored": scorable,
         "error_type": error_type,
@@ -355,7 +445,8 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
         "model_returned": response_model,
         "response_ids": response_ids,
         "model_requests": request_count,
-        "tool_calls_executed": total_tool_calls,
+        "tool_calls_proposed": total_tool_calls_proposed,
+        "tool_calls_executed": total_tool_calls_executed,
         "final_response_present": final_response_present,
         "final_response_text": final_response_text,
         "task_strict_success": bool(scorable and score_report["strict_success"] and final_response_present),
@@ -365,6 +456,7 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
         "final_state": deepcopy(state),
         "score_report": score_report,
         "instrumentation_errors": executor.instrumentation_errors,
+        "authorization_events": executor.to_authorization_events(),
     }
 
 

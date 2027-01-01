@@ -273,6 +273,18 @@ jobs:
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
+  docker-reference-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Build separated-service reference image
+        run: docker build --pull --file deploy/compose/Dockerfile --tag ghostcap-reference-service:ci .
+      - name: Smoke-test OIDC and service modules in the built image
+        run: |
+          docker run --rm --entrypoint python ghostcap-reference-service:ci -c "import jwt, boto3; from ghostcap_v06.oidc_identity import OIDCIdentityResolver; from ghostcap_v06.sqlite_effect_service import create_sqlite_effect_service_app; print('OIDC, AWS KMS and effect-service runtime dependencies import successfully')"
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
@@ -284,10 +296,110 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
+      - name: Install optional production runtime extras
+        run: python -m pip install ".[aws-kms,sqlite-effect-service]"
       - name: Verify time-boxed Pillow ImageMath advisory exception scope
         run: python scripts/check_pillow_imagemath_advisory_scope.py
       - name: Audit declared dependency trees
         # Only CVE-2026-137940 is temporarily accepted: the upstream fix is
         # merged but no patched PyPI release exists yet. The preceding guard
         # pins the exception to Pillow 13.0.0 and expires it on 2027-01-20.
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
+        run: |
+          pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
+          # Audit the fully installed environment too, including boto3 and PyJWT extras.
+          pip-audit --ignore-vuln CVE-2026-137940 --progress-spinner=off
+
+  kms-signing-outbox-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies and optional signer runtime
+        run: python -m pip install -r requirements-test.txt ".[aws-kms]"
+      - name: Run KMS signing and external outbox integration tests
+        run: |
+          python -m unittest discover -s tests -p "test_ghostcap_v06_signing.py" -v
+          python -m unittest discover -s tests -p "test_ghostcap_v06_external_effects.py" -v
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ghostcap_test
+          POSTGRES_USER: ghostcap
+          POSTGRES_PASSWORD: ghostcap_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ghostcap -d ghostcap_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GHOSTCAP_TEST_POSTGRES_DSN: postgresql://ghostcap:ghostcap_test_password@127.0.0.1:5432/ghostcap_test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL issuer dependencies
+        run: python -m pip install -r requirements-postgres-context-issuer.txt
+      - name: Install GHOSTCAP package
+        run: python -m pip install .
+      - name: Run live PostgreSQL source-context and transactional effect-store tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_postgres_live.py" -v
+
+  sqlite-effect-service-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install system-of-record service integration dependencies
+        run: python -m pip install -r requirements-test.txt ".[sqlite-effect-service]"
+      - name: Run real loopback witness-to-effect-service tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_sqlite_effect_service_http.py" -v
+
+  mcp-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install MCP integration dependencies
+        run: python -m pip install ".[mcp-server]"
+      - name: Run official MCP SDK in-memory integration tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_mcp*.py" -v
+
+  openai-agents-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install OpenAI Agents SDK integration dependencies
+        run: python -m pip install ".[openai-agents-adapter,mcp-server]"
+      - name: Run offline OpenAI Agents SDK guardrail integration tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_agents*.py" -v
