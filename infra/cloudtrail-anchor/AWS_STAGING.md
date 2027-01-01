@@ -95,7 +95,7 @@ python infra/cloudtrail-anchor/scripts/verify-aws-staging.py \
   --retention-days 7
 ~~~
 
-This read-only smoke check calls the real AWS STS, CloudTrail, S3 and DynamoDB APIs. It verifies the assumed observer role/account, LookupEvents authorization, S3 bucket Region/versioning/Object Lock/COMPLIANCE default retention/public-access block/encryption, and DynamoDB table status/key schema/deletion protection/encryption/point-in-time recovery. CloudTrail Event History is regional and limited to the previous 90 days; a quiet account may return no event rows while the permission check still succeeds.
+This read-only smoke check calls the real AWS STS, CloudTrail, S3 and DynamoDB APIs. It verifies the assumed observer role/account, LookupEvents authorization, S3 bucket Region/versioning/Object Lock/COMPLIANCE default retention/public-access block/encryption, and DynamoDB table status/key schema/deletion protection/encryption/point-in-time recovery. The observer policy includes the narrowly scoped read permissions required for these configuration checks: `s3:GetBucketLocation`, `GetBucketVersioning`, `GetBucketObjectLockConfiguration`, `GetBucketPublicAccessBlock`, `GetEncryptionConfiguration`, and `dynamodb:DescribeContinuousBackups`; it does not grant bucket or table administration. CloudTrail Event History is regional and limited to the previous 90 days; a quiet account may return no event rows while the permission check still succeeds.
 
 The smoke check intentionally does **not** write any S3 objects or DynamoDB items. It therefore does not yet establish that the live observer role can create and read a claim, that GetObjectRetention works against Amazon S3 for a created version, or that the bucket's explicit deny rules behave as intended.
 
