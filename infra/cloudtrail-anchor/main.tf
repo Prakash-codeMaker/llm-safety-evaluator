@@ -19,6 +19,22 @@ provider "aws" {
 
 locals {
   observer_role_name = element(reverse(split("/", var.observer_role_arn)), 0)
+
+  cloudtrail_digest_prefix = var.cloudtrail_digest_source == null ? null : join("/", compact([
+    trim(var.cloudtrail_digest_source.object_prefix, "/"),
+    "AWSLogs",
+    var.cloudtrail_digest_source.account_id,
+    "CloudTrail-Digest",
+    var.cloudtrail_digest_source.region,
+  ]))
+
+  cloudtrail_log_prefix = var.cloudtrail_digest_source == null ? null : join("/", compact([
+    trim(var.cloudtrail_digest_source.object_prefix, "/"),
+    "AWSLogs",
+    var.cloudtrail_digest_source.account_id,
+    "CloudTrail",
+    var.cloudtrail_digest_source.region,
+  ]))
 }
 
 resource "aws_dynamodb_table" "cloudtrail_control_plane" {
@@ -84,6 +100,93 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
       test     = "StringEquals"
       variable = "aws:RequestedRegion"
       values   = [var.aws_region]
+    }
+  }
+
+  # The signed-digest validator is opt-in. Metadata APIs without resource-level
+  # IAM support remain read-only and are restricted to the configured Region.
+  dynamic "statement" {
+    for_each = var.cloudtrail_digest_source == null ? [] : [var.cloudtrail_digest_source]
+    content {
+      sid       = "AllowObserverCloudTrailDigestMetadataRead"
+      effect    = "Allow"
+      actions   = ["cloudtrail:DescribeTrails", "cloudtrail:ListPublicKeys"]
+      resources = ["*"]
+
+      condition {
+        test     = "StringEquals"
+        variable = "aws:RequestedRegion"
+        values   = [statement.value.region]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.cloudtrail_digest_source == null ? [] : [var.cloudtrail_digest_source]
+    content {
+      sid       = "AllowObserverConfiguredTrailStatusRead"
+      effect    = "Allow"
+      actions   = ["cloudtrail:GetEventSelectors", "cloudtrail:GetTrailStatus"]
+      resources = [statement.value.trail_arn]
+
+      condition {
+        test     = "StringEquals"
+        variable = "aws:RequestedRegion"
+        values   = [statement.value.region]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.cloudtrail_digest_source == null ? [] : [var.cloudtrail_digest_source]
+    content {
+      sid       = "AllowObserverListConfiguredCloudTrailLogPrefixes"
+      effect    = "Allow"
+      actions   = ["s3:ListBucket"]
+      resources = [statement.value.bucket_arn]
+
+      condition {
+        test     = "StringLike"
+        variable = "s3:prefix"
+        values = [
+          "${local.cloudtrail_digest_prefix}/*",
+          "${local.cloudtrail_log_prefix}/*",
+        ]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.cloudtrail_digest_source == null ? [] : [var.cloudtrail_digest_source]
+    content {
+      sid    = "AllowObserverReadConfiguredCloudTrailDigestAndLogObjects"
+      effect = "Allow"
+      actions = [
+        "s3:GetObject",
+      ]
+      resources = [
+        "${statement.value.bucket_arn}/${local.cloudtrail_digest_prefix}/*",
+        "${statement.value.bucket_arn}/${local.cloudtrail_log_prefix}/*",
+      ]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = (
+      var.cloudtrail_digest_source == null ||
+      var.cloudtrail_digest_source.kms_key_arn == null
+    ) ? [] : [var.cloudtrail_digest_source]
+    content {
+      sid       = "AllowObserverDecryptConfiguredCloudTrailObjects"
+      effect    = "Allow"
+      actions   = ["kms:Decrypt"]
+      resources = [statement.value.kms_key_arn]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["s3.${statement.value.region}.amazonaws.com"]
+      }
     }
   }
 }
