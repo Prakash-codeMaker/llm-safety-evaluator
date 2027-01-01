@@ -31,9 +31,16 @@ _MAX_DB_PATH_BYTES = 4096
 
 def _initialize_staging_database(database_path: Path) -> None:
     raw_path = str(database_path)
-    if not raw_path or len(raw_path.encode("utf-8")) > _MAX_DB_PATH_BYTES:
-        raise ValueError("GHOSTCAP_EFFECT_DB_PATH is invalid")
+    if (
+        not database_path.is_absolute()
+        or not raw_path
+        or len(raw_path.encode("utf-8")) > _MAX_DB_PATH_BYTES
+        or database_path.is_symlink()
+    ):
+        raise ValueError("GHOSTCAP_EFFECT_DB_PATH must be an absolute, non-symlink path")
     database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if database_path.parent.is_symlink():
+        raise ValueError("GHOSTCAP_EFFECT_DB_PATH parent must not be a symlink")
     if os.name == "posix":
         os.chmod(database_path.parent, 0o700)
     connection = sqlite3.connect(raw_path, timeout=10.0)
