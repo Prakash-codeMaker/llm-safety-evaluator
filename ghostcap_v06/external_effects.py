@@ -93,15 +93,19 @@ class AmbiguousProviderOutcome(RuntimeError):
 class ProviderExecutionResult:
     provider_reference: str
     response: dict[str, Any]
+    # Provider acceptance is not necessarily business completion. In
+    # particular, an asynchronous refund may be pending for days.
+    status: str = "SUCCEEDED"
 
 
 @dataclass(frozen=True)
 class ProviderLookupResult:
     """Provider-side lookup result for the stable idempotency key.
 
-    status must be SUCCEEDED, NOT_FOUND, PENDING or UNKNOWN. UNKNOWN is not
+    status is SUCCEEDED, FAILED, NOT_FOUND, PENDING or UNKNOWN. UNKNOWN is not
     interpreted as permission to retry; only a confirmed NOT_FOUND can be
     returned to PENDING for another attempt with the same idempotency key.
+    FAILED is a terminal provider-confirmed failure of the external operation.
     """
 
     status: str
@@ -145,8 +149,9 @@ class ExternalEffectProvider(Protocol):
         *,
         operation: str,
         idempotency_key: str,
+        payload: dict[str, Any],
     ) -> ProviderLookupResult:
-        """Reconcile an ambiguous submission by its exact provider key."""
+        """Reconcile an ambiguous submission by its exact provider key and payload."""
 
 
 def install_external_effect_outbox_schema(connection: sqlite3.Connection) -> None:
@@ -647,18 +652,35 @@ class ExternalEffectWorker:
                 )
                 if (
                     not isinstance(outcome, ProviderExecutionResult)
+                    or outcome.status not in {"SUCCEEDED", "PENDING", "FAILED"}
                     or type(outcome.provider_reference) is not str
                     or not outcome.provider_reference
                     or type(outcome.response) is not dict
                 ):
                     raise AmbiguousProviderOutcome("provider returned an unsupported response shape")
-                self.outbox.mark_succeeded(
-                    record=record,
-                    worker_id=self.worker_id,
-                    provider_reference=outcome.provider_reference,
-                    provider_response=outcome.response,
-                )
-                counts["succeeded"] += 1
+                if outcome.status == "SUCCEEDED":
+                    self.outbox.mark_succeeded(
+                        record=record,
+                        worker_id=self.worker_id,
+                        provider_reference=outcome.provider_reference,
+                        provider_response=outcome.response,
+                    )
+                    counts["succeeded"] += 1
+                elif outcome.status == "PENDING":
+                    self.outbox.mark_needs_reconciliation(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_operation_pending",
+                        delay_seconds=self.reconciliation_delay_seconds,
+                    )
+                    counts["ambiguous"] += 1
+                else:
+                    self.outbox.mark_failed(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_confirmed_failure",
+                    )
+                    counts["failed"] += 1
             except ProviderRetryableError:
                 self.outbox.mark_retryable(
                     record=record,
@@ -690,7 +712,7 @@ class ExternalEffectWorker:
             limit=limit,
             lease_seconds=lease_seconds,
         )
-        counts = {"claimed": len(records), "succeeded": 0, "requeued": 0, "still_ambiguous": 0}
+        counts = {"claimed": len(records), "succeeded": 0, "failed": 0, "requeued": 0, "still_ambiguous": 0}
         for record in records:
             provider = self.providers.get(record.provider)
             if provider is None:
@@ -707,6 +729,7 @@ class ExternalEffectWorker:
                 lookup = provider.lookup_by_idempotency_key(
                     operation=record.operation,
                     idempotency_key=record.outbox_id,
+                    payload=record.payload,
                 )
                 if not isinstance(lookup, ProviderLookupResult):
                     raise ValueError("provider returned an unsupported reconciliation response")
@@ -735,6 +758,20 @@ class ExternalEffectWorker:
                         next_attempt_at=time.time(),
                     )
                     counts["requeued"] += 1
+                elif lookup.status == "FAILED":
+                    if (
+                        type(lookup.provider_reference) is not str
+                        or not lookup.provider_reference
+                        or type(lookup.response) is not dict
+                    ):
+                        raise ValueError("provider failed lookup omitted the reference or response")
+                    self.outbox.mark_failed(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_confirmed_failure",
+                        expected_status="RECONCILING",
+                    )
+                    counts["failed"] += 1
                 elif lookup.status in {"PENDING", "UNKNOWN"}:
                     self.outbox.mark_needs_reconciliation(
                         record=record,
