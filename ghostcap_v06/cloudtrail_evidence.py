@@ -25,6 +25,7 @@ from .cloudtrail_anchor import (
 from .cloudtrail_store import (
     CloudTrailStoreError,
     canonical_sha256,
+    cloudtrail_call_identity_sha256,
 )
 from .observer_protocol import AdapterCapabilities
 from .provenance import create_effect_observer_receipt, create_run_finalization_receipt
@@ -366,6 +367,18 @@ class CloudTrailManagementEventObserverAdapter:
         resource_name = arguments.get(binding.resource_argument)
         if not isinstance(resource_name, str) or not _RESOURCE_TOKEN.fullmatch(resource_name):
             raise CloudTrailEvidenceError("configured resource argument is missing or invalid")
+        resource_arn = None
+        if binding.resource_arn_argument is not None:
+            resource_arn = arguments.get(binding.resource_arn_argument)
+            if not isinstance(resource_arn, str) or not _RESOURCE_TOKEN.fullmatch(resource_arn):
+                raise CloudTrailEvidenceError("configured resource ARN argument is missing or invalid")
+        identity_sha256 = cloudtrail_call_identity_sha256(
+            tool=tool,
+            arguments=arguments,
+            binding=self._binding_record(binding),
+            resource_name=resource_name,
+            resource_arn=resource_arn,
+        )
 
         # Look up an existing checkpoint before requiring an active run. A
         # checkpoint admitted before the close fence must remain resumable
@@ -393,16 +406,16 @@ class CloudTrailManagementEventObserverAdapter:
             # that previously admitted identity to complete checkpoint
             # persistence after the active->closing fence.
             admitted_lookup = getattr(self.store, "is_call_admitted", None)
-            if not callable(admitted_lookup) or not admitted_lookup(run_id, call_id):
-                raise CloudTrailEvidenceError("run has not been opened or this call was not admitted before closure")
+            if (
+                not callable(admitted_lookup)
+                or not admitted_lookup(run_id, call_id, identity_sha256)
+            ):
+                raise CloudTrailEvidenceError(
+                    "run has not been opened or this exact call identity was not admitted before closure"
+                )
 
         started_at = self._now()
         query_start = started_at - timedelta(seconds=self.clock_skew_seconds)
-        resource_arn = None
-        if binding.resource_arn_argument is not None:
-            resource_arn = arguments.get(binding.resource_arn_argument)
-            if not isinstance(resource_arn, str) or not _RESOURCE_TOKEN.fullmatch(resource_arn):
-                raise CloudTrailEvidenceError("configured resource ARN argument is missing or invalid")
         state_before = {
             "cloudtrail": {
                 "query_start_time": query_start.isoformat(),
