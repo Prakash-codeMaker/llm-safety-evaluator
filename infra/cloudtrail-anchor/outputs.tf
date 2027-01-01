@@ -17,3 +17,14 @@ output "retention_days" {
   description = "COMPLIANCE retention in days."
   value       = var.object_lock_retention_days
 }
+
+
+output "control_plane_table_name" {
+  description = "DynamoDB table used by DynamoDBCloudTrailEvidenceStore for shared checkpoints and request slots."
+  value       = aws_dynamodb_table.cloudtrail_control_plane.name
+}
+
+output "control_plane_table_arn" {
+  description = "DynamoDB table ARN for the shared CloudTrail control plane."
+  value       = aws_dynamodb_table.cloudtrail_control_plane.arn
+}
