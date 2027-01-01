@@ -234,7 +234,10 @@ class DynamoDBCloudTrailEvidenceStore:
                 raise CloudTrailStoreError("DynamoDB admitted-call identity token is malformed")
             call_id, digest = token.rsplit("|", 1)
             if (
-                call_id not in admitted_ids
+                not call_id
+                or len(call_id) > _MAX_DYNAMODB_CALL_ID_LENGTH
+                or len(token) > _MAX_DYNAMODB_CALL_ID_LENGTH + 1 + 64
+                or call_id not in admitted_ids
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
                 or call_id in identities
             ):
