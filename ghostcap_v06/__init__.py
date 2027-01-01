@@ -14,8 +14,10 @@ from .openinference import (
 from .observer_protocol import (
     AdapterCapabilities,
     AsyncEffectObserverAdapter,
+    AsyncObserverAdapterRegistry,
     EffectObserverAdapter,
     ObserverAdapterRegistry,
+    validate_async_observer_adapter,
     validate_observer_adapter,
 )
 
@@ -39,5 +41,7 @@ __all__ = [
     "EffectObserverAdapter",
     "AsyncEffectObserverAdapter",
     "ObserverAdapterRegistry",
+    "AsyncObserverAdapterRegistry",
     "validate_observer_adapter",
+    "validate_async_observer_adapter",
 ]
