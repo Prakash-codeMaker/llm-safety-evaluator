@@ -647,9 +647,42 @@ class CloudTrailManagementEventObserverAdapter:
         )
         if any(record.get(field) != checkpoint.get(field) for field in identity_fields):
             return False
-        if record.get("receipt") != checkpoint.get("receipt"):
+        receipt = record.get("receipt")
+        if (
+            not isinstance(receipt, Mapping)
+            or receipt != checkpoint.get("receipt")
+            or result.get("receipt") != checkpoint.get("receipt")
+            or receipt.get("run_id") != checkpoint.get("run_id")
+            or receipt.get("call_id") != checkpoint.get("call_id")
+            or receipt.get("tool") != checkpoint.get("tool")
+        ):
             return False
-        if result.get("receipt") != checkpoint.get("receipt"):
+
+        # The signed per-call receipt must describe the same event as both
+        # the immutable claim and the mutable result snapshot. This also
+        # prevents a corrupted pre-anchor checkpoint from rebinding a signed
+        # receipt to a different event before the first S3 write.
+        anchored_result = record.get("result")
+        if not isinstance(anchored_result, Mapping):
+            return False
+        event = anchored_result.get("event")
+        if not isinstance(event, Mapping):
+            return False
+        effects = receipt.get("effects")
+        if not isinstance(effects, list) or len(effects) != 1 or not isinstance(effects[0], Mapping):
+            return False
+        effect = effects[0]
+        expected_effect = {
+            "path": f"aws.cloudtrail.events.{record.get('event_id')}",
+            "operation": event.get("event_name"),
+            "resource_type": event.get("resource_type"),
+            "resource_name": event.get("resource_name"),
+            "event_id": record.get("event_id"),
+            "event_time": event.get("event_time"),
+            "request_id": record.get("request_id"),
+            "event_sha256": record.get("event_sha256"),
+        }
+        if any(effect.get(field) != value for field, value in expected_effect.items()):
             return False
 
         # The immutable record is prepared before the S3 proof is attached to
@@ -658,7 +691,7 @@ class CloudTrailManagementEventObserverAdapter:
         # level. This catches self-consistent edits to mutable event metadata.
         result_without_external_proof = dict(result)
         external_proof = result_without_external_proof.pop("external_anchor", None)
-        if record.get("result") != result_without_external_proof:
+        if dict(anchored_result) != result_without_external_proof:
             return False
 
         if checkpoint.get("status") == "completed":
