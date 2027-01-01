@@ -480,9 +480,12 @@ The store requires host-authenticated SQLiteEffectIdentity, the exact GHOSTCAP
 ALLOW AuthorizationDecision, a non-empty witness receipt, and a mandatory
 authorization_verifier. That verifier must independently validate the remote
 witness signature, pinned key, audience, freshness and action bindings.
-Verifier failure blocks before the SQLite database is opened. The adapter's
-Ed25519 key and SQLite credentials must remain inside a separately operated
-system-of-record service, outside the agent runtime.
+Verifier failure blocks before the SQLite database is opened. The adapter's Ed25519 key and the database file must remain inside a
+separately operated system-of-record service, outside the agent runtime.
+SQLite has no built-in database-user/password or role system; enforce access
+with OS-level file ownership/ACLs, restrictive directory permissions, service
+isolation and protected backups. The store sets foreign-key enforcement,
+busy-timeout and synchronous=FULL on each connection.
 
 The receipt binds the configured non-path database_id, tenant, run, principal,
 call ID, tool, argument and business-idempotency digests, authorization
