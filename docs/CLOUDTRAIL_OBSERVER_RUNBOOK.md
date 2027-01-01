@@ -179,6 +179,16 @@ A verified result contains:
 
 Verify the receipt with the observer public key pinned out of band. A downstream verifier that needs the stronger replay/rollback claim must also call the anchor's verify method against the stored anchor_record and anchor_proof. A completed retry does this before returning the stored result.
 
+## Validation performed in repository CI
+
+At exact PR head ef505e600de3b8caa4ef341e2a58c12c6b17f97d, GitHub Actions run [#53113857543](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53113857543) passed:
+- Python 3.10, 3.11 and 3.12. Each version passed 12 observer-contract tests, 12 OpenInference tests, 11 MCP tests, 21 Stripe evidence/store tests, 36 CloudTrail adapter tests and 15 CloudTrail durable-store/Object Lock tests: 107 per version, 321 test executions overall.
+- Terraform anchor job: terraform fmt -check -recursive, terraform init -backend=false and terraform validate all passed using Terraform CLI 1.17.3 and AWS provider 6.75.0.
+
+Terraform validation checks configuration syntax and internal consistency; it does not create resources or verify account-side permissions/state. The S3 module has not been applied. There has been no AWS-account staging exercise, no AWS credentials supplied and no live AWS mutation. See the [CloudTrail observer runbook](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/feat/general-purpose-verification-foundation/docs/CLOUDTRAIL_OBSERVER_RUNBOOK.md).
+
+The external claim is limited to the exact account/Region/EventId and account/Region/run_id/call_id identities protected by the two Object Lock objects during their retention period. This is not a global monotonic manifest for the entire evidence database. The two object writes are not atomic; a crash between them is recoverable only by retrying the identical prepared claim. Run-wide completeness, finalization and negative-effect assertions remain UNKNOWN.
+
 ## Crash recovery and replay behavior
 
 The SQLite checkpoint is written before the external S3 claim starts. The sequence is:
