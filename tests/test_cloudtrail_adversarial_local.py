@@ -345,7 +345,7 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
             observer_id="ghostcap-adversarial-integration",
             key_id="integration-test-key",
             signer=lambda _payload: b"s" * 64,
-            clock=lambda: datetime.now(timezone.utc) + timedelta(seconds=2),
+            clock=lambda: scenario["clock"],
             page_delay_seconds=0,
         )
 
@@ -540,7 +540,7 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
         self.assertEqual(len(self.list_claims(scenario["namespace"])), before)
 
     def test_peer_clock_skew_beyond_margin_times_out_the_shared_rate_slot(self):
-        account_id = "9" + f"{int(uuid.uuid4().hex[:8], 16):09d}" + "11"
+        account_number = int(uuid.uuid4().hex[:8], 16) % 1_000_000_000\n        account_id = "9" + f"{account_number:09d}" + "11"
         local_clock = time.time() - 10.0
         table = self.make_table()
         table.put_item(
