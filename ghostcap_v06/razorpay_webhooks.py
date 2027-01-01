@@ -168,6 +168,8 @@ class RazorpayRefundWebhookHandler:
         receipt = refund.get("receipt")
         status = refund.get("status")
         currency = refund.get("currency")
+        if type(currency) is not str or len(currency) != 3:
+            raise RazorpayWebhookRequestError("invalid refund currency")
         if type(refund_id) is not str or not _REFUND_ID.fullmatch(refund_id):
             raise RazorpayWebhookRequestError("invalid refund ID")
         if type(payment_id) is not str or not _PAYMENT_ID.fullmatch(payment_id):
@@ -254,6 +256,12 @@ class RazorpayRefundWebhookHandler:
                 )
                 connection.commit()
                 return RazorpayWebhookResult("IGNORED", event_type=event_type)
+
+            if refund["currency"] != "INR":
+                return self._quarantine(
+                    connection, event_id, event_type, refund_id,
+                    payload_digest, "unsupported_refund_currency", now,
+                )
 
             outbox = connection.execute(
                 """
