@@ -13,7 +13,6 @@ from .openinference import (
 )
 from .cloudtrail_dynamodb import DynamoDBCloudTrailEvidenceStore
 from .cloudtrail_digest import CloudTrailDigestChainValidator, CloudTrailDigestValidationError
-from .cloudtrail_digest import CloudTrailDigestChainValidator, CloudTrailDigestValidationError
 from .cloudtrail_anchor import (
     CloudTrailAnchorConflict,
     CloudTrailAnchorError,
