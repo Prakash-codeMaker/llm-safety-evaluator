@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 from .context_attestation import create_signed_context_attestation, wrap_context_attestation
+from .signing import Ed25519Signer, resolve_ed25519_signer, verify_signer_key_id
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _SELECT = re.compile(r"^\s*SELECT\b", re.IGNORECASE)
