@@ -38,6 +38,29 @@ def canonical_sha256(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+_CLAIM_IDENTITY_FIELDS = (
+    "account_id",
+    "region",
+    "event_id",
+    "event_sha256",
+    "request_id",
+    "run_id",
+    "call_id",
+    "tool",
+    "call_event_sha256",
+    "result_event_sha256",
+)
+
+
+def _same_anchor_claim_identity(left: Any, right: Any) -> bool:
+    """Compare immutable effect identity, excluding worker-local receipt time."""
+    return (
+        isinstance(left, Mapping)
+        and isinstance(right, Mapping)
+        and all(left.get(field) == right.get(field) for field in _CLAIM_IDENTITY_FIELDS)
+    )
+
+
 class SQLiteCloudTrailEvidenceStore:
     """Durable run/checkpoint journal with one-event/one-call local claims."""
 
@@ -321,6 +344,21 @@ class SQLiteCloudTrailEvidenceStore:
         receipt: dict[str, Any],
         result: dict[str, Any],
     ) -> dict[str, Any]:
+        identity = {
+            "account_id": account_id,
+            "region": region,
+            "event_id": event_id,
+            "event_sha256": event_sha256,
+            "request_id": request_id,
+        }
+        if any(anchor_record.get(field) != value for field, value in identity.items()):
+            raise CloudTrailStoreError(
+                "anchor record identity does not match its durable checkpoint"
+            )
+        if anchor_record.get("receipt") != receipt or anchor_record.get("result") != result:
+            raise CloudTrailStoreError(
+                "anchor record receipt/result does not match its prepared values"
+            )
         anchor_json = canonical_json(anchor_record)
         receipt_json = canonical_json(receipt)
         result_json = canonical_json(result)
@@ -346,18 +384,22 @@ class SQLiteCloudTrailEvidenceStore:
                 ("result_json", result_json),
             )
             if row["status"] in ("anchoring", "completed"):
-                # Completion adds the verified external anchor proof to
-                # result_json. A worker that prepared the same immutable claim
-                # before another worker completed it must not treat that
-                # expected transition as a changed replay.
-                comparable_fields = (
-                    fields
-                    if row["status"] == "anchoring"
-                    else tuple((name, value) for name, value in fields if name != "result_json")
+                # One worker's first durable claim is canonical. Other workers
+                # can observe the same CloudTrail effect at slightly different
+                # times and generate different receipt timestamps; return the
+                # stored winner when the immutable event/call/result identity
+                # still matches.
+                stored_record = json.loads(row["anchor_record_json"])
+                row_identity_matches = all(
+                    row[name] == value for name, value in fields[:7]
                 )
-                if any(row[name] != value for name, value in comparable_fields):
+                if not row_identity_matches or not _same_anchor_claim_identity(
+                    stored_record, anchor_record
+                ):
                     db.rollback()
-                    raise CloudTrailStoreError("CloudTrail checkpoint replay differs from its prepared anchor claim")
+                    raise CloudTrailStoreError(
+                        "CloudTrail checkpoint replay differs from its prepared anchor claim"
+                    )
                 db.commit()
                 return self._row(row)
             if row["status"] != "pending":
