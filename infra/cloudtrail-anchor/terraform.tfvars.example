@@ -3,3 +3,4 @@ bucket_name                = "replace-with-globally-unique-ghostcap-anchor"
 observer_role_arn          = "arn:aws:iam::123456789012:role/ghostcap-cloudtrail-observer"
 object_prefix              = "ghostcap/cloudtrail/v1"
 object_lock_retention_days = 3650
+control_plane_table_name    = "ghostcap-cloudtrail-control"
