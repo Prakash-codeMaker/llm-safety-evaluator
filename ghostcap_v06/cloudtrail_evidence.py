@@ -1002,6 +1002,17 @@ class CloudTrailManagementEventObserverAdapter:
                     "source_event_completeness": "not_established",
                     "negative_effect_assertions_supported": False,
                 }
+            if checkpoint["status"] != "completed":
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "run_contains_pending_or_anchoring_cloudtrail_checkpoint",
+                    "call_id": call_id,
+                    "checkpoint_status": checkpoint["status"],
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
             if (
                 checkpoint["tool"] != captured["tool"]
                 or checkpoint["arguments"] != captured["call_event"]["arguments"]
