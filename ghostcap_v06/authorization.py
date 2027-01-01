@@ -254,9 +254,9 @@ class ActionAuthorizationGate:
         self._approval_provider = approval_provider
         self._lock = threading.RLock()
         self._events: list[AuthorizationDecision] = []
-        self._call_states: dict[tuple[str, str], tuple[str, str, str]] = {}
+        self._call_states: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}
         self._rule_counts: dict[tuple[str, str], int] = {}
-        self._idempotency_keys: set[tuple[str, str, str]] = set()
+        self._idempotency_keys: set[tuple[str, str, str, str]] = set()
 
     @property
     def policy(self) -> dict[str, Any]:
@@ -323,13 +323,13 @@ class ActionAuthorizationGate:
         argument_bytes = _canonical(arguments)
         arguments_sha256 = hashlib.sha256(argument_bytes).hexdigest()
         request_key = (run_id, call_id)
-        request_signature = (tool, arguments_sha256)
+        request_signature = (tool, arguments_sha256, principal_id, tenant_id)
 
         with self._lock:
             previous = self._call_states.get(request_key)
             if previous is not None:
-                previous_tool, previous_hash, previous_status = previous
-                if previous_tool != tool or previous_hash != arguments_sha256:
+                previous_tool, previous_hash, previous_principal, previous_tenant, previous_status = previous
+                if (previous_tool, previous_hash, previous_principal, previous_tenant) != request_signature:
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -346,7 +346,7 @@ class ActionAuthorizationGate:
 
             rule = self._rules.get(tool)
             if rule is None:
-                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                 return self._decision(
                     run_id=run_id, call_id=call_id, principal_id=principal_id,
                     tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -355,14 +355,14 @@ class ActionAuthorizationGate:
             rule_id = rule["id"]
 
             if principal_id not in rule["principal_ids"]:
-                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                 return self._decision(
                     run_id=run_id, call_id=call_id, principal_id=principal_id,
                     tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
                     decision="DENY", reason_code="principal_not_allowed", rule_id=rule_id,
                 )
             if "tenant_ids" in rule and tenant_id not in rule["tenant_ids"]:
-                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                 return self._decision(
                     run_id=run_id, call_id=call_id, principal_id=principal_id,
                     tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -372,7 +372,7 @@ class ActionAuthorizationGate:
             trusted_context: dict[str, Any] = {}
             if rule.get("argument_equals_context"):
                 if self._trusted_context_provider is None:
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -385,7 +385,7 @@ class ActionAuthorizationGate:
                 except Exception:
                     trusted_context = None
                 if not isinstance(trusted_context, dict):
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -395,7 +395,7 @@ class ActionAuthorizationGate:
                     argument_exists, argument_value = _path(arguments, argument_path)
                     context_exists, context_value = _path(trusted_context, context_path)
                     if not argument_exists or not context_exists or argument_value != context_value:
-                        self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                        self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                         return self._decision(
                             run_id=run_id, call_id=call_id, principal_id=principal_id,
                             tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -408,7 +408,7 @@ class ActionAuthorizationGate:
                     type(value) is type(allowed) and value == allowed
                     for allowed in allowed_values
                 ):
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -418,7 +418,7 @@ class ActionAuthorizationGate:
             for argument_path, bounds in rule.get("numeric_limits", {}).items():
                 exists, value = _path(arguments, argument_path)
                 if not exists or not _finite_number(value):
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -428,7 +428,7 @@ class ActionAuthorizationGate:
                     ("min" in bounds and value < bounds["min"])
                     or ("max" in bounds and value > bounds["max"])
                 ):
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -438,7 +438,7 @@ class ActionAuthorizationGate:
             max_calls = rule.get("max_calls_per_run")
             count_key = (run_id, rule_id)
             if max_calls is not None and self._rule_counts.get(count_key, 0) >= max_calls:
-                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                 return self._decision(
                     run_id=run_id, call_id=call_id, principal_id=principal_id,
                     tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -454,15 +454,15 @@ class ActionAuthorizationGate:
                     or type(idempotency_value) not in (str, int)
                     or (isinstance(idempotency_value, str) and not idempotency_value)
                 ):
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
                         decision="DENY", reason_code="idempotency_key_missing_or_invalid", rule_id=rule_id,
                     )
-                idem_key = (run_id, tool, str(idempotency_value))
+                idem_key = (tenant_id, run_id, tool, str(idempotency_value))
                 if idem_key in self._idempotency_keys:
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -492,7 +492,7 @@ class ActionAuthorizationGate:
                     except Exception:
                         approval_result = None
                 if approval_result is None:
-                    self._call_states[request_key] = (tool, arguments_sha256, "REQUIRE_APPROVAL")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "REQUIRE_APPROVAL")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
@@ -500,7 +500,7 @@ class ActionAuthorizationGate:
                         rule_id=rule_id,
                     )
                 if approval_result is not True:
-                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                     reason = (
                         "approval_rejected"
                         if approval_result is False
@@ -516,7 +516,7 @@ class ActionAuthorizationGate:
                 self._rule_counts[count_key] = self._rule_counts.get(count_key, 0) + 1
             if idem_key is not None:
                 self._idempotency_keys.add(idem_key)
-            self._call_states[request_key] = (tool, arguments_sha256, "ALLOW")
+            self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "ALLOW")
             return self._decision(
                 run_id=run_id, call_id=call_id, principal_id=principal_id,
                 tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
