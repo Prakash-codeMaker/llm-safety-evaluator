@@ -52,11 +52,12 @@ class SQLiteStripeEvidenceStore:
             raise ValueError("database_path must be a non-empty filesystem path")
         if str(database_path) == ":memory:":
             raise ValueError("in-memory SQLite is not durable and is not supported")
-        self.path = Path(database_path).expanduser().resolve()
+        untrusted_path = Path(database_path).expanduser()
+        if untrusted_path.is_symlink():
+            raise ValueError("database_path must not be a symbolic link")
+        self.path = untrusted_path.resolve()
         self.busy_timeout_ms = busy_timeout_ms
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.is_symlink():
-            raise ValueError("database_path must not be a symbolic link")
         if not self.path.exists():
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
             os.close(fd)
@@ -150,6 +151,13 @@ class SQLiteStripeEvidenceStore:
                 ON stripe_webhook_events(used_run_id, used_call_id, event_created);
                 """
             )
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(stripe_webhook_events)").fetchall()
+            }
+            if "verified_at" not in columns:
+                db.execute(
+                    "ALTER TABLE stripe_webhook_events ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0"
+                )
         self._restrict_sidecar_permissions()
 
     def create_or_get_run(self, run_id: str) -> bool:
@@ -232,7 +240,11 @@ class SQLiteStripeEvidenceStore:
                 (run_id, call_id),
             ).fetchone()
             if existing is not None:
-                if existing["tool"] != tool or existing["arguments_json"] != arguments_json:
+                if (
+                    existing["tool"] != tool
+                    or existing["arguments_json"] != arguments_json
+                    or existing["expected_json"] != expected_json
+                ):
                     db.rollback()
                     raise StripeStoreError("call ID already has a different durable observer checkpoint")
                 db.commit()
