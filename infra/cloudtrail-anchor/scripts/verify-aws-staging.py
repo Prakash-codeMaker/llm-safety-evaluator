@@ -125,7 +125,7 @@ def verify(args: argparse.Namespace) -> None:
     pitr = backups.get("ContinuousBackupsDescription", {}).get("PointInTimeRecoveryDescription", {})
     _check(pitr.get("PointInTimeRecoveryStatus") == "ENABLED", "DynamoDB point-in-time recovery is enabled")
 
-    print("\\nAWS staging read-only smoke check PASSED.")
+    print("\nAWS staging read-only smoke check PASSED.")
     print("No S3 objects or DynamoDB items were written. Run the separate controlled anchor-write and multi-host contention tests before calling the AWS pilot complete.")
 
 
