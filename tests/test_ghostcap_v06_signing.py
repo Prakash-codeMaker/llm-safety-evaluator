@@ -5,6 +5,7 @@ import base64
 import hashlib
 import os
 import sqlite3
+import time
 import tempfile
 import unittest
 
@@ -15,7 +16,11 @@ from ghostcap_v06.authorization_witness import (
     AuthorizationDecisionWitness,
     verify_authorization_receipt,
 )
-from ghostcap_v06.context_attestation import canonical_json
+from ghostcap_v06.context_attestation import (
+    canonical_json,
+    create_signed_context_attestation,
+    verify_signed_context_attestation,
+)
 from ghostcap_v06.signing import (
     AwsKmsEd25519Signer,
     LocalEd25519Signer,
@@ -183,6 +188,43 @@ class KmsSignerGHOSTCAPIntegrationTests(unittest.TestCase):
                 expected_key_id=KMS_KEY_ARN,
             ))
             self.assertEqual(len(kms.sign_calls), 1)
+
+    def test_source_context_attestation_can_be_signed_by_the_same_kms_interface(self):
+        kms = FakeKmsClient()
+        signer = AwsKmsEd25519Signer(kms_client=kms, key_arn=KMS_KEY_ARN)
+        arguments = {"order_id": "ORD-KMS-1"}
+        policy_sha256 = "d" * 64
+        attestation = create_signed_context_attestation(
+            {"verified": {"order_id": "ORD-KMS-1"}},
+            issuer_id="source-context-issuer",
+            key_id=KMS_KEY_ARN,
+            private_key_pem=None,
+            signer=signer,
+            audience="ghostcap-witness",
+            run_id="run-context-kms",
+            principal_id="support-agent",
+            tenant_id="tenant-1",
+            tool="lookup_order",
+            arguments=arguments,
+            policy_sha256=policy_sha256,
+            ttl_seconds=90,
+        )
+        verified = verify_signed_context_attestation(
+            attestation,
+            trusted_context_issuers={
+                "source-context-issuer": {KMS_KEY_ARN: signer.public_key_pem()}
+            },
+            expected_audience="ghostcap-witness",
+            expected_run_id="run-context-kms",
+            expected_principal_id="support-agent",
+            expected_tenant_id="tenant-1",
+            expected_tool="lookup_order",
+            expected_arguments_sha256=hashlib.sha256(canonical_json(arguments)).hexdigest(),
+            expected_policy_sha256=policy_sha256,
+            now=int(time.time()),
+        )
+        self.assertEqual(verified["context"], {"verified": {"order_id": "ORD-KMS-1"}})
+        self.assertEqual(len(kms.sign_calls), 1)
 
     def test_sqlite_effect_store_signs_receipt_through_kms_key(self):
         with tempfile.TemporaryDirectory(prefix="ghostcap-kms-effects-") as temp:
