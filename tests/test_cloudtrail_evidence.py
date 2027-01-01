@@ -499,6 +499,19 @@ class CloudTrailObserverTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "unknown")
 
+    def test_malformed_read_only_flag_never_proves_a_write(self):
+        for value in (0, 0.0, None, True, "true", "False"):
+            with self.subTest(readOnly=value):
+                self.client.pages = [
+                    {"Events": [summary_for(event_record(readOnly=value))]}
+                ]
+                result = self.adapter.complete_call(
+                    checkpoint_id=self.checkpoint["checkpoint_id"],
+                    call_event=self.call_event,
+                    result_event=self.result_event,
+                )
+                self.assertEqual(result["status"], "unknown")
+
     def test_summary_and_raw_event_id_disagreement_does_not_match(self):
         summary = summary_for()
         summary["EventId"] = "event-substituted"
