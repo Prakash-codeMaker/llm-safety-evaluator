@@ -52,6 +52,7 @@ class RazorpayRefundProvider:
         base_url: str = "https://api.razorpay.com",
         timeout_seconds: float = 10.0,
         max_lookup_pages: int = 100,
+        expected_currency: str | None = "INR",
         opener: Callable[..., Any] | None = None,
     ) -> None:
         if type(key_id) is not str or not key_id.strip() or key_id != key_id.strip() or len(key_id) > 256:
@@ -75,6 +76,12 @@ class RazorpayRefundProvider:
             raise ValueError("timeout_seconds must be between 0.1 and 60")
         if type(max_lookup_pages) is not int or not 1 <= max_lookup_pages <= 1000:
             raise ValueError("max_lookup_pages must be between 1 and 1000")
+        if expected_currency is not None and (
+            type(expected_currency) is not str
+            or not re.fullmatch(r"[A-Z]{3}", expected_currency)
+        ):
+            raise ValueError("expected_currency must be an ISO-style three-letter uppercase code")
+        self.expected_currency = expected_currency
         self.base_url = base_url.rstrip("/")
         self._authorization = "Basic " + base64.b64encode(
             (key_id + ":" + key_secret).encode("utf-8")
@@ -251,6 +258,60 @@ class RazorpayRefundProvider:
             payload=payload,
             idempotency_key=idempotency_key,
         )
+
+        # Recover an earlier request before considering a new POST. This is
+        # critical after a timeout or worker crash: a processed refund may
+        # leave the payment itself in the fully-refunded state.
+        prior = self.lookup_by_idempotency_key(
+            operation=operation,
+            idempotency_key=idempotency_key,
+            payload=payload,
+        )
+        if prior.status == "SUCCEEDED":
+            return ProviderExecutionResult(
+                provider_reference=prior.provider_reference or "",
+                response=prior.response or {},
+                status="SUCCEEDED",
+            )
+        if prior.status == "PENDING":
+            return ProviderExecutionResult(
+                provider_reference=prior.provider_reference or "",
+                response=prior.response or {},
+                status="PENDING",
+            )
+        if prior.status == "FAILED":
+            return ProviderExecutionResult(
+                provider_reference=prior.provider_reference or "",
+                response=prior.response or {},
+                status="FAILED",
+            )
+        if prior.status != "NOT_FOUND":
+            raise AmbiguousProviderOutcome("razorpay_existing_refund_lookup_inconclusive")
+
+        payment_path = "/v1/payments/" + urllib.parse.quote(payment_id, safe="")
+        payment = self._request("GET", payment_path)
+        if payment.get("id") != payment_id:
+            raise AmbiguousProviderOutcome("razorpay_payment_preflight_id_mismatch")
+        if payment.get("status") != "captured":
+            raise ProviderPermanentError("razorpay_payment_not_captured")
+        captured_amount = payment.get("amount")
+        already_refunded = payment.get("amount_refunded", 0)
+        if (
+            type(captured_amount) is not int
+            or captured_amount <= 0
+            or type(already_refunded) is not int
+            or already_refunded < 0
+            or already_refunded > captured_amount
+        ):
+            raise AmbiguousProviderOutcome("razorpay_payment_amount_fields_invalid")
+        if amount > captured_amount - already_refunded:
+            raise ProviderPermanentError("razorpay_refund_exceeds_unrefunded_capture")
+        currency = payment.get("currency")
+        if type(currency) is not str or not re.fullmatch(r"[A-Z]{3}", currency):
+            raise AmbiguousProviderOutcome("razorpay_payment_currency_missing")
+        if self.expected_currency is not None and currency != self.expected_currency:
+            raise ProviderPermanentError("razorpay_payment_currency_not_allowed")
+
         request_body: dict[str, Any] = {
             "amount": amount,
             "receipt": idempotency_key,
