@@ -170,6 +170,7 @@ The server binds to loopback by default and should be placed behind authenticate
         trusted_public_key=PINNED_WITNESS_PUBLIC_KEY,
         expected_witness_id="production-auth-witness-01",
         expected_key_id="auth-witness-key-2027-01",
+        require_policy_validation=True,
     )
 
     gate = ActionAuthorizationGate(
@@ -199,19 +200,19 @@ The policy issuer signature proves that the issuer signed the policy snapshot; i
 
 The SQLite triggers block ordinary application UPDATE/DELETE, and signed chain verification detects record alteration, reordering and broken links. A host/root/database administrator can still delete the database, remove triggers, or restore an older volume snapshot. Consumers that need deletion/rollback detection must retain and compare a separately stored chain-head checkpoint or periodically anchor it in another independently controlled transparency service. A single local SQLite file is not a globally distributed ledger.
 
-The decision envelope does not contain raw tool arguments, only their SHA-256 digest. The witness does not store raw prompts, model content, provider credentials or tool results. The service has bearer-token authentication; production deployment additionally requires TLS/mTLS, secret rotation, rate limits, monitoring, backup/restore tests and independent operational control of the witness host.
+The signed decision envelope contains only the tool-argument SHA-256 digest. Policy-verified mode additionally sends the arguments and trusted-context values to the witness as transient HTTPS request evidence so it can independently recompute the result; the witness does not persist those raw values. Reverse proxies, tracing, exception reporting and application logs must be configured not to capture request bodies. The witness does not store raw prompts, model content, provider credentials or tool results. The service has bearer-token authentication; production deployment additionally requires TLS/mTLS, secret rotation, rate limits, monitoring, backup/restore tests and independent operational control of the witness host.
 
 ### Required adversarial coverage
 
-The added regression suite covers exact request binding, wrong-key and wrong-identity rejection, idempotent delivery, conflicting decision-ID reuse, sequence/hash-chain verification, restart recovery, ordinary UPDATE/DELETE rejection, tamper detection after simulated trigger removal, authenticated HTTP endpoints, and executor fail-closed behavior during witness outage.
+The regression suite additionally covers signed policy-bundle verification and tampering, a forged ALLOW rejected by the independent evaluator, policy-verified HTTP client round-trip, policy/evidence digest binding, and durable witness-side quota and idempotency enforcement across fresh gate instances. The legacy receipt tests continue to cover exact request binding, wrong-key and wrong-identity rejection, idempotent delivery, conflicting decision-ID reuse, sequence/hash-chain verification, restart recovery, ordinary UPDATE/DELETE rejection, tamper detection after simulated trigger removal, authenticated HTTP endpoints, and executor fail-closed behavior during witness outage.
 
 ## Required next work before production claims
 
-- Move policy versions, counters, pending approvals, replay state and idempotency reservations into a transactional shared database; the witness journal persists receipts but does not yet coordinate distributed policy quotas.
+- Make the witness database highly available and externally backed up. Strict mode already persists its own per-run counters, call replay records and idempotency reservations atomically in the witness SQLite transaction; the runtime gate's local counters remain process-local, while the shared witness is the authoritative second check.
 - Add policy signing-key rotation, policy revocation/expiry, deployment attestation, and multi-bundle rollout controls. (The current branch supports startup-pinned signed bundles, but not remote rotation or revocation.)
 - Add signed source-system context attestations, independently validate their issuer/expiry, and bind them to the exact run/principal/tenant/tool/argument digest.
 - Replace the approval callback contract with signed, one-time, exact-action approval receipts and expiry.
-- Add a durable decision journal plus detached Ed25519 signer and independent verifier.
+- Anchor witness chain heads in an independently controlled transparency service to detect volume rollback, truncation or deletion.
 - Add provider/framework adapters for OpenAI Agents SDK, MCP, and at least one additional agent framework, with fail-closed bypass tests.
 - Add target-system transactional idempotency and before/after effect observers for at least two system-of-record types.
 - Benchmark concurrency, races, retries, callback outages, policy rollback, replay, stale context, and bypass attempts.
