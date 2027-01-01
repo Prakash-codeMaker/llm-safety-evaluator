@@ -441,7 +441,8 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
             result=result,
         )
         self.assertEqual(completed["status"], "completed")
-        replayed_prepare = self.make_prepared_claim()
+        alternate_receipt = {"scheme": "test-signed-receipt", "signature": "later-worker"}
+        replayed_prepare = self.make_prepared_claim(receipt=alternate_receipt)
         self.assertEqual(replayed_prepare["status"], "completed")
         self.assertEqual(replayed_prepare["result"], result)
         self.assertEqual(
