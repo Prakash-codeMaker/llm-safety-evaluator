@@ -689,27 +689,36 @@ class ExternalEffectWorker:
                 # Never overwrite that newer terminal/lease state.
                 continue
             except ProviderRetryableError:
-                self.outbox.mark_retryable(
-                    record=record,
-                    worker_id=self.worker_id,
-                    error_code="provider_confirmed_not_accepted",
-                    delay_seconds=self.retry_delay_seconds,
-                )
+                try:
+                    self.outbox.mark_retryable(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_confirmed_not_accepted",
+                        delay_seconds=self.retry_delay_seconds,
+                    )
+                except ExternalEffectOutboxStateConflict:
+                    continue
                 counts["retryable"] += 1
             except ProviderPermanentError:
-                self.outbox.mark_failed(
-                    record=record,
-                    worker_id=self.worker_id,
-                    error_code="provider_permanent_failure",
-                )
+                try:
+                    self.outbox.mark_failed(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_permanent_failure",
+                    )
+                except ExternalEffectOutboxStateConflict:
+                    continue
                 counts["failed"] += 1
             except Exception:
-                self.outbox.mark_needs_reconciliation(
-                    record=record,
-                    worker_id=self.worker_id,
-                    error_code="provider_outcome_ambiguous",
-                    delay_seconds=self.reconciliation_delay_seconds,
-                )
+                try:
+                    self.outbox.mark_needs_reconciliation(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_outcome_ambiguous",
+                        delay_seconds=self.reconciliation_delay_seconds,
+                    )
+                except ExternalEffectOutboxStateConflict:
+                    continue
                 counts["ambiguous"] += 1
         return counts
 
@@ -795,12 +804,15 @@ class ExternalEffectWorker:
                 # this lookup was in flight; preserve the newer state.
                 continue
             except Exception:
-                self.outbox.mark_needs_reconciliation(
-                    record=record,
-                    worker_id=self.worker_id,
-                    error_code="provider_reconciliation_unavailable",
-                    delay_seconds=self.reconciliation_delay_seconds,
-                    expected_status="RECONCILING",
-                )
+                try:
+                    self.outbox.mark_needs_reconciliation(
+                        record=record,
+                        worker_id=self.worker_id,
+                        error_code="provider_reconciliation_unavailable",
+                        delay_seconds=self.reconciliation_delay_seconds,
+                        expected_status="RECONCILING",
+                    )
+                except ExternalEffectOutboxStateConflict:
+                    continue
                 counts["still_ambiguous"] += 1
         return counts
