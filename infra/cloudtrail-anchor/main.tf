@@ -77,7 +77,7 @@ data "aws_iam_policy_document" "cloudtrail_anchor" {
 
     resources = [
       aws_s3_bucket.cloudtrail_anchor.arn,
-      "\${aws_s3_bucket.cloudtrail_anchor.arn}/*",
+      "${aws_s3_bucket.cloudtrail_anchor.arn}/*",
     ]
 
     condition {
@@ -101,7 +101,7 @@ data "aws_iam_policy_document" "cloudtrail_anchor" {
       "s3:DeleteObjectVersion",
     ]
 
-    resources = ["\${aws_s3_bucket.cloudtrail_anchor.arn}/\${var.object_prefix}/*"]
+    resources = ["${aws_s3_bucket.cloudtrail_anchor.arn}/${var.object_prefix}/*"]
   }
 
   statement {
@@ -114,7 +114,7 @@ data "aws_iam_policy_document" "cloudtrail_anchor" {
     }
 
     actions   = ["s3:PutObject"]
-    resources = ["\${aws_s3_bucket.cloudtrail_anchor.arn}/\${var.object_prefix}/*"]
+    resources = ["${aws_s3_bucket.cloudtrail_anchor.arn}/${var.object_prefix}/*"]
 
     condition {
       test     = "Null"
@@ -139,7 +139,7 @@ data "aws_iam_policy_document" "cloudtrail_anchor" {
       "s3:PutObjectRetention",
     ]
 
-    resources = ["\${aws_s3_bucket.cloudtrail_anchor.arn}/\${var.object_prefix}/*"]
+    resources = ["${aws_s3_bucket.cloudtrail_anchor.arn}/${var.object_prefix}/*"]
   }
 }
 
