@@ -76,6 +76,8 @@ class StripeRefundExpectation:
                 raise ValueError(f"{name} must be a non-empty, bounded identifier")
         if not isinstance(self.amount, int) or isinstance(self.amount, bool) or self.amount <= 0:
             raise ValueError("amount must be a positive integer in the currency's minor unit")
+        if not isinstance(self.payment_intent_id, str) or not self.payment_intent_id.startswith("pi_"):
+            raise ValueError("payment_intent_id must be a Stripe PaymentIntent ID")
         if not isinstance(self.currency, str) or not _CURRENCY.fullmatch(self.currency):
             raise ValueError("currency must be a lowercase three-letter code")
         if type(self.livemode) is not bool:
@@ -412,6 +414,8 @@ class StripeRefundObserverAdapter:
         if existing is not None:
             if existing["tool"] != tool or existing["arguments"] != arguments:
                 raise StripeEvidenceError("call ID already has a different durable observer checkpoint")
+            if existing["expected"]["livemode"] is not self.api.livemode:
+                raise StripeEvidenceError("durable checkpoint belongs to a different Stripe test/live environment")
             return {
                 "checkpoint_id": existing["checkpoint_id"],
                 "state_before": existing["state_before"],
@@ -516,6 +520,8 @@ class StripeRefundObserverAdapter:
         if pending is None:
             raise StripeEvidenceError("unknown durable Stripe observer checkpoint")
         expected = StripeRefundExpectation(**pending["expected"])
+        if self.api.livemode is not expected.livemode:
+            raise StripeEvidenceError("Stripe API credentials do not match the checkpoint test/live environment")
         if (
             call_event.get("call_id") != expected.call_id
             or call_event.get("tool") != pending["tool"]
@@ -562,7 +568,8 @@ class StripeRefundObserverAdapter:
             now=stored_event["verified_at"],
         )
         if (
-            event.event_id != stored_event["event_id"]
+            not event.object_id.startswith("re_")
+            or event.event_id != stored_event["event_id"]
             or event.event_type != stored_event["event_type"]
             or event.object_id != stored_event["object_id"]
             or event.object_type != "refund"
@@ -651,6 +658,8 @@ class StripeRefundObserverAdapter:
             "request_id": event.request_id,
             "idempotency_key": event.idempotency_key,
         }
+        if type(payment_intent_after.get("amount")) is not int or payment_intent_after["amount"] <= 0:
+            raise StripeEvidenceError("Stripe PaymentIntent post-state amount is invalid")
         payment_state = {
             "id": expected.payment_intent_id,
             "amount": payment_intent_after["amount"],
