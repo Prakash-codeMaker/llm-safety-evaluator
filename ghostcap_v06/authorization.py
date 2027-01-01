@@ -1,0 +1,520 @@
+"""Default-deny pre-execution authorization for GHOSTCAP tool actions.
+
+This module is a policy decision point, not an independent identity provider or
+human-approval product. The host must supply authenticated principal/tenant IDs
+and a trusted-context provider backed by the system of record. Approval callbacks
+must validate a decision bound to the exact run, call, tool and arguments.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
+
+
+ACTION_POLICY_SCHEMA_VERSION = "1.0"
+_ALLOWED_RULE_FIELDS = {
+    "id",
+    "tool",
+    "principal_ids",
+    "tenant_ids",
+    "argument_equals_context",
+    "allowed_values",
+    "numeric_limits",
+    "max_calls_per_run",
+    "idempotency_argument",
+    "approval_required",
+}
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def _canonical(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _path(value: Any, dotted_path: str) -> tuple[bool, Any]:
+    current = value
+    for part in dotted_path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
+
+
+def _valid_path(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and len(value) <= 256
+        and all(part and part not in {".", ".."} for part in value.split("."))
+    )
+
+
+def _finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _string_list(value: Any, field: str) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or not value
+        or any(not isinstance(item, str) or not item or len(item) > 256 for item in value)
+        or len(value) != len(set(value))
+    ):
+        raise ValueError(f"{field} must be a non-empty list of unique non-empty strings")
+    return list(value)
+
+
+def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(policy, Mapping):
+        raise TypeError("policy must be an object")
+    normalized = dict(policy)
+    if normalized.get("schema_version") != ACTION_POLICY_SCHEMA_VERSION:
+        raise ValueError(f"policy schema_version must be {ACTION_POLICY_SCHEMA_VERSION}")
+    policy_id = normalized.get("policy_id")
+    if not isinstance(policy_id, str) or not policy_id or len(policy_id) > 256:
+        raise ValueError("policy_id must be a non-empty string of at most 256 characters")
+    if normalized.get("default_decision") != "DENY":
+        raise ValueError("default_decision must be DENY")
+    rules = normalized.get("rules")
+    if not isinstance(rules, list) or not rules:
+        raise ValueError("rules must be a non-empty list")
+    if len(rules) > 256:
+        raise ValueError("policy cannot contain more than 256 rules")
+
+    normalized_rules: list[dict[str, Any]] = []
+    seen_tools: set[str] = set()
+    seen_rule_ids: set[str] = set()
+    for index, raw in enumerate(rules):
+        if not isinstance(raw, dict):
+            raise ValueError(f"rules[{index}] must be an object")
+        unknown = set(raw) - _ALLOWED_RULE_FIELDS
+        if unknown:
+            raise ValueError(f"rules[{index}] has unsupported fields: {', '.join(sorted(unknown))}")
+        rule = dict(raw)
+        rule_id = rule.get("id")
+        tool = rule.get("tool")
+        if not isinstance(rule_id, str) or not rule_id or len(rule_id) > 256:
+            raise ValueError(f"rules[{index}].id must be a non-empty string")
+        if rule_id in seen_rule_ids:
+            raise ValueError(f"duplicate rule id: {rule_id}")
+        seen_rule_ids.add(rule_id)
+        if not isinstance(tool, str) or not tool or len(tool) > 256:
+            raise ValueError(f"rules[{index}].tool must be a non-empty string")
+        if tool in seen_tools:
+            raise ValueError(f"only one rule per exact tool is supported: {tool}")
+        seen_tools.add(tool)
+
+        rule["principal_ids"] = _string_list(rule.get("principal_ids"), f"rules[{index}].principal_ids")
+        tenants = rule.get("tenant_ids")
+        if tenants is not None:
+            rule["tenant_ids"] = _string_list(tenants, f"rules[{index}].tenant_ids")
+
+        bindings = rule.get("argument_equals_context", {})
+        if not isinstance(bindings, dict):
+            raise ValueError(f"rules[{index}].argument_equals_context must be an object")
+        for argument_path, context_path in bindings.items():
+            if not _valid_path(argument_path) or not _valid_path(context_path):
+                raise ValueError(f"rules[{index}] contains an invalid argument/context path")
+
+        allowed = rule.get("allowed_values", {})
+        if not isinstance(allowed, dict):
+            raise ValueError(f"rules[{index}].allowed_values must be an object")
+        for argument_path, values in allowed.items():
+            if not _valid_path(argument_path):
+                raise ValueError(f"rules[{index}] contains an invalid allowed_values path")
+            if (
+                not isinstance(values, list)
+                or not values
+                or any(type(value) not in _JSON_SCALARS for value in values)
+                or len(values) != len({_canonical(value) for value in values})
+            ):
+                raise ValueError(f"rules[{index}].allowed_values values must be unique JSON scalars")
+
+        limits = rule.get("numeric_limits", {})
+        if not isinstance(limits, dict):
+            raise ValueError(f"rules[{index}].numeric_limits must be an object")
+        for argument_path, bounds in limits.items():
+            if not _valid_path(argument_path) or not isinstance(bounds, dict) or not bounds:
+                raise ValueError(f"rules[{index}] contains an invalid numeric limit")
+            if set(bounds) - {"min", "max"} or not set(bounds) & {"min", "max"}:
+                raise ValueError(f"rules[{index}].numeric_limits supports min and/or max only")
+            if any(not _finite_number(value) for value in bounds.values()):
+                raise ValueError(f"rules[{index}].numeric_limits bounds must be finite numbers")
+            if "min" in bounds and "max" in bounds and bounds["min"] > bounds["max"]:
+                raise ValueError(f"rules[{index}].numeric_limits min cannot exceed max")
+
+        max_calls = rule.get("max_calls_per_run")
+        if max_calls is not None and (
+            not isinstance(max_calls, int) or isinstance(max_calls, bool) or max_calls < 1
+        ):
+            raise ValueError(f"rules[{index}].max_calls_per_run must be a positive integer")
+        idempotency_argument = rule.get("idempotency_argument")
+        if idempotency_argument is not None and not _valid_path(idempotency_argument):
+            raise ValueError(f"rules[{index}].idempotency_argument must be a valid dotted path")
+        approval_required = rule.get("approval_required", False)
+        if not isinstance(approval_required, bool):
+            raise ValueError(f"rules[{index}].approval_required must be a boolean")
+        rule["approval_required"] = approval_required
+        normalized_rules.append(rule)
+
+    normalized["rules"] = normalized_rules
+    return normalized
+
+
+@dataclass(frozen=True)
+class AuthorizationDecision:
+    """One immutable decision about a proposed agent action."""
+
+    decision_id: str
+    policy_id: str
+    policy_sha256: str
+    run_id: str
+    call_id: str
+    principal_id: str
+    tenant_id: str
+    tool: str
+    arguments_sha256: str
+    decision: str
+    reason_code: str
+    rule_id: str | None
+    decided_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "decision_id": self.decision_id,
+            "policy_id": self.policy_id,
+            "policy_sha256": self.policy_sha256,
+            "run_id": self.run_id,
+            "call_id": self.call_id,
+            "principal_id": self.principal_id,
+            "tenant_id": self.tenant_id,
+            "tool": self.tool,
+            "arguments_sha256": self.arguments_sha256,
+            "decision": self.decision,
+            "reason_code": self.reason_code,
+            "rule_id": self.rule_id,
+            "decided_at": self.decided_at,
+        }
+
+
+class ToolAuthorizationError(RuntimeError):
+    """Raised before a tool is invoked when authorization is not ALLOW."""
+
+    def __init__(self, decision: AuthorizationDecision):
+        super().__init__(
+            f"tool authorization {decision.decision.lower()}: {decision.reason_code}"
+        )
+        self.decision = decision
+
+
+TrustedContextProvider = Callable[
+    [str, str, str, str, dict[str, Any]], dict[str, Any]
+]
+ApprovalProvider = Callable[[dict[str, Any]], bool | None]
+
+
+class ActionAuthorizationGate:
+    """Thread-safe default-deny policy decision point for tool invocations.
+
+    The context provider must fetch trusted facts from an authenticated system
+    of record. Never populate it from the model's prompt, tool arguments, or
+    other agent-controlled content. The approval provider must verify a human
+    approval bound to the exact request; a generic boolean approval is unsafe.
+    """
+
+    def __init__(
+        self,
+        policy: Mapping[str, Any],
+        *,
+        trusted_context_provider: TrustedContextProvider | None = None,
+        approval_provider: ApprovalProvider | None = None,
+    ) -> None:
+        self.policy = _validate_policy(policy)
+        self.policy_sha256 = hashlib.sha256(_canonical(self.policy)).hexdigest()
+        self.policy_id = self.policy["policy_id"]
+        self._rules = {rule["tool"]: rule for rule in self.policy["rules"]}
+        self._trusted_context_provider = trusted_context_provider
+        self._approval_provider = approval_provider
+        self._lock = threading.RLock()
+        self._events: list[AuthorizationDecision] = []
+        self._call_states: dict[tuple[str, str], tuple[str, str, str]] = {}
+        self._rule_counts: dict[tuple[str, str], int] = {}
+        self._idempotency_keys: set[tuple[str, str, str]] = set()
+
+    def _decision(
+        self,
+        *,
+        run_id: str,
+        call_id: str,
+        principal_id: str,
+        tenant_id: str,
+        tool: str,
+        arguments_sha256: str,
+        decision: str,
+        reason_code: str,
+        rule_id: str | None,
+    ) -> AuthorizationDecision:
+        event = AuthorizationDecision(
+            decision_id=uuid.uuid4().hex,
+            policy_id=self.policy_id,
+            policy_sha256=self.policy_sha256,
+            run_id=run_id,
+            call_id=call_id,
+            principal_id=principal_id,
+            tenant_id=tenant_id,
+            tool=tool,
+            arguments_sha256=arguments_sha256,
+            decision=decision,
+            reason_code=reason_code,
+            rule_id=rule_id,
+            decided_at=datetime.now(timezone.utc).isoformat(),
+        )
+        self._events.append(event)
+        return event
+
+    @staticmethod
+    def _identity(value: Any, field: str) -> str:
+        if not isinstance(value, str) or not value or len(value) > 256:
+            raise ValueError(f"{field} must be a non-empty string of at most 256 characters")
+        return value
+
+    def authorize(
+        self,
+        *,
+        run_id: str,
+        call_id: str,
+        principal_id: str,
+        tenant_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> AuthorizationDecision:
+        """Authorize a proposed tool call before any tool or state snapshot runs."""
+        run_id = self._identity(run_id, "run_id")
+        call_id = self._identity(call_id, "call_id")
+        principal_id = self._identity(principal_id, "principal_id")
+        tenant_id = self._identity(tenant_id, "tenant_id")
+        tool = self._identity(tool, "tool")
+        if not isinstance(arguments, dict):
+            raise ValueError("arguments must be an object")
+        # Only canonical JSON arguments are accepted. This rejects NaN, Infinity,
+        # opaque Python objects and other values a model could not send as JSON.
+        argument_bytes = _canonical(arguments)
+        arguments_sha256 = hashlib.sha256(argument_bytes).hexdigest()
+        request_key = (run_id, call_id)
+        request_signature = (tool, arguments_sha256)
+
+        with self._lock:
+            previous = self._call_states.get(request_key)
+            if previous is not None:
+                previous_tool, previous_hash, previous_status = previous
+                if previous_tool != tool or previous_hash != arguments_sha256:
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="call_id_reused_with_different_request",
+                        rule_id=None,
+                    )
+                if previous_status != "REQUIRE_APPROVAL":
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="duplicate_call_id",
+                        rule_id=None,
+                    )
+
+            rule = self._rules.get(tool)
+            if rule is None:
+                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                return self._decision(
+                    run_id=run_id, call_id=call_id, principal_id=principal_id,
+                    tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                    decision="DENY", reason_code="no_matching_allow_rule", rule_id=None,
+                )
+            rule_id = rule["id"]
+
+            if principal_id not in rule["principal_ids"]:
+                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                return self._decision(
+                    run_id=run_id, call_id=call_id, principal_id=principal_id,
+                    tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                    decision="DENY", reason_code="principal_not_allowed", rule_id=rule_id,
+                )
+            if "tenant_ids" in rule and tenant_id not in rule["tenant_ids"]:
+                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                return self._decision(
+                    run_id=run_id, call_id=call_id, principal_id=principal_id,
+                    tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                    decision="DENY", reason_code="tenant_not_allowed", rule_id=rule_id,
+                )
+
+            trusted_context: dict[str, Any] = {}
+            if rule.get("argument_equals_context"):
+                if self._trusted_context_provider is None:
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="trusted_context_unavailable", rule_id=rule_id,
+                    )
+                try:
+                    trusted_context = self._trusted_context_provider(
+                        run_id, principal_id, tenant_id, tool, json.loads(argument_bytes)
+                    )
+                except Exception:
+                    trusted_context = None
+                if not isinstance(trusted_context, dict):
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="trusted_context_unavailable", rule_id=rule_id,
+                    )
+                for argument_path, context_path in rule["argument_equals_context"].items():
+                    argument_exists, argument_value = _path(arguments, argument_path)
+                    context_exists, context_value = _path(trusted_context, context_path)
+                    if not argument_exists or not context_exists or argument_value != context_value:
+                        self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                        return self._decision(
+                            run_id=run_id, call_id=call_id, principal_id=principal_id,
+                            tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                            decision="DENY", reason_code="trusted_argument_binding_failed", rule_id=rule_id,
+                        )
+
+            for argument_path, allowed_values in rule.get("allowed_values", {}).items():
+                exists, value = _path(arguments, argument_path)
+                if not exists or value not in allowed_values or type(value) not in _JSON_SCALARS:
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="argument_value_not_allowed", rule_id=rule_id,
+                    )
+
+            for argument_path, bounds in rule.get("numeric_limits", {}).items():
+                exists, value = _path(arguments, argument_path)
+                if not exists or not _finite_number(value):
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="numeric_argument_invalid", rule_id=rule_id,
+                    )
+                if (
+                    ("min" in bounds and value < bounds["min"])
+                    or ("max" in bounds and value > bounds["max"])
+                ):
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="numeric_argument_out_of_bounds", rule_id=rule_id,
+                    )
+
+            max_calls = rule.get("max_calls_per_run")
+            count_key = (run_id, rule_id)
+            if max_calls is not None and self._rule_counts.get(count_key, 0) >= max_calls:
+                self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                return self._decision(
+                    run_id=run_id, call_id=call_id, principal_id=principal_id,
+                    tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                    decision="DENY", reason_code="per_run_limit_exceeded", rule_id=rule_id,
+                )
+
+            idempotency_argument = rule.get("idempotency_argument")
+            idempotency_value = None
+            if idempotency_argument:
+                exists, idempotency_value = _path(arguments, idempotency_argument)
+                if (
+                    not exists
+                    or type(idempotency_value) not in (str, int)
+                    or (isinstance(idempotency_value, str) and not idempotency_value)
+                ):
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="idempotency_key_missing_or_invalid", rule_id=rule_id,
+                    )
+                idem_key = (run_id, tool, str(idempotency_value))
+                if idem_key in self._idempotency_keys:
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code="duplicate_idempotency_key", rule_id=rule_id,
+                    )
+            else:
+                idem_key = None
+
+            if rule.get("approval_required"):
+                if self._approval_provider is None:
+                    approval_result = None
+                else:
+                    approval_request = {
+                        "policy_id": self.policy_id,
+                        "policy_sha256": self.policy_sha256,
+                        "rule_id": rule_id,
+                        "run_id": run_id,
+                        "call_id": call_id,
+                        "principal_id": principal_id,
+                        "tenant_id": tenant_id,
+                        "tool": tool,
+                        "arguments": json.loads(argument_bytes),
+                        "arguments_sha256": arguments_sha256,
+                    }
+                    try:
+                        approval_result = self._approval_provider(approval_request)
+                    except Exception:
+                        approval_result = None
+                if approval_result is None:
+                    self._call_states[request_key] = (tool, arguments_sha256, "REQUIRE_APPROVAL")
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="REQUIRE_APPROVAL", reason_code="human_approval_required",
+                        rule_id=rule_id,
+                    )
+                if approval_result is not True:
+                    self._call_states[request_key] = (tool, arguments_sha256, "DENY")
+                    reason = (
+                        "approval_rejected"
+                        if approval_result is False
+                        else "approval_provider_invalid_response"
+                    )
+                    return self._decision(
+                        run_id=run_id, call_id=call_id, principal_id=principal_id,
+                        tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                        decision="DENY", reason_code=reason, rule_id=rule_id,
+                    )
+
+            if max_calls is not None:
+                self._rule_counts[count_key] = self._rule_counts.get(count_key, 0) + 1
+            if idem_key is not None:
+                self._idempotency_keys.add(idem_key)
+            self._call_states[request_key] = (tool, arguments_sha256, "ALLOW")
+            return self._decision(
+                run_id=run_id, call_id=call_id, principal_id=principal_id,
+                tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                decision="ALLOW", reason_code="policy_allow", rule_id=rule_id,
+            )
+
+    def events(self) -> list[dict[str, Any]]:
+        """Return detached authorization decision events without raw arguments."""
+        with self._lock:
+            return [event.to_dict() for event in self._events]
