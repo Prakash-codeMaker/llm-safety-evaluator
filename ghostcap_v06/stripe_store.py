@@ -133,6 +133,7 @@ class SQLiteStripeEvidenceStore:
                     idempotency_key TEXT,
                     object_id TEXT NOT NULL,
                     object_type TEXT NOT NULL,
+                    verified_at INTEGER NOT NULL,
                     metadata_run_id TEXT,
                     metadata_call_id TEXT,
                     received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -254,12 +255,16 @@ class SQLiteStripeEvidenceStore:
         self._restrict_sidecar_permissions()
         return self._checkpoint_row(row)
 
-    def store_verified_webhook(self, *, event: Any, raw_body: bytes, signature_header: str) -> bool:
+    def store_verified_webhook(
+        self, *, event: Any, raw_body: bytes, signature_header: str, verified_at: int
+    ) -> bool:
         """Persist an already-signature-verified delivery; True means duplicate."""
         if not isinstance(raw_body, bytes) or not raw_body:
             raise StripeStoreError("raw_body must be non-empty bytes")
         if not isinstance(signature_header, str) or not signature_header:
             raise StripeStoreError("signature_header must be non-empty text")
+        if not isinstance(verified_at, int) or isinstance(verified_at, bool) or verified_at <= 0:
+            raise StripeStoreError("verified_at must be a positive Unix timestamp")
         event_object = getattr(event, "object_snapshot", None)
         if not isinstance(event_object, Mapping):
             raise StripeStoreError("verified event must contain a resource snapshot")
@@ -278,6 +283,7 @@ class SQLiteStripeEvidenceStore:
             event.idempotency_key,
             event.object_id,
             event.object_type,
+            verified_at,
             metadata.get("ghostcap_run_id"),
             metadata.get("ghostcap_call_id"),
         )
@@ -303,8 +309,8 @@ class SQLiteStripeEvidenceStore:
                 INSERT INTO stripe_webhook_events(
                     event_id, body_sha256, raw_body, signature_header, event_type,
                     event_created, event_livemode, request_id, idempotency_key,
-                    object_id, object_type, metadata_run_id, metadata_call_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    object_id, object_type, verified_at, metadata_run_id, metadata_call_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )
@@ -347,6 +353,7 @@ class SQLiteStripeEvidenceStore:
             "idempotency_key": row["idempotency_key"],
             "object_id": row["object_id"],
             "object_type": row["object_type"],
+            "verified_at": row["verified_at"],
             "raw_body": bytes(row["raw_body"]),
             "signature_header": row["signature_header"],
             "body_sha256": row["body_sha256"],
