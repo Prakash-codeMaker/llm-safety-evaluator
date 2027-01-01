@@ -47,8 +47,29 @@ jobs:
         run: |
           python -m pip install --user --disable-pip-version-check --no-input "pip-audit==2.10.1"
 
-      - name: Check third-party dependencies for known vulnerabilities
-        # GHOSTCAP itself is an unpublished editable local alpha package; skip only that project
-        # entry while auditing the resolved third-party dependency environment.
+      - name: Export an exact third-party dependency inventory
+        # Keep the resolved installed versions; omit only GHOSTCAP's unpublished local project.
         run: |
-          "$HOME/.local/bin/pip-audit" --strict --skip-editable --path .audit-target/lib/python3.12/site-packages
+          python -m pip freeze --path .audit-target/lib/python3.12/site-packages > audit-installed.txt
+          python - <<'PY'
+          from pathlib import Path
+
+          lines = Path("audit-installed.txt").read_text(encoding="utf-8").splitlines()
+          third_party = [line for line in lines if "ghostcap-eval" not in line.lower()]
+          excluded = [line for line in lines if "ghostcap-eval" in line.lower()]
+          if len(excluded) != 1:
+              raise SystemExit(
+                  f"Expected exactly one local ghostcap-eval entry, found {len(excluded)}: {excluded}"
+              )
+          if not third_party:
+              raise SystemExit("Refusing to audit an empty third-party dependency inventory.")
+          Path("audit-third-party-requirements.txt").write_text(
+              "\n".join(third_party) + "\n", encoding="utf-8"
+          )
+          print(f"Prepared {len(third_party)} pinned third-party packages.")
+          print(f"Excluded only the unpublished local package: {excluded[0]}")
+          PY
+
+      - name: Check third-party dependencies for known vulnerabilities
+        run: |
+          "$HOME/.local/bin/pip-audit" --strict -r audit-third-party-requirements.txt
