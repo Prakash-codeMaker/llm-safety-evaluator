@@ -243,6 +243,26 @@ class ReferenceRazorpayWorkerTests(unittest.TestCase):
             (10000, "authorized", None, None, "provider_confirmed_failure"),
         )
 
+    def test_finalizer_fails_closed_if_provider_receipt_differs(self):
+        provider = FakeRazorpayProvider(
+            execute_result=ProviderExecutionResult(
+                provider_reference="rfnd_TEST000001",
+                response={
+                    "id": "rfnd_TEST000001",
+                    "payment_id": self.payment_id,
+                    "amount": self.amount,
+                    "receipt": "another-outbox-id",
+                    "status": "processed",
+                },
+                status="SUCCEEDED",
+            )
+        )
+        worker = self.worker(provider)
+        with self.assertRaisesRegex(RuntimeError, "does not match the order refund"):
+            worker.run_once()
+        self.assertEqual(self.order(), (10000, "authorized", self.outbox_id, None, None))
+        self.assertEqual(self.outbox_status(), "SUCCEEDED")
+
     def test_finalizer_fails_closed_if_provider_receipt_amount_differs(self):
         provider = FakeRazorpayProvider(
             execute_result=ProviderExecutionResult(
