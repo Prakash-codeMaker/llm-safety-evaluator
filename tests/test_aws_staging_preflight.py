@@ -65,6 +65,21 @@ class StagingInlinePolicyCollisionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("JSON object", result.stderr)
 
+    def test_staging_preflight_checks_collision_before_terraform_plan(self):
+        preflight = (
+            ROOT
+            / "infra"
+            / "cloudtrail-anchor"
+            / "scripts"
+            / "staging-preflight.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn("aws iam list-role-policies", preflight)
+        self.assertIn("check-inline-policy-name.py", preflight)
+        self.assertLess(
+            preflight.index("check-inline-policy-name.py"),
+            preflight.index('terraform -chdir="$MODULE_DIR" plan'),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
