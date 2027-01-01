@@ -292,7 +292,7 @@ The identity resolver is an explicit integration seam: this package does not pre
 - Anchor witness chain heads in an independently controlled transparency service to detect volume rollback, truncation or deletion.
 - Close remaining hosted-provider and built-in tool bypass paths where the provider/runtime exposes an enforceable interception seam; otherwise require server-side controls at the system of record.
 - Add signed, one-time exact-action approval receipts; policy/source-key rotation and revocation; external anti-rollback anchoring; and target-system transactional idempotency/effect observers.
-- Add target-system transactional idempotency and before/after effect observers for at least two system-of-record types.
+- Extend transactional idempotency and independently signed before/after effect observation to a second distinct system-of-record type; the current branch supplies the first PostgreSQL implementation.
 - Benchmark concurrency, races, retries, callback outages, policy rollback, replay, stale context, and bypass attempts.
 - Obtain independent security review and a customer-operated pilot.
 
@@ -389,6 +389,54 @@ direct references to the original handler, alternate APIs and out-of-process
 actions cannot be intercepted by this wrapper. Keep the independently
 authenticated system-of-record service and authorization witness as the
 authoritative controls for actions that do not pass through this boundary.
+
+## PostgreSQL system-of-record transactional effects
+
+The first transactional system-of-record adapter is in
+ghostcap_v06/postgres_effect_store.py. PostgresTransactionalEffectStore makes
+the business mutation, tenant/run/call idempotency key, observed state
+transition, result/effect digests and Ed25519 receipt part of one PostgreSQL
+transaction. The database unique key is (tenant_id, run_id, call_id), and a
+retry with the same key and exact authorization decision returns the stored
+result/receipt without running the business mutation again. Reusing that key
+for different arguments, principal, tool or authorization decision fails
+closed.
+
+The operator must install POSTGRES_EFFECT_IDEMPOTENCY_DDL through a controlled
+migration and provision a least-privilege role. The effect store requires a
+host-authenticated PostgresEffectIdentity and the exact GHOSTCAP ALLOW
+AuthorizationDecision containing a non-empty independent witness receipt.
+Before/after snapshot callbacks and an effect observer are mandatory. They
+receive the same database connection used by the mutation, so the observed
+state and the idempotency marker are within the transaction boundary.
+
+The system-of-record signs a receipt with its own Ed25519 key, distinct from
+the authorization witness key. The receipt binds tenant, run, principal,
+call ID, tool, argument digest, authorization-decision digest, PostgreSQL
+database and transaction ID, observed before/after state digests, result and
+effect digests, and commit timestamp. Verify it with
+verify_postgres_effect_receipt and an out-of-band pinned public key. HMAC
+adapter annotations remain useful as internal telemetry, but they are not a
+substitute for this system-of-record receipt.
+
+Important transaction constraint: the execute callback must only mutate data
+inside the supplied PostgreSQL transaction. It must not call payment APIs,
+send emails, publish messages, commit independently, or perform any other
+external side effect. Lock the target business rows as appropriate inside the
+callback. If the action spans an external service or another database, use
+that system's native idempotency API and independently operated observer; this
+PostgreSQL adapter cannot make cross-system effects atomic. A signed receipt
+proves what the trusted signer attested, not that the signer or database
+operator is honest.
+
+The live PostgreSQL CI tests exercise a synthetic order/refund table, verify a
+committed state transition and Ed25519 receipt, confirm exact retry replay
+without double mutation, reject key reuse with altered arguments, reject
+tampered effect data, and prove that an observer failure rolls back both the
+business mutation and idempotency row. This is one PostgreSQL system-of-record
+integration. A second distinct system-of-record adapter, production schema
+integration, deployment-managed key rotation/revocation, independent review
+and customer-operated pilot remain outstanding.
 
 ## MCP server action enforcement adapter
 
