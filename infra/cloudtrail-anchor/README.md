@@ -3,6 +3,8 @@
 This Terraform module provisions a dedicated general-purpose S3 bucket for the immutable event and run/call claims used by the S3ObjectLockCloudTrailAnchor.
 
 It configures:
+- a DynamoDB on-demand shared control-plane table (PK/SK), point-in-time recovery, server-side encryption and deletion protection;
+- an inline IAM policy on the supplied observer role, scoped to that DynamoDB table for checkpoint and rate-slot operations;
 - S3 versioning and Object Lock;
 - default COMPLIANCE retention;
 - public-access blocking and server-side encryption;
@@ -30,13 +32,35 @@ The bucket policy grants the dedicated observer role the exact S3 actions needed
 
 The AWS CloudTrail lookup identity and the signing key should remain separate from the agent/tool caller. The observer IAM role also needs cloudtrail:LookupEvents in the configured Region.
 
+## Shared multi-host control plane
+
+The DynamoDB table is the shared checkpoint and rate-reservation backend for multi-host CloudTrail observers. It uses conditional writes for run/call checkpoints and event claims, plus conditional \`UpdateItem\` reservations for account/Region lookup slots. Its primary key schema is exactly \`PK\` (String) and \`SK\` (String).
+
+Install the existing \`cloudtrail-observer\` extra (which includes boto3), then construct the backend from the table resource:
+
+~~~python
+import boto3
+from ghostcap_v06 import DynamoDBCloudTrailEvidenceStore
+
+dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
+store = DynamoDBCloudTrailEvidenceStore(
+    dynamodb.Table("ghostcap-cloudtrail-control")
+)
+~~~
+
+Pass this \`store\` to \`CloudTrailManagementEventObserverAdapter\` in place of \`SQLiteCloudTrailEvidenceStore\`. All observer hosts must use the same table and keep their clocks synchronized with NTP/chrony. The default adapter pacing is 0.5 seconds per request; do not set a smaller interval than the CloudTrail account/Region quota permits. The DynamoDB reservation uses client-supplied UTC timestamps, so clock skew can undermine its pacing guarantee. For deployments requiring strict time authority under arbitrary host clock failures, use a server-side rate-limiter service instead.
+
+DynamoDB point-in-time recovery is enabled. The table is deletion-protected in AWS and Terraform has \`prevent_destroy\`; this is not a substitute for IAM separation, AWS account protection, or the external S3 Object Lock event/call claims. The observer role receives only DescribeTable, GetItem, PutItem, UpdateItem and Scan on this table. CloudTrail LookupEvents permission remains a separate read-only permission that must be granted in the configured account/Region.
+
 ## Runtime configuration
 
 Pass the Terraform outputs to the observer deployment. Set S3ObjectLockCloudTrailAnchor.retention_days to exactly the same retention value as object_lock_retention_days, and use the same object_prefix as the prefix argument. The anchor implementation writes explicit per-object COMPLIANCE retention and conditional If-None-Match: * puts.
 
 ## Important limitations
 
-- This is infrastructure-as-code only; it has not been applied to an AWS account in this repository workflow.
+- This is infrastructure-as-code only; neither the DynamoDB table nor S3 bucket has been applied to an AWS account in this repository workflow.
+- The DynamoDB backend uses client UTC clocks for distributed rate reservations; observer hosts must be time-synchronized.
+- The pending-anchor count currently uses a paginated table scan. Treat it as a low-frequency operational diagnostic, not a high-cardinality dashboard metric.
 - The S3 anchor creates two immutable objects per claim, not one cross-object atomic transaction. A process failure between writes leaves a partial reservation; retrying the identical claim can finish it, while a different claim fails closed.
 - External claims reserve only the exact account/Region/EventId and account/Region/run_id/call_id identities. This is claim-level rollback resistance, not a global monotonic manifest proving that an entire local database has never been restored.
 - Evidence is considered verifiable only while both object versions are readable and their COMPLIANCE retention has not expired.
