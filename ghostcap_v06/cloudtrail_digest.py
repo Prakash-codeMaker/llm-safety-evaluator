@@ -214,7 +214,15 @@ class CloudTrailDigestChainValidator:
         self._validate_event_selectors(trail_name)
 
         objects = self._list_keys(bucket, digest_prefix)
-        if any("_backfill" in key.rsplit("/", 1)[-1] for key in objects):
+        expected_filename_prefix = (
+            f"{self.expected_account_id}_CloudTrail-Digest_{self.region}_"
+            f"{trail_name}_{self.region}_digest_"
+        )
+        if any(
+            key.rsplit("/", 1)[-1].startswith(expected_filename_prefix)
+            and "_backfill" in key.rsplit("/", 1)[-1]
+            for key in objects
+        ):
             raise CloudTrailDigestValidationError("backfill digest files exist for this trail prefix")
 
         digest_keys: list[tuple[datetime, str]] = []
@@ -241,6 +249,7 @@ class CloudTrailDigestChainValidator:
             bucket=bucket,
             head_key=head_key,
             digest_prefix=digest_prefix,
+            trail_name=trail_name,
             requested_start=start,
         )
         self._verify_chain_contiguity(chain, requested_start=start, requested_end=end)
@@ -315,8 +324,8 @@ class CloudTrailDigestChainValidator:
         arn_parts = self.trail_arn.split(":")
         if len(arn_parts) < 6 or arn_parts[4] != self.expected_account_id:
             raise CloudTrailDigestValidationError("CloudTrail trail ARN account does not match expected account")
-        if arn_parts[3] not in {"", "cloudtrail"}:
-            raise CloudTrailDigestValidationError("CloudTrail trail ARN service is invalid")
+        if arn_parts[2] != "cloudtrail" or arn_parts[3] not in {"", self.region}:
+            raise CloudTrailDigestValidationError("CloudTrail trail ARN service or region is invalid")
         return trail
 
     def _validate_trail_status(
@@ -414,6 +423,7 @@ class CloudTrailDigestChainValidator:
         bucket: str,
         head_key: str,
         digest_prefix: str,
+        trail_name: str,
         requested_start: datetime,
     ) -> list[_Digest]:
         reverse_chain: list[_Digest] = []
@@ -426,7 +436,18 @@ class CloudTrailDigestChainValidator:
             seen.add(key)
             if not key.startswith(digest_prefix):
                 raise CloudTrailDigestValidationError("previous CloudTrail digest object is outside the trail prefix")
-            current = self._load_digest(bucket=bucket, key=key)
+            try:
+                current = self._load_digest(
+                    bucket=bucket,
+                    key=key,
+                    trail_name=trail_name,
+                )
+            except CloudTrailDigestValidationError as exc:
+                if key != head_key and "object is missing or unreadable" in str(exc):
+                    raise CloudTrailDigestValidationError(
+                        "previous CloudTrail digest object is missing or unreadable"
+                    ) from None
+                raise
             reverse_chain.append(current)
             if expected_child is not None:
                 previous_hash = hashlib.sha256(current.raw).hexdigest()
@@ -457,7 +478,7 @@ class CloudTrailDigestChainValidator:
             key = previous_key
         raise CloudTrailDigestValidationError("CloudTrail digest chain exceeded its maximum depth")
 
-    def _load_digest(self, *, bucket: str, key: str) -> _Digest:
+    def _load_digest(self, *, bucket: str, key: str, trail_name: str) -> _Digest:
         try:
             response = self.s3.get_object(Bucket=bucket, Key=key)
             compressed = _read_body(
@@ -504,7 +525,7 @@ class CloudTrailDigestChainValidator:
             key,
             account=self.expected_account_id,
             region=self.region,
-            trail_name=self._trail_name_from_key(key),
+            trail_name=trail_name,
         )
         if filename_time != end:
             raise CloudTrailDigestValidationError("digest filename timestamp does not match signed digest body")
@@ -532,17 +553,6 @@ class CloudTrailDigestChainValidator:
             start=start,
             end=end,
         )
-
-    def _trail_name_from_key(self, key: str) -> str:
-        filename = key.rsplit("/", 1)[-1]
-        suffix = f"_{self.region}_digest_"
-        prefix = f"{self.expected_account_id}_CloudTrail-Digest_{self.region}_"
-        if not filename.startswith(prefix) or suffix not in filename:
-            raise CloudTrailDigestValidationError("CloudTrail digest filename does not match the requested trail")
-        trail_name = filename[len(prefix):].split(suffix, 1)[0]
-        if not trail_name:
-            raise CloudTrailDigestValidationError("CloudTrail digest filename has no trail name")
-        return trail_name
 
     def _get_public_key(self, fingerprint: str, digest_end: datetime):
         start_time = digest_end - timedelta(days=7)
