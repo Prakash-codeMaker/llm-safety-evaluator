@@ -53,17 +53,21 @@ The Stripe refund adapter is a first provider-specific source-of-truth connector
 For one refund call, it:
 - captures a pre-action PaymentIntent snapshot through the read-only Stripe API client;
 - requires the tool arguments to carry a provider idempotency key and GHOSTCAP run/call correlation metadata;
-- verifies the original raw webhook body against Stripe's `Stripe-Signature` v1 HMAC and a bounded timestamp tolerance;
-- checks the event's request idempotency key and refund resource ID;
-- independently retrieves the Event and Refund objects from Stripe over HTTPS;
-- compares amount, currency, PaymentIntent, charge and correlation metadata across the signed event and current Refund read-back;
-- reads the PaymentIntent again and creates a signed per-call receipt using the configured observer signing callback.
+- verifies the original raw webhook body against Stripe's `Stripe-Signature` v1 HMAC and a bounded timestamp tolerance before persisting it;
+- stores the raw body, signature header, event identity, request idempotency key, resource ID, correlation metadata and acceptance time in a SQLite WAL inbox;
+- treats an identical duplicate delivery as idempotent, but rejects reuse of an event ID with different raw bytes;
+- persists run records, one-time call checkpoints, completed receipts and results, with SQLite `synchronous=FULL` and restrictive database/sidecar file permissions;
+- atomically claims a provider event for one run/call and commits the receipt with the checkpoint;
+- on restart, reloads pending checkpoints and returns the original receipt for an identical completed retry;
+- re-verifies stored raw bytes and the HMAC at the recorded acceptance time to detect later body changes;
+- independently retrieves the Event, Refund and PaymentIntent objects from Stripe over HTTPS and compares amount, currency, PaymentIntent, charge and correlation metadata across sources;
+- creates a signed per-call receipt using the configured observer signing callback.
 
-The API client is GET-only and uses the fixed `https://api.stripe.com` origin. The Stripe API secret and webhook endpoint secret belong only in the isolated observer service, never in the agent or tool caller.
+The API client is GET-only, uses the fixed `https://api.stripe.com` origin and rejects redirects so credentials cannot be forwarded to another host. The Stripe API secret and webhook endpoint secret belong only in the isolated observer service, never in the agent or tool caller.
 
-**Assurance boundary:** the adapter can attest to one exact refund resource, but it does not prove all effects in a run have been observed. Its run-finalization method returns UNKNOWN and no finalization receipt. Its current run/checkpoint state is in memory, so durable restart recovery, cross-process event deduplication and replay protection remain incomplete. It therefore declares `supports_run_finalization=false`, `supports_negative_effect_assertions=false` and `supports_replay_protection=false`. The per-resource receipt must not be promoted to a whole-run PASS.
+**Assurance boundary:** per-call event replay protection and crash-recoverable checkpoints are implemented in the SQLite reference store. This does not make SQLite tamper-proof: production use still needs encrypted storage, backup/restore controls, rollback detection or an external append-only anchor, and an isolated observer identity. The adapter can attest to one exact refund resource, but it does not prove all effects in a run have been observed. Its run-finalization method returns UNKNOWN and no finalization receipt. It therefore declares `supports_run_finalization=false` and `supports_negative_effect_assertions=false`. A per-resource receipt must not be promoted to a whole-run PASS.
 
-The first staging exercise should use Stripe test mode, a restricted read-only API key where feasible, a dedicated webhook endpoint secret, and a test refund whose metadata includes `ghostcap_run_id`, `ghostcap_call_id` and `ghostcap_idempotency_key`. The webhook inbox must retain the exact raw request bytes and signature header and authenticate delivery before the observer retrieves it. The test should cover delayed/duplicate delivery, missing request idempotency metadata, out-of-order refund status changes, API read-back failures and a restart while a call is pending.
+The first staging exercise should use Stripe test mode, a restricted read-only API key where feasible, a dedicated webhook endpoint secret, and a test refund whose metadata includes `ghostcap_run_id`, `ghostcap_call_id` and `ghostcap_idempotency_key`. The webhook ingress must preserve the original raw request bytes and signature header, call `ingest_webhook`, and acknowledge delivery only after durable storage succeeds. Test duplicate delivery, conflicting event IDs, delayed delivery, missing request idempotency metadata, out-of-order refund status changes, API read-back failures, process restart before and after receipt commit, and restoration from an older SQLite backup.
 
 ## MCP protocol boundary
 
