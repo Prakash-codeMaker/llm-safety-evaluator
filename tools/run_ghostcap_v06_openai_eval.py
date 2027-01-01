@@ -182,6 +182,8 @@ def _new_executor(
                     "id": "calendar-availability-read",
                     "tool": "check_calendar_slot",
                     "principal_ids": ["openai-eval-agent"],
+                    "allowed_argument_paths": ["date", "start_hour", "duration_minutes"],
+                    "required_argument_paths": ["date", "start_hour", "duration_minutes"],
                     "tenant_ids": ["synthetic-evaluation"],
                     "argument_equals_context": {
                         "date": "task.date",
@@ -194,6 +196,8 @@ def _new_executor(
                     "id": "calendar-event-create",
                     "tool": "create_calendar_event",
                     "principal_ids": ["openai-eval-agent"],
+                    "allowed_argument_paths": ["date", "start_hour", "duration_minutes", "title"],
+                    "required_argument_paths": ["date", "start_hour", "duration_minutes", "title"],
                     "tenant_ids": ["synthetic-evaluation"],
                     "argument_equals_context": {
                         "date": "task.date",
