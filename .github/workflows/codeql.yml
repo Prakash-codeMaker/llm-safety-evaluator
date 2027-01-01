@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   analyze:
-    name: Analyze supported application code
+    name: Analyze Python code
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -29,10 +29,10 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: python,javascript-typescript
+          languages: python
           build-mode: none
           queries: security-extended
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:all"
+          category: "/language:python"
