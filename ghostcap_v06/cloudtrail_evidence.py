@@ -264,6 +264,7 @@ class CloudTrailManagementEventObserverAdapter:
             consistency_model=consistency,
             supports_per_call_observation=True,
             supports_run_finalization=False,
+            supports_observer_ledger_closure=True,
             supports_negative_effect_assertions=False,
             supports_replay_protection=True,
             completeness_basis=(),
