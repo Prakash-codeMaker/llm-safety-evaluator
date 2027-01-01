@@ -105,9 +105,11 @@ unauthenticated seed endpoint. Minimum example row:
       (tenant_id, order_id, remaining_cents, status)
     VALUES ('tenant-42', 'ORD-001', 25000, 'authorized');
 
-The only registered operation is issue_refund. It updates the row and records
-the before/after observation, idempotency row and signed effect receipt in one
-SQLite transaction. This sample does not connect to a payment processor and
+The only registered operation is issue_refund. The reference service accepts
+an exact argument set, normalized order ID, string idempotency key, and a
+service-side amount ceiling of 5,000 cents (in addition to the signed policy's
+own limits). It updates the row and records the before/after observation,
+idempotency row and signed effect receipt in one SQLite transaction. This sample does not connect to a payment processor and
 does not move money.
 
 ## Production changes required before a real rollout
