@@ -36,6 +36,7 @@ class FakeS3ObjectLockClient:
         self.tamper = False
         self.omit_lock_metadata = False
         self.clamp_retention_days = None
+        self.body_streams = []
 
     def put_object(self, **kwargs):
         assert kwargs["IfNoneMatch"] == "*"
@@ -65,8 +66,10 @@ class FakeS3ObjectLockClient:
         if item is None:
             raise RuntimeError("NoSuchKey")
         body = item["body"] + (b"tampered" if self.tamper else b"")
+        stream = io.BytesIO(body)
+        self.body_streams.append(stream)
         return {
-            "Body": io.BytesIO(body),
+            "Body": stream,
             "VersionId": item["version_id"],
             "ETag": item["etag"],
         }
@@ -618,6 +621,12 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
         self.assertEqual(proof["event_object"]["object_lock_mode"], "COMPLIANCE")
         self.assertEqual(proof["call_object"]["object_lock_mode"], "COMPLIANCE")
         self.assertTrue(self.anchor.verify(self.record, proof))
+
+    def test_s3_streaming_bodies_are_closed_after_claim_and_verification(self):
+        proof = self.anchor.claim(self.record)
+        self.assertTrue(self.anchor.verify(self.record, proof))
+        self.assertGreater(len(self.client.body_streams), 0)
+        self.assertTrue(all(stream.closed for stream in self.client.body_streams))
 
     def test_identical_claim_retry_is_idempotent(self):
         first = self.anchor.claim(self.record)
