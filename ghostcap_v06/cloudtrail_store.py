@@ -73,7 +73,28 @@ def _same_anchor_claim_identity(left: Any, right: Any) -> bool:
         "result_sha256",
         "state_before_sha256",
     )
-    return all(left_receipt.get(field) == right_receipt.get(field) for field in signer_fields)
+    if not all(left_receipt.get(field) == right_receipt.get(field) for field in signer_fields):
+        return False
+    left_coverage = left_receipt.get("coverage")
+    right_coverage = right_receipt.get("coverage")
+    if not isinstance(left_coverage, Mapping) or not isinstance(right_coverage, Mapping):
+        return left_coverage == right_coverage
+    coverage_fields = (
+        "complete",
+        "source",
+        "scope",
+        "pagination_complete",
+        "pages_fully_consumed",
+        "query_start_time",
+        "assertion_kind",
+    )
+    return (
+        left_receipt.get("effects") == right_receipt.get("effects")
+        and all(
+            left_coverage.get(field) == right_coverage.get(field)
+            for field in coverage_fields
+        )
+    )
 
 
 class SQLiteCloudTrailEvidenceStore:
