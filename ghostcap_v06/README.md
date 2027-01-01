@@ -150,6 +150,25 @@ Keep the capture-ledger signing key and observer signing key in separate trust d
 
 The repository test `tests/test_ghostcap_capture_service.py` exercises this path against a controlled SQLite orders database with trigger-maintained audit rows. It is a reproducible integration test, not a deployed independent-observer service, production database integration, customer pilot, or live commerce provider result.
 
+## MCP tools/call exchange parsing
+
+The MCP boundary parser accepts one JSON-RPC 2.0 tools/call request and its matching response:
+
+```python
+from ghostcap_v06 import parse_mcp_tool_exchange
+
+report = parse_mcp_tool_exchange(
+    request_message,
+    response_message,  # pass None for a lost/timeout response
+    server_id="configured-server-identity",
+)
+exchange = report.exchange
+```
+
+A lost response is classified UNKNOWN because the tool may already have run. A JSON-RPC error, an MCP tool-reported error, an input-required response, and an unrecognized future result type are kept distinct. The parser does not treat server annotations or returned text as proof of a real effect, and does not automatically retry.
+
+This is currently a parser for captured exchanges, not a transparent network proxy, MCP server wrapper or complete authenticated transport integration. Server identity must come from trusted transport configuration out of band. Actual effects still require a separate authoritative observer adapter.
+
 ## OpenInference and OTLP trace import
 
 GHOSTCAP can import OpenInference TOOL spans from flat span exports or OTLP JSON. It preserves trace/span/parent IDs, tool-call IDs, tool names, parsed JSON arguments when valid, raw input/output values, status and the LLM input spans that report a matching tool result as visible.
