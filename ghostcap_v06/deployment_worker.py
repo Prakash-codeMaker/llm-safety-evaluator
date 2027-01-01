@@ -156,7 +156,9 @@ class ReferenceRazorpayRefundWorker:
                             type(response) is not dict
                             or response.get("id") != record["provider_reference"]
                             or response.get("payment_id") != payment_id
+                            or type(response.get("amount")) is not int
                             or response.get("amount") != amount
+                            or response.get("receipt") != record["outbox_id"]
                             or response.get("status") != "processed"
                         ):
                             raise RuntimeError("successful provider receipt does not match the order refund")
