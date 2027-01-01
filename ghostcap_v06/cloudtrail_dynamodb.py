@@ -68,6 +68,7 @@ class DynamoDBCloudTrailEvidenceStore:
         table: Any,
         *,
         rate_limit_wait_seconds: float = 15.0,
+        rate_limit_clock_skew_margin_seconds: float = 0.1,
         clock: Any = None,
         sleep: Any = None,
     ) -> None:
@@ -79,12 +80,19 @@ class DynamoDBCloudTrailEvidenceStore:
             or not 1 <= rate_limit_wait_seconds <= 120
         ):
             raise ValueError("rate_limit_wait_seconds must be between 1 and 120 seconds")
+        if (
+            not isinstance(rate_limit_clock_skew_margin_seconds, (int, float))
+            or isinstance(rate_limit_clock_skew_margin_seconds, bool)
+            or not 0 <= rate_limit_clock_skew_margin_seconds <= 2
+        ):
+            raise ValueError("rate_limit_clock_skew_margin_seconds must be between 0 and 2 seconds")
         if clock is not None and not callable(clock):
             raise TypeError("clock must be callable")
         if sleep is not None and not callable(sleep):
             raise TypeError("sleep must be callable")
         self.table = table
         self.rate_limit_wait_seconds = float(rate_limit_wait_seconds)
+        self.rate_limit_clock_skew_margin_seconds = float(rate_limit_clock_skew_margin_seconds)
         self._clock = clock or time.time
         self._sleep = sleep or time.sleep
 
@@ -470,7 +478,9 @@ class DynamoDBCloudTrailEvidenceStore:
         """Atomically reserve a shared account/Region request slot.
 
         All hosts use DynamoDB conditional UpdateItem to reserve monotonically
-        increasing request-start times. UTC clock synchronization is required.
+        increasing request-start times. A configurable skew margin is added
+        beyond the requested interval; NTP/chrony synchronization is still
+        required and pairwise host skew must remain below that margin.
         The context itself holds no process-local or cross-host lock after the
         slot has been reserved.
         """
@@ -488,6 +498,8 @@ class DynamoDBCloudTrailEvidenceStore:
         key = {"PK": f"RATE#{account_id}#{region}", "SK": "LOOKUP"}
         deadline = time.monotonic() + self.rate_limit_wait_seconds
         interval = Decimal(str(float(min_interval_seconds)))
+        skew_margin = Decimal(str(self.rate_limit_clock_skew_margin_seconds))
+        reserved_interval = interval + skew_margin
 
         while True:
             now = Decimal(str(self._clock()))
@@ -499,7 +511,7 @@ class DynamoDBCloudTrailEvidenceStore:
                         "attribute_not_exists(next_allowed_at) OR next_allowed_at <= :now"
                     ),
                     ExpressionAttributeValues={
-                        ":next": now + interval,
+                        ":next": now + reserved_interval,
                         ":now": now,
                     },
                 )
