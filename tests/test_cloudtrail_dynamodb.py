@@ -311,7 +311,8 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
             result=result,
         )
         self.assertEqual(completed["status"], "completed")
-        replayed_prepare = self.make_prepared_claim()
+        alternate_receipt = {"scheme": "test", "signature": "later-worker"}
+        replayed_prepare = self.make_prepared_claim(receipt=alternate_receipt)
         self.assertEqual(replayed_prepare["status"], "completed")
         self.assertEqual(replayed_prepare["result"], result)
         self.assertEqual(self.store.pending_anchor_count(), 0)
