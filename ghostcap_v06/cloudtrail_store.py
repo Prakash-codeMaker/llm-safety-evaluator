@@ -53,12 +53,27 @@ _CLAIM_IDENTITY_FIELDS = (
 
 
 def _same_anchor_claim_identity(left: Any, right: Any) -> bool:
-    """Compare immutable effect identity, excluding worker-local receipt time."""
-    return (
-        isinstance(left, Mapping)
-        and isinstance(right, Mapping)
-        and all(left.get(field) == right.get(field) for field in _CLAIM_IDENTITY_FIELDS)
+    """Compare effect and signer identity while excluding worker-local receipt time."""
+    if not isinstance(left, Mapping) or not isinstance(right, Mapping):
+        return False
+    if not all(left.get(field) == right.get(field) for field in _CLAIM_IDENTITY_FIELDS):
+        return False
+    left_receipt = left.get("receipt")
+    right_receipt = right.get("receipt")
+    if not isinstance(left_receipt, Mapping) or not isinstance(right_receipt, Mapping):
+        return False
+    signer_fields = (
+        "scheme",
+        "observer_id",
+        "key_id",
+        "run_id",
+        "call_id",
+        "tool",
+        "arguments_sha256",
+        "result_sha256",
+        "state_before_sha256",
     )
+    return all(left_receipt.get(field) == right_receipt.get(field) for field in signer_fields)
 
 
 class SQLiteCloudTrailEvidenceStore:
