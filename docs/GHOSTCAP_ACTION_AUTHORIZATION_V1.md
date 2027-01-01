@@ -18,11 +18,12 @@ This branch implements the policy-decision step and connects it to the existing 
 
 - Default-deny policy validation. Only exact, explicitly listed tool names can be allowed.
 - Per-rule principal and mandatory tenant allowlists.
+- Exact allowed argument-path sets, required argument paths, and explicit per-rule approval mode; idempotency keys must be drawn from an allowed argument path.
 - Argument binding against values returned by a host-supplied trusted-context provider. This is for values such as the authenticated customer/order being acted on; never construct this context from model text or the proposed tool arguments.
 - Exact allowed argument-path sets and required argument-path checks, in addition to typed scalar allowlists and numeric minimum/maximum constraints.
 - Per-run authorized-call limits and per-run idempotency-key checks.
 - An approval-required state that blocks execution when no approval is available, and an optional host approval callback.
-- SHA-256 policy and argument digests in each decision event.
+- Strict JSON-only argument validation with a 128 KiB authorization payload ceiling, plus SHA-256 policy and argument digests in each decision event.
 - Call-ID replay checks bound to the run, tool, argument digest, principal, and tenant.
 - Synchronous and asynchronous executor enforcement before snapshots and tool invocation.
 - Separate authorization events. A denied proposal is not falsely represented as an executed tool call or as a completed tool result in the trace.
