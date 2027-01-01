@@ -87,6 +87,16 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
         self.assertIn("GHOSTCAP_OIDC_JWKS_URL=", example)
         self.assertNotIn("-----BEGIN", example)
 
+    def test_docker_build_context_excludes_local_credentials_and_private_keys(self):
+        dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+        self.assertIn("**/secrets/**", dockerignore)
+        self.assertIn("**/*.pem", dockerignore)
+        self.assertIn("**/*.key", dockerignore)
+        self.assertIn(".env", dockerignore)
+        self.assertTrue(self.services["authorization-witness"]["read_only"])
+        self.assertTrue(self.services["sqlite-effect-service"]["read_only"])
+        self.assertTrue(self.services["tls-gateway"]["read_only"])
+
     def test_secret_sources_are_under_gitignored_directory(self):
         secret_dir = ROOT / "deploy" / "compose" / "secrets"
         ignore = (secret_dir / ".gitignore").read_text(encoding="utf-8")
