@@ -46,6 +46,17 @@ class OIDCIdentityResolver:
     ) -> None:
         if type(issuer) is not str or not issuer or len(issuer) > 2048:
             raise ValueError("OIDC issuer must be a non-empty exact URL")
+        import urllib.parse
+        issuer_url = urllib.parse.urlparse(issuer)
+        if (
+            issuer_url.scheme != "https"
+            or not issuer_url.hostname
+            or issuer_url.username
+            or issuer_url.password
+            or issuer_url.query
+            or issuer_url.fragment
+        ):
+            raise ValueError("OIDC issuer must be an exact HTTPS URL without credentials, query or fragment")
         if type(audience) is not str or not audience or len(audience) > 512:
             raise ValueError("OIDC audience must be a non-empty string")
         if type(tenant_id_claim) is not str or not _CLAIM_NAME.fullmatch(tenant_id_claim):
@@ -73,8 +84,6 @@ class OIDCIdentityResolver:
             raise RuntimeError(
                 "OIDC identity validation requires PyJWT; install ghostcap-eval[sqlite-effect-service]"
             ) from exc
-
-        import urllib.parse
 
         parsed = urllib.parse.urlparse(jwks_url)
         if (
@@ -158,7 +167,7 @@ class OIDCIdentityResolver:
                 (self.tenant_id_claim, tenant_id),
                 (self.run_id_claim, run_id),
             ):
-                if type(value) is not str or not value or len(value) > 256:
+                if type(value) is not str or not value.strip() or value != value.strip() or len(value) > 256:
                     raise ValueError(f"{name} claim is invalid")
             return SQLiteEffectIdentity(
                 run_id=run_id,
