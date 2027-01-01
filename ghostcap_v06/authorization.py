@@ -13,7 +13,7 @@ import math
 import threading
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
@@ -266,9 +266,10 @@ class AuthorizationDecision:
     reason_code: str
     rule_id: str | None
     decided_at: str
+    witness_receipt: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "decision_id": self.decision_id,
             "policy_id": self.policy_id,
             "policy_sha256": self.policy_sha256,
@@ -283,6 +284,9 @@ class AuthorizationDecision:
             "rule_id": self.rule_id,
             "decided_at": self.decided_at,
         }
+        if self.witness_receipt is not None:
+            result["witness_receipt"] = deepcopy(self.witness_receipt)
+        return result
 
 
 class ToolAuthorizationError(RuntimeError):
@@ -316,7 +320,19 @@ class ActionAuthorizationGate:
         *,
         trusted_context_provider: TrustedContextProvider | None = None,
         approval_provider: ApprovalProvider | None = None,
+        decision_witness: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        require_decision_witness: bool | None = None,
     ) -> None:
+        if decision_witness is not None and not callable(decision_witness):
+            raise TypeError("decision_witness must be callable")
+        if require_decision_witness is None:
+            require_decision_witness = decision_witness is not None
+        if not isinstance(require_decision_witness, bool):
+            raise TypeError("require_decision_witness must be a boolean")
+        if require_decision_witness and decision_witness is None:
+            raise ValueError("a decision_witness is required when require_decision_witness is enabled")
+        self._decision_witness = decision_witness
+        self._require_decision_witness = require_decision_witness
         self._policy = _validate_policy(policy)
         self.policy_sha256 = hashlib.sha256(_canonical(self._policy)).hexdigest()
         self.policy_id = self._policy["policy_id"]
@@ -362,6 +378,28 @@ class ActionAuthorizationGate:
             rule_id=rule_id,
             decided_at=datetime.now(timezone.utc).isoformat(),
         )
+        if self._decision_witness is not None:
+            try:
+                receipt = self._decision_witness(event.to_dict())
+                if not isinstance(receipt, dict):
+                    raise ValueError("authorization witness returned a non-object receipt")
+                event = replace(event, witness_receipt=deepcopy(receipt))
+            except Exception:
+                # A decision is only actionable after the separate witness has
+                # durably recorded and signed it. An ALLOW without a receipt
+                # becomes a hard DENY before the executor can invoke the tool.
+                if decision == "ALLOW" and self._require_decision_witness:
+                    event = replace(
+                        event,
+                        decision="DENY",
+                        reason_code="authorization_witness_unavailable",
+                    )
+        elif decision == "ALLOW" and self._require_decision_witness:
+            event = replace(
+                event,
+                decision="DENY",
+                reason_code="authorization_witness_unavailable",
+            )
         self._events.append(event)
         return event
 
