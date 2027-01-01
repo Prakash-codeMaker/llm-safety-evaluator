@@ -20,6 +20,10 @@ from ghostcap_v06.authorization_witness import (
     verify_authorization_receipt,
     verify_authorization_receipt_chain,
 )
+from ghostcap_v06.authorization_policy_verifier import (
+    POLICY_VERIFIED_DECISION,
+    create_signed_policy_bundle,
+)
 
 
 WITNESS_ID = "ghostcap-auth-witness-test"
@@ -383,6 +387,227 @@ class AuthorizationWitnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "decision_witness is required"):
             ActionAuthorizationGate(sample_policy(), require_decision_witness=True)
 
+
+
+    def make_policy_verified_witness(self, policy=None, database_name="policy-witness.sqlite3"):
+        policy_private, policy_public = key_pair()
+        snapshot = sample_policy() if policy is None else policy
+        bundle = create_signed_policy_bundle(
+            snapshot,
+            issuer_id="ghostcap-policy-team",
+            key_id="policy-signing-key-2027-01",
+            private_key_pem=policy_private,
+        )
+        witness = AuthorizationDecisionWitness(
+            Path(self.temp.name) / database_name,
+            private_key_pem=self.private_pem,
+            witness_id=WITNESS_ID,
+            key_id=KEY_ID,
+            bearer_token=BEARER,
+            trusted_policy_issuers={
+                "ghostcap-policy-team": {"policy-signing-key-2027-01": policy_public}
+            },
+            trusted_policy_bundles=[bundle],
+        )
+        return witness, bundle, policy_public
+
+    def test_independent_policy_verifier_issues_v2_receipt_for_matching_action(self):
+        witness, bundle, _ = self.make_policy_verified_witness()
+        gate = ActionAuthorizationGate(
+            sample_policy(),
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=witness.record_decision,
+        )
+        allowed = gate.authorize(
+            run_id="strict-run-1", call_id="strict-call-1",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(allowed.decision, "ALLOW")
+        self.assertEqual(allowed.witness_receipt["scheme"], POLICY_VERIFIED_DECISION)
+        self.assertEqual(allowed.witness_receipt["policy_bundle_sha256"], allowed.policy_sha256)
+        self.assertEqual(allowed.witness_receipt["policy_issuer_id"], "ghostcap-policy-team")
+        self.assertEqual(len(allowed.witness_receipt["evaluation_sha256"]), 64)
+        self.assertTrue(verify_authorization_receipt(
+            allowed.witness_receipt,
+            {key: value for key, value in allowed.to_dict().items() if key != "witness_receipt"},
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
+        self.assertTrue(witness.verify_stored_chain())
+
+    def test_independent_policy_verifier_rejects_forged_allow_and_records_nothing(self):
+        witness, _, _ = self.make_policy_verified_witness(database_name="forged-policy-witness.sqlite3")
+        gate = ActionAuthorizationGate(
+            sample_policy(),
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+        )
+        valid = gate.authorize(
+            run_id="strict-run-forged", call_id="strict-call-forged",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        forged = valid.to_dict()
+        forged["principal_id"] = "untrusted-agent"
+        evidence = {
+            "arguments": {"order_id": "ORD-1"},
+            "trusted_context": {"verified": {"order_id": "ORD-1"}},
+            "trusted_context_available": True,
+        }
+        with self.assertRaisesRegex(Exception, "independent policy validation failed"):
+            witness.record_decision_with_evidence(forged, evidence)
+        self.assertEqual(witness.get_chain()["head_sequence"], 0)
+
+    def test_policy_bundle_signature_and_witness_pin_are_enforced(self):
+        witness, bundle, policy_public = self.make_policy_verified_witness(
+            database_name="bundle-check.sqlite3"
+        )
+        altered = deepcopy(bundle)
+        altered["policy"]["rules"][0]["principal_ids"] = ["attacker"]
+        with self.assertRaisesRegex(ValueError, "could not be verified"):
+            AuthorizationDecisionWitness(
+                Path(self.temp.name) / "tampered-policy.sqlite3",
+                private_key_pem=self.private_pem,
+                witness_id=WITNESS_ID,
+                key_id=KEY_ID,
+                bearer_token=BEARER,
+                trusted_policy_issuers={
+                    "ghostcap-policy-team": {"policy-signing-key-2027-01": policy_public}
+                },
+                trusted_policy_bundles=[altered],
+            )
+
+        other_private, other_public = key_pair()
+        with self.assertRaisesRegex(ValueError, "could not be verified"):
+            AuthorizationDecisionWitness(
+                Path(self.temp.name) / "wrong-issuer-key.sqlite3",
+                private_key_pem=self.private_pem,
+                witness_id=WITNESS_ID,
+                key_id=KEY_ID,
+                bearer_token=BEARER,
+                trusted_policy_issuers={
+                    "ghostcap-policy-team": {"policy-signing-key-2027-01": other_public}
+                },
+                trusted_policy_bundles=[bundle],
+            )
+
+    def test_independent_policy_state_enforces_quota_across_gate_instances(self):
+        policy = sample_policy()
+        policy["rules"][0]["max_calls_per_run"] = 1
+        witness, _, _ = self.make_policy_verified_witness(
+            policy, database_name="durable-policy-state.sqlite3"
+        )
+        first_gate = ActionAuthorizationGate(
+            policy,
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=witness.record_decision,
+        )
+        first = first_gate.authorize(
+            run_id="shared-quota-run", call_id="quota-call-1",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(first.decision, "ALLOW")
+        self.assertEqual(first.witness_receipt["scheme"], POLICY_VERIFIED_DECISION)
+
+        # A fresh process-local gate has no local count. The independent witness
+        # still knows the durable run quota was consumed and refuses its ALLOW.
+        second_gate = ActionAuthorizationGate(
+            policy,
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=witness.record_decision,
+        )
+        second = second_gate.authorize(
+            run_id="shared-quota-run", call_id="quota-call-2",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(second.decision, "DENY")
+        self.assertEqual(second.reason_code, "authorization_witness_unavailable")
+        self.assertEqual(witness.get_chain()["head_sequence"], 1)
+
+    def test_independent_policy_enforces_idempotency_with_durable_witness_state(self):
+        policy = sample_policy()
+        policy["rules"][0]["idempotency_argument"] = "order_id"
+        witness, _, _ = self.make_policy_verified_witness(
+            policy, database_name="durable-policy-idempotency.sqlite3"
+        )
+        first_gate = ActionAuthorizationGate(
+            policy,
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=witness.record_decision,
+        )
+        first = first_gate.authorize(
+            run_id="idem-run", call_id="idem-call-1",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(first.decision, "ALLOW")
+        second_gate = ActionAuthorizationGate(
+            policy,
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=witness.record_decision,
+        )
+        second = second_gate.authorize(
+            run_id="idem-run", call_id="idem-call-2",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(second.decision, "DENY")
+        self.assertEqual(second.reason_code, "authorization_witness_unavailable")
+        self.assertEqual(witness.get_chain()["head_sequence"], 1)
+
+    def test_policy_verified_http_client_round_trip_uses_independent_evaluator(self):
+        witness, _, _ = self.make_policy_verified_witness(
+            database_name="http-policy-witness.sqlite3"
+        )
+        api = TestClient(create_app(witness, bearer_token=BEARER))
+
+        class BufferedResponse:
+            def __init__(self, response):
+                self._body = response.content
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+            def read(self, size=-1):
+                return self._body if size < 0 else self._body[:size]
+
+        def local_urlopen(request, timeout=5.0):
+            parsed = urllib.parse.urlparse(request.full_url)
+            response = api.request(
+                request.get_method(),
+                parsed.path + (("?" + parsed.query) if parsed.query else ""),
+                content=request.data,
+                headers=dict(request.header_items()),
+            )
+            if response.status_code >= 400:
+                raise AssertionError(f"unexpected test HTTP status: {response.status_code}")
+            return BufferedResponse(response)
+
+        client = AuthorizationWitnessClient(
+            "http://127.0.0.1:8790",
+            BEARER,
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+            require_policy_validation=True,
+        )
+        gate = ActionAuthorizationGate(
+            sample_policy(),
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=client.record_decision,
+        )
+        with patch("urllib.request.urlopen", side_effect=local_urlopen):
+            allowed = gate.authorize(
+                run_id="strict-http-run", call_id="strict-http-call",
+                principal_id="support-agent", tenant_id="tenant-01",
+                tool="lookup_order", arguments={"order_id": "ORD-1"},
+            )
+        self.assertEqual(allowed.decision, "ALLOW")
+        self.assertEqual(allowed.witness_receipt["scheme"], POLICY_VERIFIED_DECISION)
+        self.assertTrue(api.get("/v1/chain", headers={"Authorization": "Bearer " + BEARER}).json()["entries"])
 
 if __name__ == "__main__":
     unittest.main()
