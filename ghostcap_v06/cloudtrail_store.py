@@ -39,6 +39,34 @@ def canonical_sha256(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def cloudtrail_call_identity_sha256(
+    *,
+    tool: str,
+    arguments: dict[str, Any],
+    binding: dict[str, Any],
+    resource_name: str,
+    resource_arn: str | None,
+) -> str:
+    """Digest stable call identity fields, excluding worker-local timing snapshots."""
+    if (
+        not isinstance(tool, str)
+        or not tool
+        or not isinstance(arguments, dict)
+        or not isinstance(binding, dict)
+        or not isinstance(resource_name, str)
+        or not resource_name
+        or (resource_arn is not None and not isinstance(resource_arn, str))
+    ):
+        raise CloudTrailStoreError("CloudTrail call identity fields are malformed")
+    return canonical_sha256({
+        "tool": tool,
+        "arguments": arguments,
+        "binding": binding,
+        "resource_name": resource_name,
+        "resource_arn": resource_arn,
+    })
+
+
 _CLAIM_IDENTITY_FIELDS = (
     "account_id",
     "region",
