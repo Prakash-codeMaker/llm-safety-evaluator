@@ -19,7 +19,7 @@ from typing import Any
 from .context_attestation import canonical_json
 
 _MAX_WEBHOOK_BYTES = 1024 * 1024
-_EVENT_ID = re.compile(r"^[\\x21-\\x7e]{1,128}$")
+_EVENT_ID = re.compile(r"^[\x21-\x7e]{1,128}$")
 _PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9_-]{4,128}$")
 _REFUND_ID = re.compile(r"^rfnd_[A-Za-z0-9_-]{4,128}$")
 _SIGNATURE = re.compile(r"^[0-9a-fA-F]{64}$")
