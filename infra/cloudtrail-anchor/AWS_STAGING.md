@@ -104,7 +104,42 @@ The focused CI also runs `tests/test_aws_staging_iam_contract.py`. This credenti
 
 The smoke check intentionally does **not** write any S3 objects or DynamoDB items. It therefore does not yet establish that the live observer role can create and read a claim, that GetObjectRetention works against Amazon S3 for a created version, or that the bucket's explicit deny rules behave as intended.
 
-## 5. Required live AWS acceptance tests after the read-only check
+## 5. Run the opt-in S3/DynamoDB managed-service acceptance harness
+
+Install the CloudTrail observer extra in the same environment used for the run:
+
+~~~
+python -m pip install -e ".[cloudtrail-observer]"
+~~~
+
+After the read-only verifier has passed, run the acceptance harness under the **dedicated observer runtime role**. Choose a fresh namespace for this run:
+
+~~~
+python infra/cloudtrail-anchor/scripts/accept-aws-managed-services.py \\
+  --expected-account-id "$GHOSTCAP_EXPECTED_AWS_ACCOUNT_ID" \\
+  --observer-role-arn "arn:aws:iam::123456789012:role/ghostcap-staging-observer" \\
+  --region "$GHOSTCAP_EXPECTED_AWS_REGION" \\
+  --bucket "your-globally-unique-ghostcap-staging-bucket" \\
+  --table "ghostcap-staging-cloudtrail-control" \\
+  --retention-days 7 \\
+  --namespace "staging-2027-01-01-operator1" \\
+  --acknowledge-persistent-test-artifacts
+~~~
+
+This harness runs the read-only verifier again before writing. It then:
+
+1. Writes two deterministic S3 claims under the supplied namespace, reads both exact object versions and their COMPLIANCE retention, retries the identical claim and checks that the same versions are reused.
+2. Attempts a deliberately conflicting claim for the already-reserved event identity and requires a fail-closed conflict.
+3. Runs concurrent workers against the shared DynamoDB rate-slot item using the synthetic account partition `000000000001`, isolated from the real AWS account's CloudTrail lookup rate key.
+4. Emits the S3 object keys/version IDs and the DynamoDB reservation timestamps as acceptance evidence.
+
+**Persistent-write warning:** this command creates two S3 objects with COMPLIANCE retention. They cannot be deleted before the configured retention expires. It also leaves a synthetic DynamoDB rate-slot item in the table; no delete or cleanup operation is attempted. The namespace must be fresh, and the account must be dedicated non-production staging. The explicit acknowledgement flag is mandatory.
+
+The DynamoDB worker test in one invocation is a same-host concurrency check. For a multi-host acceptance run, invoke the harness concurrently on at least two NTP/chrony-synchronized observer hosts, using the same Region, table and default synthetic rate-test account ID, but a different fresh S3 namespace per host. Combine the `reserved_at_epoch_seconds` arrays from both JSON reports and verify the global reservations remain separated by at least 0.13 seconds (the configured 0.15-second margin with a small measurement tolerance). Preserve both host logs and clock-synchronization evidence.
+
+This harness does **not** prove live CloudTrail event capture, effective IAM denies, or the end-to-end agent-run recovery path. Continue with the separate manual acceptance tests below; do not treat this harness alone as AWS production sign-off.
+
+## 6. Required live AWS acceptance tests after the read-only check
 
 Run these only in the approved non-production account with a unique test namespace and a change record. Do not use production data or credentials.
 
