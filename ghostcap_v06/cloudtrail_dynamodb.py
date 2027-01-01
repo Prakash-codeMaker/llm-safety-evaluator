@@ -769,7 +769,7 @@ class DynamoDBCloudTrailEvidenceStore:
         receipt: dict[str, Any],
         anchor_record: dict[str, Any],
     ) -> dict[str, Any]:
-        """Atomically fence shared call admission, then persist the frozen close record."""
+        """Fence new call IDs on the run META item and verify the frozen ledger."""
         for name, value in (
             ("trace_sha256", trace_sha256),
             ("trace_call_manifest_sha256", trace_call_manifest_sha256),
@@ -807,54 +807,75 @@ class DynamoDBCloudTrailEvidenceStore:
             raise CloudTrailStoreError(
                 "DynamoDB run-close record exceeds the bounded serialized item-size limit"
             )
-        freeze_seed = canonical_json({
-            "run_id": run_id,
-            "trace_sha256": trace_sha256,
-            "trace_call_manifest_sha256": trace_call_manifest_sha256,
-            "checkpoint_ids_json": ids_json,
-        })
-        run_key = self._run_key(run_id)
-        try:
-            self._transact_write(
-                [{
-                    "Update": {
-                        "Key": run_key,
-                        "UpdateExpression": (
-                            "SET #status = :closing, close_trace_sha256 = :trace, "
-                            "close_trace_call_manifest_sha256 = :manifest, "
-                            "close_checkpoint_ids_json = :ids"
-                        ),
-                        "ConditionExpression": "#status = :active",
-                        "ExpressionAttributeNames": {"#status": "status"},
-                        "ExpressionAttributeValues": {
-                            ":closing": "closing",
-                            ":active": "active",
-                            ":trace": trace_sha256,
-                            ":manifest": trace_call_manifest_sha256,
-                            ":ids": ids_json,
-                        },
-                    }
-                }],
-                token_seed="run-close-fence:" + freeze_seed,
-            )
-        except CloudTrailStoreError as exc:
-            run_item = self._get(run_key)
-            if run_item is None or run_item.get("status") not in ("closing", "closed"):
-                raise CloudTrailStoreError("DynamoDB atomic run-close fence failed") from exc
-            if (
-                run_item.get("close_trace_sha256") != trace_sha256
-                or run_item.get("close_trace_call_manifest_sha256") != trace_call_manifest_sha256
-                or run_item.get("close_checkpoint_ids_json") != ids_json
-            ):
-                raise CloudTrailStoreError("DynamoDB run was already fenced against a different trace or call manifest") from exc
 
-        # No checkpoint can be admitted after the transactional run-state
-        # transition. Strongly consistent Query now yields the complete set
-        # that won admission before the fence.
+        run_key = self._run_key(run_id)
+        run_item = self._get(run_key)
+        if run_item is None:
+            raise CloudTrailStoreError("CloudTrail run has not been opened")
+
+        expected_fence = {
+            "close_trace_sha256": trace_sha256,
+            "close_trace_call_manifest_sha256": trace_call_manifest_sha256,
+            "close_checkpoint_ids_json": ids_json,
+        }
+        run_status = run_item.get("status")
+        if run_status == "active":
+            try:
+                # This UpdateItem is the close linearization point. It writes
+                # the same META item that call admission atomically updates
+                # with ADD admitted_call_ids, so concurrent operations on
+                # different hosts are serialized by DynamoDB.
+                self.table.update_item(
+                    Key=run_key,
+                    UpdateExpression=(
+                        "SET #status = :closing, close_trace_sha256 = :trace, "
+                        "close_trace_call_manifest_sha256 = :manifest, "
+                        "close_checkpoint_ids_json = :ids"
+                    ),
+                    ConditionExpression="#status = :active",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={
+                        ":closing": "closing",
+                        ":active": "active",
+                        ":trace": trace_sha256,
+                        ":manifest": trace_call_manifest_sha256,
+                        ":ids": ids_json,
+                    },
+                )
+            except Exception as exc:
+                run_item = self._get(run_key)
+                if (
+                    run_item is None
+                    or run_item.get("status") not in ("closing", "closed")
+                    or any(run_item.get(field) != value for field, value in expected_fence.items())
+                ):
+                    raise CloudTrailStoreError("DynamoDB conditional run-close fence failed") from exc
+        elif run_status in ("closing", "closed"):
+            if any(run_item.get(field) != value for field, value in expected_fence.items()):
+                raise CloudTrailStoreError(
+                    "DynamoDB run was already fenced against a different trace or call manifest"
+                )
+        else:
+            raise CloudTrailStoreError("DynamoDB run is not active and cannot be closed")
+
+        # Read the post-fence admission manifest and the complete call
+        # partition strongly consistently. If an admitted call crashed after
+        # recording its ID but before writing its checkpoint, the run remains
+        # closing/UNKNOWN; that same pre-admitted call may resume its PutItem,
+        # but no new call ID can be added.
+        run_item = self._get(run_key)
+        admitted_call_ids = self._admitted_call_ids(run_item)
         checkpoints = self.list_run_checkpoints(run_id)
         actual_ids = sorted(item["checkpoint_id"] for item in checkpoints)
+        actual_call_ids = {item["call_id"] for item in checkpoints}
         if actual_ids != sorted(expected_checkpoint_ids):
-            raise CloudTrailStoreError("observer checkpoint set changed while the shared run was being closed")
+            raise CloudTrailStoreError(
+                "observer checkpoint set changed or is incomplete after the close fence"
+            )
+        if actual_call_ids != admitted_call_ids:
+            raise CloudTrailStoreError(
+                "durable admitted-call manifest does not match the strongly consistent checkpoint set"
+            )
         if any(item["status"] != "completed" for item in checkpoints):
             raise CloudTrailStoreError("run contains pending or anchoring CloudTrail checkpoints")
 
@@ -868,12 +889,20 @@ class DynamoDBCloudTrailEvidenceStore:
             if not _is_conditional_failure(exc):
                 raise CloudTrailStoreError("DynamoDB durable run-close record creation failed") from exc
             stored = self._get(close_key)
-            if stored is None or (
-                stored.get("trace_sha256") != trace_sha256
-                or stored.get("trace_call_manifest_sha256") != trace_call_manifest_sha256
-                or stored.get("checkpoint_ids_json") != ids_json
+            if stored is None or any(
+                stored.get(field) != value
+                for field, value in {
+                    "trace_sha256": trace_sha256,
+                    "trace_call_manifest_sha256": trace_call_manifest_sha256,
+                    "checkpoint_ids_json": ids_json,
+                    "state_snapshot_json": snapshot_json,
+                    "receipt_json": receipt_json,
+                    "anchor_record_json": anchor_record_json,
+                }.items()
             ):
-                raise CloudTrailStoreError("DynamoDB run-close record conflicts with the requested trace or manifest") from exc
+                raise CloudTrailStoreError(
+                    "DynamoDB run-close record conflicts with the requested trace, manifest or snapshot"
+                ) from exc
         closure = self._run_close_row(stored)
         if closure is None:
             raise CloudTrailStoreError("DynamoDB run-close record could not be read back")
@@ -885,6 +914,13 @@ class DynamoDBCloudTrailEvidenceStore:
         run_id: str,
         anchor_proof: dict[str, Any],
     ) -> dict[str, Any]:
+        """Persist the WORM proof, then idempotently mark run META closed.
+
+        The two item updates are deliberately recoverable rather than
+        pretending to be one atomic multi-item transaction. A crash after the
+        CLOSE item is marked closed leaves META=closing; an exact retry
+        completes META=closed before the adapter returns a closed result.
+        """
         if not isinstance(anchor_proof, dict):
             raise CloudTrailStoreError("run-close anchor proof must be an object")
         closure = self.get_run_closure(run_id)
@@ -894,69 +930,79 @@ class DynamoDBCloudTrailEvidenceStore:
         if closure["status"] == "closed":
             if closure["anchor_proof"] != anchor_proof:
                 raise CloudTrailStoreError("closed DynamoDB run-close replay has a different anchor proof")
-            return closure
-        if closure["status"] != "anchoring":
-            raise CloudTrailStoreError("DynamoDB run-close intent is not anchoring")
-        timestamp = closure["receipt"].get("finalized_at")
-        if not isinstance(timestamp, str) or not timestamp:
-            raise CloudTrailStoreError("DynamoDB run-close receipt has no stable finalized_at timestamp")
-        seed = canonical_json({
-            "run_id": run_id,
-            "trace_sha256": closure["trace_sha256"],
-            "trace_call_manifest_sha256": closure["trace_call_manifest_sha256"],
-            "anchor_proof_json": proof_json,
-        })
+        elif closure["status"] == "anchoring":
+            timestamp = closure["receipt"].get("finalized_at")
+            if not isinstance(timestamp, str) or not timestamp:
+                raise CloudTrailStoreError("DynamoDB run-close receipt has no stable finalized_at timestamp")
+            try:
+                self.table.update_item(
+                    Key={"PK": f"RUN#{run_id}", "SK": "CLOSE"},
+                    UpdateExpression=(
+                        "SET #status = :closed, anchor_proof_json = :proof, "
+                        "closed_at = :closed_at"
+                    ),
+                    ConditionExpression="#status = :anchoring",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={
+                        ":closed": "closed",
+                        ":anchoring": "anchoring",
+                        ":proof": proof_json,
+                        ":closed_at": timestamp,
+                    },
+                )
+            except Exception as exc:
+                current = self.get_run_closure(run_id)
+                if (
+                    current is None
+                    or current["status"] != "closed"
+                    or current.get("anchor_proof") != anchor_proof
+                ):
+                    raise CloudTrailStoreError("DynamoDB anchored close-record update failed") from exc
+                closure = current
+            else:
+                closure = self.get_run_closure(run_id)
+                if (
+                    closure is None
+                    or closure["status"] != "closed"
+                    or closure.get("anchor_proof") != anchor_proof
+                ):
+                    raise CloudTrailStoreError("DynamoDB closed close-record could not be read back")
+        else:
+            raise CloudTrailStoreError("DynamoDB run-close intent has an invalid state")
+
         run_key = self._run_key(run_id)
-        close_key = {"PK": f"RUN#{run_id}", "SK": "CLOSE"}
-        try:
-            self._transact_write(
-                [
-                    {
-                        "Update": {
-                            "Key": run_key,
-                            "UpdateExpression": "SET #status = :closed, closed_at = :closed_at",
-                            "ConditionExpression": "#status = :closing",
-                            "ExpressionAttributeNames": {"#status": "status"},
-                            "ExpressionAttributeValues": {
-                                ":closed": "closed",
-                                ":closing": "closing",
-                                ":closed_at": timestamp,
-                            },
-                        }
+        run_item = self._get(run_key)
+        if run_item is None:
+            raise CloudTrailStoreError("DynamoDB run metadata disappeared after close anchoring")
+        if run_item.get("status") == "closing":
+            timestamp = closure["receipt"].get("finalized_at")
+            try:
+                self.table.update_item(
+                    Key=run_key,
+                    UpdateExpression="SET #status = :closed, closed_at = :closed_at",
+                    ConditionExpression="#status = :closing",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={
+                        ":closed": "closed",
+                        ":closing": "closing",
+                        ":closed_at": timestamp,
                     },
-                    {
-                        "Update": {
-                            "Key": close_key,
-                            "UpdateExpression": (
-                                "SET #status = :closed, anchor_proof_json = :proof, "
-                                "closed_at = :closed_at"
-                            ),
-                            "ConditionExpression": "#status = :anchoring",
-                            "ExpressionAttributeNames": {"#status": "status"},
-                            "ExpressionAttributeValues": {
-                                ":closed": "closed",
-                                ":anchoring": "anchoring",
-                                ":proof": proof_json,
-                                ":closed_at": timestamp,
-                            },
-                        }
-                    },
-                ],
-                token_seed="run-close-complete:" + seed,
-            )
-        except CloudTrailStoreError as exc:
-            current = self.get_run_closure(run_id)
-            run_status = self.get_run_status(run_id)
-            if (
-                current is None or current["status"] != "closed"
-                or current.get("anchor_proof") != anchor_proof
-                or run_status != "closed"
-            ):
-                raise CloudTrailStoreError("DynamoDB transactional run-close completion failed") from exc
-            return current
+                )
+            except Exception as exc:
+                run_item = self._get(run_key)
+                if run_item is None or run_item.get("status") != "closed":
+                    raise CloudTrailStoreError("DynamoDB run metadata close update failed") from exc
+        elif run_item.get("status") != "closed":
+            raise CloudTrailStoreError("DynamoDB run metadata is not in the closing state")
+
         completed = self.get_run_closure(run_id)
-        if completed is None or completed["status"] != "closed" or completed["anchor_proof"] != anchor_proof:
-            raise CloudTrailStoreError("DynamoDB completed run-close record could not be read back")
+        if (
+            completed is None
+            or completed["status"] != "closed"
+            or completed["anchor_proof"] != anchor_proof
+            or self.get_run_status(run_id) != "closed"
+        ):
+            raise CloudTrailStoreError("DynamoDB completed run-close state could not be read back")
         return completed
 
     def pending_anchor_count(self) -> int:
