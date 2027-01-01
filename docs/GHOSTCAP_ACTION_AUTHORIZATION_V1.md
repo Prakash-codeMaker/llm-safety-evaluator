@@ -558,10 +558,24 @@ authorizes an action through the real AuthorizationWitnessClient, executes a
 refund against a separate on-disk SQLite database through the HTTP client,
 verifies the returned receipt, tests cross-run idempotency, tampers with a
 witness signature, and checks that body-supplied identities and invalid
-credentials are rejected. These tests validate the local process/network
-boundary and protocol, not production TLS termination, OIDC/mTLS, container
-isolation, remote host separation, real merchant integrations or deployment
-key custody. Those must be configured and tested by the operator.
+credentials are rejected. The automated test harness runs both listeners in
+the test runner process; it validates the HTTP protocol and request/receipt
+boundary, but it does NOT establish OS-process, container, VM or host
+isolation. Production must run the witness and effect service as separately
+managed processes/services, with separate service accounts and protected
+key material. Production TLS termination, mTLS/OIDC identity validation,
+container isolation, remote host separation, real merchant integrations and
+deployment key custody still require operator configuration and validation.
+
+For example, after the deployment module has constructed the app and its
+verified identity resolver, run it as a distinct service process behind a
+TLS/mTLS ingress:
+
+    uvicorn deployment_module:app --host 127.0.0.1 --port 8791
+
+The agent should connect to the ingress HTTPS URL, not the loopback backend.
+The reverse proxy must strip externally supplied identity headers before
+injecting verified claims over the protected backend hop.
 
 Minimal service composition (the identity resolver and operation functions
 must be supplied by the deployment):
