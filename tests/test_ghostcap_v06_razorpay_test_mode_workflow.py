@@ -33,7 +33,7 @@ class RazorpayTestModeWorkflowTests(unittest.TestCase):
         content = SCRIPT.read_text(encoding="utf-8")
         self.assertEqual(content.count("provider.execute("), 1)
         self.assertIn("provider.lookup_by_idempotency_key(", content)
-        self.assertIn("NOT_FOUND, UNKNOWN and PENDING do not trigger a second POST", content)
+        self.assertIn("PENDING, UNKNOWN and NOT_FOUND do not trigger a second POST", content)
         self.assertIn("inspect the same idempotency key", content)
 
     def test_workflow_uses_a_stable_run_scoped_idempotency_key(self):
