@@ -304,12 +304,13 @@ def independently_evaluate(
     snapshot = validate_policy_snapshot(dict(policy))
     if type(decision) is not dict or type(evidence) is not dict:
         raise PolicyBundleError("decision and evaluation evidence must be objects")
-    if set(evidence) != {"arguments", "trusted_context"}:
+    if set(evidence) != {"arguments", "trusted_context", "trusted_context_available"}:
         raise PolicyBundleError("evaluation evidence has unsupported or missing fields")
     arguments = evidence.get("arguments")
     context = evidence.get("trusted_context")
-    if type(arguments) is not dict or type(context) is not dict:
-        raise PolicyBundleError("arguments and trusted_context must be JSON objects")
+    context_available = evidence.get("trusted_context_available")
+    if type(arguments) is not dict or type(context) is not dict or type(context_available) is not bool:
+        raise PolicyBundleError("arguments, trusted_context, and context availability must be valid")
     _validate_evidence_json(arguments)
     _validate_evidence_json(context)
     if len(canonical_json(arguments)) > 131072 or len(canonical_json(context)) > 131072:
@@ -349,7 +350,7 @@ def independently_evaluate(
         return "DENY", "tenant_not_allowed", rule_id, None
 
     bindings = rule.get("argument_equals_context", {})
-    if bindings and not context:
+    if bindings and not context_available:
         return "DENY", "trusted_context_unavailable", rule_id, None
     for arg_path, context_path in bindings.items():
         arg_exists, arg_value = _path(arguments, arg_path)
