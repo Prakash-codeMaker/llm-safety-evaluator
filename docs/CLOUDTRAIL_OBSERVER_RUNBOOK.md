@@ -53,7 +53,7 @@ Use the AWS SDK credential provider chain (for example, an attached workload rol
 
 ## Configure an exact tool binding
 
-The binding is trusted operator configuration. Its resource argument must resolve to the exact ResourceName value returned by the LookupEvents summary—not a guessed or display-only resource label. The summary's ResourceType/ResourceName fields differ from the raw event's resources entries, which use type and ARN. Where available, configure resource_arn_argument and raw_resource_type as a second identity check. Verify the real event shape in your AWS account before enabling a binding.
+The binding is trusted operator configuration. Its resource argument must be an actual argument accepted by the configured AWS API and must resolve to the exact ResourceName value returned by the LookupEvents summary—not agent-supplied descriptive metadata. The summary's ResourceType/ResourceName fields differ from the raw event's optional resources entries, which use type and ARN. AWS's published CreateRole sample uses requestParameters.roleName and responseElements.role.arn but has no raw resources array; this sample therefore binds RoleName and does not require a raw ARN. For another API whose event actually includes raw resources, configure resource_arn_argument and raw_resource_type as an additional identity check. Verify the real event shape in your AWS account before enabling a binding.
 
 ~~~python
 import boto3
@@ -73,11 +73,9 @@ binding = CloudTrailToolBinding(
     event_source="iam.amazonaws.com",
     event_name="CreateRole",
     resource_type="Role",
-    raw_resource_type="AWS::IAM::Role",
-    # This argument must equal LookupEvents Resources[].ResourceName.
-    resource_argument="cloudtrail_resource_name",
-    # Optional but stronger: also bind the raw event's resources[].ARN.
-    resource_arn_argument="cloudtrail_resource_arn",
+    # This is the actual CreateRole API argument; do not add synthetic
+    # agent-controlled metadata for the resource identity.
+    resource_argument="RoleName",
     account_id="123456789012",
     region=region,
     principal_arn="arn:aws:iam::123456789012:role/ghostcap-agent-execution",
@@ -107,8 +105,6 @@ checkpoint = observer.begin_call(
     call_id=call_id,
     tool="iam.create_role",
     arguments={
-        "cloudtrail_resource_name": expected_resource_name,
-        "cloudtrail_resource_arn": expected_resource_arn,
         "RoleName": role_name,
     },
 )
