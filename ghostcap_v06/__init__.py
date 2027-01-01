@@ -11,6 +11,15 @@ from .openinference import (
     UnmatchedModelToolCall,
     import_openinference_spans,
 )
+from .stripe_evidence import (
+    StripeEvidenceError,
+    StripeReadOnlyAPI,
+    StripeRefundExpectation,
+    StripeRefundObserverAdapter,
+    StripeWebhookEvent,
+    StripeWebhookSignatureError,
+    verify_stripe_webhook,
+)
 from .observer_protocol import (
     AdapterCapabilities,
     AsyncEffectObserverAdapter,
@@ -43,5 +52,12 @@ __all__ = [
     "ObserverAdapterRegistry",
     "AsyncObserverAdapterRegistry",
     "validate_observer_adapter",
+    "StripeEvidenceError",
+    "StripeReadOnlyAPI",
+    "StripeRefundExpectation",
+    "StripeRefundObserverAdapter",
+    "StripeWebhookEvent",
+    "StripeWebhookSignatureError",
+    "verify_stripe_webhook",
     "validate_async_observer_adapter",
 ]
