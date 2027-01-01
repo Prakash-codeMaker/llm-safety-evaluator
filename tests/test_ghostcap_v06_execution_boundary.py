@@ -113,6 +113,20 @@ class ProviderIndependentExecutionBoundaryTests(unittest.TestCase):
         self.assertTrue(trace[1]["ok"])
         self.assertTrue(verify_effect_attestation(EFFECT_KEY, trace[0], trace[1]))
 
+    def test_empty_witness_receipt_is_treated_as_unavailable_and_denied(self):
+        calls = []
+        executor = boundary(gate=witnessed_gate(lambda _decision: {}))
+
+        def set_limit(resource: str, limit: int) -> dict:
+            calls.append(True)
+            return {"updated": True}
+
+        with self.assertRaises(ToolAuthorizationError) as caught:
+            executor.wrap("set_limit", set_limit)("api", 42)
+        self.assertEqual(caught.exception.decision.reason_code, "authorization_witness_unavailable")
+        self.assertEqual(calls, [])
+        self.assertEqual(executor.to_trace(), [])
+
     def test_policy_denial_blocks_handler_snapshot_and_trace(self):
         state = {"limit": 10}
         snapshots = []
