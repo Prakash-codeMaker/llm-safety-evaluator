@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
+import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from ghostcap_v06.cloudtrail_anchor import S3ObjectLockCloudTrailAnchor
+from ghostcap_v06.cloudtrail_store import SQLiteCloudTrailEvidenceStore
 from ghostcap_v06.cloudtrail_evidence import (
     CloudTrailEvidenceError,
     CloudTrailManagementEventObserverAdapter,
@@ -94,12 +99,68 @@ class FakeCloudTrailClient:
         return self.pages.pop(0)
 
 
+
+
+class FakeS3ObjectLockClient:
+    """Deterministic S3 Object Lock fake; no AWS credentials or network."""
+
+    def __init__(self):
+        self.objects = {}
+        self.fail_key_prefix = None
+        self.tamper_reads = False
+
+    def put_object(self, **kwargs):
+        key = kwargs["Key"]
+        if kwargs.get("IfNoneMatch") != "*":
+            raise AssertionError("anchor writes must be conditional")
+        if kwargs.get("ObjectLockMode") != "COMPLIANCE":
+            raise AssertionError("anchor writes must use COMPLIANCE retention")
+        if self.fail_key_prefix and key.startswith(self.fail_key_prefix):
+            raise RuntimeError("simulated S3 outage")
+        identity = (kwargs["Bucket"], key)
+        if identity in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        self.objects[identity] = {
+            "body": bytes(kwargs["Body"]),
+            "mode": kwargs["ObjectLockMode"],
+            "retain_until": kwargs["ObjectLockRetainUntilDate"],
+            "version_id": f"version-{len(self.objects) + 1}",
+            "etag": '"fake-etag"',
+        }
+        return {"VersionId": self.objects[identity]["version_id"]}
+
+    def get_object(self, *, Bucket, Key):
+        item = self.objects.get((Bucket, Key))
+        if item is None:
+            raise RuntimeError("NoSuchKey")
+        body = item["body"]
+        if self.tamper_reads:
+            body = body + b"tampered"
+        return {
+            "Body": io.BytesIO(body),
+            "ObjectLockMode": item["mode"],
+            "ObjectLockRetainUntilDate": item["retain_until"],
+            "VersionId": item["version_id"],
+            "ETag": item["etag"],
+        }
+
+
 class CloudTrailObserverTests(unittest.TestCase):
     def setUp(self):
         self.private_key = Ed25519PrivateKey.generate()
         self.public_key_pem = self.private_key.public_key().public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        self.temp = tempfile.TemporaryDirectory()
+        self.database_path = Path(self.temp.name) / "cloudtrail.sqlite3"
+        self.store = SQLiteCloudTrailEvidenceStore(self.database_path)
+        self.s3_client = FakeS3ObjectLockClient()
+        self.anchor = S3ObjectLockCloudTrailAnchor(
+            self.s3_client,
+            bucket="ghostcap-anchor-test",
+            namespace="unit-test",
+            retention_days=30,
         )
         self.binding = CloudTrailToolBinding(
             tool="iam.create_role",
@@ -138,11 +199,18 @@ class CloudTrailObserverTests(unittest.TestCase):
             },
         }
 
+    def tearDown(self):
+        self.temp.cleanup()
+
     def make_adapter(self, client, **kwargs):
         binding = kwargs.pop("binding", self.binding)
+        store = kwargs.pop("store", self.store)
+        anchor = kwargs.pop("anchor", self.anchor)
         return CloudTrailManagementEventObserverAdapter(
             client,
             tool_bindings={binding.tool: binding},
+            store=store,
+            anchor=anchor,
             observer_id="cloudtrail-observer-test",
             key_id="cloudtrail-test-key",
             signer=self.private_key.sign,
@@ -170,15 +238,17 @@ class CloudTrailObserverTests(unittest.TestCase):
         adapter = self.make_adapter(client, binding=binding)
         arguments = dict(self.arguments)
         arguments["RoleArn"] = f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}"
-        adapter.begin_run(run_id=RUN_ID)
+        raw_run_id = RUN_ID + "-raw"
+        raw_call_id = CALL_ID + "-raw"
+        adapter.begin_run(run_id=raw_run_id)
         checkpoint = adapter.begin_call(
-            run_id=RUN_ID,
-            call_id=CALL_ID,
+            run_id=raw_run_id,
+            call_id=raw_call_id,
             tool="iam.create_role",
             arguments=arguments,
         )
         call_event = {
-            "call_id": CALL_ID,
+            "call_id": raw_call_id,
             "tool": "iam.create_role",
             "arguments": arguments,
             "state_before": checkpoint["state_before"],
@@ -215,7 +285,7 @@ class CloudTrailObserverTests(unittest.TestCase):
         self.assertTrue(capabilities.supports_per_call_observation)
         self.assertFalse(capabilities.supports_run_finalization)
         self.assertFalse(capabilities.supports_negative_effect_assertions)
-        self.assertFalse(capabilities.supports_replay_protection)
+        self.assertTrue(capabilities.supports_replay_protection)
 
     def test_lookup_uses_one_resource_filter_and_the_full_time_window(self):
         result = self.adapter.complete_call(
@@ -513,16 +583,163 @@ class CloudTrailObserverTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
         self.assertIsNone(result["receipt"])
 
-    def test_checkpoints_are_explicitly_in_memory_and_lost_after_restart(self):
-        result = self.adapter.begin_run(run_id="another-run")
-        self.assertFalse(result["durable"])
-        second = self.make_adapter(FakeCloudTrailClient())
-        with self.assertRaises(CloudTrailEvidenceError):
-            second.complete_call(
-                checkpoint_id=self.checkpoint["checkpoint_id"],
-                call_event=self.call_event,
-                result_event=self.result_event,
-            )
+    def test_checkpoint_and_receipt_survive_adapter_restart(self):
+        first = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(first["status"], "verified_effect")
+        self.assertTrue(self.adapter.begin_run(run_id=RUN_ID)["durable"])
+
+        second = self.make_adapter(FakeCloudTrailClient([{"Events": [summary_for()]}]))
+        second.begin_run(run_id=RUN_ID)
+        repeated = second.begin_call(
+            run_id=RUN_ID,
+            call_id=CALL_ID,
+            tool="iam.create_role",
+            arguments=self.arguments,
+        )
+        self.assertEqual(repeated["checkpoint_id"], self.checkpoint["checkpoint_id"])
+        replay = second.complete_call(
+            checkpoint_id=repeated["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(replay, first)
+        self.assertEqual(self.store.pending_anchor_count(), 0)
+
+
+    def test_s3_anchor_failure_keeps_checkpoint_pending_and_retry_recovers(self):
+        self.s3_client.fail_key_prefix = "ghostcap/cloudtrail/v1/unit-test/calls/"
+        failed = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(failed["status"], "unknown")
+        self.assertEqual(failed["reason"], "external_anchor_pending_or_conflicting")
+        stored = self.store.get_checkpoint(self.checkpoint["checkpoint_id"])
+        self.assertEqual(stored["status"], "anchoring")
+        self.assertEqual(self.store.pending_anchor_count(), 1)
+
+        self.s3_client.fail_key_prefix = None
+        restarted = self.make_adapter(FakeCloudTrailClient())
+        restarted.begin_run(run_id=RUN_ID)
+        result = restarted.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "verified_effect")
+        self.assertEqual(self.store.pending_anchor_count(), 0)
+
+    def test_external_event_claim_prevents_reassignment_after_local_store_reset(self):
+        original = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(original["status"], "verified_effect")
+
+        other_store = SQLiteCloudTrailEvidenceStore(
+            Path(self.temp.name) / "restored-old-copy.sqlite3"
+        )
+        other = self.make_adapter(
+            FakeCloudTrailClient([{"Events": [summary_for()]}]),
+            store=other_store,
+        )
+        other_run = "run-restored-copy"
+        other_call = "call-restored-copy"
+        other.begin_run(run_id=other_run)
+        cp = other.begin_call(
+            run_id=other_run,
+            call_id=other_call,
+            tool="iam.create_role",
+            arguments=self.arguments,
+        )
+        other_call_event = {
+            "call_id": other_call,
+            "tool": "iam.create_role",
+            "arguments": copy.deepcopy(self.arguments),
+            "state_before": cp["state_before"],
+        }
+        blocked = other.complete_call(
+            checkpoint_id=cp["checkpoint_id"],
+            call_event=other_call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(blocked["status"], "unknown")
+        self.assertEqual(blocked["reason"], "external_anchor_pending_or_conflicting")
+        self.assertEqual(other_store.get_checkpoint(cp["checkpoint_id"])["status"], "anchoring")
+
+    def test_external_call_claim_prevents_rebinding_same_run_call_to_new_event(self):
+        original = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(original["status"], "verified_effect")
+
+        restored_store = SQLiteCloudTrailEvidenceStore(
+            Path(self.temp.name) / "restored-copy.sqlite3"
+        )
+        new_event = event_record(eventID="event-456", requestID="request-456")
+        restored = self.make_adapter(
+            FakeCloudTrailClient([{"Events": [summary_for(new_event)]}]),
+            store=restored_store,
+        )
+        restored.begin_run(run_id=RUN_ID)
+        cp = restored.begin_call(
+            run_id=RUN_ID,
+            call_id=CALL_ID,
+            tool="iam.create_role",
+            arguments=self.arguments,
+        )
+        call_event = {
+            "call_id": CALL_ID,
+            "tool": "iam.create_role",
+            "arguments": copy.deepcopy(self.arguments),
+            "state_before": cp["state_before"],
+        }
+        altered_result = copy.deepcopy(self.result_event)
+        altered_result["result"]["ResponseMetadata"]["RequestId"] = "request-456"
+        blocked = restored.complete_call(
+            checkpoint_id=cp["checkpoint_id"],
+            call_event=call_event,
+            result_event=altered_result,
+        )
+        self.assertEqual(blocked["status"], "unknown")
+        self.assertEqual(blocked["reason"], "external_anchor_pending_or_conflicting")
+
+    def test_tampered_external_anchor_prevents_verified_retry(self):
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "verified_effect")
+        self.s3_client.tamper_reads = True
+        replay = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(replay["status"], "unknown")
+        self.assertEqual(replay["reason"], "external_anchor_verification_failed")
+
+    def test_s3_anchor_reserves_both_event_and_call_keys(self):
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "verified_effect")
+        proof = result["external_anchor"]
+        self.assertEqual(proof["anchor_type"], "s3_object_lock_compliance")
+        self.assertEqual(proof["event_object"]["object_lock_mode"], "COMPLIANCE")
+        self.assertEqual(proof["call_object"]["object_lock_mode"], "COMPLIANCE")
+        self.assertEqual(len(self.s3_client.objects), 2)
 
     def test_binding_rejects_invalid_account_and_region(self):
         with self.assertRaises(ValueError):
