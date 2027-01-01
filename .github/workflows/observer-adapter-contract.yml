@@ -39,3 +39,5 @@ jobs:
         run: python -m compileall -q ghostcap_v06 tests/test_observer_protocol.py
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
+
+# This focused workflow is intentionally isolated from external credentials and services.
