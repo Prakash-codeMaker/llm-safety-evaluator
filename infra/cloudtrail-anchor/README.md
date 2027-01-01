@@ -71,6 +71,31 @@ python -m unittest discover -s tests -p 'test_cloudtrail_dynamodb_local.py' -v
 
 The six integration tests cover conditional checkpoints, competing client claims, exact-retry recovery after a real event reservation, shared rate reservations and a full CloudTrail-to-DynamoDB-to-S3-claim flow. The final flow uses DynamoDB Local but a fake S3 Object Lock client; it does not test S3, AWS IAM or real AWS account behavior. DynamoDB Local is an API-compatible local implementation for development and testing, not a substitute for staging against the managed AWS service.
 
+## S3 Object Lock integration testing with RustFS
+
+CI also runs the exact S3 anchor against the official rustfs/rustfs:1.0.3 image using boto3 and SigV4. The suite creates an Object-Lock-enabled bucket for the test process and verifies versioned COMPLIANCE objects, conditional idempotent writes, explicit GetObjectRetention readback, refusal to delete retained versions or shorten retention, conflicting claim rejection and recovery after a partial two-object write.
+
+Run it locally with a disposable container:
+
+~~~bash
+docker run --rm -p 9000:9000 \
+  -e RUSTFS_VOLUMES=/data \
+  -e RUSTFS_ADDRESS=0.0.0.0:9000 \
+  -e RUSTFS_CONSOLE_ENABLE=false \
+  -e RUSTFS_ACCESS_KEY=GHOSTCAPTESTKEY01 \
+  -e RUSTFS_SECRET_KEY=GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ \
+  rustfs/rustfs:1.0.3
+
+# In a second terminal:
+export S3_ENDPOINT_URL=http://localhost:9000
+export S3_ACCESS_KEY_ID=GHOSTCAPTESTKEY01
+export S3_SECRET_ACCESS_KEY=GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ
+export AWS_DEFAULT_REGION=us-east-1
+python -m unittest discover -s tests -p 'test_cloudtrail_anchor_s3_local.py' -v
+~~~
+
+The tests deliberately leave COMPLIANCE-retained versions behind, so use the disposable service container and not a persistent bucket. RustFS is an S3-compatible integration service, not Amazon S3. The test does not prove AWS IAM/bucket-policy behavior or managed S3 durability. The CI image is pinned to 1.0.3; that release includes the 1.0.2 server code, which is patched for the documented 1.0.0 force-delete issue.
+
 ## Runtime configuration
 
 Pass the Terraform outputs to the observer deployment. Set S3ObjectLockCloudTrailAnchor.retention_days to exactly the same retention value as object_lock_retention_days, and use the same object_prefix as the prefix argument. The anchor implementation writes explicit per-object COMPLIANCE retention and conditional If-None-Match: * puts.
