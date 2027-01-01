@@ -19,6 +19,7 @@ on:
       - "tests/test_cloudtrail_anchor_s3_local.py"
       - "tests/test_cloudtrail_adversarial_local.py"
       - "tests/test_aws_staging_verifier.py"
+      - "tests/test_aws_staging_iam_contract.py"
       - "tests/test_cloudtrail_digest.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
@@ -39,6 +40,7 @@ on:
       - "tests/test_cloudtrail_anchor_s3_local.py"
       - "tests/test_cloudtrail_adversarial_local.py"
       - "tests/test_aws_staging_verifier.py"
+      - "tests/test_aws_staging_iam_contract.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
       - "requirements-test.txt"
@@ -94,6 +96,8 @@ jobs:
         run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailDigestChainValidator, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding, SQLiteCloudTrailEvidenceStore, DynamoDBCloudTrailEvidenceStore, S3ObjectLockCloudTrailAnchor; print(\"GHOSTCAP interoperability imports OK\")"
       - name: Run read-only AWS staging verifier unit tests
         run: python -m unittest discover -s tests -p "test_aws_staging_verifier.py" -v
+      - name: Check read-only verifier and Terraform IAM contract
+        run: python -m unittest discover -s tests -p "test_aws_staging_iam_contract.py" -v
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
       - name: Run OpenInference and OTLP import tests
