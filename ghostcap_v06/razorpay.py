@@ -213,13 +213,21 @@ class RazorpayRefundProvider:
         expected_amount: int,
         expected_receipt: str,
     ) -> ProviderLookupResult:
+        if type(refund) is not dict:
+            return ProviderLookupResult("UNKNOWN")
         refund_id = refund.get("id")
+        payment_id = refund.get("payment_id")
+        amount = refund.get("amount")
+        receipt = refund.get("receipt")
         if (
             type(refund_id) is not str
             or not _REFUND_ID.fullmatch(refund_id)
-            or refund.get("payment_id") != expected_payment_id
-            or refund.get("amount") != expected_amount
-            or refund.get("receipt") != expected_receipt
+            or type(payment_id) is not str
+            or payment_id != expected_payment_id
+            or type(amount) is not int
+            or amount != expected_amount
+            or type(receipt) is not str
+            or receipt != expected_receipt
         ):
             return ProviderLookupResult("UNKNOWN")
         status = refund.get("status")
