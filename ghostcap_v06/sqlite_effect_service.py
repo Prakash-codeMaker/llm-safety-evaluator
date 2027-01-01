@@ -166,6 +166,7 @@ class SQLiteEffectOperation:
     execute: Callable[..., dict[str, Any]]
     state_snapshot: Callable[..., dict[str, Any] | None]
     effect_observer: Callable[..., list[dict[str, Any]]]
+    execute_with_call_id: Callable[..., dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         if type(self.policy_sha256) is not str or not _DIGEST.fullmatch(self.policy_sha256):
@@ -177,8 +178,14 @@ class SQLiteEffectOperation:
             or any(not part for part in self.idempotency_argument.split("."))
         ):
             raise ValueError("operation idempotency_argument must be a dotted argument path")
-        if any(not callable(value) for value in (self.execute, self.state_snapshot, self.effect_observer)):
-            raise TypeError("operation callbacks must all be callable")
+        if self.execute is not None and not callable(self.execute):
+            raise TypeError("execute must be callable when configured")
+        if self.execute_with_call_id is not None and not callable(self.execute_with_call_id):
+            raise TypeError("execute_with_call_id must be callable when configured")
+        if self.execute is None and self.execute_with_call_id is None:
+            raise TypeError("an execute or execute_with_call_id callback is required")
+        if not callable(self.state_snapshot) or not callable(self.effect_observer):
+            raise TypeError("state_snapshot and effect_observer callbacks must be callable")
 
 
 class SQLiteEffectService:
@@ -230,6 +237,19 @@ class SQLiteEffectService:
             raise ValueError("configured idempotency argument must be a string or integer")
         if str(expected_idempotency_key) != body["idempotency_key"]:
             raise PermissionError("business idempotency key does not match the pinned policy argument")
+        execute_callback = operation.execute
+        if operation.execute_with_call_id is not None:
+            # Preserve the existing four-argument callback contract while
+            # allowing transaction callbacks that enqueue external effects to
+            # bind those outbox rows to the authenticated tool call ID.
+            def execute_callback(tx, effect_identity, effect_tool, effect_arguments):
+                return operation.execute_with_call_id(
+                    tx,
+                    effect_identity,
+                    effect_tool,
+                    effect_arguments,
+                    body["call_id"],
+                )
         return self.store.execute_once(
             identity=identity,
             call_id=body["call_id"],
@@ -237,7 +257,7 @@ class SQLiteEffectService:
             idempotency_key=body["idempotency_key"],
             arguments=arguments,
             authorization_decision=decision,
-            execute=operation.execute,
+            execute=execute_callback,
             state_snapshot=operation.state_snapshot,
             effect_observer=operation.effect_observer,
         )
