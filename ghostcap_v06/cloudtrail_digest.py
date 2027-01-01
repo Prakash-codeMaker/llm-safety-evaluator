@@ -30,6 +30,7 @@ _TRAIL_ARN = re.compile(
     r"(?P<region>[a-z0-9-]+):(?P<account>[0-9]{12}):trail/(?P<name>[A-Za-z0-9_.-]{3,128})$"
 )
 _HEX_64 = re.compile(r"^[0-9a-fA-F]{64}$")
+_DIGEST_FILENAME = re.compile(r"_digest_(?P<stamp>[0-9]{8}T[0-9]{6}Z)\.json\.gz$")
 
 DEFAULT_MAX_DIGEST_FILES = 1000
 DEFAULT_MAX_LOG_FILES = 20_000
@@ -535,6 +536,8 @@ class CloudTrailDigestChainValidator:
         latest_stamp, latest_key = standard[-1]
         if latest_stamp < end:
             raise CloudTrailDigestValidationError("the latest digest filename does not reach the requested interval end")
+        if latest_stamp > latest_digest_delivery:
+            raise CloudTrailDigestValidationError("latest digest filename is later than CloudTrail reported latest digest delivery time")
 
         digest_prefix = f"{prefix}AWSLogs/{self.account_id}/CloudTrail-Digest/{self.region}/"
         log_prefix = f"{prefix}AWSLogs/{self.account_id}/CloudTrail/{self.region}/"
@@ -578,6 +581,12 @@ class CloudTrailDigestChainValidator:
                 raise CloudTrailDigestValidationError("digest object was moved from its recorded S3 location")
             digest_start = _utc(digest.get("digestStartTime"), "digestStartTime")
             digest_end = _utc(digest.get("digestEndTime"), "digestEndTime")
+            filename_match = _DIGEST_FILENAME.search(current_key.rsplit("/", 1)[-1])
+            if filename_match is None:
+                raise CloudTrailDigestValidationError("digest object key has an invalid filename")
+            filename_end = datetime.strptime(filename_match.group("stamp"), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+            if filename_end != digest_end:
+                raise CloudTrailDigestValidationError("digest filename timestamp does not match digestEndTime")
             if digest_end <= digest_start:
                 raise CloudTrailDigestValidationError("digest delivery interval is empty or reversed")
             if expected_child_start is not None and digest_end != expected_child_start:
