@@ -45,7 +45,7 @@ class FakeProvider:
             raise outcome
         return outcome
 
-    def lookup_by_idempotency_key(self, *, operation, idempotency_key):
+    def lookup_by_idempotency_key(self, *, operation, idempotency_key, payload):
         self.lookup_keys.append(idempotency_key)
         outcome = self.lookup_outcomes.pop(0) if self.lookup_outcomes else ProviderLookupResult("UNKNOWN")
         if isinstance(outcome, Exception):
@@ -317,6 +317,45 @@ class ExternalEffectOutboxTests(unittest.TestCase):
         self.assertEqual(second["failed"], 1)
         self.assertEqual(self.outbox.list_records()[0].status, "FAILED")
         self.assertEqual(len(set(provider.execute_keys)), 1)
+
+    def test_provider_pending_execution_is_not_misreported_as_success(self):
+        self._execute_local_effect()
+        provider = FakeProvider()
+        provider.execute_outcomes.append(ProviderExecutionResult(
+            provider_reference="refund-pending",
+            response={"status": "pending"},
+            status="PENDING",
+        ))
+        worker = ExternalEffectWorker(
+            outbox=self.outbox,
+            worker_id="worker-pending",
+            providers={"test-payments": provider},
+            reconciliation_delay_seconds=0,
+        )
+        counts = worker.dispatch_batch()
+        self.assertEqual(counts["succeeded"], 0)
+        self.assertEqual(counts["ambiguous"], 1)
+        self.assertEqual(self.outbox.list_records()[0].status, "NEEDS_RECONCILIATION")
+
+    def test_provider_confirmed_failed_lookup_marks_outbox_terminal(self):
+        self._execute_local_effect()
+        provider = FakeProvider()
+        provider.execute_outcomes.append(AmbiguousProviderOutcome("response lost"))
+        worker = ExternalEffectWorker(
+            outbox=self.outbox,
+            worker_id="worker-failed-lookup",
+            providers={"test-payments": provider},
+            reconciliation_delay_seconds=0,
+        )
+        worker.dispatch_batch()
+        provider.lookup_outcomes.append(ProviderLookupResult(
+            "FAILED",
+            provider_reference="refund-failed",
+            response={"status": "failed"},
+        ))
+        result = worker.reconcile_batch()
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.outbox.list_records()[0].status, "FAILED")
 
     def test_stale_worker_cannot_complete_a_lease_owned_by_another_worker(self):
         self._execute_local_effect()
