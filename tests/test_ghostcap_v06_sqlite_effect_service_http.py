@@ -244,6 +244,7 @@ class SQLiteEffectServiceHTTPTests(unittest.TestCase):
         self.effect_server = None
 
     def tearDown(self):
+        self._stop_services()
         self.temp_dir.cleanup()
 
     def _start_services(self):
@@ -346,7 +347,7 @@ class SQLiteEffectServiceHTTPTests(unittest.TestCase):
             arguments=arguments,
         )
         self.assertEqual(decision.decision, "ALLOW")
-        self.assertEqual(decision.witness_receipt["scheme"], "ghostcap-policy-verified-decision-ed25519-v1")
+        self.assertEqual(decision.witness_receipt["scheme"], "ghostcap-authorization-decision-policy-verified-v2")
         self.assertEqual(decision.witness_receipt["witness_id"], "remote-witness-1")
 
         client = self._client()
