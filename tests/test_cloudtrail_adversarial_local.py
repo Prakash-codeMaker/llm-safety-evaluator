@@ -512,10 +512,12 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             outcomes = list(executor.map(worker, range(2)))
 
-        self.assertEqual([item["status"] for item in outcomes], [
-            "verified_effect",
-            "verified_effect",
-        ])
+        statuses = [item["status"] for item in outcomes]
+        self.assertEqual(
+            statuses,
+            ["verified_effect", "verified_effect"],
+            msg=f"concurrent worker outcomes: {outcomes!r}",
+        )
         self.assertEqual(len(self.list_claims(scenario["namespace"])), 2)
         checkpoint = self.make_store().get_checkpoint(
             scenario["checkpoint"]["checkpoint_id"]
