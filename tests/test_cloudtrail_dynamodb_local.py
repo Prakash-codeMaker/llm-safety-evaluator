@@ -119,8 +119,8 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             "dynamodb",
             region_name=REGION,
             endpoint_url=cls.endpoint,
-            aws_access_key_id="local-testing-only",
-            aws_secret_access_key="local-testing-only",
+            aws_access_key_id="LOCALTESTING123",
+            aws_secret_access_key="LOCALTESTING123",
             config=config,
         )
         deadline = time.monotonic() + 30
@@ -169,8 +169,8 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             "dynamodb",
             region_name=REGION,
             endpoint_url=cls.endpoint,
-            aws_access_key_id="local-testing-only",
-            aws_secret_access_key="local-testing-only",
+            aws_access_key_id="LOCALTESTING123",
+            aws_secret_access_key="LOCALTESTING123",
             config=Config(
                 connect_timeout=2,
                 read_timeout=3,
