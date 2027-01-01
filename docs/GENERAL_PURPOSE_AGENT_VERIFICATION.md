@@ -38,6 +38,14 @@ This plane observes the system that owns the state transition. It is implemented
 
 A connector must never infer complete coverage merely because it received no event. It must establish a source-specific completeness basis such as a transactionally serialized watermark, an authoritative read-back at a defined boundary, a provider receipt/cursor, or an explicit bounded event-time horizon. Eventual-consistency gaps remain UNKNOWN until reconciled.
 
+## Agent telemetry interoperability: OpenInference and OTLP
+
+The initial telemetry importer accepts flat OpenInference span exports and OTLP JSON. It extracts TOOL spans, preserves trace/span/parent identifiers, reads `tool.id`, `tool.name`, `input.value`, `output.value`, and OpenTelemetry span status, and correlates tool results reported in later LLM input messages using `message.tool_call_id`. It can flag model-emitted tool calls with no matching TOOL span.
+
+This importer intentionally does not convert telemetry into signed effect receipts. Its report always has unknown capture completeness and explicitly cannot establish that an effect occurred or did not occur. Sampling, exporter loss, instrumentation gaps and masked payloads can all make traces incomplete. The importer also keeps model-requested arguments separate from the actual arguments observed on a TOOL span.
+
+OpenInference's current conventions mark `openinference.span.kind` as required and distinguish `TOOL` execution from `LLM` and `AGENT` spans. Tool-call identifiers and tool-result references use `tool_call.id` and `message.tool_call_id`; see the [official semantic conventions](https://openinf.dev/spec/attributes/semantic-conventions.html) and [span-kind reference](https://openinf.dev/spec/general/span-kinds.html). The MCP tools specification defines `tools/call` request/response boundaries and warns that a lost response may occur after a tool has already run; therefore retries need independent idempotency/reconciliation, not just trace reconstruction. See the [MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+
 ## Correlation and normalization
 
 All framework-specific data is normalized into a versioned canonical model without discarding original evidence. At minimum, correlation should carry:
