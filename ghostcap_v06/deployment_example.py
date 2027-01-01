@@ -63,6 +63,32 @@ def _initialize_reference_schema(database_path: Path) -> None:
         connection.close()
 
 
+def _validate_refund_arguments(arguments: dict[str, Any]) -> None:
+    if type(arguments) is not dict or set(arguments) != {
+        "order_id", "amount_cents", "idempotency_key"
+    }:
+        raise ValueError("refund arguments contain missing or unsupported fields")
+    order_id = arguments["order_id"]
+    if (
+        type(order_id) is not str
+        or not order_id.strip()
+        or order_id != order_id.strip()
+        or len(order_id) > 128
+    ):
+        raise ValueError("order_id must be a non-empty normalized string of at most 128 characters")
+    amount = arguments["amount_cents"]
+    if type(amount) is not int or not 1 <= amount <= 5000:
+        raise ValueError("amount_cents must be an integer between 1 and 5000")
+    idempotency_key = arguments["idempotency_key"]
+    if (
+        type(idempotency_key) is not str
+        or not idempotency_key.strip()
+        or idempotency_key != idempotency_key.strip()
+        or len(idempotency_key) > 128
+    ):
+        raise ValueError("idempotency_key must be a non-empty normalized string of at most 128 characters")
+
+
 def build_app_from_environment() -> Any:
     """Build the reference app using only mounted secret files and explicit pins."""
     os.umask(0o077)
@@ -102,6 +128,7 @@ def build_app_from_environment() -> Any:
         _tool: str,
         arguments: dict[str, Any],
     ) -> dict[str, Any]:
+        _validate_refund_arguments(arguments)
         row = tx.execute(
             "SELECT remaining_cents, status FROM orders WHERE tenant_id = ? AND order_id = ?",
             (identity.tenant_id, arguments["order_id"]),
@@ -116,9 +143,8 @@ def build_app_from_environment() -> Any:
         _tool: str,
         arguments: dict[str, Any],
     ) -> dict[str, Any]:
+        _validate_refund_arguments(arguments)
         amount = arguments["amount_cents"]
-        if type(amount) is not int or amount <= 0:
-            raise ValueError("amount_cents must be a positive integer")
         row = tx.execute(
             """
             UPDATE orders
@@ -150,6 +176,7 @@ def build_app_from_environment() -> Any:
         after: dict[str, Any],
         result: dict[str, Any],
     ) -> list[dict[str, Any]]:
+        _validate_refund_arguments(arguments)
         expected_remaining = before["remaining_cents"] - arguments["amount_cents"]
         if (
             after["remaining_cents"] != expected_remaining
