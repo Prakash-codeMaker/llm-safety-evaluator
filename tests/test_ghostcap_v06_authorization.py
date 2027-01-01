@@ -305,7 +305,7 @@ class AuthorizationPolicyTests(unittest.TestCase):
         }
         gate = ActionAuthorizationGate(doc)
         base = {
-            "run_id": "r", "principal_id": "agent", "tenant_id": "t",
+            "run_id": "r", "principal_id": "agent", "tenant_id": "tenant-x",
             "tool": "read_mode",
         }
         bool_decision = gate.authorize(call_id="bool", arguments={"mode": True}, **base)
