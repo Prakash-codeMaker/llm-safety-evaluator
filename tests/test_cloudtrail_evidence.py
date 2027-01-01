@@ -138,10 +138,19 @@ class FakeS3ObjectLockClient:
             body = body + b"tampered"
         return {
             "Body": io.BytesIO(body),
-            "ObjectLockMode": item["mode"],
-            "ObjectLockRetainUntilDate": item["retain_until"],
             "VersionId": item["version_id"],
             "ETag": item["etag"],
+        }
+
+    def get_object_retention(self, *, Bucket, Key, VersionId=None):
+        item = self.objects.get((Bucket, Key))
+        if item is None or (VersionId is not None and VersionId != item["version_id"]):
+            raise RuntimeError("NoSuchVersion")
+        return {
+            "Retention": {
+                "Mode": item["mode"],
+                "RetainUntilDate": item["retain_until"],
+            }
         }
 
 
