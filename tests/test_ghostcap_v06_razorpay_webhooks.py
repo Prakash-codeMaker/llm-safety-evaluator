@@ -10,7 +10,12 @@ import unittest
 from pathlib import Path
 
 from ghostcap_v06.context_attestation import canonical_json
-from ghostcap_v06.external_effects import SQLITE_EXTERNAL_EFFECT_OUTBOX_DDL
+from ghostcap_v06.external_effects import (
+    SQLITE_EXTERNAL_EFFECT_OUTBOX_DDL,
+    ProviderExecutionResult,
+    ProviderLookupResult,
+)
+from ghostcap_v06.deployment_worker import ReferenceRazorpayRefundWorker
 from ghostcap_v06.razorpay_webhooks import (
     RazorpayRefundWebhookHandler,
     RazorpayWebhookEventIdConflict,
@@ -325,6 +330,42 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         signature = hmac.new(self.SECRET, raw, hashlib.sha256).hexdigest()
         with self.assertRaises(RazorpayWebhookRequestError):
             self.handler.handle(raw_body=raw, signature=signature, event_id=self.EVENT_ID)
+
+    def test_webhook_terminal_event_wins_over_worker_response_in_flight(self):
+        handler_result = {}
+
+        class Provider:
+            def execute(_self, *, operation, payload, idempotency_key):
+                handler_result["webhook"] = self.signed(self.event_body())
+                return ProviderExecutionResult(
+                    provider_reference=self.REFUND_ID,
+                    response={
+                        "id": self.REFUND_ID,
+                        "payment_id": self.PAYMENT_ID,
+                        "amount": self.AMOUNT,
+                        "receipt": self.OUTBOX_ID,
+                        "currency": "INR",
+                        "status": "processed",
+                    },
+                    status="SUCCEEDED",
+                )
+
+            def lookup_by_idempotency_key(_self, *, operation, idempotency_key, payload):
+                return ProviderLookupResult("UNKNOWN")
+
+        worker = ReferenceRazorpayRefundWorker(
+            database_path=self.database,
+            providers={"razorpay": Provider()},
+            worker_id="webhook-race-test-worker",
+            retry_delay_seconds=0,
+            reconciliation_delay_seconds=0,
+        )
+        report = worker.run_once()
+        self.assertEqual(handler_result["webhook"].outcome, "APPLIED")
+        self.assertEqual(report["dispatched"]["claimed"], 1)
+        self.assertEqual(report["dispatched"]["succeeded"], 0)
+        self.assertEqual(self.order(), (7500, "refunded", None, self.REFUND_ID, None))
+        self.assertEqual(self.outbox()[0:2], ("SUCCEEDED", self.REFUND_ID))
 
     def test_body_limit_is_enforced_before_json_processing(self):
         raw = b"x" * (self.handler.max_body_bytes + 1)
