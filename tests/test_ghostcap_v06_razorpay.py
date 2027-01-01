@@ -57,13 +57,14 @@ class _Opener:
 
 
 def _refund(*, refund_id="rfnd_ABCDEF123456", status="processed",
-            payment_id="pay_TEST123456", amount=12500, receipt="refund-outbox-0001"):
+            payment_id="pay_TEST123456", amount=12500, receipt="refund-outbox-0001",
+            currency="INR"):
     return {
         "id": refund_id,
         "entity": "refund",
         "payment_id": payment_id,
         "amount": amount,
-        "currency": "INR",
+        "currency": currency,
         "receipt": receipt,
         "status": status,
         "created_at": 1790000000,
@@ -372,6 +373,17 @@ class RazorpayRefundProviderTests(unittest.TestCase):
                 operation="normal_refund",
                 idempotency_key=self.IDEMPOTENCY_KEY,
                 payload=self.PAYLOAD,
+            )
+
+    def test_provider_refund_currency_mismatch_is_ambiguous(self):
+        provider, _ = self.provider([
+            _refund(currency="USD", receipt=self.IDEMPOTENCY_KEY)
+        ])
+        with self.assertRaises(AmbiguousProviderOutcome):
+            provider.execute(
+                operation="normal_refund",
+                payload=self.PAYLOAD,
+                idempotency_key=self.IDEMPOTENCY_KEY,
             )
 
     def test_boolean_provider_amount_is_not_accepted_as_integer_amount(self):
