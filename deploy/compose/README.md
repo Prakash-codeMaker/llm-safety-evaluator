@@ -149,6 +149,17 @@ provider adapter with a mock-tested API contract, but this repository has no
 Razorpay account credentials and has not performed a live Test Mode or
 production API call.
 
+The reference worker currently polls the Refunds API during reconciliation;
+it does not yet expose a Razorpay webhook receiver. Before production use,
+add a webhook endpoint that verifies `X-Razorpay-Signature` against the
+configured webhook secret and the **raw request bytes**, deduplicates using
+`x-razorpay-event-id`, and applies `refund.processed`/`refund.failed`
+events idempotently. Bind every event to the stored payment ID, refund ID,
+receipt and amount, and retain API lookup as a recovery/reconciliation path
+for missed or delayed deliveries. Razorpay recommends `refund.processed` as
+the final refund-status notification; do not interpret an initial pending
+API response as a completed refund.
+
 ## Example order data
 
 The reference app creates its schema but does not seed business records. Add
