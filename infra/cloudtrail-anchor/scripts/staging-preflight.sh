@@ -142,6 +142,17 @@ if current_role == observer_role: raise SystemExit("Use separate IAM roles for T
 print("Observer IAM role exists, matches terraform.tfvars, and is separate from the deployer role")
 ' "$OBSERVER_ROLE_ARN" "$IDENTITY_JSON" || fail "Observer IAM role identity check failed"
 
+# aws_iam_role_policy uses IAM PutRolePolicy, which adds OR updates a named
+# inline policy. Refuse to overwrite an identically named policy already on
+# the dedicated observer role. The CLI paginates ListRolePolicies by default;
+# the checker also rejects any response that still signals truncation.
+INLINE_POLICY_NAME="ghostcap-cloudtrail-shared-control-plane"
+INLINE_POLICIES_JSON="$(aws iam list-role-policies --role-name "$ROLE_NAME" --output json)" \
+  || fail "Cannot list observer-role inline policies; deployer needs iam:ListRolePolicies"
+printf '%s' "$INLINE_POLICIES_JSON" | python3 "$SCRIPT_DIR/check-inline-policy-name.py" \
+  --policy-name "$INLINE_POLICY_NAME" \
+  || fail "Observer role already has the reserved GHOSTCAP inline policy name or the list was incomplete"
+
 # Refuse to reuse an anchor bucket or DynamoDB table: this is a fresh, isolated staging plan.
 BUCKETS_JSON="$(aws --region "$GHOSTCAP_EXPECTED_AWS_REGION" s3api list-buckets --output json)" \
   || fail "Cannot list account-owned S3 buckets to prove the staging bucket name is unused"
