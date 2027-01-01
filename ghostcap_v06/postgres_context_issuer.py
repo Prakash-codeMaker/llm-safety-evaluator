@@ -78,7 +78,9 @@ class PostgresSourceContextIssuer:
 
     def __init__(
         self, *, dsn: str, context_query: str, issuer_id: str, key_id: str,
-        private_key_pem: str | bytes, audience: str, policy_sha256: str,
+        private_key_pem: str | bytes | None = None,
+        signer: Ed25519Signer | None = None,
+        audience: str, policy_sha256: str,
         ttl_seconds: int = 60, statement_timeout_ms: int = 2000,
         connect_factory: Callable[[str], Any] | None = None,
     ):
@@ -93,12 +95,15 @@ class PostgresSourceContextIssuer:
             raise ValueError("ttl_seconds must be 1..300")
         if type(statement_timeout_ms) is not int or not 100 <= statement_timeout_ms <= 30000:
             raise ValueError("statement_timeout_ms is invalid")
-        if not isinstance(private_key_pem, (str, bytes)):
-            raise TypeError("private_key_pem must be PEM text or bytes")
+        resolved_signer = resolve_ed25519_signer(
+            private_key_pem=private_key_pem,
+            signer=signer,
+        )
+        verify_signer_key_id(signer=resolved_signer, key_id=key_id)
         self.dsn = dsn
         self.context_query = _query(context_query)
         self.issuer_id, self.key_id = issuer_id, key_id
-        self.private_key_pem = private_key_pem
+        self._signer = resolved_signer
         self.audience, self.policy_sha256 = audience, policy_sha256
         self.ttl_seconds, self.statement_timeout_ms = ttl_seconds, statement_timeout_ms
         self.connect_factory = connect_factory
@@ -164,7 +169,8 @@ class PostgresSourceContextIssuer:
             raise ValueError("arguments must be an object under 128 KiB")
         context = self._lookup(identity, run_id, tool, arguments)
         return create_signed_context_attestation(
-            context, issuer_id=self.issuer_id, key_id=self.key_id, private_key_pem=self.private_key_pem,
+            context, issuer_id=self.issuer_id, key_id=self.key_id, private_key_pem=None,
+            signer=self._signer,
             audience=self.audience, run_id=run_id, principal_id=identity.principal_id,
             tenant_id=identity.tenant_id, tool=tool, arguments=arguments,
             policy_sha256=self.policy_sha256, ttl_seconds=self.ttl_seconds,
