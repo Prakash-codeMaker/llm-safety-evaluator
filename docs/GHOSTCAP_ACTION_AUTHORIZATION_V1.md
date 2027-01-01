@@ -727,9 +727,9 @@ effect app supports GHOSTCAP_EFFECT_KMS_KEY_ARN and likewise requires
 GHOSTCAP_EFFECT_KEY_ID to equal the ARN. The Compose stack retains its
 file-backed PEM path as the local/reference default; a production KMS deployment
 must remove the corresponding private-key file mount and supply the task/pod
-workload role instead. The KMS mock integration tests verify the actual
-sign/verify protocol and plug the signer into both the witness and SQLite
-receipt store; they do not call an AWS account.
+workload role instead. The KMS mock integration tests verify the actual sign/verify protocol and
+plug the signer into the witness, signed source-context attestation and
+SQLite receipt store; they do not call an AWS account.
 
 ## External-provider transactional outbox and reconciliation
 
