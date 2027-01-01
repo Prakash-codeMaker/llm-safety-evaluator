@@ -330,6 +330,7 @@ class S3ObjectLockCloudTrailAnchor:
 
         normalized = dict(record)
         normalized["schema"] = "ghostcap-cloudtrail-observer-ledger-close-v1"
+        normalized["object_lock_retention_days"] = self.retention_days
         body = _canonical_json(normalized)
         if len(body) > self.max_claim_bytes:
             raise CloudTrailAnchorError("run-finalization claim exceeds the configured size limit")
@@ -371,6 +372,7 @@ class S3ObjectLockCloudTrailAnchor:
             raise CloudTrailAnchorError("run-finalization verification arguments are invalid")
         normalized = dict(record)
         normalized["schema"] = "ghostcap-cloudtrail-observer-ledger-close-v1"
+        normalized["object_lock_retention_days"] = self.retention_days
         body = _canonical_json(normalized)
         if len(body) > self.max_claim_bytes:
             raise CloudTrailAnchorError("run-finalization claim exceeds the configured size limit")
