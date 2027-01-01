@@ -78,8 +78,8 @@ def _argument_leaf_paths(value: Any, prefix: str = "") -> set[str]:
     if isinstance(value, dict) and value:
         paths: set[str] = set()
         for key, child in value.items():
-            if not isinstance(key, str) or not key:
-                raise ValueError("tool argument object keys must be non-empty strings")
+            if not isinstance(key, str) or not key or "." in key:
+                raise ValueError("tool argument object keys must be non-empty strings without dots")
             child_path = f"{prefix}.{key}" if prefix else key
             paths.update(_argument_leaf_paths(child, child_path))
         return paths
