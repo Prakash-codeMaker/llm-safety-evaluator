@@ -35,6 +35,8 @@ locals {
     "CloudTrail",
     var.cloudtrail_digest_source.region,
   ]))
+
+  cloudtrail_digest_kms_enabled = var.cloudtrail_digest_source == null ? false : var.cloudtrail_digest_source.kms_key_arn != null
 }
 
 resource "aws_dynamodb_table" "cloudtrail_control_plane" {
@@ -172,10 +174,7 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
   }
 
   dynamic "statement" {
-    for_each = (
-      var.cloudtrail_digest_source == null ||
-      var.cloudtrail_digest_source.kms_key_arn == null
-    ) ? [] : [var.cloudtrail_digest_source]
+    for_each = local.cloudtrail_digest_kms_enabled ? [var.cloudtrail_digest_source] : []
     content {
       sid       = "AllowObserverDecryptConfiguredCloudTrailObjects"
       effect    = "Allow"
