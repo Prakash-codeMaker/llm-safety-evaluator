@@ -87,6 +87,7 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
 
     actions = [
       "dynamodb:DescribeTable",
+      "dynamodb:DescribeContinuousBackups",
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
@@ -95,6 +96,23 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
     ]
 
     resources = [aws_dynamodb_table.cloudtrail_control_plane.arn]
+  }
+
+  # Read-only configuration inspection used by the post-deployment
+  # staging verifier. Keep this separate from object-level claim permissions.
+  statement {
+    sid    = "AllowObserverReadAnchorBucketSecurityConfiguration"
+    effect = "Allow"
+
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:GetBucketVersioning",
+      "s3:GetBucketObjectLockConfiguration",
+      "s3:GetBucketPublicAccessBlock",
+      "s3:GetEncryptionConfiguration",
+    ]
+
+    resources = [aws_s3_bucket.cloudtrail_anchor.arn]
   }
 
   # LookupEvents is a read-only CloudTrail API action. AWS does not define
