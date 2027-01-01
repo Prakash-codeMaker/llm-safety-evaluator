@@ -147,11 +147,77 @@ class DynamoDBCloudTrailEvidenceStore:
             raise TypeError("clock must be callable")
         if sleep is not None and not callable(sleep):
             raise TypeError("sleep must be callable")
+        if not callable(getattr(table, "query", None)):
+            raise TypeError("table must expose the DynamoDB Query operation")
         self.table = table
         self.rate_limit_wait_seconds = float(rate_limit_wait_seconds)
         self.rate_limit_clock_skew_margin_seconds = float(rate_limit_clock_skew_margin_seconds)
         self._clock = clock or time.time
         self._sleep = sleep or time.sleep
+
+    @staticmethod
+    def _to_attribute_values(values: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            from boto3.dynamodb.types import TypeSerializer
+        except ImportError as exc:
+            raise CloudTrailStoreError(
+                "boto3 is required for DynamoDB transactional operations"
+            ) from exc
+        serializer = TypeSerializer()
+        return {key: serializer.serialize(value) for key, value in values.items()}
+
+    def _transact_write(self, items: list[dict[str, Any]], *, token_seed: str) -> None:
+        client = getattr(getattr(self.table, "meta", None), "client", None)
+        if client is None and callable(getattr(self.table, "transact_write_items", None)):
+            client = self.table
+        transact = getattr(client, "transact_write_items", None)
+        if not callable(transact):
+            raise CloudTrailStoreError(
+                "DynamoDB client must support TransactWriteItems for race-free checkpoint admission and run closure"
+            )
+        table_name = getattr(self.table, "name", None) or getattr(self.table, "table_name", None)
+        if not isinstance(table_name, str) or not table_name:
+            if self.table is client:
+                table_name = "ghostcap-test-table"
+            else:
+                raise CloudTrailStoreError("DynamoDB Table resource does not expose its table name")
+
+        serialized: list[dict[str, Any]] = []
+        for operation in items:
+            if len(operation) != 1:
+                raise CloudTrailStoreError("transaction operation must contain exactly one action")
+            action, details = next(iter(operation.items()))
+            request = dict(details)
+            request["TableName"] = table_name
+            for field in ("Key", "Item", "ExpressionAttributeValues"):
+                if field in request:
+                    request[field] = self._to_attribute_values(request[field])
+            serialized.append({action: request})
+
+        token = __import__("hashlib").sha256(token_seed.encode("utf-8")).hexdigest()[:36]
+        try:
+            transact(TransactItems=serialized, ClientRequestToken=token)
+        except Exception as exc:
+            raise CloudTrailStoreError("DynamoDB transactional write failed") from exc
+
+    @staticmethod
+    def _run_close_row(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        if item is None:
+            return None
+        return {
+            "run_id": item.get("run_id"),
+            "trace_sha256": item.get("trace_sha256"),
+            "trace_call_manifest_sha256": item.get("trace_call_manifest_sha256"),
+            "checkpoint_ids": _parse_json(item.get("checkpoint_ids_json"), "checkpoint_ids_json"),
+            "state_snapshot": _parse_json(item.get("state_snapshot_json"), "state_snapshot_json"),
+            "receipt": _parse_json(item.get("receipt_json"), "receipt_json"),
+            "anchor_record": _parse_json(item.get("anchor_record_json"), "anchor_record_json"),
+            "status": item.get("status"),
+            "anchor_proof": (
+                _parse_json(item.get("anchor_proof_json"), "anchor_proof_json")
+                if item.get("anchor_proof_json") is not None else None
+            ),
+        }
 
     @staticmethod
     def _run_key(run_id: str) -> dict[str, str]:
@@ -247,8 +313,48 @@ class DynamoDBCloudTrailEvidenceStore:
         return True
 
     def has_run(self, run_id: str) -> bool:
+        return self.get_run_status(run_id) == "active"
+
+    def get_run_status(self, run_id: str) -> str | None:
         item = self._get(self._run_key(run_id))
-        return item is not None and item.get("status") == "active"
+        return item.get("status") if item is not None else None
+
+    def list_run_checkpoints(self, run_id: str) -> list[dict[str, Any]]:
+        """Read the complete frozen run partition with strongly consistent Query."""
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 256:
+            raise ValueError("run_id must be a non-empty identifier of at most 256 characters")
+        items: list[dict[str, Any]] = []
+        start_key = None
+        while True:
+            request: dict[str, Any] = {
+                "KeyConditionExpression": "#pk = :pk AND begins_with(#sk, :prefix)",
+                "ExpressionAttributeNames": {"#pk": "PK", "#sk": "SK"},
+                "ExpressionAttributeValues": {":pk": f"RUN#{run_id}", ":prefix": "CALL#"},
+                "ConsistentRead": True,
+            }
+            if start_key is not None:
+                request["ExclusiveStartKey"] = start_key
+            try:
+                response = self.table.query(**request)
+            except Exception as exc:
+                raise CloudTrailStoreError("DynamoDB run checkpoint query failed") from exc
+            batch = response.get("Items", [])
+            if not isinstance(batch, list):
+                raise CloudTrailStoreError("DynamoDB run checkpoint query returned malformed items")
+            items.extend(batch)
+            start_key = response.get("LastEvaluatedKey")
+            if not start_key:
+                break
+            if len(items) > 100_000:
+                raise CloudTrailStoreError("DynamoDB run checkpoint query exceeded its safety bound")
+        rows = [self._checkpoint_row(item) for item in items]
+        if any(row is None for row in rows):
+            raise CloudTrailStoreError("DynamoDB run checkpoint query returned an invalid checkpoint")
+        return sorted(rows, key=lambda row: row["call_id"])
+
+    def get_run_closure(self, run_id: str) -> dict[str, Any] | None:
+        item = self._get({"PK": f"RUN#{run_id}", "SK": "CLOSE"})
+        return self._run_close_row(item)
 
     def get_checkpoint_for_call(self, run_id: str, call_id: str) -> dict[str, Any] | None:
         item = self._get(self._call_key(run_id, call_id))
@@ -300,8 +406,6 @@ class DynamoDBCloudTrailEvidenceStore:
         query_start_time: str,
         state_before: dict[str, Any],
     ) -> dict[str, Any]:
-        if not self.has_run(run_id):
-            raise CloudTrailStoreError("CloudTrail run has not been opened")
         call_key = self._call_key(run_id, call_id)
         arguments_json = canonical_json(arguments)
         binding_json = canonical_json(binding)
@@ -319,24 +423,55 @@ class DynamoDBCloudTrailEvidenceStore:
             "state_before_json": canonical_json(state_before),
             "status": "pending",
         }
+        token_seed = canonical_json({
+            "run_id": run_id,
+            "call_id": call_id,
+            "checkpoint_id": checkpoint_id,
+            "tool": tool,
+            "arguments_json": arguments_json,
+            "binding_json": binding_json,
+        })
         try:
-            self.table.put_item(
-                Item=checkpoint,
-                ConditionExpression="attribute_not_exists(PK)",
+            self._transact_write(
+                [
+                    {
+                        "ConditionCheck": {
+                            "Key": self._run_key(run_id),
+                            "ConditionExpression": "#status = :active",
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {":active": "active"},
+                        }
+                    },
+                    {
+                        "Put": {
+                            "Item": checkpoint,
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    },
+                ],
+                token_seed="checkpoint-admission:" + token_seed,
             )
             stored = checkpoint
-        except Exception as exc:
-            if not _is_conditional_failure(exc):
-                raise CloudTrailStoreError("DynamoDB call checkpoint creation failed") from exc
+        except CloudTrailStoreError as exc:
+            # A competing identical creator may have committed first. Read it
+            # back before treating the transaction cancellation as a fence.
             stored = self._get(call_key)
-            if stored is None or (
-                stored.get("tool") != tool
-                or stored.get("arguments_json") != arguments_json
-                or stored.get("binding_json") != binding_json
-            ):
-                raise CloudTrailStoreError(
-                    "call ID already has a different durable CloudTrail checkpoint"
-                ) from exc
+            if stored is not None:
+                if (
+                    stored.get("tool") != tool
+                    or stored.get("arguments_json") != arguments_json
+                    or stored.get("binding_json") != binding_json
+                ):
+                    raise CloudTrailStoreError(
+                        "call ID already has a different durable CloudTrail checkpoint"
+                    ) from exc
+            else:
+                run_status = self.get_run_status(run_id)
+                if run_status != "active":
+                    raise CloudTrailStoreError(
+                        "CloudTrail run is closing or has already been closed; new calls are fenced"
+                    ) from exc
+                raise
         self._ensure_checkpoint_pointer(stored)
         row = self._checkpoint_row(stored)
         if row is None:
@@ -556,6 +691,199 @@ class DynamoDBCloudTrailEvidenceStore:
         completed = self.get_checkpoint(checkpoint_id)
         if completed is None or completed.get("status") != "completed":
             raise CloudTrailStoreError("DynamoDB completed checkpoint could not be read back")
+        return completed
+
+    def prepare_run_close(
+        self,
+        *,
+        run_id: str,
+        trace_sha256: str,
+        trace_call_manifest_sha256: str,
+        expected_checkpoint_ids: list[str],
+        state_snapshot: dict[str, Any],
+        receipt: dict[str, Any],
+        anchor_record: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Atomically fence shared call admission, then persist the frozen close record."""
+        for name, value in (
+            ("trace_sha256", trace_sha256),
+            ("trace_call_manifest_sha256", trace_call_manifest_sha256),
+        ):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise CloudTrailStoreError(f"{name} must be a lowercase SHA-256 digest")
+        if not isinstance(expected_checkpoint_ids, list) or any(
+            not isinstance(item, str) or not item for item in expected_checkpoint_ids
+        ):
+            raise CloudTrailStoreError("expected_checkpoint_ids must be a list of non-empty identifiers")
+        if len(expected_checkpoint_ids) != len(set(expected_checkpoint_ids)):
+            raise CloudTrailStoreError("expected_checkpoint_ids must be unique")
+        if not all(isinstance(value, dict) for value in (state_snapshot, receipt, anchor_record)):
+            raise CloudTrailStoreError("run-close snapshot, receipt and anchor record must be objects")
+        if anchor_record.get("receipt") != receipt or anchor_record.get("state_snapshot") != state_snapshot:
+            raise CloudTrailStoreError("run-close anchor record does not match its receipt and snapshot")
+
+        ids_json = canonical_json(sorted(expected_checkpoint_ids))
+        freeze_seed = canonical_json({
+            "run_id": run_id,
+            "trace_sha256": trace_sha256,
+            "trace_call_manifest_sha256": trace_call_manifest_sha256,
+            "checkpoint_ids_json": ids_json,
+        })
+        run_key = self._run_key(run_id)
+        try:
+            self._transact_write(
+                [{
+                    "Update": {
+                        "Key": run_key,
+                        "UpdateExpression": (
+                            "SET #status = :closing, close_trace_sha256 = :trace, "
+                            "close_trace_call_manifest_sha256 = :manifest, "
+                            "close_checkpoint_ids_json = :ids, closing_at = :closing_at"
+                        ),
+                        "ConditionExpression": "#status = :active",
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":closing": "closing",
+                            ":active": "active",
+                            ":trace": trace_sha256,
+                            ":manifest": trace_call_manifest_sha256,
+                            ":ids": ids_json,
+                            ":closing_at": self._utc_now(),
+                        },
+                    }
+                }],
+                token_seed="run-close-fence:" + freeze_seed,
+            )
+        except CloudTrailStoreError as exc:
+            run_item = self._get(run_key)
+            if run_item is None or run_item.get("status") not in ("closing", "closed"):
+                raise CloudTrailStoreError("DynamoDB atomic run-close fence failed") from exc
+            if (
+                run_item.get("close_trace_sha256") != trace_sha256
+                or run_item.get("close_trace_call_manifest_sha256") != trace_call_manifest_sha256
+                or run_item.get("close_checkpoint_ids_json") != ids_json
+            ):
+                raise CloudTrailStoreError("DynamoDB run was already fenced against a different trace or call manifest") from exc
+
+        # No checkpoint can be admitted after the transactional run-state
+        # transition. Strongly consistent Query now yields the complete set
+        # that won admission before the fence.
+        checkpoints = self.list_run_checkpoints(run_id)
+        actual_ids = sorted(item["checkpoint_id"] for item in checkpoints)
+        if actual_ids != sorted(expected_checkpoint_ids):
+            raise CloudTrailStoreError("observer checkpoint set changed while the shared run was being closed")
+        if any(item["status"] != "completed" for item in checkpoints):
+            raise CloudTrailStoreError("run contains pending or anchoring CloudTrail checkpoints")
+
+        close_key = {"PK": f"RUN#{run_id}", "SK": "CLOSE"}
+        close_item = {
+            **close_key,
+            "run_id": run_id,
+            "trace_sha256": trace_sha256,
+            "trace_call_manifest_sha256": trace_call_manifest_sha256,
+            "checkpoint_ids_json": ids_json,
+            "state_snapshot_json": canonical_json(state_snapshot),
+            "receipt_json": canonical_json(receipt),
+            "anchor_record_json": canonical_json(anchor_record),
+            "status": "anchoring",
+        }
+        try:
+            self.table.put_item(
+                Item=close_item,
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+            stored = close_item
+        except Exception as exc:
+            if not _is_conditional_failure(exc):
+                raise CloudTrailStoreError("DynamoDB durable run-close record creation failed") from exc
+            stored = self._get(close_key)
+            if stored is None or (
+                stored.get("trace_sha256") != trace_sha256
+                or stored.get("trace_call_manifest_sha256") != trace_call_manifest_sha256
+                or stored.get("checkpoint_ids_json") != ids_json
+            ):
+                raise CloudTrailStoreError("DynamoDB run-close record conflicts with the requested trace or manifest") from exc
+        closure = self._run_close_row(stored)
+        if closure is None:
+            raise CloudTrailStoreError("DynamoDB run-close record could not be read back")
+        return closure
+
+    def complete_run_close(
+        self,
+        *,
+        run_id: str,
+        anchor_proof: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(anchor_proof, dict):
+            raise CloudTrailStoreError("run-close anchor proof must be an object")
+        closure = self.get_run_closure(run_id)
+        if closure is None:
+            raise CloudTrailStoreError("durable DynamoDB run-close intent does not exist")
+        proof_json = canonical_json(anchor_proof)
+        if closure["status"] == "closed":
+            if closure["anchor_proof"] != anchor_proof:
+                raise CloudTrailStoreError("closed DynamoDB run-close replay has a different anchor proof")
+            return closure
+        if closure["status"] != "anchoring":
+            raise CloudTrailStoreError("DynamoDB run-close intent is not anchoring")
+        timestamp = self._utc_now()
+        seed = canonical_json({
+            "run_id": run_id,
+            "trace_sha256": closure["trace_sha256"],
+            "trace_call_manifest_sha256": closure["trace_call_manifest_sha256"],
+            "anchor_proof_json": proof_json,
+        })
+        run_key = self._run_key(run_id)
+        close_key = {"PK": f"RUN#{run_id}", "SK": "CLOSE"}
+        try:
+            self._transact_write(
+                [
+                    {
+                        "Update": {
+                            "Key": run_key,
+                            "UpdateExpression": "SET #status = :closed, closed_at = :closed_at",
+                            "ConditionExpression": "#status = :closing",
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {
+                                ":closed": "closed",
+                                ":closing": "closing",
+                                ":closed_at": timestamp,
+                            },
+                        }
+                    },
+                    {
+                        "Update": {
+                            "Key": close_key,
+                            "UpdateExpression": (
+                                "SET #status = :closed, anchor_proof_json = :proof, "
+                                "closed_at = :closed_at"
+                            ),
+                            "ConditionExpression": "#status = :anchoring",
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {
+                                ":closed": "closed",
+                                ":anchoring": "anchoring",
+                                ":proof": proof_json,
+                                ":closed_at": timestamp,
+                            },
+                        }
+                    },
+                ],
+                token_seed="run-close-complete:" + seed,
+            )
+        except CloudTrailStoreError as exc:
+            current = self.get_run_closure(run_id)
+            run_status = self.get_run_status(run_id)
+            if (
+                current is None or current["status"] != "closed"
+                or current.get("anchor_proof") != anchor_proof
+                or run_status != "closed"
+            ):
+                raise CloudTrailStoreError("DynamoDB transactional run-close completion failed") from exc
+            return current
+        completed = self.get_run_closure(run_id)
+        if completed is None or completed["status"] != "closed" or completed["anchor_proof"] != anchor_proof:
+            raise CloudTrailStoreError("DynamoDB completed run-close record could not be read back")
         return completed
 
     def pending_anchor_count(self) -> int:
