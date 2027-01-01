@@ -357,8 +357,13 @@ class CloudTrailDigestChainValidator:
         standard.sort(key=lambda item: (item[0], item[1]))
         return standard, backfill
 
-    def _public_keys(self, start_time: datetime, end_time: datetime) -> dict[str, Any]:
-        keys: dict[str, Any] = {}
+    def _public_keys(
+        self,
+        start_time: datetime,
+        end_time: datetime,
+    ) -> dict[str, tuple[rsa.RSAPublicKey, datetime, datetime]]:
+        """Load CloudTrail keys together with their authoritative validity window."""
+        keys: dict[str, tuple[rsa.RSAPublicKey, datetime, datetime]] = {}
         token: str | None = None
         seen: set[str] = set()
         for _ in range(100):
@@ -376,10 +381,22 @@ class CloudTrailDigestChainValidator:
                     raise CloudTrailDigestValidationError("ListPublicKeys contains a malformed key")
                 fingerprint = item.get("Fingerprint")
                 value = item.get("Value")
-                if not isinstance(fingerprint, str) or not fingerprint:
-                    raise CloudTrailDigestValidationError("CloudTrail public key has no fingerprint")
-                if not isinstance(value, (bytes, bytearray)):
-                    raise CloudTrailDigestValidationError("CloudTrail public key is not a binary DER value")
+                if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", fingerprint):
+                    raise CloudTrailDigestValidationError("CloudTrail public key fingerprint is malformed")
+                if not isinstance(value, (bytes, bytearray)) or not value:
+                    raise CloudTrailDigestValidationError("CloudTrail public key is not a non-empty binary DER value")
+                validity_start = _utc(
+                    item.get("ValidityStartTime"),
+                    "CloudTrail public key ValidityStartTime",
+                )
+                validity_end = _utc(
+                    item.get("ValidityEndTime"),
+                    "CloudTrail public key ValidityEndTime",
+                )
+                if validity_end <= validity_start:
+                    raise CloudTrailDigestValidationError(
+                        "CloudTrail public key validity interval is empty or reversed"
+                    )
                 # CloudTrail ListPublicKeys returns a DER-encoded PKCS#1
                 # RSA public key, not an X.509 SubjectPublicKeyInfo wrapper.
                 pem = (
@@ -394,9 +411,15 @@ class CloudTrailDigestChainValidator:
                 if not isinstance(public_key, rsa.RSAPublicKey):
                     raise CloudTrailDigestValidationError("CloudTrail digest signing key is not RSA")
                 prior = keys.get(fingerprint)
-                if prior is not None and prior.public_numbers() != public_key.public_numbers():
-                    raise CloudTrailDigestValidationError("CloudTrail returned conflicting keys for one fingerprint")
-                keys[fingerprint] = public_key
+                if prior is not None and (
+                    prior[0].public_numbers() != public_key.public_numbers()
+                    or prior[1] != validity_start
+                    or prior[2] != validity_end
+                ):
+                    raise CloudTrailDigestValidationError(
+                        "CloudTrail returned conflicting key material or validity windows for one fingerprint"
+                    )
+                keys[fingerprint] = (public_key, validity_start, validity_end)
             next_token = response.get("NextToken")
             if not next_token:
                 return keys
@@ -442,6 +465,12 @@ class CloudTrailDigestChainValidator:
         fingerprint = digest.get("digestPublicKeyFingerprint")
         if not isinstance(fingerprint, str) or fingerprint not in public_keys:
             raise CloudTrailDigestValidationError("the digest signing public-key fingerprint is unavailable")
+        public_key, validity_start, validity_end = public_keys[fingerprint]
+        digest_end = _utc(digest.get("digestEndTime"), "digestEndTime")
+        if not validity_start <= digest_end <= validity_end:
+            raise CloudTrailDigestValidationError(
+                "the digest signing public key was not valid at digestEndTime"
+            )
         previous_signature = digest.get("previousDigestSignature")
         if previous_signature is None:
             previous_signature = ""
@@ -458,7 +487,7 @@ class CloudTrailDigestChainValidator:
             f"{previous_signature}"
         ).encode("utf-8")
         try:
-            public_keys[fingerprint].verify(
+            public_key.verify(
                 signature,
                 signing_string,
                 padding.PKCS1v15(),
@@ -572,6 +601,7 @@ class CloudTrailDigestChainValidator:
         digest_count = 0
         log_count = 0
         empty_digest_count = 0
+        used_signing_keys: dict[str, dict[str, str]] = {}
         earliest_start: datetime | None = None
         latest_end: datetime | None = None
 
@@ -606,6 +636,12 @@ class CloudTrailDigestChainValidator:
                 signature_hex=current_signature or "",
                 public_keys=public_keys,
             )
+            signing_fingerprint = digest["digestPublicKeyFingerprint"]
+            _, key_valid_from, key_valid_until = public_keys[signing_fingerprint]
+            used_signing_keys[signing_fingerprint] = {
+                "validity_start_time": key_valid_from.isoformat(),
+                "validity_end_time": key_valid_until.isoformat(),
+            }
             log_files = digest.get("logFiles")
             if not isinstance(log_files, list):
                 raise CloudTrailDigestValidationError("digest logFiles field must be a list")
@@ -665,6 +701,13 @@ class CloudTrailDigestChainValidator:
             "log_file_count": log_count,
             "empty_digest_count": empty_digest_count,
             "digest_head_s3_object": latest_key,
+            "digest_signing_keys": [
+                {
+                    "fingerprint": fingerprint,
+                    **validity,
+                }
+                for fingerprint, validity in sorted(used_signing_keys.items())
+            ],
             "event_completeness": "not_established",
             "negative_effect_assertions_supported": False,
             "limitations": [
