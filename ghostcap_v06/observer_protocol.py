@@ -7,6 +7,7 @@ they are not evidence and never make an unsigned observation trustworthy.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from inspect import iscoroutinefunction
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -88,6 +89,8 @@ class AdapterCapabilities:
                 raise ValueError("negative-effect assertions require run finalization")
             if not self.completeness_basis:
                 raise ValueError("negative-effect assertions require a documented completeness_basis")
+            if not self.supports_replay_protection:
+                raise ValueError("negative-effect assertions require replay protection")
 
 
 @runtime_checkable
@@ -157,24 +160,15 @@ class AsyncEffectObserverAdapter(Protocol):
 _REQUIRED_METHODS = ("begin_run", "begin_call", "complete_call", "finalize_run")
 
 
-def validate_observer_adapter(
+def _validate_capabilities_and_scopes(
     adapter: Any,
     *,
-    required_scopes: tuple[str, ...] = (),
-    require_negative_effect_assertions: bool = False,
+    required_scopes: tuple[str, ...],
+    require_negative_effect_assertions: bool,
 ) -> AdapterCapabilities:
-    """Validate adapter shape and explicit capability requirements.
-
-    Scope matching is exact by design. Wildcard interpretation belongs to a
-    versioned scope-matching policy, not to ad-hoc string prefix checks here.
-    """
     capabilities = getattr(adapter, "capabilities", None)
     if not isinstance(capabilities, AdapterCapabilities):
         raise TypeError("adapter.capabilities must be an AdapterCapabilities instance")
-
-    missing = [name for name in _REQUIRED_METHODS if not callable(getattr(adapter, name, None))]
-    if missing:
-        raise TypeError("observer adapter is missing callable methods: " + ", ".join(missing))
 
     requested = _string_tuple(required_scopes, "required_scopes", required=False)
     missing_scopes = [scope for scope in requested if scope not in capabilities.effect_scopes]
@@ -183,6 +177,60 @@ def validate_observer_adapter(
 
     if require_negative_effect_assertions and not capabilities.supports_negative_effect_assertions:
         raise ValueError("adapter cannot establish negative-effect assertions for its declared scope")
+    return capabilities
+
+
+def validate_observer_adapter(
+    adapter: Any,
+    *,
+    required_scopes: tuple[str, ...] = (),
+    require_negative_effect_assertions: bool = False,
+) -> AdapterCapabilities:
+    """Validate a synchronous adapter and its explicit capability requirements.
+
+    Scope matching is exact by design. Wildcard interpretation belongs to a
+    versioned scope-matching policy, not to ad-hoc string prefix checks here.
+    """
+    capabilities = _validate_capabilities_and_scopes(
+        adapter,
+        required_scopes=required_scopes,
+        require_negative_effect_assertions=require_negative_effect_assertions,
+    )
+    missing = [
+        name for name in _REQUIRED_METHODS
+        if not callable(getattr(adapter, name, None))
+        or iscoroutinefunction(getattr(adapter, name, None))
+    ]
+    if missing:
+        raise TypeError(
+            "synchronous observer adapter is missing synchronous lifecycle methods: "
+            + ", ".join(missing)
+        )
+    return capabilities
+
+
+def validate_async_observer_adapter(
+    adapter: Any,
+    *,
+    required_scopes: tuple[str, ...] = (),
+    require_negative_effect_assertions: bool = False,
+) -> AdapterCapabilities:
+    """Validate an asynchronous adapter and its explicit capability requirements."""
+    capabilities = _validate_capabilities_and_scopes(
+        adapter,
+        required_scopes=required_scopes,
+        require_negative_effect_assertions=require_negative_effect_assertions,
+    )
+    missing = [
+        name for name in _REQUIRED_METHODS
+        if not callable(getattr(adapter, name, None))
+        or not iscoroutinefunction(getattr(adapter, name, None))
+    ]
+    if missing:
+        raise TypeError(
+            "asynchronous observer adapter is missing async lifecycle methods: "
+            + ", ".join(missing)
+        )
     return capabilities
 
 
@@ -204,6 +252,35 @@ class ObserverAdapterRegistry:
             return self._adapters[adapter_id]
         except KeyError as exc:
             raise KeyError(f"unknown observer adapter: {adapter_id}") from exc
+
+    def list_capabilities(self) -> tuple[AdapterCapabilities, ...]:
+        return tuple(
+            self._adapters[key].capabilities for key in sorted(self._adapters)
+        )
+
+    def __len__(self) -> int:
+        return len(self._adapters)
+
+
+
+class AsyncObserverAdapterRegistry:
+    """Explicit in-process registry for asynchronous observer adapter clients."""
+
+    def __init__(self) -> None:
+        self._adapters: dict[str, AsyncEffectObserverAdapter] = {}
+
+    def register(self, adapter: AsyncEffectObserverAdapter) -> str:
+        capabilities = validate_async_observer_adapter(adapter)
+        if capabilities.adapter_id in self._adapters:
+            raise ValueError(f"observer adapter already registered: {capabilities.adapter_id}")
+        self._adapters[capabilities.adapter_id] = adapter
+        return capabilities.adapter_id
+
+    def get(self, adapter_id: str) -> AsyncEffectObserverAdapter:
+        try:
+            return self._adapters[adapter_id]
+        except KeyError as exc:
+            raise KeyError(f"unknown async observer adapter: {adapter_id}") from exc
 
     def list_capabilities(self) -> tuple[AdapterCapabilities, ...]:
         return tuple(
