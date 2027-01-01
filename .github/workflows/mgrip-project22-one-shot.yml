@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   qwen-cpu-pilot:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Add one-shot MGRIP Project 22 CPU runner' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Trigger MGRIP Project 22 one-shot execution' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
