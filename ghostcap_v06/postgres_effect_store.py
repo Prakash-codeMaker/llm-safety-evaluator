@@ -4,6 +4,11 @@ The business mutation, idempotency row, observed before/after state and signed
 receipt are committed in one PostgreSQL transaction. This only gives atomic
 idempotency for effects performed in that same database transaction; it does
 not make arbitrary network calls or other systems transactional.
+
+For operational independence, deploy this module inside a separately operated
+system-of-record service/process. Keep its database credentials and Ed25519
+private key outside the agent runtime. This library cannot attest that the
+process, host, credentials or network path are actually separate.
 """
 from __future__ import annotations
 
