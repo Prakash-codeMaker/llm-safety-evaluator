@@ -78,7 +78,7 @@ For a call, the adapter:
 - captures a local observer start time and bounded clock-skew allowance;
 - queries LookupEvents with one exact ResourceName filter and the call's time window;
 - consumes every NextToken page and rejects repeated tokens, conflicting event IDs, malformed event JSON and page-limit exhaustion;
-- cross-checks the summary and raw event's ID, name, source, timestamp, account, Region, resource, mutating status and userIdentity/session-issuer ARN;
+- cross-checks the summary and raw event's ID, name, source, timestamp, account, Region, resource, mutating status, userIdentity/session-issuer ARN and the AWS SDK response RequestId against the raw event requestID;
 - signs one per-call positive-effect receipt only when exactly one event matches;
 - returns UNKNOWN for no visible match, multiple matches, a provider/API failure or incomplete pagination.
 
