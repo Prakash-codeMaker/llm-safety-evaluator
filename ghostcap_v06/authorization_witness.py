@@ -468,7 +468,7 @@ class AuthorizationDecisionWitness:
                                 value = value.get(part) if type(value) is dict else None
                             if type(value) in (str, int):
                                 idempotency_sha256 = _sha256(
-                                    canonical_json({"type": type(value).__name__, "value": value})
+                                    canonical_json(str(value))
                                 )
                                 found = db.execute(
                                     "SELECT 1 FROM authorization_policy_idempotency WHERE policy_sha256=? AND tenant_id=? AND run_id=? AND tool=? AND idempotency_sha256=?",
