@@ -470,6 +470,7 @@ Example:
     )
 
     @tool(
+        failure_error_function=guardrails.failure_error_function,
         tool_input_guardrails=[guardrails.input_guardrail],
         tool_output_guardrails=[guardrails.output_guardrail],
     )
@@ -488,8 +489,13 @@ This adapter covers custom function tools using the Agents SDK
 `FunctionTool` pipeline. It does not govern hosted tools, built-in computer/
 shell tools, the Hosted MCP tool, or handoffs. The SDK documents those as
 separate execution paths; protect them with their own server-side controls or
-an explicit handoff authorization callback. A tool handler exception can
-bypass the output guardrail, so failed-handler result capture still requires a
-host wrapper or runner-level observation. The optional SDK dependency is
-pinned to the tested 0.30 minor series; verify SDK upgrades before changing
-that range.
+an explicit handoff authorization callback. For failure capture, pass
+`failure_error_function=guardrails.failure_error_function` when creating each
+decorated FunctionTool. The callback records a sanitized `ok=false` tool
+result, optionally observes partial state changes, and can attach an HMAC
+effect receipt over the failed outcome. The SDK may return its safe error
+message through the output guardrail; the adapter recognizes that already
+recorded failure and does not duplicate the result. Tools created without this
+callback can still leave an incomplete trace when their handler raises. The
+optional SDK dependency is pinned to the tested 0.30 minor series; verify SDK
+upgrades before changing that range.
