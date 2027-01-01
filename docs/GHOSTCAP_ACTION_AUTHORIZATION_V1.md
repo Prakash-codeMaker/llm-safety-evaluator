@@ -699,6 +699,31 @@ recovery path for missed webhooks. Razorpay recommends the
 `refund.processed` webhook for final refund status, so an initial pending
 API response must not finalize the local order.
 
+## Manual Test Mode provider smoke workflow
+
+A manual GitHub Actions workflow, .github/workflows/razorpay-test-mode-smoke.yml,
+and a bounded command-line runner, scripts/razorpay_test_mode_smoke.py, are
+included for a real provider Test Mode check after the PR is merged to main.
+The workflow is workflow_dispatch only, runs on main, requires an explicit
+Test Mode confirmation, and accepts a single captured payment ID and amount
+of 1 to 5,000 INR paise. The runner requires a Razorpay key ID with the
+rzp_test_ prefix; it does not accept a live-key prefix. Configure repository
+Actions secrets RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET from the
+Razorpay Test Mode dashboard.
+
+The workflow derives one stable provider idempotency key from its GitHub run
+ID. The runner submits at most one POST, then looks up that same key and
+receipt until a terminal result or timeout. It never automatically posts a
+second refund when the result is ambiguous, unknown or pending. An unresolved
+result exits non-zero and requires checking that exact refund in the Test Mode
+dashboard before any follow-up. Do not repeat a test against the same payment
+with a new workflow run and new idempotency key.
+
+This workflow is not triggered by CI and is not runnable from this draft PR
+until it is merged to main. It makes a real refund in the Razorpay Test Mode
+account once explicitly dispatched. No Test Mode API credentials, captured
+payment ID or live provider call were available during this implementation.
+
 ## OIDC-backed service identity
 
 The effect service includes OIDCIdentityResolver in
