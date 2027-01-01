@@ -17,7 +17,6 @@ import hashlib
 import json
 import re
 
-from scripts_acceptance_helpers import rate_slots_are_serialized
 import subprocess
 import sys
 import uuid
@@ -28,6 +27,23 @@ from typing import Any
 
 _SYNTHETIC_RATE_ACCOUNT = "000000000001"
 _RATE_CLOCK_SKEW_MARGIN = 0.15
+
+
+def rate_slots_are_serialized(
+    reserved_times: list[float],
+    *,
+    minimum_gap_seconds: float,
+) -> bool:
+    """Check local observations of reservations from the shared DynamoDB item."""
+    if len(reserved_times) < 2 or any(
+        not isinstance(value, (int, float)) for value in reserved_times
+    ):
+        return False
+    ordered = sorted(float(value) for value in reserved_times)
+    return all(
+        right - left >= minimum_gap_seconds
+        for left, right in zip(ordered, ordered[1:])
+    )
 
 
 def _run_read_only_verifier(args: argparse.Namespace) -> None:
@@ -167,6 +183,7 @@ def _accept_dynamodb_contention(args: argparse.Namespace) -> dict[str, Any]:
             4,
         ),
         "configured_clock_skew_margin_seconds": _RATE_CLOCK_SKEW_MARGIN,
+        "reserved_at_epoch_seconds": sorted(reserved),
         "persistent_artifacts": "one synthetic DynamoDB rate-slot item; no delete attempted",
         "scope": "same-host concurrent workers; repeat simultaneously from separate NTP-synchronized hosts for multi-host acceptance",
     }
