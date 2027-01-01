@@ -188,18 +188,23 @@ network and TLS controls.
 
 The reference app creates its schema but does not seed business records. Add
 orders through the system's controlled ingestion/admin path, not an
-unauthenticated seed endpoint. Minimum example row:
+unauthenticated seed endpoint. Example row (replace the synthetic payment ID
+with the ID of a Razorpay Test Mode payment whose provider status is captured):
 
     INSERT INTO orders
-      (tenant_id, order_id, remaining_cents, status)
-    VALUES ('tenant-42', 'ORD-001', 25000, 'authorized');
+      (tenant_id, order_id, payment_id, remaining_cents, status)
+    VALUES ('tenant-42', 'ORD-001', 'pay_TEST123456', 25000, 'authorized');
 
-The only registered operation is issue_refund. The reference service accepts
-an exact argument set, normalized order ID, string idempotency key, and a
-service-side amount ceiling of 5,000 cents (in addition to the signed policy's
-own limits). It updates the row and records the before/after observation,
-idempotency row and signed effect receipt in one SQLite transaction. This sample does not connect to a payment processor and
-does not move money.
+The reference operation accepts an exact argument set, normalized order ID,
+string idempotency key, and a service-side ceiling of 5,000 minor currency
+units, in addition to the signed policy's limits. Amounts use the smallest
+currency sub-unit; for INR, 5,000 paise is Rs 50.00. The provider adapter
+fetches the payment, requires captured status, checks currency and the
+remaining unrefunded amount, and only then creates a refund. The agent
+transaction commits a pending marker and outbox row; it does not debit the
+order or mark it refunded. The separate worker finalizes the order only after
+the provider reports processed. This sample does not move funds unless the
+optional worker profile is deliberately started with configured credentials.
 
 ## Production changes required before a real rollout
 
