@@ -32,6 +32,12 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
         )
         self.assertEqual(witness["user"], "10001:10001")
         self.assertEqual(effect["user"], "10001:10001")
+        self.assertEqual(witness["networks"], ["ghostcap_witness"])
+        self.assertEqual(effect["networks"], ["ghostcap_effect"])
+        self.assertEqual(
+            self.config["networks"]["ghostcap_witness"]["internal"],
+            True,
+        )
         self.assertNotIn("ports", witness)
         self.assertNotIn("ports", effect)
         self.assertEqual(witness["environment"]["GHOSTCAP_AUTH_WITNESS_PRIVATE_NETWORK_BIND"], "true")
@@ -45,6 +51,10 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
         self.assertEqual(set(published), {"tls-gateway"})
         self.assertEqual(published["tls-gateway"], ["127.0.0.1:8443:8443"])
         self.assertEqual(self.services["tls-gateway"]["user"], "1000:1000")
+        self.assertEqual(
+            set(self.services["tls-gateway"]["networks"]),
+            {"ghostcap_witness", "ghostcap_effect"},
+        )
 
     def test_private_key_and_policy_material_are_mounted_only_to_required_services(self):
         witness_secrets = {
