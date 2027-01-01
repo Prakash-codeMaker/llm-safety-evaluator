@@ -206,11 +206,65 @@ The signed decision envelope contains only the tool-argument SHA-256 digest. Pol
 
 The regression suite additionally covers signed policy-bundle verification and tampering, a forged ALLOW rejected by the independent evaluator, policy-verified HTTP client round-trip, policy/evidence digest binding, and durable witness-side quota and idempotency enforcement across fresh gate instances. The legacy receipt tests continue to cover exact request binding, wrong-key and wrong-identity rejection, idempotent delivery, conflicting decision-ID reuse, sequence/hash-chain verification, restart recovery, ordinary UPDATE/DELETE rejection, tamper detection after simulated trigger removal, authenticated HTTP endpoints, and executor fail-closed behavior during witness outage.
 
+
+## Signed source-system context attestations
+
+Policy-verified witness mode can now require a signed context statement from a
+separately operated source-system authority. The source service must authenticate
+the caller, derive the principal and tenant from that authenticated identity,
+query the authoritative system of record, and only then issue the attestation.
+The model runtime must not hold the issuer private key.
+
+The envelope uses Ed25519 and binds the context claims to the witness audience,
+run, principal, tenant, exact tool, argument SHA-256 digest, policy SHA-256
+digest, issuer/key ID, issuance and expiry times, and a one-use token identifier
+(`jti`). The witness pins issuer public keys out of band, validates the scope and
+freshness independently, and reserves each `jti` in its SQLite transaction with
+the decision receipt. Reuse, expiry, wrong audience, wrong identity, changed
+arguments, changed policy, unknown issuer, or invalid signature fails closed.
+The HTTP client transports this same evidence envelope to a separately hosted
+witness; it must be configured with `require_policy_validation=True`.
+
+A trusted-context provider returns the wrapper below. The values in `context`
+are the minimum source-system claims needed by the policy; the signed envelope
+is the evidence sent to the witness:
+
+```python
+from ghostcap_v06 import create_signed_context_attestation, wrap_context_attestation
+
+attestation = create_signed_context_attestation(
+    {"verified": {"order_id": "ORD-1042", "customer_id": "C-77"}},
+    issuer_id="orders-service",
+    key_id="orders-context-2027-01",
+    private_key_pem=SOURCE_SYSTEM_PRIVATE_KEY,
+    audience="production-auth-witness-01",
+    run_id=run_id,
+    principal_id=authenticated_principal_id,
+    tenant_id=authenticated_tenant_id,
+    tool=tool_name,
+    arguments=tool_arguments,
+    policy_sha256=policy_sha256,
+    ttl_seconds=60,
+)
+return wrap_context_attestation(attestation)
+```
+
+At witness startup, configure `trusted_context_issuers` with the public key
+pinned out of band and set `require_signed_context=True`. The policy issuer,
+source-context issuer, and authorization witness should have separate keys and
+operational ownership. Do not place the source private key in the agent runtime,
+model prompt, repository, or witness service.
+
+The signature proves that the pinned issuer signed these claims for this exact
+authorization scope. It does not prove that the issuer's own database or
+authentication process is correct. The source service must enforce authorization
+before signing. Clock synchronization, key rotation/revocation, issuer availability,
+and external anti-rollback anchoring remain deployment responsibilities.
+
 ## Required next work before production claims
 
 - Make the witness database highly available and externally backed up. Strict mode already persists its own per-run counters, call replay records and idempotency reservations atomically in the witness SQLite transaction; the runtime gate's local counters remain process-local, while the shared witness is the authoritative second check.
 - Add policy signing-key rotation, policy revocation/expiry, deployment attestation, and multi-bundle rollout controls. (The current branch supports startup-pinned signed bundles, but not remote rotation or revocation.)
-- Add signed source-system context attestations, independently validate their issuer/expiry, and bind them to the exact run/principal/tenant/tool/argument digest.
 - Replace the approval callback contract with signed, one-time, exact-action approval receipts and expiry.
 - Anchor witness chain heads in an independently controlled transparency service to detect volume rollback, truncation or deletion.
 - Add provider/framework adapters for OpenAI Agents SDK, MCP, and at least one additional agent framework, with fail-closed bypass tests.
