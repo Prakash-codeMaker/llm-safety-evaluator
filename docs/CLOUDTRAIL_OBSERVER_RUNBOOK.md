@@ -150,6 +150,41 @@ Distributed LookupEvents pacing uses conditional UpdateItem on one account/Regio
 The pending-anchor count is currently a paginated table scan; use it as a low-frequency diagnostic rather than a high-volume metrics endpoint. The table is shared coordination state, not a WORM archive. IAM separation, backups, point-in-time recovery and the independent S3 COMPLIANCE claims are still required.
 
 CI validates the backend at two levels. The fast unit suite uses a thread-safe in-memory DynamoDB Table double. The integration suite runs boto3 against the official `amazon/dynamodb-local` service container, including competing clients, conditional checkpoint/event races, retry after a real event PutItem and shared account/Region rate-slot contention. It also completes the CloudTrail observer flow against DynamoDB Local while using a deterministic fake S3 Object Lock client. The integration suite does not test S3 itself, AWS IAM policies or real AWS account behavior.
+## S3 Object Lock integration service (RustFS)
+
+The CI workflow starts the official RustFS 1.0.3 container alongside DynamoDB Local. RustFS is used here as an S3-compatible integration service; it is not represented as Amazon S3. Version 1.0.3 includes the 1.0.2 server code, which is newer than the documented 1.0.0 COMPLIANCE bucket-deletion issue's patched version.
+
+The integration tests use boto3 SigV4 against the service and create a fresh bucket per test process with ObjectLockEnabledForBucket=True. This enables versioning and Object Lock at bucket creation. Tests exercise the exact S3ObjectLockCloudTrailAnchor implementation:
+
+- Two deterministic claim objects are written with If-None-Match: *, per-object COMPLIANCE retention and a version ID.
+- Object bytes are read back, and the anchor separately invokes GetObjectRetention for the exact version ID. Verification fails closed unless the retention mode is COMPLIANCE and the retention date is still active and long enough.
+- Exact retries must reuse the original object versions; conflicting claims must fail closed.
+- The service rejects deletion of a retained object version and attempts to shorten COMPLIANCE retention.
+- A simulated failure after the event-key write is recovered by retrying the exact same claim, which then completes the call-key write.
+
+The explicit GetObjectRetention request is intentional: the verifier does not rely on optional retention headers being embedded in GetObject responses. The observer's S3 role already requires s3:GetObjectRetention.
+
+Reproduce the suite locally with a disposable RustFS container:
+
+~~~bash
+docker run --rm -p 9000:9000 \
+  -e RUSTFS_VOLUMES=/data \
+  -e RUSTFS_ADDRESS=0.0.0.0:9000 \
+  -e RUSTFS_CONSOLE_ENABLE=false \
+  -e RUSTFS_ACCESS_KEY=GHOSTCAPTESTKEY01 \
+  -e RUSTFS_SECRET_KEY=GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ \
+  rustfs/rustfs:1.0.3
+
+# In a second terminal:
+export S3_ENDPOINT_URL=http://localhost:9000
+export S3_ACCESS_KEY_ID=GHOSTCAPTESTKEY01
+export S3_SECRET_ACCESS_KEY=GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ
+export AWS_DEFAULT_REGION=us-east-1
+python -m unittest discover -s tests -p 'test_cloudtrail_anchor_s3_local.py' -v
+~~~
+
+The tests create COMPLIANCE-retained versions and intentionally do not delete them. Use the disposable container shown above, not a persistent or production bucket. This suite does not validate Amazon S3 service internals, AWS IAM, bucket policies, account-level service quotas, or the AWS account control plane.
+
 ## Call lifecycle
 
 Open the run and checkpoint immediately before dispatching the actual tool:
@@ -194,30 +229,18 @@ Verify the receipt with the observer public key pinned out of band. A downstream
 
 ## Validation performed in repository CI
 
-The exact implementation/test head `89ca72aace8efb9f20437b5eee48103ce2c52026` passed GitHub Actions run [#53128314597](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53128314597):
-- Python 3.10, 3.11 and 3.12 each passed 137 tests: 12 observer protocol, 12 OpenInference, 11 MCP, 21 Stripe evidence/store, 36 CloudTrail adapter, 21 SQLite durable-store/anchor/concurrency, 18 DynamoDB mock/control-plane and 6 DynamoDB Local integration tests. Total: 411 test executions.
-- The six service-integration tests run boto3 against the official Amazon DynamoDB Local Docker service. They test conditional checkpoint writes, competing client claims, event-reservation recovery, distributed rate-slot reservations and a complete CloudTrail evidence flow with real DynamoDB Local plus a fake S3 Object Lock client.
-- The integration tests ran on all three Python versions. Terraform fmt, backend-free init and validate also passed for the S3 bucket, DynamoDB table and IAM policy.
-- Compile and public-package import smoke steps passed in all three Python jobs.
+The exact implementation/test PR head 3cdec64a7893b97aaab4dde2d40f3df263190a86 passed GitHub Actions run [#53129217411](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53129217411):
+- Python 3.10, 3.11 and 3.12 each passed 145 tests: 12 observer protocol, 12 OpenInference, 11 MCP, 21 Stripe evidence/store, 36 CloudTrail adapter, 22 SQLite durable-store/anchor/concurrency, 18 DynamoDB control-plane, 6 DynamoDB Local integration and 7 RustFS S3 Object Lock integration tests. Total: 435 test executions.
+- All six DynamoDB Local tests and all seven RustFS Object Lock tests passed on each Python version.
+- The RustFS suite uses the official rustfs/rustfs:1.0.3 service image and boto3 SigV4 against a disposable S3-compatible server. It validates real S3 HTTP calls for conditional writes, versioned Object Lock buckets, COMPLIANCE retention readback via GetObjectRetention, retained-version deletion/shortening rejection, claim conflicts and partial-write recovery.
+- The CloudTrail anchor now verifies retention using the dedicated GetObjectRetention API on the exact version ID, in addition to reading and hashing the object body.
+- Terraform fmt, backend-free init and validate passed for the S3 Object Lock bucket, DynamoDB table and IAM policy. Compile and public-package import smoke steps passed in all three Python jobs.
 
-Reproduce the DynamoDB Local integration suite without AWS credentials or account access:
+Reproduce the DynamoDB Local and RustFS suites using the run commands in the sections above. Both are local service integrations and require no AWS account credentials.
 
-~~~bash
-docker run --rm -p 8000:8000 amazon/dynamodb-local
+**Assurance boundary:** DynamoDB Local and RustFS are separate local S3/DynamoDB-compatible services, not Amazon's managed services. RustFS integration validates the S3 API behavior used by the anchor, but not Amazon S3's internal durability, AWS IAM, account policies or managed-service availability. Neither Terraform resource has been applied to an AWS account; no AWS credentials or live AWS mutations were used. AWS-account staging and independent security review remain required.
 
-# In another terminal:
-export DYNAMODB_ENDPOINT_URL=http://localhost:8000
-export AWS_ACCESS_KEY_ID=LOCALTESTING123
-export AWS_SECRET_ACCESS_KEY=LOCALTESTING123
-export AWS_DEFAULT_REGION=us-east-1
-python -m unittest discover -s tests -p 'test_cloudtrail_dynamodb_local.py' -v
-~~~
-
-DynamoDB Local exercises the DynamoDB API on a local service; it is not the AWS managed DynamoDB service. Terraform validation checks configuration syntax and internal consistency; it does not create resources or verify remote AWS account state and permissions. Neither the S3 bucket nor DynamoDB table has been applied to a real AWS account. No real AWS credentials or live AWS mutations were used. There has been no AWS-account staging exercise.
-
-The S3 integration remains a deterministic fake in this suite. Real S3 Object Lock behavior, AWS IAM authorization, account-level policies, cloud service availability and live multi-host networking still require a dedicated AWS staging exercise.
-
-The external claim is limited to the exact account/Region/EventId and account/Region/run_id/call_id identities protected by the two Object Lock objects during their retention period. This is not a global monotonic manifest for the entire evidence database. The two object writes are not atomic; a crash between them is recoverable only by retrying the identical prepared claim. Run-wide completeness, finalization and negative-effect assertions remain UNKNOWN.
+The external claim remains limited to the exact account/Region/EventId and account/Region/run_id/call_id identities protected by the two Object Lock objects during retention. This is not a global monotonic manifest for the entire evidence database. The two object writes are not atomic; a crash between them is recoverable only by retrying the identical prepared claim. Run-wide completeness, finalization and negative-effect assertions remain UNKNOWN.
 ## Crash recovery and replay behavior
 
 The configured durable checkpoint store (SQLite for a single host or DynamoDB for shared multi-host operation) is written before the external S3 claim starts. The sequence is:
