@@ -16,7 +16,7 @@ from ghostcap_v06.cloudtrail_evidence import (
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
-from ghostcap_v06.cloudtrail_store import CloudTrailStoreError
+from ghostcap_v06.cloudtrail_store import CloudTrailStoreError, canonical_sha256
 
 
 ACCOUNT = "123456789012"
@@ -719,7 +719,7 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
         self.assertEqual(stored["event_id"], "event-dynamodb-1")
 
 
-    def test_shared_dynamodb_backend_refuses_non_atomic_run_finalization(self):
+    def test_shared_dynamodb_backend_supports_transactional_observer_ledger_closure(self):
         table = FakeDynamoDBTable()
         store = DynamoDBCloudTrailEvidenceStore(table)
         anchor = S3ObjectLockCloudTrailAnchor(
@@ -747,17 +747,33 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
             key_id="key",
             signer=lambda payload: b"signature",
         )
-        result = adapter.finalize_run(
-            run_id="ddb-close-run",
-            trace_sha256="a" * 64,
-            trace=[],
+        run_id = "ddb-close-run"
+        adapter.begin_run(run_id=run_id)
+        trace = []
+        digest = canonical_sha256(trace)
+        closed = adapter.finalize_run(
+            run_id=run_id,
+            trace_sha256=digest,
+            trace=trace,
         )
-        self.assertEqual(result["status"], "unknown")
-        self.assertEqual(
-            result["reason"],
-            "store_does_not_support_atomic_observer_ledger_closure",
-        )
+        self.assertEqual(closed["status"], "observer_ledger_closed")
+        self.assertEqual(closed["trace_sha256"], digest)
+        self.assertEqual(closed["registered_call_count"], 0)
+        self.assertEqual(closed["source_event_completeness"], "not_established")
+        self.assertFalse(closed["negative_effect_assertions_supported"])
         self.assertFalse(adapter.capabilities.supports_run_finalization)
+        self.assertTrue(adapter.capabilities.supports_observer_ledger_closure)
+        self.assertEqual(store.get_run_status(run_id), "closed")
+        self.assertEqual(store.get_run_closure(run_id)["status"], "closed")
+        self.assertFalse(store.has_run(run_id))
+
+        with self.assertRaises(CloudTrailStoreError):
+            adapter.begin_call(
+                run_id=run_id,
+                call_id="late-call",
+                tool="iam.create_role",
+                arguments={"RoleName": "late-role"},
+            )
 
     def test_cloudtrail_adapter_accepts_shared_dynamodb_backend(self):
         table = FakeDynamoDBTable()
