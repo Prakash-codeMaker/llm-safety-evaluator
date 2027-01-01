@@ -164,8 +164,9 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
         rule["required_argument_paths"] = required_argument_paths
         allowed_path_set = set(allowed_argument_paths)
         tenants = rule.get("tenant_ids")
-        if tenants is not None:
-            rule["tenant_ids"] = _string_list(tenants, f"rules[{index}].tenant_ids")
+        if tenants is None:
+            raise ValueError(f"rules[{index}].tenant_ids is required for explicit tenant isolation")
+        rule["tenant_ids"] = _string_list(tenants, f"rules[{index}].tenant_ids")
 
         bindings = rule.get("argument_equals_context", {})
         if not isinstance(bindings, dict):
