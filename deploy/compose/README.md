@@ -323,3 +323,19 @@ reconciled by provider lookup; only a confirmed NOT_FOUND can be retried.
 The repository includes a Razorpay normal-refund adapter, but no Razorpay
 credentials and no live Test Mode or production API call have been used.
 Other providers need their own independently tested adapters.
+
+
+## Isolated Render webhook staging ingress
+
+The root `render.yaml` defines a separate, webhook-only Render staging service for validating Razorpay's HTTPS delivery contract. It runs the `ghostcap_v06.razorpay_webhook_service` ASGI app, uses a generated independent webhook secret, and stores its inbox/outbox/order schema under a dedicated 1 GB persistent disk in `/var/data`. The Blueprint uses the Singapore region and the smallest paid always-on compute plan. Automatic deploys are disabled so new branch commits do not silently change the public webhook receiver.
+
+This staging ingress deliberately has **no refund worker, no Razorpay API keys, no order-creation API, and no customer OIDC identity service**. It can verify raw-body signatures, acknowledge supported signed deliveries, persist event IDs, deduplicate retries, and quarantine refund events that cannot be matched to an authoritative order/outbox record. It is not yet the production GHOSTCAP effect service and cannot finalize a real order refund until it is connected to the separately provisioned authoritative order/outbox service.
+
+After the Blueprint is applied:
+1. Confirm the service is live and `/healthz` is healthy.
+2. Copy the public `/webhooks/razorpay` URL into the Razorpay **Test Mode** webhook configuration.
+3. Retrieve the generated `GHOSTCAP_RAZORPAY_WEBHOOK_SECRET` only through Render's Dashboard and use it for the Test Mode webhook setup; never commit it or paste it into chat.
+4. Send signed Test Mode webhook events and inspect the durable inbox/quarantine records using the operator's controlled access.
+5. Keep refund dispatch disabled. Do not subscribe this isolated ingress to live-mode events.
+
+The estimated recurring baseline is the current smallest paid compute plan plus 1 GB persistent storage; Render bills compute and disk separately. This staging service is not a substitute for backups, a multi-instance database, or production failover.
