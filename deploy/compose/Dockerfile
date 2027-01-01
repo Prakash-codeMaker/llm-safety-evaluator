@@ -8,7 +8,7 @@ WORKDIR /opt/ghostcap
 COPY . /opt/ghostcap
 
 RUN python -m pip install --no-cache-dir \
-      ".[sqlite-effect-service]" \
+      ".[sqlite-effect-service,aws-kms]" \
       -r requirements-authorization-witness.txt
 
 USER 10001:10001
