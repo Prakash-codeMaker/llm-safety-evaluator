@@ -155,6 +155,46 @@ services:
       retries: 5
       start_period: 15s
 
+  external-effect-worker:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=10001,gid=10001
+    command:
+      - python
+      - -m
+      - ghostcap_v06.deployment_worker
+    environment:
+      GHOSTCAP_EFFECT_DB_PATH: /var/lib/ghostcap-effect/orders.sqlite3
+      GHOSTCAP_RAZORPAY_KEY_ID_FILE: /run/secrets/razorpay_key_id
+      GHOSTCAP_RAZORPAY_KEY_SECRET_FILE: /run/secrets/razorpay_key_secret
+      GHOSTCAP_RAZORPAY_BASE_URL: \${GHOSTCAP_RAZORPAY_BASE_URL:-https://api.razorpay.com}
+      GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS: \${GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS:-3}
+      GHOSTCAP_RAZORPAY_RETRY_DELAY_SECONDS: \${GHOSTCAP_RAZORPAY_RETRY_DELAY_SECONDS:-5}
+      GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS: \${GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS:-10}
+      GHOSTCAP_RAZORPAY_BATCH_SIZE: \${GHOSTCAP_RAZORPAY_BATCH_SIZE:-25}
+    volumes:
+      - effect_data:/var/lib/ghostcap-effect
+    secrets:
+      - source: razorpay_key_id
+        target: razorpay_key_id
+      - source: razorpay_key_secret
+        target: razorpay_key_secret
+    depends_on:
+      sqlite-effect-service:
+        condition: service_healthy
+    networks:
+      - ghostcap_effect
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
   tls-gateway:
     image: caddy:2.9-alpine
     user: "1000:1000"
@@ -194,6 +234,10 @@ secrets:
     file: ./secrets/witness-public-key.pem
   effect_private_key:
     file: ./secrets/effect-private-key.pem
+  razorpay_key_id:
+    file: ./secrets/razorpay-key-id
+  razorpay_key_secret:
+    file: ./secrets/razorpay-key-secret
 
 volumes:
   witness_data:
