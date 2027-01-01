@@ -66,7 +66,7 @@ ghostcap \
   --contract path/to/contract.json \
   --trace path/to/signed-trace.json \
   --initial-state path/to/initial-state.json \
-  --final-state path/to/final-state.json \\
+  --final-state path/to/final-state.json \
   --out report.json
 ```
 
