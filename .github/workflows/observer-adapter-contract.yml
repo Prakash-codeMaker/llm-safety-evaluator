@@ -8,6 +8,8 @@ on:
       - ".github/workflows/observer-adapter-contract.yml"
       - "ghostcap_v06/**"
       - "tests/test_observer_protocol.py"
+      - "tests/test_openinference.py"
+      - "tests/test_mcp_protocol.py"
       - "pyproject.toml"
       - "requirements-test.txt"
   workflow_dispatch:
@@ -36,8 +38,14 @@ jobs:
           python -m pip install -r requirements-test.txt
           python -m pip install -e ".[postgres-observer]"
       - name: Compile GHOSTCAP package and adapter tests
-        run: python -m compileall -q ghostcap_v06 tests/test_observer_protocol.py
+        run: python -m compileall -q ghostcap_v06 tests
+      - name: Smoke-test public imports
+        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter; print(\"GHOSTCAP interoperability imports OK\")"
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
+      - name: Run OpenInference and OTLP import tests
+        run: python -m unittest discover -s tests -p "test_openinference.py" -v
+      - name: Run MCP tools/call parser tests
+        run: python -m unittest discover -s tests -p "test_mcp_protocol.py" -v
 
 # This focused workflow is intentionally isolated from external credentials and services.
