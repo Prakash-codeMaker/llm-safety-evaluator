@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -794,6 +795,90 @@ class CloudTrailObserverTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["reason"], "per_call_external_anchor_reverification_failed")
         self.assertIsNone(self.store.get_run_closure(RUN_ID))
+
+    def _tamper_checkpoint_event_id_without_changing_immutable_claim(self):
+        checkpoint_id = self.checkpoint["checkpoint_id"]
+        tampered_event_id = "forged-event-id"
+        with sqlite3.connect(self.database_path) as db:
+            row = db.execute(
+                "SELECT result_json FROM cloudtrail_checkpoints WHERE checkpoint_id = ?",
+                (checkpoint_id,),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            result = json.loads(row[0])
+            result["event"]["event_id"] = tampered_event_id
+            db.execute(
+                "UPDATE cloudtrail_checkpoints SET event_id = ?, result_json = ? WHERE checkpoint_id = ?",
+                (
+                    tampered_event_id,
+                    json.dumps(result, sort_keys=True, separators=(",", ":")),
+                    checkpoint_id,
+                ),
+            )
+
+    def test_completed_retry_rejects_mutable_checkpoint_identity_drift(self):
+        observed = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(observed["status"], "verified_effect")
+        self._tamper_checkpoint_event_id_without_changing_immutable_claim()
+
+        replay = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(replay["status"], "unknown")
+        self.assertEqual(replay["reason"], "checkpoint_identity_differs_from_immutable_anchor")
+
+    def test_observer_ledger_close_rejects_mutable_checkpoint_identity_drift(self):
+        observed = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(observed["status"], "verified_effect")
+        self._tamper_checkpoint_event_id_without_changing_immutable_claim()
+
+        trace = self.trace_for_cloudtrail_call()
+        result = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=canonical_sha256(trace),
+            trace=trace,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "checkpoint_identity_differs_from_immutable_anchor")
+        self.assertIsNone(self.store.get_run_closure(RUN_ID))
+
+    def test_anchor_recovery_refuses_checkpoint_identity_drift_before_writing_second_claim(self):
+        self.s3_client.fail_key_prefix = "ghostcap/cloudtrail/v1/unit-test/calls/"
+        incomplete = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(incomplete["status"], "unknown")
+        self.assertEqual(incomplete["reason"], "external_anchor_pending_or_conflicting")
+        self.assertEqual(
+            self.store.get_checkpoint(self.checkpoint["checkpoint_id"])["status"],
+            "anchoring",
+        )
+
+        self._tamper_checkpoint_event_id_without_changing_immutable_claim()
+        self.s3_client.fail_key_prefix = None
+        resumed = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(resumed["status"], "unknown")
+        self.assertEqual(resumed["reason"], "checkpoint_identity_differs_from_immutable_anchor")
+        self.assertEqual(
+            self.store.get_checkpoint(self.checkpoint["checkpoint_id"])["status"],
+            "anchoring",
+        )
 
     def test_trace_with_extra_registered_tool_call_cannot_be_closed(self):
         self.adapter.complete_call(
