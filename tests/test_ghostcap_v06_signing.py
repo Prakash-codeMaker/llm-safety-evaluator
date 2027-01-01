@@ -119,8 +119,8 @@ class AwsKmsEd25519SignerTests(unittest.TestCase):
 
     def test_refuses_wrong_key_spec_usage_or_signing_algorithm(self):
         variants = (
-            ({"key_spec": "ECC_NIST_P256"}, "KeySpec"),
-            ({"key_usage": "ENCRYPT_DECRYPT"}, "KeyUsage"),
+            ({"key_spec": "ECC_NIST_P256"}, "key spec"),
+            ({"key_usage": "ENCRYPT_DECRYPT"}, "key usage"),
             ({"signing_algorithms": ["ECDSA_SHA_256"]}, "ED25519_SHA_512"),
         )
         for options, expected in variants:
