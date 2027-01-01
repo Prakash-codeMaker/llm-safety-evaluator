@@ -12,8 +12,9 @@ control_plane_table_name    = "ghostcap-cloudtrail-control"
 # cloudtrail_digest_source = {
 #   trail_arn     = "arn:aws:cloudtrail:us-east-1:123456789012:trail/ghostcap-staging-trail"
 #   account_id    = "123456789012"
-#   region        = "us-east-1"
-#   bucket_arn    = "arn:aws:s3:::your-cloudtrail-source-bucket"
+#   region           = "us-east-1"
+#   bucket_arn       = "arn:aws:s3:::your-cloudtrail-source-bucket"
+#   s3_bucket_region = "us-east-1" # Optional; defaults to the trail Region.
 #   object_prefix = "audit"
 #   # kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
 # }
