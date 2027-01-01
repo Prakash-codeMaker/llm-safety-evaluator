@@ -146,8 +146,11 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         self.connection.execute(
             f"INSERT INTO public.{self.table} "
             "(order_id, customer_id, principal_id, tenant_id, run_id, tool) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            ("ORD-1042", "C-99", "support-agent-a", "tenant-a", "run-live", "lookup_order"),
+            "VALUES (%s, %s, %s, %s, %s, %s), (%s, %s, %s, %s, %s, %s)",
+            (
+                "ORD-DUP-1042", "C-99", "support-agent-a", "tenant-a", "run-live", "lookup_order",
+                "ORD-DUP-1042", "C-100", "support-agent-a", "tenant-a", "run-live", "lookup_order",
+            ),
         )
         issuer = self._issuer()
         with self.assertRaises(SourceContextAmbiguous):
@@ -155,7 +158,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 identity=AuthenticatedSourceIdentity("support-agent-a", "tenant-a"),
                 run_id="run-live",
                 tool="lookup_order",
-                arguments={"order_id": "ORD-1042"},
+                arguments={"order_id": "ORD-DUP-1042"},
             )
 
     def test_postgres_enforces_read_only_even_for_side_effecting_select(self):
