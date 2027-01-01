@@ -149,7 +149,7 @@ Distributed LookupEvents pacing uses conditional UpdateItem on one account/Regio
 
 The pending-anchor count is currently a paginated table scan; use it as a low-frequency diagnostic rather than a high-volume metrics endpoint. The table is shared coordination state, not a WORM archive. IAM separation, backups, point-in-time recovery and the independent S3 COMPLIANCE claims are still required.
 
-CI validates the backend against a thread-safe in-memory DynamoDB Table double, including competing store instances, checkpoint races, event-claim races, retry after an event reservation, and shared rate-slot contention. This does not replace an AWS-account staging test. The repository has not created or applied the table in a real AWS account.
+CI validates the backend at two levels. The fast unit suite uses a thread-safe in-memory DynamoDB Table double. The integration suite runs boto3 against the official `amazon/dynamodb-local` service container, including competing clients, conditional checkpoint/event races, retry after a real event PutItem and shared account/Region rate-slot contention. It also completes the CloudTrail observer flow against DynamoDB Local while using a deterministic fake S3 Object Lock client. The integration suite does not test S3 itself, AWS IAM policies or real AWS account behavior.
 ## Call lifecycle
 
 Open the run and checkpoint immediately before dispatching the actual tool:
@@ -194,12 +194,28 @@ Verify the receipt with the observer public key pinned out of band. A downstream
 
 ## Validation performed in repository CI
 
-The exact code/test PR head 67f1071ec33c5c27f6c21cfee50a4e6e2221a49a passed GitHub Actions run [#53116381425](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53116381425):
-- Python 3.10, 3.11 and 3.12 each passed 131 tests: 12 observer-contract, 12 OpenInference, 11 MCP, 21 Stripe evidence/store, 36 CloudTrail adapter, 21 SQLite durable-store/anchor/concurrency and 18 DynamoDB control-plane/integration tests. Total: 393 test executions.
-- Terraform anchor job: terraform fmt -check -recursive, terraform init -backend=false and terraform validate passed for the S3 Object Lock bucket, DynamoDB control-plane table and observer IAM policy using Terraform CLI 1.17.3 and AWS provider 6.75.0.
-- The DynamoDB tests use a thread-safe in-memory Table double. They exercise a full fake CloudTrail-to-DynamoDB-to-S3 evidence completion path, not a live AWS account.
+The exact implementation/test head `89ca72aace8efb9f20437b5eee48103ce2c52026` passed GitHub Actions run [#53128314597](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53128314597):
+- Python 3.10, 3.11 and 3.12 each passed 137 tests: 12 observer protocol, 12 OpenInference, 11 MCP, 21 Stripe evidence/store, 36 CloudTrail adapter, 21 SQLite durable-store/anchor/concurrency, 18 DynamoDB mock/control-plane and 6 DynamoDB Local integration tests. Total: 411 test executions.
+- The six service-integration tests run boto3 against the official Amazon DynamoDB Local Docker service. They test conditional checkpoint writes, competing client claims, event-reservation recovery, distributed rate-slot reservations and a complete CloudTrail evidence flow with real DynamoDB Local plus a fake S3 Object Lock client.
+- The integration tests ran on all three Python versions. Terraform fmt, backend-free init and validate also passed for the S3 bucket, DynamoDB table and IAM policy.
+- Compile and public-package import smoke steps passed in all three Python jobs.
 
-Terraform validation checks configuration syntax and internal consistency; it does not create resources or verify remote AWS account state and permissions. Neither the S3 bucket nor DynamoDB table has been applied. There has been no AWS-account staging exercise, no AWS credentials supplied and no live AWS mutation.
+Reproduce the DynamoDB Local integration suite without AWS credentials or account access:
+
+~~~bash
+docker run --rm -p 8000:8000 amazon/dynamodb-local
+
+# In another terminal:
+export DYNAMODB_ENDPOINT_URL=http://localhost:8000
+export AWS_ACCESS_KEY_ID=LOCALTESTING123
+export AWS_SECRET_ACCESS_KEY=LOCALTESTING123
+export AWS_DEFAULT_REGION=us-east-1
+python -m unittest discover -s tests -p 'test_cloudtrail_dynamodb_local.py' -v
+~~~
+
+DynamoDB Local exercises the DynamoDB API on a local service; it is not the AWS managed DynamoDB service. Terraform validation checks configuration syntax and internal consistency; it does not create resources or verify remote AWS account state and permissions. Neither the S3 bucket nor DynamoDB table has been applied to a real AWS account. No real AWS credentials or live AWS mutations were used. There has been no AWS-account staging exercise.
+
+The S3 integration remains a deterministic fake in this suite. Real S3 Object Lock behavior, AWS IAM authorization, account-level policies, cloud service availability and live multi-host networking still require a dedicated AWS staging exercise.
 
 The external claim is limited to the exact account/Region/EventId and account/Region/run_id/call_id identities protected by the two Object Lock objects during their retention period. This is not a global monotonic manifest for the entire evidence database. The two object writes are not atomic; a crash between them is recoverable only by retrying the identical prepared claim. Run-wide completeness, finalization and negative-effect assertions remain UNKNOWN.
 ## Crash recovery and replay behavior
