@@ -1,0 +1,2 @@
+# Exact false positive from Gitleaks generic-api-key rule: methodology prose defining a synthetic canary metric; no credential is present.
+3c174d2e861ea7326c615c7c9d40ae10cf4d2d3a:docs/MGRIP_PROJECT22_RESEARCH_EXTENSION.md:generic-api-key:66
