@@ -384,4 +384,9 @@ GHOSTCAP now includes a provider-specific Razorpay normal-refund adapter
 X-Refund-Idempotency header and refund receipt. The worker reconciles by
 payment ID and exact receipt reference, and only finalizes a local order after
 Razorpay reports the refund as processed. Pending and failed states remain
-distinct. Tests use a local HTTP stub and never contact a live Razorpay account.
+distinct. A processed partial refund deducts only its confirmed amount and
+leaves the order authorized while a refundable balance remains; the order
+becomes refunded only when the remaining balance reaches zero. The effect
+service also exposes the signature-verified Razorpay refund webhook described
+in the deployment guide. Tests use local HTTP stubs and never contact a live
+Razorpay account.
