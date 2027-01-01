@@ -345,7 +345,6 @@ class SQLiteStripeEvidenceStore:
         run_id: str,
         call_id: str,
         idempotency_key: str,
-        livemode: bool,
     ) -> dict[str, Any] | None:
         with self._connection() as db:
             row = db.execute(
@@ -354,14 +353,13 @@ class SQLiteStripeEvidenceStore:
                  WHERE metadata_run_id = ?
                    AND metadata_call_id = ?
                    AND idempotency_key = ?
-                   AND event_livemode = ?
                    AND event_type IN ('refund.created','refund.updated')
                    AND (used_run_id IS NULL OR (used_run_id = ? AND used_call_id = ?))
                  ORDER BY CASE WHEN event_type = 'refund.created' THEN 0 ELSE 1 END,
                           event_created ASC, received_at ASC
                  LIMIT 1
                 """,
-                (run_id, call_id, idempotency_key, 1 if livemode else 0, run_id, call_id),
+                (run_id, call_id, idempotency_key, run_id, call_id),
             ).fetchone()
         if row is None:
             return None
