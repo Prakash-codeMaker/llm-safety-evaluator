@@ -430,10 +430,11 @@ class SQLiteCloudTrailEvidenceStore:
     ):
         """Serialize CloudTrail LookupEvents calls across local processes.
 
-        The lock file is on the same local filesystem as the SQLite database.
-        It is held across the API call, and the next allowed start time is
-        durably reserved before yielding. A process crash releases the OS lock
-        while preserving the reservation. This is not a multi-host/NFS lock.
+        The account/Region-specific lock file is on the same local filesystem
+        as the SQLite database. It is held across the provider call, and the
+        next allowed start time is durably reserved before yielding. A process
+        crash releases the OS lock while preserving the reservation. This is
+        not a multi-host/NFS lock.
         """
         if not isinstance(account_id, str) or len(account_id) != 12 or not account_id.isdigit():
             raise ValueError("account_id must be a 12-digit AWS account ID")
@@ -451,26 +452,53 @@ class SQLiteCloudTrailEvidenceStore:
         ):
             raise ValueError("min_interval_seconds must be between 0 and 10 seconds")
 
-        lock_path = Path(str(self.path) + ".lookup.lock")
+        limiter_key = hashlib.sha256(
+            f"{account_id}:{region}".encode("ascii")
+        ).hexdigest()[:24]
+        lock_path = Path(f"{self.path}.lookup.{limiter_key}.lock")
         flags = os.O_CREAT | os.O_RDWR
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
-        try:
-            fd = os.open(lock_path, flags, 0o600)
-        except OSError as exc:
-            raise CloudTrailStoreError("could not open the shared CloudTrail rate-limit lock") from exc
 
+        fd = -1
         stream = None
         locked = False
+
+        def release_lock() -> None:
+            nonlocal fd, stream, locked
+            if stream is not None:
+                if locked:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            stream.seek(0)
+                            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                stream.close()
+                stream = None
+            elif fd >= 0:
+                os.close(fd)
+                fd = -1
+            locked = False
+
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise CloudTrailStoreError("CloudTrail rate-limit lock must be a regular file")
             try:
+                fd = os.open(lock_path, flags, 0o600)
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise CloudTrailStoreError("CloudTrail rate-limit lock must be a regular file")
                 os.chmod(lock_path, 0o600)
                 stream = os.fdopen(fd, "r+b", buffering=0)
                 fd = -1
+            except CloudTrailStoreError:
+                raise
             except OSError as exc:
-                raise CloudTrailStoreError("could not secure the CloudTrail rate-limit lock") from exc
+                raise CloudTrailStoreError("could not securely open the shared CloudTrail rate-limit lock") from exc
 
             if os.name == "nt":
                 import msvcrt
@@ -514,30 +542,17 @@ class SQLiteCloudTrailEvidenceStore:
             stream.write(f"{actual_start + float(min_interval_seconds):.9f}".encode("ascii"))
             stream.flush()
             os.fsync(stream.fileno())
-
-            yield
         except CloudTrailStoreError:
+            release_lock()
             raise
         except Exception as exc:
+            release_lock()
             raise CloudTrailStoreError("shared CloudTrail rate-limit coordination failed") from exc
+
+        try:
+            yield
         finally:
-            if stream is not None:
-                if locked:
-                    try:
-                        if os.name == "nt":
-                            import msvcrt
-
-                            stream.seek(0)
-                            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                        else:
-                            import fcntl
-
-                            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-                    except OSError:
-                        pass
-                stream.close()
-            elif fd >= 0:
-                os.close(fd)
+            release_lock()
 
     def pending_anchor_count(self) -> int:
         with self._connection() as db:
