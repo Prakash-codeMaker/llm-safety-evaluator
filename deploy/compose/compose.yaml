@@ -6,11 +6,14 @@ services:
       - sh
       - -ec
       - |
-        mkdir -p /witness /effect
+        mkdir -p /witness /effect /caddy-data /caddy-config
         chown -R 10001:10001 /witness /effect
+        chown -R 1000:1000 /caddy-data /caddy-config
     volumes:
       - witness_data:/witness
       - effect_data:/effect
+      - caddy_data:/caddy-data
+      - caddy_config:/caddy-config
     restart: "no"
 
   authorization-witness:
@@ -152,6 +155,7 @@ services:
 
   tls-gateway:
     image: caddy:2.9-alpine
+    user: "1000:1000"
     depends_on:
       authorization-witness:
         condition: service_healthy
