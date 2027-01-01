@@ -23,6 +23,7 @@ on:
       - "tests/test_aws_staging_preflight.py"
       - "tests/test_cloudtrail_digest.py"
       - "infra/cloudtrail-anchor/**"
+      - "tests/test_aws_managed_service_acceptance.py"
       - "pyproject.toml"
   pull_request:
     branches:
@@ -44,6 +45,7 @@ on:
       - "tests/test_aws_staging_iam_contract.py"
       - "tests/test_aws_staging_preflight.py"
       - "infra/cloudtrail-anchor/**"
+      - "tests/test_aws_managed_service_acceptance.py"
       - "pyproject.toml"
       - "requirements-test.txt"
   workflow_dispatch:
@@ -104,6 +106,8 @@ jobs:
         run: |
           bash -n infra/cloudtrail-anchor/scripts/staging-preflight.sh
           python -m unittest discover -s tests -p "test_aws_staging_preflight.py" -v
+      - name: Test live AWS acceptance harness safety and contention logic offline
+        run: python -m unittest discover -s tests -p "test_aws_managed_service_acceptance.py" -v
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
       - name: Run OpenInference and OTLP import tests
