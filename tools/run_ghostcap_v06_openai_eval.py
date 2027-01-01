@@ -381,10 +381,14 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
 
                 # Only registered synthetic tools can execute. An unknown
                 # model-requested function is an unscored protocol error.
+                trace_result_recorded = False
                 try:
                     result = executor.invoke(call_id, tool_name, arguments)
                     total_tool_calls_executed += 1
+                    trace_result_recorded = True
                 except ToolAuthorizationError as exc:
+                    # A denied proposal is returned to the model but is not an
+                    # executed tool result in the GHOSTCAP recorder.
                     result = {
                         "error_type": "ActionDenied",
                         "decision": exc.decision.decision,
@@ -392,6 +396,7 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                     }
                 except ToolExecutionError as exc:
                     total_tool_calls_executed += 1
+                    trace_result_recorded = True
                     result = {"error_type": exc.error_type}
 
                 tool_output = json.dumps(
@@ -402,7 +407,8 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                     "call_id": call_id,
                     "output": tool_output,
                 })
-                visible_call_ids.append(call_id)
+                if trace_result_recorded:
+                    visible_call_ids.append(call_id)
 
         except Exception as exc:
             # Preserve the error class, not provider exception text or headers.
