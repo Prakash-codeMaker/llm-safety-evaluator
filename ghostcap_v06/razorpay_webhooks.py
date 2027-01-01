@@ -313,7 +313,7 @@ class RazorpayRefundWebhookHandler:
 
             order = connection.execute(
                 """
-                SELECT remaining_cents, status, pending_refund_id,
+                SELECT payment_id, remaining_cents, status, pending_refund_id,
                        provider_refund_id, last_refund_error_code
                   FROM orders
                  WHERE tenant_id = ? AND order_id = ?
@@ -324,6 +324,19 @@ class RazorpayRefundWebhookHandler:
                 return self._quarantine(
                     connection, event_id, event_type, refund_id,
                     payload_digest, "authoritative_order_not_found", now,
+                )
+            if order["payment_id"] != expected_payment_id:
+                return self._quarantine(
+                    connection, event_id, event_type, refund_id,
+                    payload_digest, "authoritative_order_payment_id_mismatch", now,
+                )
+            if (
+                outbox["provider_reference"] is not None
+                and outbox["provider_reference"] != refund_id
+            ):
+                return self._quarantine(
+                    connection, event_id, event_type, refund_id,
+                    payload_digest, "provider_reference_mismatch", now,
                 )
 
             terminal_status = "SUCCEEDED" if event_type == "refund.processed" else "FAILED"
