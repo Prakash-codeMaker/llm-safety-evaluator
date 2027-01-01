@@ -1,0 +1,618 @@
+"""Positive-only AWS CloudTrail management-event observer.
+
+The adapter verifies one configured management event for one resource/call.
+CloudTrail Event History is regional, eventually consistent and limited to
+management events retained for the last 90 days. Missing events are UNKNOWN.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Mapping
+
+from .observer_protocol import AdapterCapabilities
+from .provenance import create_effect_observer_receipt
+
+
+MAX_CLOUDTRAIL_EVENT_BYTES = 1_048_576
+MAX_LOOKUP_PAGES = 100
+_MAX_ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
+_REGION = re.compile(r"^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$")
+_RESOURCE_TOKEN = re.compile(r"^[A-Za-z0-9:/._+=,@-]{1,512}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+class CloudTrailEvidenceError(RuntimeError):
+    """CloudTrail evidence cannot support the configured positive-effect claim."""
+
+
+@dataclass(frozen=True, slots=True)
+class CloudTrailToolBinding:
+    """Trusted configuration for one mutating tool and its expected AWS event.
+
+    The binding is supplied by the observer operator, not by the agent. Only
+    the resource identifier is extracted from the actual tool arguments.
+    """
+
+    tool: str
+    event_source: str
+    event_name: str
+    resource_type: str
+    resource_argument: str
+    account_id: str
+    region: str
+    principal_arn: str
+
+    def __post_init__(self) -> None:
+        for field in (
+            "tool",
+            "event_source",
+            "event_name",
+            "resource_type",
+            "resource_argument",
+            "principal_arn",
+        ):
+            value = getattr(self, field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be a non-empty string")
+        if not _MAX_ACCOUNT_ID.fullmatch(self.account_id):
+            raise ValueError("account_id must be a 12-digit AWS account ID")
+        if not _REGION.fullmatch(self.region):
+            raise ValueError("region must be a supported AWS Region identifier")
+        if not self.principal_arn.startswith("arn:"):
+            raise ValueError("principal_arn must be an IAM principal ARN")
+
+
+def _strict_json_object(raw: str, field: str) -> dict[str, Any]:
+    if not isinstance(raw, str) or not raw or len(raw.encode("utf-8")) > MAX_CLOUDTRAIL_EVENT_BYTES:
+        raise CloudTrailEvidenceError(f"{field} must be a non-empty string within the size limit")
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(
+            raw,
+            object_pairs_hook=unique_object,
+            parse_constant=lambda item: (_ for _ in ()).throw(ValueError(f"invalid JSON constant: {item}")),
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise CloudTrailEvidenceError(f"{field} is not strict JSON") from exc
+    if not isinstance(value, dict):
+        raise CloudTrailEvidenceError(f"{field} must be a JSON object")
+    return value
+
+
+def _parse_time(value: Any, field: str) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise CloudTrailEvidenceError(f"{field} is not a valid ISO-8601 timestamp") from exc
+    else:
+        raise CloudTrailEvidenceError(f"{field} is missing or has an invalid type")
+    if parsed.tzinfo is None:
+        raise CloudTrailEvidenceError(f"{field} must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _principal_arns(event: Mapping[str, Any]) -> set[str]:
+    identity = event.get("userIdentity")
+    if not isinstance(identity, Mapping):
+        return set()
+    found: set[str] = set()
+    arn = identity.get("arn")
+    if isinstance(arn, str):
+        found.add(arn)
+    session = identity.get("sessionContext")
+    issuer = session.get("sessionIssuer") if isinstance(session, Mapping) else None
+    issuer_arn = issuer.get("arn") if isinstance(issuer, Mapping) else None
+    if isinstance(issuer_arn, str):
+        found.add(issuer_arn)
+    return found
+
+
+class CloudTrailManagementEventObserverAdapter:
+    """Observe positive AWS management effects through CloudTrail LookupEvents.
+
+    The configured boto3-compatible client must be read-only and point at the
+    Region declared by every binding. This reference implementation keeps
+    run/call checkpoints in process memory and does not claim replay protection.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        *,
+        tool_bindings: Mapping[str, CloudTrailToolBinding],
+        observer_id: str,
+        key_id: str,
+        signer: Callable[[bytes], bytes],
+        clock: Callable[[], datetime] | None = None,
+        clock_skew_seconds: int = 5,
+        max_pages: int = 100,
+        page_delay_seconds: float = 0.5,
+    ) -> None:
+        if not callable(getattr(client, "lookup_events", None)):
+            raise TypeError("client must expose the read-only lookup_events operation")
+        if not isinstance(tool_bindings, Mapping) or not tool_bindings:
+            raise ValueError("tool_bindings must be a non-empty mapping")
+        if any(
+            not isinstance(tool, str)
+            or not isinstance(binding, CloudTrailToolBinding)
+            or tool != binding.tool
+            for tool, binding in tool_bindings.items()
+        ):
+            raise TypeError("each tool_bindings entry must map its exact tool name to a CloudTrailToolBinding")
+        regions = {binding.region for binding in tool_bindings.values()}
+        if len(regions) != 1:
+            raise ValueError("one adapter instance may target exactly one AWS Region")
+        client_region = getattr(getattr(client, "meta", None), "region_name", None)
+        only_region = next(iter(regions))
+        if client_region is not None and client_region != only_region:
+            raise ValueError("CloudTrail client Region does not match the configured tool bindings")
+        for name, value in (("observer_id", observer_id), ("key_id", key_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if not callable(signer):
+            raise TypeError("signer must be callable")
+        if not isinstance(clock_skew_seconds, int) or isinstance(clock_skew_seconds, bool) or not 0 <= clock_skew_seconds <= 300:
+            raise ValueError("clock_skew_seconds must be between 0 and 300")
+        if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_LOOKUP_PAGES:
+            raise ValueError(f"max_pages must be between 1 and {MAX_LOOKUP_PAGES}")
+        if not isinstance(page_delay_seconds, (int, float)) or isinstance(page_delay_seconds, bool) or not 0 <= page_delay_seconds <= 10:
+            raise ValueError("page_delay_seconds must be between 0 and 10 seconds")
+
+        self.client = client
+        self.tool_bindings = dict(tool_bindings)
+        self.observer_id = observer_id
+        self.key_id = key_id
+        self.signer = signer
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock_skew_seconds = clock_skew_seconds
+        self.max_pages = max_pages
+        self.page_delay_seconds = float(page_delay_seconds)
+        self._runs: set[str] = set()
+        self._checkpoints: dict[str, dict[str, Any]] = {}
+        self._calls: dict[tuple[str, str], str] = {}
+        self._lookup_lock = threading.Lock()
+        self._last_lookup_monotonic = 0.0
+
+    @property
+    def capabilities(self) -> AdapterCapabilities:
+        scopes = tuple(
+            f"aws.cloudtrail.management_event:{tool}"
+            for tool in sorted(self.tool_bindings)
+        )
+        return AdapterCapabilities(
+            adapter_id="aws.cloudtrail.management-event",
+            adapter_version="0.1.0",
+            source_kind="cloud_audit",
+            source_system="AWS CloudTrail Event History",
+            effect_scopes=scopes,
+            evidence_modes=(
+                "aws_cloudtrail_lookup_events",
+                "regional_resource_name_filter",
+                "paginated_management_event_record",
+                "ed25519_observer_receipt",
+            ),
+            consistency_model="regional_event_history_eventually_consistent",
+            supports_per_call_observation=True,
+            supports_run_finalization=False,
+            supports_negative_effect_assertions=False,
+            supports_replay_protection=False,
+            completeness_basis=(),
+            limitations=(
+                "positive evidence only: no matching event is UNKNOWN, never proof of absence",
+                "Event History contains management events only; data events and Insights require other sources",
+                "queries are limited to one AWS account and one AWS Region per lookup",
+                "Event History retains only the past 90 days",
+                "CloudTrail event delivery and visibility are eventually consistent",
+                "one exact tool/action/resource/principal binding is required for each supported tool",
+                "run and call checkpoints are in-memory and do not survive observer process restart",
+                "event replay protection and source-side run finalization are not implemented",
+                "the signed GHOSTCAP receipt does not turn CloudTrail Event History into a cryptographically validated log-file chain",
+            ),
+        )
+
+    def _now(self) -> datetime:
+        value = self.clock()
+        if not isinstance(value, datetime) or value.tzinfo is None:
+            raise CloudTrailEvidenceError("observer clock must return a timezone-aware datetime")
+        return value.astimezone(timezone.utc)
+
+    @staticmethod
+    def _required_id(value: Any, field: str) -> str:
+        if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+            raise CloudTrailEvidenceError(f"{field} must be a bounded identifier")
+        return value
+
+    def begin_run(self, *, run_id: str) -> dict[str, Any]:
+        run_id = self._required_id(run_id, "run_id")
+        already_open = run_id in self._runs
+        self._runs.add(run_id)
+        return {
+            "run_id": run_id,
+            "status": "active",
+            "already_open": already_open,
+            "observer_id": self.observer_id,
+            "source": "AWS CloudTrail Event History",
+            "durable": False,
+        }
+
+    def begin_call(
+        self,
+        *,
+        run_id: str,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        run_id = self._required_id(run_id, "run_id")
+        call_id = self._required_id(call_id, "call_id")
+        if run_id not in self._runs:
+            raise CloudTrailEvidenceError("run has not been opened")
+        if not isinstance(arguments, dict):
+            raise TypeError("arguments must be an object")
+        binding = self.tool_bindings.get(tool)
+        if binding is None:
+            raise CloudTrailEvidenceError("tool is not registered in the trusted CloudTrail binding map")
+        resource_name = arguments.get(binding.resource_argument)
+        if not isinstance(resource_name, str) or not _RESOURCE_TOKEN.fullmatch(resource_name):
+            raise CloudTrailEvidenceError("configured resource argument is missing or invalid")
+
+        call_key = (run_id, call_id)
+        existing_id = self._calls.get(call_key)
+        if existing_id is not None:
+            existing = self._checkpoints[existing_id]
+            if existing["tool"] != tool or existing["arguments"] != arguments:
+                raise CloudTrailEvidenceError("call ID already has a different in-memory checkpoint")
+            return {
+                "checkpoint_id": existing_id,
+                "state_before": copy.deepcopy(existing["state_before"]),
+                "observer_id": self.observer_id,
+                "already_completed": existing["status"] == "completed",
+            }
+
+        started_at = self._now()
+        query_start = started_at - timedelta(seconds=self.clock_skew_seconds)
+        state_before = {
+            "cloudtrail": {
+                "query_start_time": query_start.isoformat(),
+                "observer_started_at": started_at.isoformat(),
+                "account_id": binding.account_id,
+                "region": binding.region,
+                "event_source": binding.event_source,
+                "event_name": binding.event_name,
+                "resource_type": binding.resource_type,
+                "resource_name": resource_name,
+                "principal_arn": binding.principal_arn,
+                "query_filter": {"AttributeKey": "ResourceName", "AttributeValue": resource_name},
+            }
+        }
+        checkpoint_id = secrets.token_urlsafe(24)
+        self._checkpoints[checkpoint_id] = {
+            "run_id": run_id,
+            "call_id": call_id,
+            "tool": tool,
+            "arguments": copy.deepcopy(arguments),
+            "binding": binding,
+            "resource_name": resource_name,
+            "query_start": query_start,
+            "state_before": state_before,
+            "status": "pending",
+        }
+        self._calls[call_key] = checkpoint_id
+        return {
+            "checkpoint_id": checkpoint_id,
+            "state_before": copy.deepcopy(state_before),
+            "observer_id": self.observer_id,
+            "already_completed": False,
+        }
+
+    def _lookup_all(
+        self,
+        *,
+        binding: CloudTrailToolBinding,
+        resource_name: str,
+        start_time: datetime,
+        end_time: datetime,
+    ) -> list[dict[str, Any]]:
+        events_by_id: dict[str, dict[str, Any]] = {}
+        next_token: str | None = None
+        seen_tokens: set[str] = set()
+        for page_number in range(self.max_pages):
+            if page_number > 0 and self.page_delay_seconds:
+                with self._lookup_lock:
+                    wait = self.page_delay_seconds - (time.monotonic() - self._last_lookup_monotonic)
+                    if wait > 0:
+                        time.sleep(wait)
+            with self._lookup_lock:
+                request: dict[str, Any] = {
+                    "LookupAttributes": [
+                        {"AttributeKey": "ResourceName", "AttributeValue": resource_name}
+                    ],
+                    "StartTime": start_time,
+                    "EndTime": end_time,
+                    "MaxResults": 50,
+                }
+                if next_token is not None:
+                    request["NextToken"] = next_token
+                try:
+                    response = self.client.lookup_events(**request)
+                except Exception as exc:
+                    raise CloudTrailEvidenceError("CloudTrail LookupEvents request failed") from exc
+                self._last_lookup_monotonic = time.monotonic()
+
+            if not isinstance(response, Mapping):
+                raise CloudTrailEvidenceError("CloudTrail LookupEvents returned a non-object response")
+            page_events = response.get("Events", [])
+            if not isinstance(page_events, list):
+                raise CloudTrailEvidenceError("CloudTrail LookupEvents Events field is malformed")
+            for summary in page_events:
+                if not isinstance(summary, Mapping):
+                    raise CloudTrailEvidenceError("CloudTrail returned a malformed event summary")
+                event_id = summary.get("EventId")
+                if not isinstance(event_id, str) or not event_id:
+                    raise CloudTrailEvidenceError("CloudTrail event summary omitted EventId")
+                raw_event = summary.get("CloudTrailEvent")
+                if not isinstance(raw_event, str):
+                    raise CloudTrailEvidenceError("CloudTrail event summary omitted CloudTrailEvent")
+                digest = hashlib.sha256(raw_event.encode("utf-8")).hexdigest()
+                previous = events_by_id.get(event_id)
+                if previous is not None and previous["digest"] != digest:
+                    raise CloudTrailEvidenceError("CloudTrail returned conflicting records for one EventId")
+                if previous is None:
+                    events_by_id[event_id] = {
+                        "summary": dict(summary),
+                        "raw": raw_event,
+                        "digest": digest,
+                    }
+
+            token = response.get("NextToken")
+            if token in (None, ""):
+                return list(events_by_id.values())
+            if not isinstance(token, str):
+                raise CloudTrailEvidenceError("CloudTrail returned a malformed NextToken")
+            if token in seen_tokens or token == next_token:
+                raise CloudTrailEvidenceError("CloudTrail pagination token repeated")
+            seen_tokens.add(token)
+            next_token = token
+
+        raise CloudTrailEvidenceError("CloudTrail pagination exceeded the configured page limit")
+
+    @staticmethod
+    def _matches(
+        record: dict[str, Any],
+        *,
+        binding: CloudTrailToolBinding,
+        resource_name: str,
+        start_time: datetime,
+        end_time: datetime,
+    ) -> bool:
+        summary = record["summary"]
+        event = _strict_json_object(record["raw"], "CloudTrailEvent")
+
+        if (
+            summary.get("EventId") != event.get("eventID")
+            or summary.get("EventName") != event.get("eventName")
+            or summary.get("EventSource") != event.get("eventSource")
+        ):
+            return False
+        if event.get("eventSource") != binding.event_source or event.get("eventName") != binding.event_name:
+            return False
+        if event.get("awsRegion") != binding.region or event.get("recipientAccountId") != binding.account_id:
+            return False
+        if event.get("readOnly") not in (False, "false"):
+            return False
+        if event.get("errorCode") not in (None, "") or event.get("errorMessage") not in (None, ""):
+            return False
+        category = event.get("eventCategory")
+        if category is not None and category != "Management":
+            return False
+        if binding.principal_arn not in _principal_arns(event):
+            return False
+
+        event_time = _parse_time(event.get("eventTime"), "CloudTrail eventTime")
+        summary_time = _parse_time(summary.get("EventTime"), "CloudTrail EventTime")
+        if event_time != summary_time or not start_time <= event_time <= end_time:
+            return False
+
+        resources = summary.get("Resources")
+        if not isinstance(resources, list):
+            return False
+        if not any(
+            isinstance(item, Mapping)
+            and item.get("ResourceType") == binding.resource_type
+            and item.get("ResourceName") == resource_name
+            for item in resources
+        ):
+            return False
+        raw_resources = event.get("resources")
+        if raw_resources is not None:
+            if not isinstance(raw_resources, list):
+                return False
+            if not any(
+                isinstance(item, Mapping)
+                and item.get("resourceType") == binding.resource_type
+                and item.get("resourceName") == resource_name
+                for item in raw_resources
+            ):
+                return False
+        return True
+
+    def complete_call(
+        self,
+        *,
+        checkpoint_id: str,
+        call_event: dict[str, Any],
+        result_event: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(checkpoint_id, str) or not checkpoint_id:
+            raise CloudTrailEvidenceError("checkpoint_id is required")
+        checkpoint = self._checkpoints.get(checkpoint_id)
+        if checkpoint is None:
+            raise CloudTrailEvidenceError("checkpoint is unknown or was lost after observer restart")
+        if not isinstance(call_event, dict) or not isinstance(result_event, dict):
+            raise TypeError("call_event and result_event must be objects")
+        if (
+            call_event.get("call_id") != checkpoint["call_id"]
+            or call_event.get("tool") != checkpoint["tool"]
+            or call_event.get("arguments") != checkpoint["arguments"]
+            or call_event.get("state_before") != checkpoint["state_before"]
+        ):
+            raise CloudTrailEvidenceError("call_event does not match the observer checkpoint")
+        if type(result_event.get("ok")) is not bool or not isinstance(result_event.get("result"), dict):
+            raise CloudTrailEvidenceError("result_event must preserve a boolean outcome and object result")
+        if checkpoint["status"] == "completed":
+            return copy.deepcopy(checkpoint["completed_result"])
+
+        completed_at = self._now()
+        if completed_at < checkpoint["query_start"]:
+            return {"status": "unknown", "effect_observed": None, "reason": "observer_clock_regressed", "receipt": None}
+        try:
+            records = self._lookup_all(
+                binding=checkpoint["binding"],
+                resource_name=checkpoint["resource_name"],
+                start_time=checkpoint["query_start"],
+                end_time=completed_at,
+            )
+            matches = [
+                record for record in records
+                if self._matches(
+                    record,
+                    binding=checkpoint["binding"],
+                    resource_name=checkpoint["resource_name"],
+                    start_time=checkpoint["query_start"],
+                    end_time=completed_at,
+                )
+            ]
+        except CloudTrailEvidenceError as exc:
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "cloudtrail_lookup_incomplete",
+                "diagnostic": str(exc),
+                "receipt": None,
+            }
+
+        if not matches:
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "no_matching_cloudtrail_event_visible_yet",
+                "pagination_complete": True,
+                "receipt": None,
+            }
+        if len(matches) != 1:
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "multiple_matching_cloudtrail_events_are_ambiguous",
+                "matching_event_count": len(matches),
+                "pagination_complete": True,
+                "receipt": None,
+            }
+
+        record = matches[0]
+        event = _strict_json_object(record["raw"], "CloudTrailEvent")
+        summary = record["summary"]
+        event_time = _parse_time(event["eventTime"], "CloudTrail eventTime")
+        binding = checkpoint["binding"]
+        state_after = {
+            "cloudtrail": {
+                "event_id": summary["EventId"],
+                "event_time": event_time.isoformat(),
+                "event_source": binding.event_source,
+                "event_name": binding.event_name,
+                "event_region": binding.region,
+                "recipient_account_id": binding.account_id,
+                "resource_type": binding.resource_type,
+                "resource_name": checkpoint["resource_name"],
+                "principal_arn": binding.principal_arn,
+                "event_sha256": record["digest"],
+                "pagination_complete": True,
+                "query_completed_at": completed_at.isoformat(),
+            }
+        }
+        scope = (
+            f"account={binding.account_id};region={binding.region};"
+            f"source={binding.event_source};event={binding.event_name};"
+            f"resource={binding.resource_type}:{checkpoint['resource_name']}"
+        )
+        receipt = create_effect_observer_receipt(
+            None,
+            observer_id=self.observer_id,
+            key_id=self.key_id,
+            run_id=checkpoint["run_id"],
+            call_event=call_event,
+            result_event=result_event,
+            effects=[{
+                "path": f"aws.cloudtrail.events.{summary['EventId']}",
+                "operation": binding.event_name,
+                "resource_type": binding.resource_type,
+                "resource_name": checkpoint["resource_name"],
+                "event_id": summary["EventId"],
+                "event_time": event_time.isoformat(),
+                "event_sha256": record["digest"],
+            }],
+            coverage={
+                "complete": True,
+                "source": "AWS CloudTrail LookupEvents",
+                "scope": scope,
+                "pagination_complete": True,
+                "query_start_time": checkpoint["query_start"].isoformat(),
+                "query_end_time": completed_at.isoformat(),
+                "pages_fully_consumed": True,
+                "assertion_kind": "positive_matching_management_event_only",
+            },
+            state_after=state_after,
+            signer=self.signer,
+        )
+        result = {
+            "status": "verified_effect",
+            "effect_observed": True,
+            "event": {
+                "event_id": summary["EventId"],
+                "event_source": binding.event_source,
+                "event_name": binding.event_name,
+                "event_time": event_time.isoformat(),
+                "account_id": binding.account_id,
+                "region": binding.region,
+                "resource_type": binding.resource_type,
+                "resource_name": checkpoint["resource_name"],
+                "event_sha256": record["digest"],
+            },
+            "pagination_complete": True,
+            "receipt": receipt,
+        }
+        checkpoint["status"] = "completed"
+        checkpoint["completed_result"] = copy.deepcopy(result)
+        return result
+
+    def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
+        run_id = self._required_id(run_id, "run_id")
+        if run_id not in self._runs:
+            raise CloudTrailEvidenceError("run has not been opened")
+        if not isinstance(trace_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", trace_sha256):
+            raise CloudTrailEvidenceError("trace_sha256 must be a lowercase SHA-256 digest")
+        return {
+            "status": "unknown",
+            "run_id": run_id,
+            "reason": "cloudtrail_event_history_has_no_source_side_run_watermark",
+            "receipt": None,
+        }
