@@ -124,6 +124,14 @@ Adapters declare their source kind, supported evidence modes, scopes, consistenc
 
 The current PostgreSQL orders adapter is the first implementation of this lifecycle. Its scope remains public.orders.*. It is not generic CDC and must not be marketed as a universal database observer.
 
+## AWS CloudTrail signed digest integrity boundary
+
+The current CloudTrail Event History observer remains positive-only. A separate `CloudTrailDigestChainValidator` can verify a bounded delivery-time interval for one explicitly configured, single-Region, non-organization trail with log-file validation enabled. It validates the digest RSA signatures, previous-digest hash/signature chain, and SHA-256 hashes of every referenced uncompressed log file. It also checks the configured trail's basic management-event selectors for the event sources required by the verifier.
+
+This is a delivered-log integrity proof, not a run-finalization receipt. CloudTrail digest intervals use delivery time, while individual records carry event time. The validator does not prove that all events have arrived, does not close a run against future arrivals, and does not establish negative-effect assertions. It rejects unsupported advanced selectors and any detected backfill digest until the separate backfill chain is validated. Empty digest files can be valid for an interval but cannot prove that a particular business effect did not occur.
+
+The observer adapter's `finalize_run` therefore remains UNKNOWN and `supports_negative_effect_assertions` remains false. A future finalization capability needs a source-side close/fence, explicit event-time and delivery-time reconciliation, backfill handling, durable run lifecycle state and a signed final receipt bound to the sealed trace. No generic absence claim should be inferred from this digest validator.
+
 ## Verdict and policy model
 
 The external result model remains three-valued:
