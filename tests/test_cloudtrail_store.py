@@ -299,6 +299,22 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
         with self.assertRaises(CloudTrailAnchorError):
             self.anchor.verify(self.record, proof)
 
+
+    def test_shorter_than_configured_retention_fails_closed(self):
+        proof = self.anchor.claim(self.record)
+        key = proof["event_object"]["key"]
+        self.client.objects[("ghostcap-anchor-test", key)]["retain_until"] = (
+            datetime.now(timezone.utc) + timedelta(days=1)
+        )
+        with self.assertRaises(CloudTrailAnchorError):
+            self.anchor.verify(self.record, proof)
+
+    def test_modified_proof_version_metadata_fails_verification(self):
+        proof = self.anchor.claim(self.record)
+        proof["event_object"]["version_id"] = "substituted-version"
+        with self.assertRaises(CloudTrailAnchorConflict):
+            self.anchor.verify(self.record, proof)
+
     def test_expired_object_lock_retention_fails_closed(self):
         proof = self.anchor.claim(self.record)
         key = proof["event_object"]["key"]
