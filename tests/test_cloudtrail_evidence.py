@@ -136,7 +136,11 @@ class CloudTrailObserverTests(unittest.TestCase):
             "arguments": copy.deepcopy(self.arguments),
             "state_before": copy.deepcopy(self.checkpoint["state_before"]),
         }
-        self.result_event = {"ok": True, "result": {"role_name": RESOURCE_NAME}}
+        self.result_event = {
+            "ok": True,
+            "result": {"role_name": RESOURCE_NAME},
+            "aws_request_id": "request-123",
+        }
 
     def make_adapter(self, client, **kwargs):
         return CloudTrailManagementEventObserverAdapter(
@@ -227,7 +231,7 @@ class CloudTrailObserverTests(unittest.TestCase):
         self.assertEqual(result["reason"], "no_matching_cloudtrail_event_visible_yet")
 
     def test_multiple_matching_events_are_ambiguous(self):
-        second = event_record(eventID="event-456", requestID="request-456")
+        second = event_record(eventID="event-456", requestID="request-123")
         self.client.pages = [{"Events": [summary_for(), summary_for(second)]}]
         result = self.adapter.complete_call(
             checkpoint_id=self.checkpoint["checkpoint_id"],
@@ -236,6 +240,28 @@ class CloudTrailObserverTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["matching_event_count"], 2)
+        self.assertIsNone(result["receipt"])
+
+
+    def test_missing_aws_request_id_correlation_is_unknown(self):
+        incomplete = {"ok": True, "result": {"role_name": RESOURCE_NAME}}
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=incomplete,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "missing_aws_request_id_correlation")
+        self.assertIsNone(result["receipt"])
+
+    def test_wrong_aws_request_id_does_not_match(self):
+        wrong = dict(self.result_event, aws_request_id="request-other")
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=wrong,
+        )
+        self.assertEqual(result["status"], "unknown")
         self.assertIsNone(result["receipt"])
 
     def test_wrong_principal_does_not_match(self):
