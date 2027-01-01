@@ -44,6 +44,8 @@ def _read_key_file(name: str, *, private: bool) -> bytes:
 
 def _initialize_reference_schema(database_path: Path) -> None:
     database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        os.chmod(database_path.parent, 0o700)
     connection = sqlite3.connect(str(database_path), timeout=10.0)
     try:
         SQLiteTransactionalEffectStore.install_schema(connection)
@@ -61,6 +63,8 @@ def _initialize_reference_schema(database_path: Path) -> None:
         connection.commit()
     finally:
         connection.close()
+    if os.name == "posix":
+        os.chmod(database_path, 0o600)
 
 
 def _validate_refund_arguments(arguments: dict[str, Any]) -> None:
