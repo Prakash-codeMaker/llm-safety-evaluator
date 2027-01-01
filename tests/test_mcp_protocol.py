@@ -131,3 +131,27 @@ class MCPToolExchangeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_unknown_result_type_is_not_treated_as_completed(self):
+        report = parse_mcp_tool_exchange(
+            request(),
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "result": {"resultType": "future_type", "isError": False},
+            },
+        )
+        self.assertEqual(report.exchange.outcome, "unknown_result_type")
+        self.assertIn(
+            "unrecognized_mcp_result_type_not_treated_as_completed_tool_call",
+            report.exchange.diagnostics,
+        )
+
+    def test_response_cannot_contain_both_error_and_result(self):
+        with self.assertRaisesRegex(ValueError, "both error and result"):
+            parse_mcp_tool_exchange(request(), {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "result": {"isError": False},
+                "error": {"code": -32603, "message": "invalid"},
+            })
