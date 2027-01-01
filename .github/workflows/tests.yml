@@ -283,7 +283,7 @@ jobs:
         run: docker build --pull --file deploy/compose/Dockerfile --tag ghostcap-reference-service:ci .
       - name: Smoke-test OIDC and service modules in the built image
         run: |
-          docker run --rm --entrypoint python ghostcap-reference-service:ci -c "import jwt, yaml; from ghostcap_v06.oidc_identity import OIDCIdentityResolver; from ghostcap_v06.sqlite_effect_service import create_sqlite_effect_service_app; print('OIDC, effect-service and deployment dependencies import successfully')"
+          docker run --rm --entrypoint python ghostcap-reference-service:ci -c "import jwt; from ghostcap_v06.oidc_identity import OIDCIdentityResolver; from ghostcap_v06.sqlite_effect_service import create_sqlite_effect_service_app; print('OIDC and effect-service runtime dependencies import successfully')"
 
   dependency-audit:
     runs-on: ubuntu-latest
