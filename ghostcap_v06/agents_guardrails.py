@@ -403,23 +403,26 @@ class OpenAIAgentsToolGuardrails:
         self,
         destination_tool: str,
         *,
+        with_input: bool = False,
         call_id_resolver: Callable[[Any, str, dict[str, Any]], str] | None = None,
     ) -> Callable[..., Any]:
-        """Build a fail-closed callback for SDK `handoff(..., on_handoff=...)`.
+        """Build an SDK-compatible fail-closed `handoff(..., on_handoff=...)` callback.
 
-        The SDK invokes on_handoff before transferring control. Tool input
-        guardrails do not run on handoffs, so this callback independently
-        resolves the host identity and authorizes the exact destination and
-        parsed handoff payload. Raising prevents the transfer. The optional
-        call-ID resolver should return a stable host-owned ID for replay
-        detection; a fresh random ID is used when no resolver is supplied.
+        OpenAI Agents SDK requires a one-parameter callback when `input_type`
+        is omitted and a two-parameter callback when `input_type` is supplied.
+        Set `with_input=True` exactly when constructing the handoff with an
+        input_type. Handoffs have no FunctionTool input guardrail, so this
+        callback resolves host identity and authorizes the destination/payload
+        before the SDK transfers control. Raising blocks the transfer.
         """
         if type(destination_tool) is not str or not destination_tool or len(destination_tool) > 256:
             raise ValueError("destination_tool must be a non-empty bounded string")
+        if type(with_input) is not bool:
+            raise TypeError("with_input must be a boolean")
         if call_id_resolver is not None and not callable(call_id_resolver):
             raise TypeError("call_id_resolver must be callable")
 
-        async def authorize_handoff(context: Any, input_data: Any = None) -> None:
+        async def _authorize(context: Any, input_data: Any = None) -> None:
             try:
                 if input_data is None:
                     arguments: dict[str, Any] = {}
@@ -469,7 +472,16 @@ class OpenAIAgentsToolGuardrails:
                     raise
                 raise PermissionError("GHOSTCAP handoff authorization unavailable") from None
 
-        return authorize_handoff
+        if with_input:
+            async def authorize_handoff_with_input(context: Any, input_data: Any) -> None:
+                await _authorize(context, input_data)
+
+            return authorize_handoff_with_input
+
+        async def authorize_handoff_without_input(context: Any) -> None:
+            await _authorize(context)
+
+        return authorize_handoff_without_input
 
     async def _on_output(self, data: Any) -> Any:
         context = self._context(data)
