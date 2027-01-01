@@ -1,0 +1,17 @@
+localhost:8443 {
+    tls internal
+
+    handle_path /witness/* {
+        reverse_proxy authorization-witness:8790
+    }
+
+    handle_path /effects/* {
+        reverse_proxy sqlite-effect-service:8791
+    }
+
+    handle /healthz {
+        respond "ok" 200
+    }
+
+    respond 404
+}
