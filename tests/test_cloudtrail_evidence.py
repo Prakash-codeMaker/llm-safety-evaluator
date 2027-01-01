@@ -108,7 +108,7 @@ class CloudTrailObserverTests(unittest.TestCase):
             tool="iam.create_role",
             event_source="iam.amazonaws.com",
             event_name="CreateRole",
-            resource_type="AWS::IAM::Role",
+            resource_type="Role",
             resource_argument="RoleName",
             account_id=ACCOUNT_ID,
             region=REGION,
