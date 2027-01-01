@@ -173,13 +173,13 @@ class PostgresSourceContextIssuer:
 
 def create_postgres_context_issuer_app(issuer: PostgresSourceContextIssuer, *, identity_resolver: Callable[[Any], AuthenticatedSourceIdentity]) -> Any:
     """FastAPI app requiring an independently verified request identity."""
-    from fastapi import FastAPI, HTTPException, Request
+    from fastapi import FastAPI, Header, HTTPException
     if not isinstance(issuer, PostgresSourceContextIssuer) or not callable(identity_resolver):
         raise TypeError("issuer and mandatory identity_resolver are required")
     app = FastAPI(title="GHOSTCAP PostgreSQL context issuer", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.post("/v1/context/attest")
-    def attest(body: dict[str, Any], request: Request):
+    def attest(body: dict[str, Any], authorization: str | None = Header(default=None)):
         if type(body) is not dict or set(body) != {"run_id", "tool", "arguments"}:
             raise HTTPException(status_code=400, detail="invalid request")
         try:
@@ -188,7 +188,7 @@ def create_postgres_context_issuer_app(issuer: PostgresSourceContextIssuer, *, i
         except (TypeError, ValueError, RecursionError):
             raise HTTPException(status_code=400, detail="invalid JSON payload") from None
         try:
-            identity = identity_resolver(request)
+            identity = identity_resolver(authorization)
         except Exception:
             raise HTTPException(status_code=401, detail="unauthorized") from None
         if not isinstance(identity, AuthenticatedSourceIdentity):
