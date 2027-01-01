@@ -249,6 +249,11 @@ attestation = create_signed_context_attestation(
 return wrap_context_attestation(attestation)
 ```
 
+Install the signing extra in the source authority environment with
+`pip install ".[context-attestation]"` (or install
+`requirements-authorization-witness.txt` for the separately hosted witness).
+The core evaluator remains importable without this optional extra.
+
 At witness startup, configure `trusted_context_issuers` with the public key
 pinned out of band and set `require_signed_context=True`. The policy issuer,
 source-context issuer, and authorization witness should have separate keys and
