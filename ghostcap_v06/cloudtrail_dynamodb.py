@@ -26,7 +26,7 @@ _ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
 _REGION = re.compile(r"^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$")
 _REQUIRED_TABLE_METHODS = ("get_item", "put_item", "update_item", "scan")
 _MAX_DYNAMODB_RUN_CLOSE_ITEM_BYTES = 350_000
-_MAX_DYNAMODB_ADMITTED_CALL_IDS = 1_000
+_MAX_DYNAMODB_ADMITTED_CALL_IDS = 800
 _MAX_DYNAMODB_CALL_ID_LENGTH = 128
 _CLAIM_IDENTITY_FIELDS = (
     "account_id",
@@ -208,6 +208,38 @@ class DynamoDBCloudTrailEvidenceStore:
             raise CloudTrailStoreError("DynamoDB admitted call manifest exceeds bounds or is malformed")
         return set(values)
 
+    @classmethod
+    def _admitted_call_identity_hashes(
+        cls,
+        run_item: Mapping[str, Any] | None,
+    ) -> dict[str, str]:
+        """Return and validate the immutable tool/argument/binding digest per admitted ID."""
+        admitted_ids = cls._admitted_call_ids(run_item)
+        if run_item is None:
+            raise CloudTrailStoreError("DynamoDB run metadata does not exist")
+        raw = run_item.get("admitted_call_identity_tokens", set())
+        if raw is None or not isinstance(raw, (set, list, tuple)):
+            raise CloudTrailStoreError("DynamoDB admitted-call identity manifest must be a string set")
+        if len(raw) != len(set(raw)):
+            raise CloudTrailStoreError("DynamoDB admitted-call identity manifest contains duplicates")
+        identities: dict[str, str] = {}
+        for token in raw:
+            if not isinstance(token, str) or "|" not in token:
+                raise CloudTrailStoreError("DynamoDB admitted-call identity token is malformed")
+            call_id, digest = token.rsplit("|", 1)
+            if (
+                call_id not in admitted_ids
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or call_id in identities
+            ):
+                raise CloudTrailStoreError("DynamoDB admitted-call identity manifest is malformed")
+            identities[call_id] = digest
+        if set(identities) != admitted_ids:
+            raise CloudTrailStoreError(
+                "DynamoDB admitted-call identity manifest does not match its durable ID set"
+            )
+        return identities
+
     @staticmethod
     def _run_close_row(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if item is None:
@@ -327,12 +359,20 @@ class DynamoDBCloudTrailEvidenceStore:
         item = self._get(self._run_key(run_id))
         return item.get("status") if item is not None else None
 
-    def is_call_admitted(self, run_id: str, call_id: str) -> bool:
-        """Return whether this call ID crossed the durable admission fence."""
+    def is_call_admitted(
+        self,
+        run_id: str,
+        call_id: str,
+        identity_sha256: str | None = None,
+    ) -> bool:
+        """Return whether this exact call identity crossed the durable admission fence."""
         run_item = self._get(self._run_key(run_id))
         if run_item is None or run_item.get("status") not in ("active", "closing"):
             return False
-        return call_id in self._admitted_call_ids(run_item)
+        identities = self._admitted_call_identity_hashes(run_item)
+        if call_id not in identities:
+            return False
+        return identity_sha256 is None or identities[call_id] == identity_sha256
 
     def list_run_checkpoints(self, run_id: str) -> list[dict[str, Any]]:
         """Read the complete frozen run partition with strongly consistent Query."""
