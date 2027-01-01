@@ -125,13 +125,15 @@ class RazorpayRefundWebhookHandler:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
             self.database_path,
-            timeout=10.0,
+            # Razorpay expects a 2xx webhook acknowledgement within five
+            # seconds. Do not wait indefinitely on the shared order DB lock.
+            timeout=2.0,
             isolation_level=None,
         )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA synchronous = FULL")
-        connection.execute("PRAGMA busy_timeout = 10000")
+        connection.execute("PRAGMA busy_timeout = 2000")
         return connection
 
     def verify_signature(self, raw_body: bytes, signature: str) -> None:
