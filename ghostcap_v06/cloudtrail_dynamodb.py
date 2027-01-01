@@ -458,11 +458,33 @@ class DynamoDBCloudTrailEvidenceStore:
                 raise CloudTrailStoreError("DynamoDB checkpoint could not be read back")
             return row
 
+        checkpoint = {
+            **call_key,
+            "checkpoint_id": checkpoint_id,
+            "run_id": run_id,
+            "call_id": call_id,
+            "tool": tool,
+            "arguments_json": arguments_json,
+            "binding_json": binding_json,
+            "resource_name": resource_name,
+            "query_start_time": query_start_time,
+            "state_before_json": state_before_json,
+            "status": "pending",
+        }
+        if resource_arn is not None:
+            checkpoint["resource_arn"] = resource_arn
+        if len(canonical_json(checkpoint).encode("utf-8")) > 350_000:
+            raise CloudTrailStoreError(
+                "DynamoDB call checkpoint exceeds the bounded serialized item-size limit"
+            )
+
         run_key = self._run_key(run_id)
         run_item = self._get(run_key)
         if run_item is None:
             raise CloudTrailStoreError("CloudTrail run has not been opened")
         run_status = run_item.get("status")
+        if run_status not in ("active", "closing"):
+            raise CloudTrailStoreError("DynamoDB run is not active or closing")
         admitted = self._admitted_call_ids(run_item)
 
         if call_id not in admitted:
@@ -520,27 +542,6 @@ class DynamoDBCloudTrailEvidenceStore:
                 "CloudTrail run is closed; a missing checkpoint cannot be admitted retroactively"
             )
 
-        checkpoint = {
-            **call_key,
-            "checkpoint_id": checkpoint_id,
-            "run_id": run_id,
-            "call_id": call_id,
-            "tool": tool,
-            "arguments_json": arguments_json,
-            "binding_json": binding_json,
-            "resource_name": resource_name,
-            "query_start_time": query_start_time,
-            "state_before_json": state_before_json,
-            "status": "pending",
-        }
-        if resource_arn is not None:
-            checkpoint["resource_arn"] = resource_arn
-        if len(canonical_json(checkpoint).encode("utf-8")) > 350_000:
-            raise CloudTrailStoreError(
-                "DynamoDB call checkpoint exceeds the bounded serialized item-size limit"
-            )
-        if run_status not in ("active", "closing"):
-            raise CloudTrailStoreError("DynamoDB run is not active or closing")
         try:
             self.table.put_item(
                 Item=checkpoint,
