@@ -53,8 +53,9 @@ variable "cloudtrail_digest_source" {
   type = object({
     trail_arn     = string
     account_id    = string
-    region        = string
-    bucket_arn    = string
+    region           = string
+    bucket_arn       = string
+    s3_bucket_region = optional(string)
     object_prefix = optional(string, "")
     kms_key_arn   = optional(string)
   })
@@ -64,6 +65,10 @@ variable "cloudtrail_digest_source" {
     condition = var.cloudtrail_digest_source == null ? true : (
       can(regex("^[0-9]{12}$", var.cloudtrail_digest_source.account_id)) &&
       can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", var.cloudtrail_digest_source.region)) &&
+      (
+        var.cloudtrail_digest_source.s3_bucket_region == null ? true :
+        can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", var.cloudtrail_digest_source.s3_bucket_region))
+      ) &&
       can(regex(
         "^arn:[^:]+:cloudtrail:${var.cloudtrail_digest_source.region}:${var.cloudtrail_digest_source.account_id}:trail/.+$",
         var.cloudtrail_digest_source.trail_arn
@@ -73,7 +78,7 @@ variable "cloudtrail_digest_source" {
       !strcontains(var.cloudtrail_digest_source.object_prefix, "..") &&
       (
         var.cloudtrail_digest_source.kms_key_arn == null ? true : can(regex(
-          "^arn:[^:]+:kms:${var.cloudtrail_digest_source.region}:${var.cloudtrail_digest_source.account_id}:key/[A-Fa-f0-9-]+$",
+          "^arn:[^:]+:kms:${var.cloudtrail_digest_source.s3_bucket_region == null ? var.cloudtrail_digest_source.region : var.cloudtrail_digest_source.s3_bucket_region}:${var.cloudtrail_digest_source.account_id}:key/[A-Fa-f0-9-]+$",
           var.cloudtrail_digest_source.kms_key_arn
         ))
       )
