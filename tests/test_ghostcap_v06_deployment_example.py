@@ -94,6 +94,13 @@ class DeploymentExampleTests(unittest.TestCase):
                     connection.close()
                 self.assertIn("orders", tables)
                 self.assertIn("ghostcap_effect_idempotency", tables)
+                if os.name == "posix":
+                    import stat
+                    self.assertEqual(
+                        stat.S_IMODE(database_path.parent.stat().st_mode),
+                        0o700,
+                    )
+                    self.assertEqual(stat.S_IMODE(database_path.stat().st_mode), 0o600)
             finally:
                 os.umask(old_umask)
 
