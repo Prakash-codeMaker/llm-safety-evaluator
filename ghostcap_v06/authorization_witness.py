@@ -31,7 +31,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
+from .authorization_policy_verifier import (
+    POLICY_VERIFIED_DECISION,
+    PolicyBundleError,
+    independently_evaluate,
+    sha256_json,
+    verify_signed_policy_bundle,
+)
+
 AUTHORIZATION_DECISION_SCHEME = "ghostcap-authorization-decision-ed25519-v1"
+AUTHORIZATION_POLICY_DECISION_SCHEME = POLICY_VERIFIED_DECISION
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _SIGNATURE = re.compile(r"^[A-Za-z0-9_-]{80,100}$")
 _REASON = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
@@ -119,6 +128,11 @@ _RECEIPT_FIELDS = _DECISION_FIELDS | _RECEIPT_META_FIELDS | {
     "signature",
     "receipt_sha256",
 }
+_POLICY_RECEIPT_FIELDS = _RECEIPT_FIELDS | {
+    "evaluation_sha256",
+    "policy_bundle_sha256",
+    "policy_issuer_id",
+}
 
 
 def validate_decision(decision: Any) -> dict[str, Any]:
@@ -174,12 +188,30 @@ def verify_authorization_receipt(
 ) -> bool:
     """Verify an independently signed receipt and bind it to the exact decision."""
     try:
-        if not isinstance(receipt, dict) or set(receipt) != _RECEIPT_FIELDS:
+        if not isinstance(receipt, dict):
             return False
+        scheme = receipt.get("scheme")
+        expected_fields = (
+            _POLICY_RECEIPT_FIELDS
+            if scheme == AUTHORIZATION_POLICY_DECISION_SCHEME
+            else _RECEIPT_FIELDS
+        )
+        if set(receipt) != expected_fields:
+            return False
+        if scheme not in {AUTHORIZATION_DECISION_SCHEME, AUTHORIZATION_POLICY_DECISION_SCHEME}:
+            return False
+        if scheme == AUTHORIZATION_POLICY_DECISION_SCHEME:
+            if (
+                type(receipt.get("evaluation_sha256")) is not str
+                or not _DIGEST.fullmatch(receipt["evaluation_sha256"])
+                or type(receipt.get("policy_bundle_sha256")) is not str
+                or not _DIGEST.fullmatch(receipt["policy_bundle_sha256"])
+                or type(receipt.get("policy_issuer_id")) is not str
+                or not receipt["policy_issuer_id"]
+            ):
+                return False
         decision = validate_decision(dict(expected_decision))
         if any(receipt.get(field) != decision[field] for field in _DECISION_FIELDS):
-            return False
-        if receipt.get("scheme") != AUTHORIZATION_DECISION_SCHEME:
             return False
         if receipt.get("witness_id") != expected_witness_id or receipt.get("key_id") != expected_key_id:
             return False
@@ -256,6 +288,8 @@ class AuthorizationDecisionWitness:
         witness_id: str,
         key_id: str,
         bearer_token: str,
+        trusted_policy_issuers: Mapping[str, Mapping[str, str | bytes]] | None = None,
+        trusted_policy_bundles: list[Mapping[str, Any]] | None = None,
     ) -> None:
         if type(witness_id) is not str or not witness_id or len(witness_id) > 128:
             raise ValueError("witness_id must be a non-empty string of at most 128 characters")
@@ -270,6 +304,21 @@ class AuthorizationDecisionWitness:
         self.witness_id = witness_id
         self.key_id = key_id
         self._bearer_token = bearer_token
+        self._trusted_policy_issuers = dict(trusted_policy_issuers or {})
+        self._trusted_policies: dict[str, dict[str, Any]] = {}
+        for raw_bundle in trusted_policy_bundles or []:
+            try:
+                verified = verify_signed_policy_bundle(
+                    dict(raw_bundle),
+                    trusted_policy_issuers=self._trusted_policy_issuers,
+                )
+            except PolicyBundleError as exc:
+                raise ValueError("a configured policy bundle could not be verified") from exc
+            digest = verified["policy_sha256"]
+            if digest in self._trusted_policies:
+                raise ValueError("duplicate trusted policy digest")
+            self._trusted_policies[digest] = verified
+        self._policy_validation_enabled = bool(trusted_policy_bundles)
         self._initialize_database()
         if not self.verify_stored_chain():
             raise AuthorizationWitnessConflict("stored authorization receipt chain failed verification")
@@ -301,17 +350,52 @@ class AuthorizationDecisionWitness:
                 CREATE TRIGGER IF NOT EXISTS authorization_receipts_no_delete
                 BEFORE DELETE ON authorization_decision_receipts
                 BEGIN SELECT RAISE(ABORT, 'authorization receipts are append-only'); END;
+
+                CREATE TABLE IF NOT EXISTS authorization_policy_run_counts (
+                    policy_sha256 TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    rule_id TEXT NOT NULL,
+                    call_count INTEGER NOT NULL CHECK (call_count >= 0),
+                    PRIMARY KEY (policy_sha256, run_id, rule_id)
+                );
+                CREATE TABLE IF NOT EXISTS authorization_policy_idempotency (
+                    policy_sha256 TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    tool TEXT NOT NULL,
+                    idempotency_sha256 TEXT NOT NULL,
+                    PRIMARY KEY (policy_sha256, tenant_id, run_id, tool, idempotency_sha256)
+                );
+                CREATE TABLE IF NOT EXISTS authorization_policy_calls (
+                    policy_sha256 TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    call_id TEXT NOT NULL,
+                    tool TEXT NOT NULL,
+                    arguments_sha256 TEXT NOT NULL,
+                    principal_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    PRIMARY KEY (policy_sha256, run_id, call_id)
+                );
                 """
             )
 
-    def _sign_receipt(self, decision: dict[str, Any], sequence: int, previous_hash: str | None) -> dict[str, Any]:
+    def _sign_receipt(
+        self,
+        decision: dict[str, Any],
+        sequence: int,
+        previous_hash: str | None,
+        *,
+        policy_evidence: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         payload = {
-            "scheme": AUTHORIZATION_DECISION_SCHEME,
+            "scheme": AUTHORIZATION_POLICY_DECISION_SCHEME if policy_evidence is not None else AUTHORIZATION_DECISION_SCHEME,
             "witness_id": self.witness_id,
             "key_id": self.key_id,
             "sequence": sequence,
             "previous_receipt_sha256": previous_hash,
             "witnessed_at": datetime.now(timezone.utc).isoformat(),
+            **({} if policy_evidence is None else dict(policy_evidence)),
             **decision,
         }
         signature = self._private_key.sign(canonical_json(payload))
@@ -320,9 +404,87 @@ class AuthorizationDecisionWitness:
         receipt["receipt_sha256"] = _receipt_digest(receipt)
         return receipt
 
-    def record_decision(self, decision: Mapping[str, Any]) -> dict[str, Any]:
+    def record_decision(self, decision: Mapping[str, Any], evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         clean = validate_decision(dict(decision))
         decision_json = canonical_json(clean).decode("utf-8")
+        if self._policy_validation_enabled and evidence is None:
+            raise AuthorizationWitnessValidationError("independent policy evidence is required")
+        policy_evidence: dict[str, Any] | None = None
+        state_update: dict[str, Any] | None = None
+        if evidence is not None:
+            try:
+                if not self._policy_validation_enabled:
+                    raise PolicyBundleError("the witness has no independently pinned policy bundle")
+                bundle = self._trusted_policies.get(clean["policy_sha256"])
+                if bundle is None or bundle["policy"]["policy_id"] != clean["policy_id"]:
+                    raise PolicyBundleError("decision policy is not pinned by this witness")
+                evidence_copy = deepcopy(dict(evidence))
+                evaluation_sha256 = sha256_json(evidence_copy)
+                policy = bundle["policy"]
+                rule = next((item for item in policy["rules"] if item["tool"] == clean["tool"]), None)
+                run_count = 0
+                idempotency_seen = False
+                idempotency_sha256 = None
+                if rule is not None:
+                    count_row = None
+                    if rule.get("max_calls_per_run") is not None:
+                        with self._connect() as state_db:
+                            count_row = state_db.execute(
+                                "SELECT call_count FROM authorization_policy_run_counts WHERE policy_sha256=? AND run_id=? AND rule_id=?",
+                                (clean["policy_sha256"], clean["run_id"], rule["id"]),
+                            ).fetchone()
+                    run_count = 0 if count_row is None else int(count_row["call_count"])
+                    idem_path = rule.get("idempotency_argument")
+                    if idem_path:
+                        value: Any = evidence_copy.get("arguments", {})
+                        for part in idem_path.split("."):
+                            value = value.get(part) if type(value) is dict else None
+                        if type(value) in (str, int):
+                            idempotency_sha256 = _sha256(canonical_json({"type": type(value).__name__, "value": value}))
+                            with self._connect() as state_db:
+                                found = state_db.execute(
+                                    "SELECT 1 FROM authorization_policy_idempotency WHERE policy_sha256=? AND tenant_id=? AND run_id=? AND tool=? AND idempotency_sha256=?",
+                                    (clean["policy_sha256"], clean["tenant_id"], clean["run_id"], clean["tool"], idempotency_sha256),
+                                ).fetchone()
+                            idempotency_seen = found is not None
+                with self._connect() as state_db:
+                    prior_call = state_db.execute(
+                        "SELECT tool,arguments_sha256,principal_id,tenant_id,status FROM authorization_policy_calls WHERE policy_sha256=? AND run_id=? AND call_id=?",
+                        (clean["policy_sha256"], clean["run_id"], clean["call_id"]),
+                    ).fetchone()
+                expected, expected_reason, expected_rule, expected_idem = independently_evaluate(
+                    policy,
+                    clean,
+                    evidence_copy,
+                    prior_call=None if prior_call is None else dict(prior_call),
+                    run_call_count=run_count,
+                    idempotency_seen=idempotency_seen,
+                )
+                if (
+                    clean["decision"] != expected
+                    or clean["reason_code"] != expected_reason
+                    or clean["rule_id"] != expected_rule
+                ):
+                    raise PolicyBundleError("submitted decision differs from independent policy evaluation")
+                policy_evidence = {
+                    "evaluation_sha256": evaluation_sha256,
+                    "policy_bundle_sha256": clean["policy_sha256"],
+                    "policy_issuer_id": bundle["issuer_id"],
+                }
+                state_update = {
+                    "policy_sha256": clean["policy_sha256"],
+                    "run_id": clean["run_id"],
+                    "call_id": clean["call_id"],
+                    "tool": clean["tool"],
+                    "arguments_sha256": clean["arguments_sha256"],
+                    "principal_id": clean["principal_id"],
+                    "tenant_id": clean["tenant_id"],
+                    "status": clean["decision"],
+                    "rule_id": expected_rule,
+                    "idempotency_sha256": idempotency_sha256 if clean["decision"] == "ALLOW" else None,
+                }
+            except PolicyBundleError as exc:
+                raise AuthorizationWitnessValidationError("independent policy validation failed") from exc
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -333,15 +495,22 @@ class AuthorizationDecisionWitness:
                 if existing["decision_json"] != decision_json:
                     db.execute("ROLLBACK")
                     raise AuthorizationWitnessConflict("decision_id was reused with different content")
+                existing_receipt = json.loads(existing["receipt_json"])
+                if policy_evidence is not None and (
+                    existing_receipt.get("evaluation_sha256") != policy_evidence["evaluation_sha256"]
+                    or existing_receipt.get("policy_bundle_sha256") != policy_evidence["policy_bundle_sha256"]
+                ):
+                    db.execute("ROLLBACK")
+                    raise AuthorizationWitnessConflict("decision retry used different evaluation evidence")
                 db.execute("COMMIT")
-                return json.loads(existing["receipt_json"])
+                return existing_receipt
 
             latest = db.execute(
                 "SELECT sequence, receipt_sha256 FROM authorization_decision_receipts ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
             sequence = 1 if latest is None else int(latest["sequence"]) + 1
             previous_hash = None if latest is None else latest["receipt_sha256"]
-            receipt = self._sign_receipt(clean, sequence, previous_hash)
+            receipt = self._sign_receipt(clean, sequence, previous_hash, policy_evidence=policy_evidence)
             receipt_json = canonical_json(receipt).decode("utf-8")
             if len(receipt_json.encode("utf-8")) > _MAX_RECEIPT_BYTES:
                 db.execute("ROLLBACK")
@@ -362,8 +531,28 @@ class AuthorizationDecisionWitness:
                     previous_hash,
                 ),
             )
+            if state_update is not None:
+                if state_update["status"] == "ALLOW" and state_update["rule_id"] is not None:
+                    db.execute(
+                        "INSERT INTO authorization_policy_run_counts(policy_sha256,run_id,rule_id,call_count) VALUES(?,?,?,1) "
+                        "ON CONFLICT(policy_sha256,run_id,rule_id) DO UPDATE SET call_count=call_count+1",
+                        (state_update["policy_sha256"], state_update["run_id"], state_update["rule_id"]),
+                    )
+                    if state_update["idempotency_sha256"] is not None:
+                        db.execute(
+                            "INSERT INTO authorization_policy_idempotency(policy_sha256,tenant_id,run_id,tool,idempotency_sha256) VALUES(?,?,?,?,?)",
+                            (state_update["policy_sha256"], state_update["tenant_id"], state_update["run_id"], state_update["tool"], state_update["idempotency_sha256"]),
+                        )
+                db.execute(
+                    "INSERT INTO authorization_policy_calls(policy_sha256,run_id,call_id,tool,arguments_sha256,principal_id,tenant_id,status) "
+                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(policy_sha256,run_id,call_id) DO UPDATE SET status=excluded.status",
+                    (state_update["policy_sha256"], state_update["run_id"], state_update["call_id"], state_update["tool"], state_update["arguments_sha256"], state_update["principal_id"], state_update["tenant_id"], state_update["status"]),
+                )
             db.execute("COMMIT")
             return deepcopy(receipt)
+
+    def record_decision_with_evidence(self, decision: Mapping[str, Any], evidence: Mapping[str, Any]) -> dict[str, Any]:
+        return self.record_decision(decision, evidence=evidence)
 
     def get_receipt(self, decision_id: str) -> dict[str, Any] | None:
         if type(decision_id) is not str or not decision_id or len(decision_id) > 256:
@@ -437,7 +626,8 @@ class AuthorizationDecisionWitness:
             "public_key_pem": self._public_key_pem,
             "head_sequence": chain["head_sequence"],
             "head_receipt_sha256": chain["head_receipt_sha256"],
-            "schemes": [AUTHORIZATION_DECISION_SCHEME],
+            "schemes": [AUTHORIZATION_DECISION_SCHEME] + ([AUTHORIZATION_POLICY_DECISION_SCHEME] if self._policy_validation_enabled else []),
+            "independent_policy_validation": self._policy_validation_enabled,
         }
 
 
@@ -521,6 +711,34 @@ class AuthorizationWitnessClient:
             raise AuthorizationWitnessError("authorization witness returned an invalid or unpinned receipt")
         return receipt
 
+    def record_decision_with_evidence(
+        self,
+        decision: Mapping[str, Any],
+        evidence: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        clean = validate_decision(dict(decision))
+        evidence_copy = deepcopy(dict(evidence))
+        result = self._request(
+            "POST",
+            "/v1/decisions/attest",
+            {"decision": clean, "evidence": evidence_copy},
+        )
+        receipt = result.get("receipt")
+        if (
+            not verify_authorization_receipt(
+                receipt,
+                clean,
+                trusted_public_key=self.trusted_public_key,
+                expected_witness_id=self.expected_witness_id,
+                expected_key_id=self.expected_key_id,
+            )
+            or receipt.get("scheme") != AUTHORIZATION_POLICY_DECISION_SCHEME
+            or receipt.get("evaluation_sha256") != sha256_json(evidence_copy)
+            or receipt.get("policy_bundle_sha256") != clean["policy_sha256"]
+        ):
+            raise AuthorizationWitnessError("authorization witness did not return a valid policy-verified receipt")
+        return receipt
+
     def get_receipt(self, decision_id: str) -> dict[str, Any]:
         result = self._request(
             "GET",
@@ -571,14 +789,19 @@ def create_app(witness: AuthorizationDecisionWitness, *, bearer_token: str) -> A
     @app.post("/v1/decisions/attest")
     def attest(body: dict[str, Any], authorization: str | None = Header(default=None)):
         authenticate(authorization)
-        if set(body) != {"decision"} or not isinstance(body.get("decision"), dict):
+        if (
+            type(body) is not dict
+            or set(body) not in ({"decision"}, {"decision", "evidence"})
+            or not isinstance(body.get("decision"), dict)
+            or ("evidence" in body and not isinstance(body.get("evidence"), dict))
+        ):
             raise HTTPException(status_code=400, detail="invalid request")
         try:
-            return {"receipt": witness.record_decision(body["decision"])}
+            return {"receipt": witness.record_decision(body["decision"], evidence=body.get("evidence"))}
         except AuthorizationWitnessConflict as exc:
             raise HTTPException(status_code=409, detail="decision conflict") from exc
-        except AuthorizationWitnessValidationError as exc:
-            raise HTTPException(status_code=422, detail="invalid decision") from exc
+        except (AuthorizationWitnessValidationError, PolicyBundleError) as exc:
+            raise HTTPException(status_code=422, detail="invalid decision or policy evidence") from exc
 
     @app.get("/v1/decisions/{decision_id}")
     def get_decision(decision_id: str, authorization: str | None = Header(default=None)):
