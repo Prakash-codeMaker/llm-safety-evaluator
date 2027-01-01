@@ -1,0 +1,20 @@
+aws_region                 = "us-east-1"
+bucket_name                = "replace-with-globally-unique-ghostcap-anchor"
+observer_role_arn          = "arn:aws:iam::123456789012:role/ghostcap-cloudtrail-observer"
+object_prefix              = "ghostcap/cloudtrail/v1"
+object_lock_retention_days = 7
+control_plane_table_name    = "ghostcap-cloudtrail-control"
+
+# Optional: enable the bounded CloudTrail signed digest-chain verifier.
+# This grants the observer read-only access to the configured trail metadata
+# and only the trail's digest/log prefixes in its source bucket.
+#
+# cloudtrail_digest_source = {
+#   trail_arn     = "arn:aws:cloudtrail:us-east-1:123456789012:trail/ghostcap-staging-trail"
+#   account_id    = "123456789012"
+#   region           = "us-east-1"
+#   bucket_arn       = "arn:aws:s3:::your-cloudtrail-source-bucket"
+#   s3_bucket_region = "us-east-1" # Optional; defaults to the trail Region.
+#   object_prefix = "audit"
+#   # kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+# }

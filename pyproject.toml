@@ -34,6 +34,7 @@ postgres-observer = [
   "uvicorn>=0.27,<1.0",
   "psycopg[binary]>=3.2,<4",
 ]
+cloudtrail-observer = ["boto3>=1.39,<2", "cryptography>=42"]
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"

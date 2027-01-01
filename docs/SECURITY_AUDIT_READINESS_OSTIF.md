@@ -95,6 +95,14 @@ The OSTIF-recommended maintainer funding list currently identifies these as open
 
 The same list marks Clojurists Together and Gem Fellowship as active but ecosystem-specific; do not prioritize unless GHOSTCAP's language/ecosystem fits. It lists GitHub Secure Open Source Fund and Alpha-Omega under security-improvement programmes rather than generic maintenance funding; investigate only against their actual current calls. This curated third-party snapshot is not programme-owner confirmation of eligibility, open capacity, award amount or acceptance.
 
+## 6. Current Alpha-Omega Q1 2027 grant window
+
+The Alpha-Omega Q1 2027 intake is open **1–31 January 2027**. Its official guidance says standalone projects are eligible when they use an OSI-approved open-source license; the stated selection emphasis is the security impact of the funding and collaborative alignment during the February co-design phase. The application must be submitted through the [official grant inquiry form](https://docs.google.com/forms/d/e/1FAIpQLSe67DC5VP-a2lr_6dfYX4krX0tifg20VUG5SzZ49J7FsEuk3w/viewform), not by email. See the [application calendar and eligibility](https://alpha-omega.dev/grants/how-to-apply/).
+
+GHOSTCAP's checked-in LICENSE is Apache-2.0, so it satisfies the license type stated in the published baseline eligibility. However, the 2026 recipients listed by Alpha-Omega are predominantly major open-source foundations, package infrastructure and ecosystem projects, with awards directed at broad security impact. GHOSTCAP is research-stage with limited adoption and is therefore a **stretch application**, not a high-confidence funding prospect. The application should state that clearly and focus on security hardening before wider integration, rather than claim current critical-infrastructure status.
+
+A field-by-field, candid response draft is in [ALPHA_OMEGA_Q1_2027_APPLICATION_DRAFT.md](ALPHA_OMEGA_Q1_2027_APPLICATION_DRAFT.md). It requests support for a scoped independent threat model/code review, remediation, reproducible security tests, SBOM and vulnerability-response process. It does not assume that grant funding has been awarded or that Alpha-Omega will pay for an external audit. The form's applicant name and contact email still require maintainer confirmation; no response has been submitted.
+
 ## 6. Existing repository controls
 
 The repository already includes a SECURITY.md, Dependabot configuration, and GitHub Actions automation for testing and security checks. These are positive foundations, not a substitute for confirming private-report intake, incident handling, least-privilege permissions, and response ownership. Avoid claiming that private vulnerability reporting is enabled until the repository Security settings have been checked directly.

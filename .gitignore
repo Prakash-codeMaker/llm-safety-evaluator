@@ -26,3 +26,15 @@ dist/
 # Operating-system files
 .DS_Store
 Thumbs.db
+
+
+# Terraform local state and deployment artifacts
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+terraform.tfvars
+terraform.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json

@@ -8,7 +8,9 @@ Repository: https://github.com/Prakash-codeMaker/llm-safety-evaluator
 License: Apache-2.0  
 Primary concern: trustworthy capture-to-verdict assurance for tool-using agent workflows.
 
-The review should select one immutable commit after the relevant work has been integrated and the reviewer has confirmed the exact scope. Draft PRs #75, #78 and #79 currently describe the independent workflow/state runtime, signed observer audit chain and durable journal/checkpoint implementation respectively. They are not to be treated as one already-merged release.
+The review must select one immutable release candidate after the relevant changes are integrated and the reviewer has confirmed the exact scope. The current review stack includes [PR #142](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/142), which remains open and draft on `feat/general-purpose-verification-foundation`. The latest code-tested commit is `6184328687aedb34a0bcea8592a61f1c92333e76`; later commits in this branch update only review/application documentation. Do not treat an open draft PR or its CI as a completed release or external audit.
+
+The current alpha is a Python tool-use evaluation harness with a provider-neutral observer foundation and bounded PostgreSQL, Stripe and AWS CloudTrail evidence connectors. Its scope also includes signed trace/observer provenance, OpenInference/OTLP import, an MCP captured-exchange parser, an S3 Object Lock claim anchor, a shared DynamoDB checkpoint backend and a Terraform least-privilege staging module. Reviewers should inspect the exact commit and actual code paths rather than assume all capabilities share one complete deployment or assurance boundary.
 
 ## Objectives
 
@@ -93,6 +95,32 @@ The current draft includes `ghostcap_v06.postgres_observer`, a separate-process 
 - whether the signed coverage declaration accurately limits the claim to `public.orders.*`.
 
 The CI harness uses separate OS processes but the same runner account; it does not constitute host-level isolation. The observer keeps in-flight checkpoints in memory, so restarts intentionally invalidate pending work. No claim is made about arbitrary providers, external side effects, or production systems.
+
+### H. AWS CloudTrail evidence, S3 Object Lock and DynamoDB control plane
+- Verify exact binding of CloudTrail summary and raw event identity, source, action, account, Region, principal, resource, request ID and event time; test malformed flags, read-only events, failed events and non-management event categories.
+- Challenge Event History eventual consistency, pagination limits, lookup throttling, regional/account scope, 90-day retention and the distinction between positive event evidence and source completeness.
+- Review the digest-chain verifier's signature algorithm, previous-digest linkage, referenced log-file hashing, public-key fingerprint selection and signing-key validity interval checks.
+- Review S3 key derivation, conditional create-only writes, deterministic retry, exact version read-back, COMPLIANCE retention, retention-expiry boundaries, bucket policy, transport denial, versioning, encryption, deletion denial and namespace separation.
+- Review the DynamoDB data model, conditional call/event admission, checkpoint pointer integrity, META-item close fence, strongly consistent checkpoint query, bounded admission sets/item sizes, interrupted close recovery, shared rate reservations and client-clock skew.
+- Specifically attempt to falsify the checkpoint-to-immutable-claim binding: mutable columns and stored result snapshots must agree with the exact S3 anchor record and its signed receipt before retry, recovery or run closure.
+- Review the staging Terraform and preflight, including deployer/observer separation, inline-policy collision protection, least privilege and the gap between source-level IAM tests and effective account permissions.
+- The local DynamoDB Local/RustFS suite is not a substitute for a real AWS staging environment. Live AWS claim writes/read-back, IAM deny behavior, separate-host contention, delayed CloudTrail visibility and restart/recovery remain acceptance requirements.
+
+### I. Stripe provider evidence and webhook inbox
+- Review webhook signature validation, raw-body preservation, timestamp tolerance, duplicate event handling, request/idempotency correlation and event ordering.
+- Verify the one-event/one-call claim and independent read-back across the Stripe Event, Refund and PaymentIntent resources.
+- Review persistent SQLite inbox/checkpoints, acceptance-time signature revalidation, crash recovery, tampering/rollback assumptions and whether webhook delivery can be confused or replayed across runs.
+- Stripe test-mode staging and production-key custody have not been demonstrated; do not treat synthetic webhook fixtures as external validation.
+
+### J. Telemetry import and provider-neutral observer contracts
+- Ensure OpenInference/OTLP spans and MCP captured exchanges remain instrumentation data, not effect proof.
+- Review correlation of model tool-call IDs, tool execution spans, errors, lost responses, duplicate calls and capture gaps.
+- Confirm adapter capability descriptors, declared effect scope, unsupported negative assertions and UNKNOWN behavior are enforced by the scorer/orchestrator.
+- Test that an adapter cannot widen its scope or claim a completeness basis it does not implement.
+
+## Validation context for review
+
+The last code-tested head (`6184328687aedb34a0bcea8592a61f1c92333e76`) passed GitHub Actions run [#53169159293](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53169159293): 237 tests on each of Python 3.10, 3.11 and 3.12 (711 executions total), plus Terraform formatting, backend-free initialization and validation. These are project CI results, not an independent security review or proof of live AWS service behavior. The subsequent branch commits update only documentation. The latest code-tested branch includes an opt-in AWS acceptance script, but it has not been executed against AWS.
 
 ## Required test method
 
