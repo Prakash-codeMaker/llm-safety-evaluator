@@ -100,3 +100,27 @@ __all__.extend([
     "SQLiteEffectTransaction",
     "verify_sqlite_effect_receipt",
 ])
+
+from .sqlite_effect_service import (
+    AuthorizationWitnessReceiptVerifier,
+    SQLiteEffectOperation,
+    SQLiteEffectService,
+    SQLiteEffectServiceAuthenticationError,
+    SQLiteEffectServiceClient,
+    SQLiteEffectServiceConflict,
+    SQLiteEffectServiceError,
+    SQLiteEffectServiceUnavailable,
+    create_sqlite_effect_service_app,
+)
+
+__all__.extend([
+    "AuthorizationWitnessReceiptVerifier",
+    "SQLiteEffectOperation",
+    "SQLiteEffectService",
+    "SQLiteEffectServiceAuthenticationError",
+    "SQLiteEffectServiceClient",
+    "SQLiteEffectServiceConflict",
+    "SQLiteEffectServiceError",
+    "SQLiteEffectServiceUnavailable",
+    "create_sqlite_effect_service_app",
+])
