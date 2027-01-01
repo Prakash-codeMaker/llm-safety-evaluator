@@ -149,7 +149,7 @@ jobs:
           terraform_version: "1.17.3"
           terraform_wrapper: false
       - name: Check Terraform formatting
-        run: terraform fmt -check -recursive infra/cloudtrail-anchor
+        run: terraform fmt -check -diff -recursive infra/cloudtrail-anchor
       - name: Initialize provider without remote backend
         working-directory: infra/cloudtrail-anchor
         run: terraform init -backend=false
