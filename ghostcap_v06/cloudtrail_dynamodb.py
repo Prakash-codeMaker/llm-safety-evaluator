@@ -185,6 +185,16 @@ class DynamoDBCloudTrailEvidenceStore:
             values = list(value)
         else:
             raise CloudTrailStoreError("DynamoDB admitted call manifest must be a string set")
+        count = run_item.get("admission_count", len(values))
+        if (
+            isinstance(count, bool)
+            or not isinstance(count, (int, Decimal))
+            or int(count) != count
+            or int(count) != len(values)
+        ):
+            raise CloudTrailStoreError(
+                "DynamoDB admitted-call manifest count does not match its durable ID set"
+            )
         if (
             len(values) > _MAX_DYNAMODB_ADMITTED_CALL_IDS
             or any(
