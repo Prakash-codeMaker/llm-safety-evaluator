@@ -26,7 +26,7 @@ _ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
 _REGION = re.compile(r"^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$")
 _REQUIRED_TABLE_METHODS = ("get_item", "put_item", "update_item", "scan")
 _MAX_DYNAMODB_RUN_CLOSE_ITEM_BYTES = 350_000
-_MAX_DYNAMODB_ADMITTED_CALL_IDS = 2_400
+_MAX_DYNAMODB_ADMITTED_CALL_IDS = 1_000
 _MAX_DYNAMODB_CALL_ID_LENGTH = 128
 _CLAIM_IDENTITY_FIELDS = (
     "account_id",
@@ -316,6 +316,13 @@ class DynamoDBCloudTrailEvidenceStore:
     def get_run_status(self, run_id: str) -> str | None:
         item = self._get(self._run_key(run_id))
         return item.get("status") if item is not None else None
+
+    def is_call_admitted(self, run_id: str, call_id: str) -> bool:
+        """Return whether this call ID crossed the durable admission fence."""
+        run_item = self._get(self._run_key(run_id))
+        if run_item is None or run_item.get("status") not in ("active", "closing"):
+            return False
+        return call_id in self._admitted_call_ids(run_item)
 
     def list_run_checkpoints(self, run_id: str) -> list[dict[str, Any]]:
         """Read the complete frozen run partition with strongly consistent Query."""
