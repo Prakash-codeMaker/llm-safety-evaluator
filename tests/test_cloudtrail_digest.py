@@ -70,6 +70,8 @@ class FakeCloudTrail:
             }],
             "AdvancedEventSelectors": [],
         }
+        self.public_key_validity_start = T0 - timedelta(days=1)
+        self.public_key_validity_end = T0 + timedelta(days=5)
         self.calls = []
 
     def describe_trails(self, **kwargs):
@@ -90,8 +92,8 @@ class FakeCloudTrail:
             "PublicKeyList": [{
                 "Fingerprint": FINGERPRINT,
                 "Value": self.public_key_der,
-                "ValidityStartTime": T0 - timedelta(days=1),
-                "ValidityEndTime": T0 + timedelta(days=5),
+                "ValidityStartTime": self.public_key_validity_start,
+                "ValidityEndTime": self.public_key_validity_end,
             }]
         }
 
