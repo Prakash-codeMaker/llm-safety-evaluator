@@ -19,7 +19,7 @@ jobs:
       TOKENIZERS_PARALLELISM: "false"
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
-      HF_HOME: ${{ runner.temp }}/hf-cache
+      HF_HOME: /tmp/hf-cache
     steps:
       - name: Check out draft experiment branch
         uses: actions/checkout@v4
