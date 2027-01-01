@@ -95,6 +95,40 @@ before using it for real business actions.
 - Never put private effect/witness keys, SQLite data volumes or witness
   signing capability in the agent runtime.
 
+## Razorpay refund worker
+
+The stack includes a separate external-effect worker. It shares only the
+effect database volume with the effect service and receives only two
+Razorpay API credential files. It does not receive the effect signing key,
+witness signing key, OIDC tokens or witness bearer token.
+
+Provision these deployment-only files in deploy/compose/secrets:
+- razorpay-key-id — Razorpay API key ID.
+- razorpay-key-secret — matching Razorpay API secret.
+
+Use Razorpay Test Mode credentials first. The worker requires the files to be
+readable by UID 10001 and not group/world-readable; the startup guard rejects
+unsafe permissions. Do not copy live credentials into .env, logs, source
+control or the agent runtime.
+
+The operation uses Razorpay's normal-refund endpoint and the outbox-generated
+stable ID as both the X-Refund-Idempotency header and refund receipt reference.
+The worker reuses that same key and identical request body for retries. It
+lists refunds for the payment and matches the exact receipt, payment ID and
+amount during reconciliation. Only an exhausted provider lookup that
+confirms NOT_FOUND permits resubmission. Pending refunds remain pending; the
+local order is marked refunded only after the provider reports processed.
+A provider-confirmed failed refund releases the local pending marker without
+debiting the order balance.
+
+The local order record must contain a Razorpay payment ID before a refund can
+be requested. The reference app queues the refund in the same SQLite
+transaction as its pending marker. The separate worker submits the provider
+request and then finalizes the local order idempotently. This is a real
+provider adapter with a mock-tested API contract, but this repository has no
+Razorpay account credentials and has not performed a live Test Mode or
+production API call.
+
 ## Example order data
 
 The reference app creates its schema but does not seed business records. Add
