@@ -17,6 +17,7 @@ on:
       - "tests/test_cloudtrail_dynamodb.py"
       - "tests/test_cloudtrail_dynamodb_local.py"
       - "tests/test_cloudtrail_anchor_s3_local.py"
+      - "tests/test_cloudtrail_adversarial_local.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
   pull_request:
@@ -34,6 +35,7 @@ on:
       - "tests/test_cloudtrail_dynamodb.py"
       - "tests/test_cloudtrail_dynamodb_local.py"
       - "tests/test_cloudtrail_anchor_s3_local.py"
+      - "tests/test_cloudtrail_adversarial_local.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
       - "requirements-test.txt"
@@ -115,6 +117,17 @@ jobs:
           S3_SECRET_ACCESS_KEY: GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ
           AWS_DEFAULT_REGION: us-east-1
         run: python -m unittest discover -s tests -p "test_cloudtrail_anchor_s3_local.py" -v
+      - name: Run combined DynamoDB and S3 adversarial recovery tests
+        env:
+          DYNAMODB_ENDPOINT_URL: http://localhost:8000
+          AWS_ACCESS_KEY_ID: LOCALTESTING123
+          AWS_SECRET_ACCESS_KEY: LOCALTESTING123
+          S3_ENDPOINT_URL: http://localhost:9000
+          S3_ACCESS_KEY_ID: GHOSTCAPTESTKEY01
+          S3_SECRET_ACCESS_KEY: GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ
+          AWS_DEFAULT_REGION: us-east-1
+        run: python -m unittest discover -s tests -p "test_cloudtrail_adversarial_local.py" -v
+
 
 # This focused workflow is intentionally isolated from external credentials and services.
 
