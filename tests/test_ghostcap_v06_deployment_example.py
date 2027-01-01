@@ -1,0 +1,85 @@
+"""Smoke tests for the runnable reference effect-service configuration."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def _key_pair():
+    private = Ed25519PrivateKey.generate()
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+class DeploymentExampleTests(unittest.TestCase):
+    def test_reference_service_builds_with_mounted_keys_and_explicit_oidc_pins(self):
+        with tempfile.TemporaryDirectory(prefix="ghostcap-deploy-example-") as temp:
+            root = Path(temp)
+            witness_private, witness_public = _key_pair()
+            effect_private, _effect_public = _key_pair()
+            witness_private_path = root / "witness-private.pem"
+            witness_public_path = root / "witness-public.pem"
+            effect_private_path = root / "effect-private.pem"
+            witness_private_path.write_bytes(witness_private)
+            witness_public_path.write_bytes(witness_public)
+            effect_private_path.write_bytes(effect_private)
+            witness_private_path.chmod(0o400)
+            effect_private_path.chmod(0o400)
+            witness_public_path.chmod(0o400)
+            database_path = root / "data" / "orders.sqlite3"
+
+            env = {
+                "GHOSTCAP_EFFECT_DB_PATH": str(database_path),
+                "GHOSTCAP_AUTH_WITNESS_PUBLIC_KEY_FILE": str(witness_public_path),
+                "GHOSTCAP_EFFECT_PRIVATE_KEY_FILE": str(effect_private_path),
+                "GHOSTCAP_AUTH_WITNESS_ID": "witness-production-test",
+                "GHOSTCAP_AUTH_WITNESS_KEY_ID": "witness-key-test",
+                "GHOSTCAP_EFFECT_DATABASE_ID": "orders-production-test",
+                "GHOSTCAP_EFFECT_ISSUER_ID": "orders-effect-test",
+                "GHOSTCAP_EFFECT_KEY_ID": "effect-key-test",
+                "GHOSTCAP_EFFECT_POLICY_SHA256": "a" * 64,
+                "GHOSTCAP_OIDC_ISSUER": "https://identity.example.test/",
+                "GHOSTCAP_OIDC_AUDIENCE": "ghostcap-effects",
+                "GHOSTCAP_OIDC_JWKS_URL": "https://identity.example.test/.well-known/jwks.json",
+            }
+            old_umask = os.umask(0)
+            os.umask(old_umask)
+            try:
+                with patch.dict(os.environ, env, clear=False):
+                    from ghostcap_v06.deployment_example import build_app_from_environment
+
+                    app = build_app_from_environment()
+                self.assertTrue(any(route.path == "/v1/effects/execute" for route in app.routes))
+                connection = sqlite3.connect(database_path)
+                try:
+                    tables = {
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        ).fetchall()
+                    }
+                finally:
+                    connection.close()
+                self.assertIn("orders", tables)
+                self.assertIn("ghostcap_effect_idempotency", tables)
+            finally:
+                os.umask(old_umask)
+
+
+if __name__ == "__main__":
+    unittest.main()
