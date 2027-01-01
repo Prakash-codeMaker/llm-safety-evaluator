@@ -566,7 +566,10 @@ class CloudTrailManagementEventObserverAdapter:
             return False
         if event.get("requestID") != expected_request_id:
             return False
-        if event.get("readOnly") not in (False, "false"):
+        read_only = event.get("readOnly")
+        # Do not use tuple membership here: in Python, 0 == False, so a
+        # malformed numeric value must not be accepted as a write event.
+        if read_only is not False and read_only != "false":
             return False
         if event.get("errorCode") not in (None, "") or event.get("errorMessage") not in (None, ""):
             return False
