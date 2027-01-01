@@ -738,7 +738,7 @@ class DynamoDBCloudTrailEvidenceStore:
                         "UpdateExpression": (
                             "SET #status = :closing, close_trace_sha256 = :trace, "
                             "close_trace_call_manifest_sha256 = :manifest, "
-                            "close_checkpoint_ids_json = :ids, closing_at = :closing_at"
+                            "close_checkpoint_ids_json = :ids"
                         ),
                         "ConditionExpression": "#status = :active",
                         "ExpressionAttributeNames": {"#status": "status"},
@@ -748,7 +748,6 @@ class DynamoDBCloudTrailEvidenceStore:
                             ":trace": trace_sha256,
                             ":manifest": trace_call_manifest_sha256,
                             ":ids": ids_json,
-                            ":closing_at": self._utc_now(),
                         },
                     }
                 }],
@@ -826,7 +825,9 @@ class DynamoDBCloudTrailEvidenceStore:
             return closure
         if closure["status"] != "anchoring":
             raise CloudTrailStoreError("DynamoDB run-close intent is not anchoring")
-        timestamp = self._utc_now()
+        timestamp = closure["receipt"].get("finalized_at")
+        if not isinstance(timestamp, str) or not timestamp:
+            raise CloudTrailStoreError("DynamoDB run-close receipt has no stable finalized_at timestamp")
         seed = canonical_json({
             "run_id": run_id,
             "trace_sha256": closure["trace_sha256"],
