@@ -32,6 +32,7 @@ _REQUIRED_TABLE_METHODS = ("get_item", "put_item", "update_item", "scan")
 _MAX_DYNAMODB_RUN_CLOSE_ITEM_BYTES = 350_000
 _MAX_DYNAMODB_ADMITTED_CALL_IDS = 800
 _MAX_DYNAMODB_CALL_ID_LENGTH = 128
+_CALL_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _CLAIM_IDENTITY_FIELDS = (
     "account_id",
     "region",
@@ -234,8 +235,7 @@ class DynamoDBCloudTrailEvidenceStore:
                 raise CloudTrailStoreError("DynamoDB admitted-call identity token is malformed")
             call_id, digest = token.rsplit("|", 1)
             if (
-                not call_id
-                or len(call_id) > _MAX_DYNAMODB_CALL_ID_LENGTH
+                not _CALL_ID_PATTERN.fullmatch(call_id)
                 or len(token) > _MAX_DYNAMODB_CALL_ID_LENGTH + 1 + 64
                 or call_id not in admitted_ids
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
@@ -484,6 +484,10 @@ class DynamoDBCloudTrailEvidenceStore:
         status=active. A pre-enrolled call may finish its checkpoint write after
         the run changes to closing; no new call ID can be enrolled then.
         """
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 256:
+            raise ValueError("run_id must be a non-empty identifier of at most 256 characters")
+        if not isinstance(call_id, str) or not _CALL_ID_PATTERN.fullmatch(call_id):
+            raise ValueError("call_id must contain 1-128 letters, digits, underscore, dot, colon or hyphen characters")
         call_key = self._call_key(run_id, call_id)
         if not isinstance(checkpoint_id, str) or not checkpoint_id.strip():
             raise ValueError("checkpoint_id must be a non-empty identifier")
@@ -942,6 +946,11 @@ class DynamoDBCloudTrailEvidenceStore:
             "close_trace_sha256": trace_sha256,
             "close_trace_call_manifest_sha256": trace_call_manifest_sha256,
         }
+        # Validate the pre-fence manifest before changing META to closing.
+        # Admission adds both String Set entries atomically; any structural
+        # corruption must fail without stranding an otherwise active run.
+        self._admitted_call_ids(run_item)
+        self._admitted_call_identity_hashes(run_item)
         run_status = run_item.get("status")
         if run_status == "active":
             try:
