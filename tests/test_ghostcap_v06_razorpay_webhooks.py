@@ -266,12 +266,28 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_previous_webhook_secret_remains_valid_during_rotation_window(self):
+        body = self.event_body()
+        raw = json.dumps(body, separators=(",", ":")).encode()
+        previous_secret = b"previous-webhook-secret"
+        handler = RazorpayRefundWebhookHandler(
+            database_path=self.database,
+            webhook_secret=(self.SECRET, previous_secret),
+        )
+        signature = hmac.new(previous_secret, raw, hashlib.sha256).hexdigest()
+        result = handler.handle(
+            raw_body=raw,
+            signature=signature,
+            event_id=self.EVENT_ID,
+        )
+        self.assertEqual(result.outcome, "APPLIED")
+
     def test_signature_is_over_exact_raw_bytes_not_reserialized_json(self):
         raw = (
             b'{ "entity" : "event", "event" : "refund.processed", '
             b'"payload" : {"refund":{"entity":{"id":"rfnd_TEST000001",'
             b'"entity":"refund","payment_id":"pay_TEST000001","amount":2500,'
-            b'"receipt":"refund-outbox-0001","status":"processed"}}}}'
+            b'"receipt":"refund-outbox-0001","currency":"INR","status":"processed"}}}}'
         )
         signature = hmac.new(self.SECRET, raw, hashlib.sha256).hexdigest()
         result = self.handler.handle(
