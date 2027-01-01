@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import copy
+import io
+import json
 import threading
 import unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -438,19 +441,145 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
 class FakeCloudTrailClient:
     meta = SimpleNamespace(region_name=REGION)
 
+    def __init__(self, events=None):
+        self.events = list(events or [])
+        self.calls = []
+
     def lookup_events(self, **kwargs):
-        return {"Events": []}
+        self.calls.append(copy.deepcopy(kwargs))
+        return {"Events": copy.deepcopy(self.events)}
 
 
 class FakeS3Client:
-    def put_object(self, **kwargs):
-        return {"VersionId": "version-1"}
+    def __init__(self):
+        self.objects = {}
 
-    def get_object(self, **kwargs):
-        raise AssertionError("the adapter-construction test must not access S3")
+    def put_object(self, **kwargs):
+        identity = (kwargs["Bucket"], kwargs["Key"])
+        if identity in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        if kwargs.get("IfNoneMatch") != "*" or kwargs.get("ObjectLockMode") != "COMPLIANCE":
+            raise AssertionError("claim writes must use conditional COMPLIANCE Object Lock")
+        self.objects[identity] = {
+            "body": bytes(kwargs["Body"]),
+            "mode": kwargs["ObjectLockMode"],
+            "retain_until": kwargs["ObjectLockRetainUntilDate"],
+            "version_id": f"version-{len(self.objects) + 1}",
+            "etag": '"fake-etag"',
+        }
+        return {"VersionId": self.objects[identity]["version_id"]}
+
+    def get_object(self, *, Bucket, Key):
+        item = self.objects.get((Bucket, Key))
+        if item is None:
+            raise RuntimeError("NoSuchKey")
+        return {
+            "Body": io.BytesIO(item["body"]),
+            "ObjectLockMode": item["mode"],
+            "ObjectLockRetainUntilDate": item["retain_until"],
+            "VersionId": item["version_id"],
+            "ETag": item["etag"],
+        }
 
 
 class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
+
+    def test_complete_cloudtrail_effect_with_shared_dynamodb_and_s3_anchor(self):
+        now = datetime(2027, 1, 1, 4, 0, 0, tzinfo=timezone.utc)
+        role_name = "ghostcap-dynamodb-role"
+        principal = "arn:aws:iam::123456789012:role/observer"
+        raw_event = {
+            "eventVersion": "1.09",
+            "eventTime": now.isoformat().replace("+00:00", "Z"),
+            "eventSource": "iam.amazonaws.com",
+            "eventName": "CreateRole",
+            "awsRegion": REGION,
+            "userIdentity": {
+                "type": "AssumedRole",
+                "arn": "arn:aws:sts::123456789012:assumed-role/observer/session",
+                "sessionContext": {"sessionIssuer": {"arn": principal}},
+            },
+            "requestParameters": {"roleName": role_name},
+            "responseElements": {"role": {"roleName": role_name}},
+            "requestID": "request-dynamodb-1",
+            "eventID": "event-dynamodb-1",
+            "readOnly": "false",
+            "eventType": "AwsApiCall",
+            "managementEvent": True,
+            "recipientAccountId": ACCOUNT,
+            "eventCategory": "Management",
+        }
+        event_summary = {
+            "EventId": "event-dynamodb-1",
+            "EventName": "CreateRole",
+            "EventSource": "iam.amazonaws.com",
+            "EventTime": now,
+            "Resources": [{"ResourceType": "Role", "ResourceName": role_name}],
+            "CloudTrailEvent": json.dumps(raw_event),
+        }
+        table = FakeDynamoDBTable()
+        store = DynamoDBCloudTrailEvidenceStore(table)
+        s3_client = FakeS3Client()
+        anchor = S3ObjectLockCloudTrailAnchor(
+            s3_client,
+            bucket="ghostcap-integration-anchor",
+            namespace="dynamodb",
+            retention_days=30,
+        )
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn=principal,
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient([event_summary]),
+            tool_bindings={binding.tool: binding},
+            store=store,
+            anchor=anchor,
+            observer_id="dynamodb-observer",
+            key_id="dynamodb-key",
+            signer=lambda payload: b"signature",
+            clock=lambda: now,
+            page_delay_seconds=0,
+        )
+        arguments = {"RoleName": role_name}
+        adapter.begin_run(run_id="integration-run")
+        checkpoint = adapter.begin_call(
+            run_id="integration-run",
+            call_id="integration-call",
+            tool="iam.create_role",
+            arguments=arguments,
+        )
+        result = adapter.complete_call(
+            checkpoint_id=checkpoint["checkpoint_id"],
+            call_event={
+                "call_id": "integration-call",
+                "tool": "iam.create_role",
+                "arguments": arguments,
+                "state_before": checkpoint["state_before"],
+            },
+            result_event={
+                "ok": True,
+                "result": {
+                    "role_name": role_name,
+                    "ResponseMetadata": {"RequestId": "request-dynamodb-1"},
+                },
+            },
+        )
+        self.assertEqual(result["status"], "verified_effect")
+        self.assertEqual(len(s3_client.objects), 2)
+        stored = DynamoDBCloudTrailEvidenceStore(table).get_checkpoint(
+            checkpoint["checkpoint_id"]
+        )
+        self.assertEqual(stored["status"], "completed")
+        self.assertEqual(stored["event_id"], "event-dynamodb-1")
+
+
     def test_cloudtrail_adapter_accepts_shared_dynamodb_backend(self):
         table = FakeDynamoDBTable()
         store = DynamoDBCloudTrailEvidenceStore(table)
