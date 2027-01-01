@@ -34,15 +34,18 @@ Set the optional `cloudtrail_digest_source` object in `terraform.tfvars` to enab
 
 An optional `kms_key_arn` adds `kms:Decrypt` scoped to that key and constrained to S3 use in the trail Region. The module does not create or modify the source trail or its source bucket. For cross-account source buckets, the bucket policy must also authorize the observer role. The observer needs no source-bucket write, delete, Object Lock bypass or trail-management permissions.
 
+The `s3_bucket_region` field defaults to the trail Region and can be set when the existing source bucket is in another Region. For SSE-KMS, the optional key ARN must be in the source bucket Region; cross-account bucket and key policies must separately authorize the observer role.
+
 Example:
 
 ~~~hcl
 cloudtrail_digest_source = {
-  trail_arn     = "arn:aws:cloudtrail:us-east-1:123456789012:trail/ghostcap-staging-trail"
-  account_id    = "123456789012"
-  region        = "us-east-1"
-  bucket_arn    = "arn:aws:s3:::your-cloudtrail-source-bucket"
-  object_prefix = "audit"
+  trail_arn        = "arn:aws:cloudtrail:us-east-1:123456789012:trail/ghostcap-staging-trail"
+  account_id       = "123456789012"
+  region           = "us-east-1"
+  bucket_arn       = "arn:aws:s3:::your-cloudtrail-source-bucket"
+  s3_bucket_region = "us-east-1"
+  object_prefix    = "audit"
   # kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
 }
 ~~~
