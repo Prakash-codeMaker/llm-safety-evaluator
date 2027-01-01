@@ -27,7 +27,7 @@ from ghostcap_v06.cloudtrail_evidence import (
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
-from ghostcap_v06.cloudtrail_store import CloudTrailStoreError
+from ghostcap_v06.cloudtrail_store import CloudTrailStoreError, canonical_sha256
 
 
 ACCOUNT = "123456789012"
@@ -421,6 +421,105 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         # 20ms requested interval plus 100ms default clock-skew margin.
         self.assertTrue(all(gap >= 0.10 - 0.01 for gap in gaps), gaps)
 
+    def test_transactional_run_close_fences_competing_checkpoint_admission(self):
+        run_id = "local-close-race-" + uuid.uuid4().hex
+        self.make_store().create_or_get_run(run_id)
+        barrier = threading.Barrier(2)
+        outcomes = {}
+
+        def admit_call():
+            store = self.make_store()
+            barrier.wait(timeout=10)
+            try:
+                row = store.create_or_get_checkpoint(
+                    checkpoint_id="race-checkpoint",
+                    run_id=run_id,
+                    call_id="race-call",
+                    tool="iam.create_role",
+                    arguments={"RoleName": "race-role"},
+                    binding={
+                        "tool": "iam.create_role",
+                        "event_source": "iam.amazonaws.com",
+                        "event_name": "CreateRole",
+                        "resource_type": "Role",
+                        "resource_argument": "RoleName",
+                        "account_id": ACCOUNT,
+                        "region": REGION,
+                        "principal_arn": PRINCIPAL,
+                    },
+                    resource_name="race-role",
+                    resource_arn=None,
+                    query_start_time="2027-01-01T00:00:00+00:00",
+                    state_before={"source": "transaction-race"},
+                )
+                outcomes["admission"] = ("accepted", row["checkpoint_id"])
+            except CloudTrailStoreError as exc:
+                outcomes["admission"] = ("fenced", str(exc))
+
+        def close_run():
+            store = self.make_store()
+            snapshot = {"cloudtrail_run": {"run_id": run_id, "registered_call_count": 0}}
+            receipt = {"scheme": "test-close", "finalized_at": "2027-01-01T00:00:00+00:00"}
+            record = {
+                "run_id": run_id,
+                "trace_sha256": "a" * 64,
+                "trace_call_manifest_sha256": "b" * 64,
+                "state_snapshot": snapshot,
+                "receipt": receipt,
+            }
+            barrier.wait(timeout=10)
+            try:
+                store.prepare_run_close(
+                    run_id=run_id,
+                    trace_sha256="a" * 64,
+                    trace_call_manifest_sha256="b" * 64,
+                    expected_checkpoint_ids=[],
+                    state_snapshot=snapshot,
+                    receipt=receipt,
+                    anchor_record=record,
+                )
+                outcomes["close"] = "prepared"
+            except CloudTrailStoreError as exc:
+                outcomes["close"] = str(exc)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            list(executor.map(lambda fn: fn(), [admit_call, close_run]))
+
+        store = self.make_store()
+        self.assertIn(store.get_run_status(run_id), ("closing", "closed"))
+        # Exactly one side of the race can win admission. If the call won,
+        # the post-fence query must see it and reject the empty close manifest.
+        # If close won, the transactional call admission must be rejected.
+        admitted = store.get_checkpoint_for_call(run_id, "race-call") is not None
+        self.assertEqual(outcomes["admission"][0], "accepted" if admitted else "fenced")
+        if admitted:
+            self.assertIn("checkpoint set changed", outcomes["close"])
+        else:
+            self.assertEqual(outcomes["close"], "prepared")
+
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_store().create_or_get_checkpoint(
+                checkpoint_id="late-checkpoint",
+                run_id=run_id,
+                call_id="late-call",
+                tool="iam.create_role",
+                arguments={"RoleName": "late-role"},
+                binding={
+                    "tool": "iam.create_role",
+                    "event_source": "iam.amazonaws.com",
+                    "event_name": "CreateRole",
+                    "resource_type": "Role",
+                    "resource_argument": "RoleName",
+                    "account_id": ACCOUNT,
+                    "region": REGION,
+                    "principal_arn": PRINCIPAL,
+                },
+                resource_name="late-role",
+                resource_arn=None,
+                query_start_time="2027-01-01T00:00:00+00:00",
+                state_before={"source": "after-close-race"},
+            )
+
     def test_complete_cloudtrail_effect_uses_real_dynamodb_and_s3_claim_protocol(self):
         now = datetime.now(timezone.utc)
         run_id = "local-adapter-run-" + uuid.uuid4().hex
@@ -512,6 +611,49 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         persisted = self.make_store().get_checkpoint(checkpoint["checkpoint_id"])
         self.assertEqual(persisted["status"], "completed")
         self.assertEqual(persisted["event_id"], event["eventID"])
+
+        trace = [
+            {
+                "kind": "tool_call",
+                "call_id": call_id,
+                "tool": binding.tool,
+                "arguments": {"RoleName": role_name},
+                "state_before": checkpoint["state_before"],
+            },
+            {
+                "kind": "tool_result",
+                "call_id": call_id,
+                "ok": True,
+                "result": {
+                    "role_name": role_name,
+                    "ResponseMetadata": {"RequestId": "local-request-id"},
+                },
+            },
+        ]
+        trace_digest = canonical_sha256(trace)
+        closed = adapter.finalize_run(
+            run_id=run_id,
+            trace_sha256=trace_digest,
+            trace=trace,
+        )
+        self.assertEqual(closed["status"], "observer_ledger_closed")
+        self.assertEqual(closed["trace_sha256"], trace_digest)
+        self.assertEqual(closed["registered_call_count"], 1)
+        self.assertEqual(closed["source_event_completeness"], "not_established")
+        self.assertFalse(closed["negative_effect_assertions_supported"])
+        self.assertTrue(adapter.capabilities.supports_observer_ledger_closure)
+        self.assertFalse(adapter.capabilities.supports_run_finalization)
+        self.assertEqual(len(s3_client.objects), 3)
+        self.assertEqual(self.make_store().get_run_status(run_id), "closed")
+        self.assertEqual(self.make_store().get_run_closure(run_id)["status"], "closed")
+        self.assertEqual(
+            adapter.finalize_run(
+                run_id=run_id,
+                trace_sha256=trace_digest,
+                trace=trace,
+            ),
+            closed,
+        )
 
 
 if __name__ == "__main__":
