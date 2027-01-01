@@ -213,7 +213,9 @@ class DynamoDBCloudTrailEvidenceStore:
                     request[field] = self._to_attribute_values(request[field])
             serialized.append({action: request})
 
-        token = __import__("hashlib").sha256(token_seed.encode("utf-8")).hexdigest()[:36]
+        token = __import__("hashlib").sha256(
+            f"{table_name}:{token_seed}".encode("utf-8")
+        ).hexdigest()[:36]
         for attempt in range(5):
             try:
                 transact(TransactItems=serialized, ClientRequestToken=token)
