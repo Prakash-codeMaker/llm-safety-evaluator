@@ -5,6 +5,7 @@ import copy
 import io
 import multiprocessing
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -154,6 +155,24 @@ def _process_claim_same_event(path, run_id, call_id, checkpoint_id, barrier, out
     except BaseException as exc:
         output.put(("error", call_id, type(exc).__name__, str(exc)))
 
+
+
+
+
+def _process_take_lookup_rate_slot(path, worker_id, interval, barrier, output):
+    try:
+        store = SQLiteCloudTrailEvidenceStore(path)
+        barrier.wait(timeout=20)
+        with store.lookup_rate_slot(
+            account_id=ACCOUNT,
+            region=REGION,
+            min_interval_seconds=interval,
+        ):
+            entered_at = time.monotonic()
+            output.put(("ok", worker_id, entered_at))
+            time.sleep(0.01)
+    except BaseException as exc:
+        output.put(("error", worker_id, type(exc).__name__, str(exc)))
 
 
 def make_claim(**updates):
@@ -313,6 +332,19 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
             self.store.get_checkpoint("parallel-checkpoint-2"),
         ]
         self.assertEqual(sum(item["status"] == "anchoring" for item in stored), 1)
+
+
+    def test_lookup_rate_limit_is_shared_between_processes(self):
+        interval = 0.06
+        args = [(self.path, worker_id, interval) for worker_id in range(5)]
+        results = self.run_processes(_process_take_lookup_rate_slot, args)
+        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 5)
+        entered_times = sorted(item[2] for item in results)
+        gaps = [
+            entered_times[index + 1] - entered_times[index]
+            for index in range(len(entered_times) - 1)
+        ]
+        self.assertTrue(all(gap >= interval - 0.015 for gap in gaps), gaps)
 
     def test_checkpoint_persists_across_store_restart(self):
         second = SQLiteCloudTrailEvidenceStore(self.path)
