@@ -288,21 +288,16 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         key = store._run_key(run_id)
         client.transact_write_items(
             TransactItems=[{
-                "ConditionCheck": {
+                "Update": {
                     "TableName": table.name,
                     "Key": {name: serializer.serialize(value) for name, value in key.items()},
-                    "ConditionExpression": "attribute_exists(PK)",
-                }
-            }],
-        )
-        client.transact_write_items(
-            TransactItems=[{
-                "ConditionCheck": {
-                    "TableName": table.name,
-                    "Key": {name: serializer.serialize(value) for name, value in key.items()},
+                    "UpdateExpression": "SET admission_token = :admission_token",
                     "ConditionExpression": "#status = :active",
                     "ExpressionAttributeNames": {"#status": "status"},
-                    "ExpressionAttributeValues": {":active": serializer.serialize("active")},
+                    "ExpressionAttributeValues": {
+                        ":active": serializer.serialize("active"),
+                        ":admission_token": serializer.serialize("probe-call"),
+                    },
                 }
             }],
         )
