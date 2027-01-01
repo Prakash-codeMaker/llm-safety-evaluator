@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from threading import Barrier
+from threading import Barrier, Lock
 
 import boto3
 from botocore.config import Config
@@ -113,6 +113,23 @@ class FailOnceRetentionRead:
 
     def __getattr__(self, name):
         return getattr(self.client, name)
+
+
+class CapturePreparedClaims:
+    """Capture prepared-claim inputs while delegating to the real DynamoDB store."""
+
+    def __init__(self, store, captured, lock):
+        self.store = store
+        self.captured = captured
+        self.lock = lock
+
+    def prepare_anchor_claim(self, **kwargs):
+        with self.lock:
+            self.captured.append(copy.deepcopy(kwargs))
+        return self.store.prepare_anchor_claim(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
 
 
 class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
@@ -503,20 +520,38 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
     def test_two_workers_completing_the_same_checkpoint_converge_on_one_claim(self):
         scenario = self.make_scenario()
         barrier = Barrier(2)
+        captured = []
+        capture_lock = Lock()
 
         def worker(_index):
             adapter = self.make_adapter(scenario)
+            adapter.store = CapturePreparedClaims(
+                adapter.store, captured, capture_lock
+            )
             barrier.wait(timeout=10)
             return self.complete(scenario, adapter=adapter)
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             outcomes = list(executor.map(worker, range(2)))
 
+        differing_fields = {}
+        if len(captured) == 2:
+            for field in (
+                "account_id", "region", "event_id", "event_sha256",
+                "request_id", "call_event_sha256", "result_event_sha256",
+                "anchor_record", "receipt", "result",
+            ):
+                left, right = captured[0].get(field), captured[1].get(field)
+                if left != right:
+                    differing_fields[field] = {"first": left, "second": right}
         statuses = [item["status"] for item in outcomes]
         self.assertEqual(
             statuses,
             ["verified_effect", "verified_effect"],
-            msg=f"concurrent worker outcomes: {outcomes!r}",
+            msg=(
+                f"concurrent worker outcomes: {outcomes!r}; "
+                f"prepared-claim differences: {differing_fields!r}"
+            ),
         )
         self.assertEqual(len(self.list_claims(scenario["namespace"])), 2)
         checkpoint = self.make_store().get_checkpoint(
