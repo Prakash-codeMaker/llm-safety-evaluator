@@ -86,6 +86,8 @@ The optional `CloudTrailDigestChainValidator` validates the AWS-signed digest ch
 
 AWS creates a digest containing the log files delivered during the preceding hour; the digest signature is stored in S3 object metadata, and the digest includes the previous digest's signature. The `digestStartTime` and `digestEndTime` fields refer to the time CloudTrail delivered log files, not the `eventTime` inside an API event. See the [AWS digest structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html), [custom validation algorithm](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-custom-validation.html), and [digest integrity overview](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html).
 
+The validator also checks the signing-key validity metadata returned by CloudTrail `ListPublicKeys`: for every digest in the chain, the matched fingerprint's validity interval must contain that digest's `digestEndTime`. Missing, malformed, reversed or conflicting key metadata fails closed. Different fingerprints may have overlapping validity windows; the digest's exact `digestPublicKeyFingerprint` selects the key. The returned report lists each signing-key fingerprint and its validated validity interval so reviewers can inspect which key windows were used.
+
 The validator is deliberately constrained:
 - It supports a single-Region, non-organization trail with log-file validation enabled and basic event selectors. Advanced event selectors are currently rejected rather than approximated.
 - Each required event source must be included for management write events by the configured selector set.
