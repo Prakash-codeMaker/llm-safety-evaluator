@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import io
+import multiprocessing
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -73,6 +74,86 @@ class FakeS3ObjectLockClient:
         if self.omit_lock_metadata:
             response.pop("ObjectLockMode")
         return response
+
+
+
+
+def _process_initialize_database(path, barrier, output, worker_id):
+    try:
+        barrier.wait(timeout=20)
+        store = SQLiteCloudTrailEvidenceStore(path)
+        store.create_or_get_run("multiprocess-startup")
+        store.create_or_get_checkpoint(
+            checkpoint_id=f"startup-checkpoint-{worker_id}",
+            run_id="multiprocess-startup",
+            call_id=f"startup-call-{worker_id}",
+            tool="iam.create_role",
+            arguments={"RoleName": f"role-{worker_id}"},
+            binding={"tool": "iam.create_role", "account_id": ACCOUNT, "region": REGION},
+            resource_name=f"role-{worker_id}",
+            resource_arn=None,
+            query_start_time="2027-01-01T00:00:00+00:00",
+            state_before={"worker": worker_id},
+        )
+        output.put(("ok", worker_id))
+    except BaseException as exc:
+        output.put(("error", worker_id, type(exc).__name__, str(exc)))
+
+
+def _process_create_same_checkpoint(path, barrier, output, worker_id):
+    try:
+        barrier.wait(timeout=20)
+        store = SQLiteCloudTrailEvidenceStore(path)
+        checkpoint = store.create_or_get_checkpoint(
+            checkpoint_id=f"candidate-checkpoint-{worker_id}",
+            run_id=RUN,
+            call_id=CALL,
+            tool="iam.create_role",
+            arguments={"RoleName": "test-role"},
+            binding={
+                "tool": "iam.create_role",
+                "event_source": "iam.amazonaws.com",
+                "event_name": "CreateRole",
+                "resource_type": "Role",
+                "resource_argument": "RoleName",
+                "account_id": ACCOUNT,
+                "region": REGION,
+                "principal_arn": "arn:aws:iam::123456789012:role/observer",
+            },
+            resource_name="test-role",
+            resource_arn=None,
+            query_start_time="2027-01-01T00:00:00+00:00",
+            state_before={"cloudtrail": {"query_start_time": "2027-01-01T00:00:00+00:00"}},
+        )
+        output.put(("ok", checkpoint["checkpoint_id"]))
+    except BaseException as exc:
+        output.put(("error", worker_id, type(exc).__name__, str(exc)))
+
+
+def _process_claim_same_event(path, barrier, output, run_id, call_id, checkpoint_id):
+    try:
+        barrier.wait(timeout=20)
+        store = SQLiteCloudTrailEvidenceStore(path)
+        record = make_claim(run_id=run_id, call_id=call_id)
+        store.prepare_anchor_claim(
+            checkpoint_id=checkpoint_id,
+            account_id=record["account_id"],
+            region=record["region"],
+            event_id=record["event_id"],
+            event_sha256=record["event_sha256"],
+            request_id=record["request_id"],
+            call_event_sha256=record["call_event_sha256"],
+            result_event_sha256=record["result_event_sha256"],
+            anchor_record=record,
+            receipt=record["receipt"],
+            result=record["result"],
+        )
+        output.put(("ok", call_id))
+    except CloudTrailStoreError as exc:
+        output.put(("conflict", call_id, str(exc)))
+    except BaseException as exc:
+        output.put(("error", call_id, type(exc).__name__, str(exc)))
+
 
 
 def make_claim(**updates):
@@ -146,6 +227,89 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
             receipt=record["receipt"],
             result=record["result"],
         )
+
+
+    def run_processes(self, target, worker_args):
+        method = "fork" if "fork" in multiprocessing.get_all_start_methods() else "spawn"
+        ctx = multiprocessing.get_context(method)
+        barrier = ctx.Barrier(len(worker_args))
+        output = ctx.Queue()
+        processes = [
+            ctx.Process(target=target, args=(*args, barrier, output))
+            for args in worker_args
+        ]
+        try:
+            for process in processes:
+                process.start()
+            results = [output.get(timeout=40) for _ in processes]
+            for process in processes:
+                process.join(timeout=20)
+            alive = [process for process in processes if process.is_alive()]
+            for process in alive:
+                process.terminate()
+                process.join(timeout=5)
+            if alive:
+                raise AssertionError("a CloudTrail store worker did not terminate")
+            failures = [process.exitcode for process in processes if process.exitcode != 0]
+            if failures:
+                raise AssertionError(f"CloudTrail store worker exit codes: {failures}")
+            return results
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+            output.close()
+
+    def test_simultaneous_first_start_creates_one_usable_database(self):
+        startup_path = Path(self.temp.name) / "simultaneous-start.sqlite3"
+        args = [(startup_path, worker_id) for worker_id in range(4)]
+        results = self.run_processes(
+            _process_initialize_database,
+            args,
+        )
+        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 4)
+        store = SQLiteCloudTrailEvidenceStore(startup_path)
+        for worker_id in range(4):
+            checkpoint = store.get_checkpoint_for_call(
+                "multiprocess-startup",
+                f"startup-call-{worker_id}",
+            )
+            self.assertIsNotNone(checkpoint)
+
+    def test_concurrent_processes_get_one_checkpoint_for_same_run_call(self):
+        args = [(self.path, worker_id) for worker_id in range(6)]
+        results = self.run_processes(_process_create_same_checkpoint, args)
+        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 6)
+        checkpoint_ids = {item[1] for item in results}
+        self.assertEqual(len(checkpoint_ids), 1)
+        self.assertIsNotNone(self.store.get_checkpoint_for_call(RUN, CALL))
+
+    def test_concurrent_processes_cannot_claim_same_cloudtrail_event_twice(self):
+        self.store.create_or_get_run("parallel-run-2")
+        self.store.create_or_get_checkpoint(
+            checkpoint_id="parallel-checkpoint-2",
+            run_id="parallel-run-2",
+            call_id="parallel-call-2",
+            tool="iam.create_role",
+            arguments=self.arguments,
+            binding=self.binding,
+            resource_name="test-role",
+            resource_arn=None,
+            query_start_time="2027-01-01T00:00:00+00:00",
+            state_before=self.state_before,
+        )
+        args = [
+            (self.path, RUN, CALL, "checkpoint-1"),
+            (self.path, "parallel-run-2", "parallel-call-2", "parallel-checkpoint-2"),
+        ]
+        results = self.run_processes(_process_claim_same_event, args)
+        self.assertCountEqual([item[0] for item in results], ["ok", "conflict"])
+        stored = [
+            self.store.get_checkpoint("checkpoint-1"),
+            self.store.get_checkpoint("parallel-checkpoint-2"),
+        ]
+        self.assertEqual(sum(item["status"] == "anchoring" for item in stored), 1)
 
     def test_checkpoint_persists_across_store_restart(self):
         second = SQLiteCloudTrailEvidenceStore(self.path)
