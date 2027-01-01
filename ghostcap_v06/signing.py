@@ -159,6 +159,8 @@ class AwsKmsEd25519Signer:
                 MessageType="RAW",
                 SigningAlgorithm=self._SIGNING_ALGORITHM,
             )
+            if response.get("KeyId") != self.key_id or response.get("SigningAlgorithm") != self._SIGNING_ALGORITHM:
+                raise SigningOperationError("AWS KMS response key or algorithm does not match the configured pin")
             signature = response.get("Signature")
             if type(signature) is not bytes or len(signature) != 64:
                 raise SigningOperationError("AWS KMS returned an invalid Ed25519 signature")
