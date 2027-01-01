@@ -223,6 +223,7 @@ class RazorpayRefundProvider:
         expected_payment_id: str,
         expected_amount: int,
         expected_receipt: str,
+        expected_currency: str | None,
     ) -> ProviderLookupResult:
         if type(refund) is not dict:
             return ProviderLookupResult("UNKNOWN")
@@ -230,8 +231,12 @@ class RazorpayRefundProvider:
         payment_id = refund.get("payment_id")
         amount = refund.get("amount")
         receipt = refund.get("receipt")
+        currency = refund.get("currency")
         if (
-            type(refund_id) is not str
+            type(currency) is not str
+            or not re.fullmatch(r"[A-Z]{3}", currency)
+            or (expected_currency is not None and currency != expected_currency)
+            or type(refund_id) is not str
             or not _REFUND_ID.fullmatch(refund_id)
             or type(payment_id) is not str
             or payment_id != expected_payment_id
@@ -341,6 +346,7 @@ class RazorpayRefundProvider:
             expected_payment_id=payment_id,
             expected_amount=amount,
             expected_receipt=idempotency_key,
+            expected_currency=self.expected_currency,
         )
         if mapped.status == "UNKNOWN" or not mapped.provider_reference:
             raise AmbiguousProviderOutcome("razorpay_refund_response_did_not_match_request")
@@ -382,6 +388,7 @@ class RazorpayRefundProvider:
                     expected_payment_id=payment_id,
                     expected_amount=amount,
                     expected_receipt=idempotency_key,
+                    expected_currency=self.expected_currency,
                 )
             if len(items) < 100:
                 return ProviderLookupResult("NOT_FOUND")
