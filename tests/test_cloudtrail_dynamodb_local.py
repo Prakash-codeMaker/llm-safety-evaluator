@@ -291,6 +291,15 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
                 "ConditionCheck": {
                     "TableName": table.name,
                     "Key": {name: serializer.serialize(value) for name, value in key.items()},
+                    "ConditionExpression": "attribute_exists(PK)",
+                }
+            }],
+        )
+        client.transact_write_items(
+            TransactItems=[{
+                "ConditionCheck": {
+                    "TableName": table.name,
+                    "Key": {name: serializer.serialize(value) for name, value in key.items()},
                     "ConditionExpression": "#status = :active",
                     "ExpressionAttributeNames": {"#status": "status"},
                     "ExpressionAttributeValues": {":active": serializer.serialize("active")},
