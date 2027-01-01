@@ -354,3 +354,15 @@ reference two-container deployment in deploy/compose. The deployment is
 experimental and must be adapted to the operator's real schema, identity
 provider, key management and ingress. It is not a production certification
 or a payment-provider integration.
+
+
+### External-provider execution and reconciliation
+
+A transactional outbox can be enqueued within SQLiteEffectTransaction so the
+local state change and provider work item commit or roll back together.
+ExternalEffectWorker dispatches through an operator-provided provider adapter
+using a stable generated outbox idempotency key, then reconciles ambiguous
+responses by querying the provider. No live payment-provider adapter is
+included because provider-specific idempotency and lookup semantics need to
+be verified against the actual provider contract. See the outbox section in
+docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md.
