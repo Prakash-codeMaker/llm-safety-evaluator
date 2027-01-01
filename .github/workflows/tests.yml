@@ -291,3 +291,36 @@ jobs:
         # merged but no patched PyPI release exists yet. The preceding guard
         # pins the exception to Pillow 13.0.0 and expires it on 2027-01-20.
         run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ghostcap_test
+          POSTGRES_USER: ghostcap
+          POSTGRES_PASSWORD: ghostcap_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ghostcap -d ghostcap_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GHOSTCAP_TEST_POSTGRES_DSN: postgresql://ghostcap:ghostcap_test_password@127.0.0.1:5432/ghostcap_test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL issuer dependencies
+        run: python -m pip install -r requirements-postgres-context-issuer.txt
+      - name: Install GHOSTCAP package
+        run: python -m pip install .
+      - name: Run live PostgreSQL context-issuer tests
+        run: python -m unittest discover -s tests -p "test_ghostcap_v06_postgres_live.py" -v
