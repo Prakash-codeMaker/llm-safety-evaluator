@@ -129,6 +129,7 @@ class FakeS3ObjectLockClient:
             "retain_until": kwargs["ObjectLockRetainUntilDate"],
             "version_id": f"version-{len(self.objects) + 1}",
             "etag": '"fake-etag"',
+            "last_modified": datetime.now(timezone.utc),
         }
         return {"VersionId": self.objects[identity]["version_id"]}
 
@@ -143,6 +144,7 @@ class FakeS3ObjectLockClient:
             "Body": io.BytesIO(body),
             "VersionId": item["version_id"],
             "ETag": item["etag"],
+            "LastModified": item["last_modified"],
         }
 
     def get_object_retention(self, *, Bucket, Key, VersionId=None):
