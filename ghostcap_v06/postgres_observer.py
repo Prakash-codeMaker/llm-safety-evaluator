@@ -32,6 +32,7 @@ from urllib.parse import urlparse
 
 from .provenance import create_effect_observer_receipt, create_run_finalization_receipt
 from .signing_service import RemoteEd25519SignerClient
+from .observer_protocol import AdapterCapabilities
 
 
 class ObserverError(RuntimeError):
@@ -1484,6 +1485,30 @@ def create_app(
 
 class PostgresObserverClient:
     """Small stdlib HTTP client for the separately deployed observer service."""
+
+    capabilities = AdapterCapabilities(
+        adapter_id="postgresql.orders",
+        adapter_version="0.1.0",
+        source_kind="database",
+        source_system="PostgreSQL",
+        effect_scopes=("public.orders.*",),
+        evidence_modes=("before_after_snapshot", "transactional_audit_log"),
+        consistency_model="postgresql_transactional_audit_clock_and_finalization_fence",
+        supports_per_call_observation=True,
+        supports_run_finalization=True,
+        supports_negative_effect_assertions=True,
+        supports_replay_protection=True,
+        completeness_basis=(
+            "trigger-maintained audit rows and a transaction-serialized audit-clock watermark",
+            "run finalization takes the same database lock and persists a durable run marker",
+            "authoritative before/after state is reconciled only inside public.orders.*",
+        ),
+        limitations=(
+            "coverage is limited to public.orders.* and the installed observer schema",
+            "database owners, trigger administrators and privileged out-of-scope writers remain trusted",
+            "this adapter does not observe payment-provider, email, queue or cloud side effects",
+        ),
+    )
 
     def __init__(self, base_url: str, bearer_token: str, *, timeout: float = 10.0) -> None:
         self.base_url = base_url.rstrip("/")
