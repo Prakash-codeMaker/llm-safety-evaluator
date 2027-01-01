@@ -194,16 +194,17 @@ Verify the receipt with the observer public key pinned out of band. A downstream
 
 ## Validation performed in repository CI
 
-At exact PR head 6925b479f3a5113e07f4da13a8e47a0df3042b58, GitHub Actions run [#53114271066](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53114271066) passed:
-- Python 3.10, 3.11 and 3.12. Each passed 12 observer-contract tests, 12 OpenInference tests, 11 MCP tests, 21 Stripe evidence/store tests, 36 CloudTrail adapter tests and 17 CloudTrail durable-store/Object Lock tests: 109 per version and 327 test executions overall.
-- Terraform anchor job: terraform fmt -check -recursive, terraform init -backend=false and terraform validate passed using Terraform CLI 1.17.3 and AWS provider 6.75.0.
+The exact code/test PR head 67f1071ec33c5c27f6c21cfee50a4e6e2221a49a passed GitHub Actions run [#53116381425](https://github.com/Prakash-codeMaker/llm-safety-evaluator/actions/runs/53116381425):
+- Python 3.10, 3.11 and 3.12 each passed 131 tests: 12 observer-contract, 12 OpenInference, 11 MCP, 21 Stripe evidence/store, 36 CloudTrail adapter, 21 SQLite durable-store/anchor/concurrency and 18 DynamoDB control-plane/integration tests. Total: 393 test executions.
+- Terraform anchor job: terraform fmt -check -recursive, terraform init -backend=false and terraform validate passed for the S3 Object Lock bucket, DynamoDB control-plane table and observer IAM policy using Terraform CLI 1.17.3 and AWS provider 6.75.0.
+- The DynamoDB tests use a thread-safe in-memory Table double. They exercise a full fake CloudTrail-to-DynamoDB-to-S3 evidence completion path, not a live AWS account.
 
-Terraform validation checks configuration syntax and internal consistency; it does not create resources or verify remote AWS account state and permissions. The S3 module has not been applied. There has been no AWS-account staging exercise, no AWS credentials supplied and no live AWS mutation. See the [CloudTrail observer runbook](https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/feat/general-purpose-verification-foundation/docs/CLOUDTRAIL_OBSERVER_RUNBOOK.md).
+Terraform validation checks configuration syntax and internal consistency; it does not create resources or verify remote AWS account state and permissions. Neither the S3 bucket nor DynamoDB table has been applied. There has been no AWS-account staging exercise, no AWS credentials supplied and no live AWS mutation.
 
 The external claim is limited to the exact account/Region/EventId and account/Region/run_id/call_id identities protected by the two Object Lock objects during their retention period. This is not a global monotonic manifest for the entire evidence database. The two object writes are not atomic; a crash between them is recoverable only by retrying the identical prepared claim. Run-wide completeness, finalization and negative-effect assertions remain UNKNOWN.
 ## Crash recovery and replay behavior
 
-The SQLite checkpoint is written before the external S3 claim starts. The sequence is:
+The configured durable checkpoint store (SQLite for a single host or DynamoDB for shared multi-host operation) is written before the external S3 claim starts. The sequence is:
 1. persist the complete call/result hashes, signed receipt and canonical anchor record as an anchoring checkpoint;
 2. create the event-key S3 object with If-None-Match: * and COMPLIANCE retention;
 3. create the run/call-key S3 object with If-None-Match: * and COMPLIANCE retention;
@@ -214,9 +215,9 @@ A process crash after step 1 or between steps 2 and 3 leaves the checkpoint in a
 
 The two S3 object writes are not one cross-object atomic transaction. A crash after the first write leaves a partial immutable reservation; an identical retry completes the second write. A conflicting or mismatched claim fails closed and may leave a reservation that blocks other claims until retention expires. This trades some availability for protection against silent re-use.
 
-If the local SQLite database is restored from an older backup, the external event and call keys remain in the Object Lock bucket during retention. Replaying the exact original record is idempotent; trying to assign the old event to another call or the old run/call to a different event conflicts with the immutable anchor.
+If the local SQLite database is restored from an older backup or DynamoDB checkpoint items are recovered from an older point-in-time restore, the external event and call keys remain in the Object Lock bucket during retention. Replaying the exact original record is idempotent; trying to assign the old event to another call or the old run/call to a different event conflicts with the immutable anchor.
 
-This is claim-level rollback resistance, not a global monotonic manifest proving that an entire SQLite database has never been rolled back. Protect and back up the SQLite file as well. Use a SQLite-consistent backup method; do not copy only the main database while its WAL is active.
+This is claim-level rollback resistance, not a global monotonic manifest proving that an entire SQLite database has never been rolled back. For SQLite, protect and back up the database with a SQLite-consistent backup method; do not copy only the main database while its WAL is active. For DynamoDB, keep point-in-time recovery enabled and scope administrative restore/delete access separately from the observer role.
 
 ## Required staging and adversarial checks
 
