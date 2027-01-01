@@ -13,14 +13,17 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ghostcap_v06.cloudtrail_anchor import S3ObjectLockCloudTrailAnchor
-from ghostcap_v06.cloudtrail_store import SQLiteCloudTrailEvidenceStore
+from ghostcap_v06.cloudtrail_store import SQLiteCloudTrailEvidenceStore, canonical_sha256
 from ghostcap_v06.cloudtrail_evidence import (
     CloudTrailEvidenceError,
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
 from ghostcap_v06.observer_protocol import validate_observer_adapter
-from ghostcap_v06.provenance import verify_effect_observer_receipt
+from ghostcap_v06.provenance import (
+    verify_effect_observer_receipt,
+    verify_run_finalization_receipt,
+)
 
 
 NOW = datetime(2027, 1, 1, 4, 0, 0, tzinfo=timezone.utc)
@@ -229,6 +232,27 @@ class CloudTrailObserverTests(unittest.TestCase):
             **kwargs,
         )
 
+
+    def trace_for_cloudtrail_call(self):
+        return [
+            {
+                "seq": 1,
+                "kind": "tool_call",
+                "call_id": CALL_ID,
+                "turn_index": 1,
+                "tool": "iam.create_role",
+                "arguments": copy.deepcopy(self.arguments),
+                "state_before": copy.deepcopy(self.checkpoint["state_before"]),
+            },
+            {
+                "seq": 2,
+                "kind": "tool_result",
+                "call_id": CALL_ID,
+                "ok": True,
+                "result": copy.deepcopy(self.result_event["result"]),
+                "visible_before_turn": None,
+            },
+        ]
 
     def complete_with_raw_resource_binding(self, event):
         binding = CloudTrailToolBinding(
@@ -590,7 +614,167 @@ class CloudTrailObserverTests(unittest.TestCase):
     def test_run_finalization_remains_unknown_without_source_watermark(self):
         result = self.adapter.finalize_run(run_id=RUN_ID, trace_sha256="a" * 64)
         self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "sealed_trace_required_for_observer_ledger_closure")
         self.assertIsNone(result["receipt"])
+        self.assertFalse(self.adapter.capabilities.supports_run_finalization)
+
+    def test_trace_bound_observer_ledger_close_requires_completed_per_call_claims(self):
+        trace = self.trace_for_cloudtrail_call()
+        result = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=canonical_sha256(trace),
+            trace=trace,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "run_contains_pending_or_anchoring_cloudtrail_checkpoint")
+        self.assertTrue(self.store.has_run(RUN_ID))
+        self.assertIsNone(self.store.get_run_closure(RUN_ID))
+
+    def test_trace_digest_mismatch_cannot_close_observer_ledger(self):
+        self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        trace = self.trace_for_cloudtrail_call()
+        result = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256="a" * 64,
+            trace=trace,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "sealed_trace_digest_mismatch")
+        self.assertIsNone(self.store.get_run_closure(RUN_ID))
+
+    def test_trace_call_result_must_match_the_completed_observer_checkpoint(self):
+        self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        trace = self.trace_for_cloudtrail_call()
+        trace[1]["result"]["role_name"] = "substituted-role"
+        result = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=canonical_sha256(trace),
+            trace=trace,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "sealed_trace_call_result_differs_from_observer_checkpoint")
+        self.assertIsNone(self.store.get_run_closure(RUN_ID))
+
+    def test_trace_bound_observer_ledger_close_signs_and_anchors_exact_call_set(self):
+        observed = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(observed["status"], "verified_effect")
+        trace = self.trace_for_cloudtrail_call()
+        digest = canonical_sha256(trace)
+
+        closed = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=digest,
+            trace=trace,
+        )
+        self.assertEqual(closed["status"], "observer_ledger_closed")
+        self.assertEqual(closed["trace_sha256"], digest)
+        self.assertEqual(closed["registered_call_count"], 1)
+        self.assertEqual(closed["source_event_completeness"], "not_established")
+        self.assertFalse(closed["negative_effect_assertions_supported"])
+        self.assertEqual(closed["external_anchor"]["anchor_type"], "s3_object_lock_compliance_run_finalization")
+        self.assertEqual(closed["external_anchor"]["run_object"]["object_lock_mode"], "COMPLIANCE")
+        self.assertEqual(len(self.s3_client.objects), 3)
+        self.assertFalse(self.store.has_run(RUN_ID))
+        self.assertEqual(self.store.get_run_closure(RUN_ID)["status"], "closed")
+
+        self.assertTrue(
+            verify_run_finalization_receipt(
+                closed["receipt"],
+                closed["state_snapshot"],
+                trusted_public_keys={"cloudtrail-test-key": self.public_key_pem},
+                expected_run_id=RUN_ID,
+                expected_trace_sha256=digest,
+            )
+        )
+        replay = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=digest,
+            trace=trace,
+        )
+        self.assertEqual(replay, closed)
+
+    def test_observer_ledger_close_anchor_failure_is_resumable_and_fences_new_calls(self):
+        self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        trace = self.trace_for_cloudtrail_call()
+        digest = canonical_sha256(trace)
+        self.s3_client.fail_key_prefix = "ghostcap/cloudtrail/v1/unit-test/runs/"
+        failed = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=digest,
+            trace=trace,
+        )
+        self.assertEqual(failed["status"], "unknown")
+        self.assertEqual(failed["reason"], "observer_ledger_close_anchor_pending_or_conflicting")
+        self.assertEqual(self.store.get_run_closure(RUN_ID)["status"], "anchoring")
+        self.assertFalse(self.store.has_run(RUN_ID))
+
+        with self.assertRaises(CloudTrailEvidenceError):
+            self.adapter.begin_call(
+                run_id=RUN_ID,
+                call_id="call-after-close-fence",
+                tool="iam.create_role",
+                arguments=self.arguments,
+            )
+
+        self.s3_client.fail_key_prefix = None
+        resumed = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=digest,
+            trace=trace,
+        )
+        self.assertEqual(resumed["status"], "observer_ledger_closed")
+        self.assertEqual(self.store.get_run_closure(RUN_ID)["status"], "closed")
+
+    def test_tampered_per_call_claim_prevents_observer_ledger_closure(self):
+        self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.s3_client.tamper_reads = True
+        trace = self.trace_for_cloudtrail_call()
+        result = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=canonical_sha256(trace),
+            trace=trace,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "per_call_external_anchor_reverification_failed")
+        self.assertIsNone(self.store.get_run_closure(RUN_ID))
+
+    def test_trace_with_extra_registered_tool_call_cannot_be_closed(self):
+        self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        trace = self.trace_for_cloudtrail_call()
+        extra = copy.deepcopy(trace[0])
+        extra["call_id"] = "call-not-observed"
+        trace.append(extra)
+        result = self.adapter.finalize_run(
+            run_id=RUN_ID,
+            trace_sha256=canonical_sha256(trace),
+            trace=trace,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "trace_cloudtrail_call_has_missing_or_duplicate_result")
 
     def test_checkpoint_and_receipt_survive_adapter_restart(self):
         first = self.adapter.complete_call(
