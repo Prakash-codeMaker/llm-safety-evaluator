@@ -820,6 +820,32 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
                 arguments={"RoleName": "late-role"},
             )
 
+    def test_admitted_call_counter_must_match_durable_string_set(self):
+        key = self.store._run_key(RUN)
+        self.table.items[self.table._key(key)]["admitted_call_ids"] = {"call-a"}
+        self.table.items[self.table._key(key)]["admission_count"] = 2
+        with self.assertRaisesRegex(CloudTrailStoreError, "count does not match"):
+            self.store.is_call_admitted(RUN, "call-a")
+
+    def test_oversized_checkpoint_is_rejected_before_call_admission(self):
+        oversized = {"RoleName": "x" * 360_000}
+        with self.assertRaisesRegex(CloudTrailStoreError, "item-size limit"):
+            self.store.create_or_get_checkpoint(
+                checkpoint_id="oversized-checkpoint",
+                run_id=RUN,
+                call_id="oversized-call",
+                tool="iam.create_role",
+                arguments=oversized,
+                binding=self.binding,
+                resource_name="x",
+                resource_arn=None,
+                query_start_time="2027-01-01T00:00:00+00:00",
+                state_before=self.state_before,
+            )
+        run_item = self.store._get(self.store._run_key(RUN))
+        self.assertNotIn("oversized-call", run_item.get("admitted_call_ids", set()))
+        self.assertEqual(run_item.get("admission_count", 0), 0)
+
     def test_pre_admitted_call_can_finish_checkpoint_after_close_fence(self):
         run_id = "pre-admitted-close-resume"
         call_id = "pre-admitted-call"
