@@ -123,6 +123,7 @@ class S3ObjectLockCloudTrailAnchor:
         return event_key, call_key
 
     def _read_locked_object(self, key: str) -> dict[str, Any]:
+        body_stream = None
         try:
             response = self.client.get_object(Bucket=self.bucket, Key=key)
             body_stream = response.get("Body")
@@ -133,6 +134,17 @@ class S3ObjectLockCloudTrailAnchor:
             raise
         except Exception as exc:
             raise CloudTrailAnchorError("external S3 anchor object could not be read") from exc
+        finally:
+            # boto3 returns a streaming HTTP body. Always release its
+            # connection, including when validation or the bounded read fails.
+            close = getattr(body_stream, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    # Closing is best-effort cleanup and must not hide the
+                    # original read/validation outcome.
+                    pass
 
         if not isinstance(raw, bytes) or not raw or len(raw) > self.max_claim_bytes:
             raise CloudTrailAnchorError("external S3 anchor object has an invalid size")
