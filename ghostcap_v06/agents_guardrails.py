@@ -151,6 +151,7 @@ class OpenAIAgentsToolGuardrails:
         self._events: list[dict[str, Any]] = []
         self._errors: list[dict[str, str]] = []
         self._pending: dict[tuple[int, str], dict[str, Any]] = {}
+        self._failed_output_keys: set[tuple[int, str]] = set()
         self._lock = threading.RLock()
 
         # Use SDK-provided guardrail objects, not hand-wrapped tool functions.
@@ -289,6 +290,105 @@ class OpenAIAgentsToolGuardrails:
             self._record_error(tool, "input_guardrail", exc)
             return self._tripwire(reason_code="authorization_unavailable")
 
+    async def _record_handler_failure(self, context: Any, error: BaseException) -> None:
+        """Persist a sanitized failed outcome from the SDK failure callback."""
+        call_id = getattr(context, "tool_call_id", None) if context is not None else None
+        tool = getattr(context, "qualified_tool_name", None) if context is not None else None
+        if type(tool) is not str or not tool:
+            tool = getattr(context, "tool_name", "<invalid>") if context is not None else "<invalid>"
+        if not isinstance(call_id, str) or not call_id:
+            self._record_error(str(tool), "failure_error_function", ValueError("tool call identity is unavailable"))
+            return
+
+        key = (id(context), call_id)
+        with self._lock:
+            pending = self._pending.pop(key, None)
+        if pending is None:
+            self._record_error(str(tool), "failure_error_function", LookupError("input evidence is unavailable"))
+            return
+
+        identity = pending["identity"]
+        tool = pending["tool"]
+        arguments = pending["arguments"]
+        before = pending["before"]
+        after = await self._snapshot(identity, tool, arguments, "after_failure")
+        # Never persist exception text, stack traces, request bodies or secrets.
+        result = {
+            "outcome": "exception",
+            "error_type": type(error).__name__,
+        }
+
+        effects = None
+        if self._effect_observer is not None:
+            try:
+                observed = await _invoke(
+                    self._effect_observer,
+                    identity,
+                    tool,
+                    copy.deepcopy(arguments),
+                    copy.deepcopy(before),
+                    copy.deepcopy(after),
+                    copy.deepcopy(result),
+                )
+                if observed is not None:
+                    if not isinstance(observed, list) or any(
+                        not isinstance(item, dict)
+                        or type(item.get("path")) is not str
+                        or not item["path"]
+                        for item in observed
+                    ):
+                        raise ValueError("effect_observer must return None or effect objects with paths")
+                    effects = copy.deepcopy(observed)
+            except Exception as exc:
+                self._record_error(tool, "failure_effect_observer", exc)
+
+        receipt = None
+        if (
+            effects is not None
+            and before is not None
+            and after is not None
+            and self._effect_attestation_key is not None
+        ):
+            try:
+                receipt = create_effect_attestation(
+                    self._effect_attestation_key,
+                    call_id=pending["trace_call_id"],
+                    tool=tool,
+                    arguments=arguments,
+                    ok=False,
+                    result=result,
+                    effects=effects,
+                    state_before=before,
+                    state_after=after,
+                )
+            except Exception as exc:
+                self._record_error(tool, "failure_effect_attestation", exc)
+
+        try:
+            self.recorder.record_tool_result(
+                pending["trace_call_id"],
+                ok=False,
+                result=result,
+                **({"effects": effects} if effects is not None else {}),
+                **({"effect_attestation": receipt} if receipt is not None else {}),
+            )
+        except Exception as exc:
+            self._record_error(tool, "failure_trace_result_recording", exc)
+        finally:
+            # The SDK may pass the same handled-error string through its output
+            # guardrail. Suppress only that expected second observation.
+            with self._lock:
+                self._failed_output_keys.add(key)
+
+    async def failure_error_function(self, context: Any, error: Exception) -> str:
+        """SDK failure_error_function that records a failed result and redacts details.
+
+        Attach this callback to each decorated FunctionTool. The SDK calls it
+        when the handler raises; its returned message is safe for model context.
+        """
+        await self._record_handler_failure(context, error)
+        return "Tool execution failed. GHOSTCAP recorded an unsuccessful outcome."
+
     async def _on_output(self, data: Any) -> Any:
         context = self._context(data)
         call_id = getattr(context, "tool_call_id", None) if context is not None else None
@@ -299,6 +399,13 @@ class OpenAIAgentsToolGuardrails:
             with self._lock:
                 pending = self._pending.pop(key, None)
         if pending is None:
+            failed_output = False
+            if key is not None:
+                with self._lock:
+                    failed_output = key in self._failed_output_keys
+                    self._failed_output_keys.discard(key)
+            if failed_output:
+                return self._output_type.allow(output_info={"evidence": "failed_result_recorded"})
             self._record_error(str(tool), "output_guardrail", LookupError("input evidence is unavailable"))
             # The tool has already executed; never pretend this can undo it or
             # conceal its result. Mark the missing evidence and let the host
