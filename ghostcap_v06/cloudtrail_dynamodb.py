@@ -210,7 +210,16 @@ class DynamoDBCloudTrailEvidenceStore:
             request["TableName"] = table_name
             for field in ("Key", "Item", "ExpressionAttributeValues"):
                 if field in request:
-                    request[field] = self._to_attribute_values(request[field])
+                    values = request[field]
+                    # Omit absent optional attributes instead of emitting NULL.
+                    # DynamoDB Local has stricter attribute-value validation
+                    # around NULL values in transaction items.
+                    if field == "Item":
+                        values = {
+                            key: value for key, value in values.items()
+                            if value is not None
+                        }
+                    request[field] = self._to_attribute_values(values)
             serialized.append({action: request})
 
         token = __import__("hashlib").sha256(
@@ -240,7 +249,11 @@ class DynamoDBCloudTrailEvidenceStore:
                 if has_transaction_conflict and attempt < 4:
                     time.sleep(0.02 * (2 ** attempt))
                     continue
-                raise CloudTrailStoreError("DynamoDB transactional write failed") from exc
+                error_message = error.get("Message") if isinstance(error, Mapping) else None
+                diagnostic = f": {error_message}" if isinstance(error_message, str) and error_message else ""
+                raise CloudTrailStoreError(
+                    f"DynamoDB transactional write failed{diagnostic}"
+                ) from exc
 
     @staticmethod
     def _run_close_row(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
