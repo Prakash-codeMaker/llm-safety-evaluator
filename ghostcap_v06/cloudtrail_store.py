@@ -558,7 +558,9 @@ class SQLiteCloudTrailEvidenceStore:
             raise CloudTrailStoreError("shared CloudTrail rate-limit coordination failed") from exc
 
         try:
-            yield
+            # Expose the reserved slot timestamp so callers and tests can
+            # reason about pacing without measuring scheduler entry latency.
+            yield actual_start
         finally:
             release_lock()
 
