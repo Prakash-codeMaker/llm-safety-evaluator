@@ -173,3 +173,18 @@ __all__.extend([
     "enqueue_external_effect",
     "install_external_effect_outbox_schema",
 ])
+
+from .sqlite_effect_store import SQLiteEffectTransaction, SQLiteEffectCursor
+from .external_effects import (
+    ExternalEffectOutboxError,
+    ExternalEffectProvider,
+    SQLITE_EXTERNAL_EFFECT_OUTBOX_DDL,
+)
+
+__all__.extend([
+    "SQLiteEffectTransaction",
+    "SQLiteEffectCursor",
+    "ExternalEffectOutboxError",
+    "ExternalEffectProvider",
+    "SQLITE_EXTERNAL_EFFECT_OUTBOX_DDL",
+])
