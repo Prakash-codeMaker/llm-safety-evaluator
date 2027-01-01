@@ -46,3 +46,39 @@ variable "control_plane_table_name" {
     error_message = "control_plane_table_name must be 3-255 characters and contain only letters, digits, dot, underscore or hyphen."
   }
 }
+
+
+variable "cloudtrail_digest_source" {
+  description = "Optional, read-only source trail configuration for validating CloudTrail signed digest chains."
+  type = object({
+    trail_arn     = string
+    account_id    = string
+    region        = string
+    bucket_arn    = string
+    object_prefix = optional(string, "")
+    kms_key_arn   = optional(string)
+  })
+  default = null
+
+  validation {
+    condition = var.cloudtrail_digest_source == null || (
+      can(regex("^[0-9]{12}$", var.cloudtrail_digest_source.account_id)) &&
+      can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", var.cloudtrail_digest_source.region)) &&
+      can(regex(
+        "^arn:[^:]+:cloudtrail:${var.cloudtrail_digest_source.region}:${var.cloudtrail_digest_source.account_id}:trail/.+$",
+        var.cloudtrail_digest_source.trail_arn
+      )) &&
+      can(regex("^arn:[^:]+:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.cloudtrail_digest_source.bucket_arn)) &&
+      !startswith(var.cloudtrail_digest_source.object_prefix, "/") &&
+      !strcontains(var.cloudtrail_digest_source.object_prefix, "..") &&
+      (
+        var.cloudtrail_digest_source.kms_key_arn == null ||
+        can(regex(
+          "^arn:[^:]+:kms:${var.cloudtrail_digest_source.region}:${var.cloudtrail_digest_source.account_id}:key/[A-Fa-f0-9-]+$",
+          var.cloudtrail_digest_source.kms_key_arn
+        ))
+      )
+    )
+    error_message = "cloudtrail_digest_source must contain a matching trail ARN, 12-digit account, Region, S3 bucket ARN, safe optional prefix, and an optional KMS key ARN in the same account/Region."
+  }
+}
