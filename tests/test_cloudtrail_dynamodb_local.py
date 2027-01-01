@@ -320,8 +320,6 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
                 "account_id": ACCOUNT,
                 "region": REGION,
                 "principal_arn": PRINCIPAL,
-                "resource_arn_argument": None,
-                "raw_resource_type": None,
             },
             resource_name="manifest-role",
             resource_arn=None,
@@ -676,7 +674,7 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             principal_arn=PRINCIPAL,
         )
         adapter = CloudTrailManagementEventObserverAdapter(
-            FakeCloudTrailClient(),
+            FakeCloudTrailClient(None),
             tool_bindings={binding.tool: binding},
             store=store,
             anchor=S3ObjectLockCloudTrailAnchor(
