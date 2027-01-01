@@ -307,6 +307,38 @@ class DynamoDBCloudTrailEvidenceStore:
         checkpoint = self.get_checkpoint(checkpoint_id)
         if checkpoint is None:
             raise CloudTrailStoreError("durable CloudTrail checkpoint does not exist")
+
+        # Another worker may finish the external anchor after this caller reads
+        # the original pending checkpoint. Treat an identical prepared claim as
+        # the winner's durable result; a completed checkpoint's result_json has
+        # legitimately gained external_anchor and therefore differs from the
+        # pre-anchor result passed by this slower worker.
+        identity_fields = {
+            "account_id": account_id,
+            "region": region,
+            "event_id": event_id,
+            "event_sha256": event_sha256,
+            "request_id": request_id,
+            "call_event_sha256": call_event_sha256,
+            "result_event_sha256": result_event_sha256,
+        }
+        if checkpoint["status"] in ("anchoring", "completed"):
+            if any(checkpoint.get(key) != value for key, value in identity_fields.items()):
+                raise CloudTrailStoreError(
+                    "CloudTrail checkpoint replay differs from its prepared anchor claim"
+                )
+            if checkpoint.get("anchor_record") != anchor_record or checkpoint.get("receipt") != receipt:
+                raise CloudTrailStoreError(
+                    "CloudTrail checkpoint replay differs from its prepared anchor claim"
+                )
+            if checkpoint["status"] == "anchoring" and checkpoint.get("result") != result:
+                raise CloudTrailStoreError(
+                    "CloudTrail checkpoint replay differs from its prepared anchor claim"
+                )
+            return checkpoint
+        if checkpoint["status"] != "pending":
+            raise CloudTrailStoreError("CloudTrail checkpoint is not pending")
+
         event_key = self._event_key(account_id, region, event_id)
         event_claim = {
             **event_key,
@@ -383,11 +415,25 @@ class DynamoDBCloudTrailEvidenceStore:
             )
             if updated_item is None or updated_item.get("status") not in ("anchoring", "completed"):
                 raise CloudTrailStoreError("CloudTrail checkpoint is not pending") from exc
-            if any(updated_item.get(key) != value for key, value in fields.items()):
+            updated = self._checkpoint_row(updated_item)
+            if updated is None or any(
+                updated.get(key) != value for key, value in identity_fields.items()
+            ):
                 raise CloudTrailStoreError(
                     "CloudTrail checkpoint replay differs from its prepared anchor claim"
                 ) from exc
-            return self._checkpoint_row(updated_item)
+            if (
+                updated.get("anchor_record") != anchor_record
+                or updated.get("receipt") != receipt
+                or (
+                    updated.get("status") == "anchoring"
+                    and updated.get("result") != result
+                )
+            ):
+                raise CloudTrailStoreError(
+                    "CloudTrail checkpoint replay differs from its prepared anchor claim"
+                ) from exc
+            return updated
 
         prepared = self.get_checkpoint(checkpoint_id)
         if prepared is None or prepared.get("status") != "anchoring":
