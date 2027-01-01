@@ -34,3 +34,15 @@ variable "object_lock_retention_days" {
     error_message = "object_lock_retention_days must be a whole number from 1 through 36500."
   }
 }
+
+
+variable "control_plane_table_name" {
+  description = "Regional DynamoDB table for shared CloudTrail checkpoints and account/Region rate reservations."
+  type        = string
+  default     = "ghostcap-cloudtrail-control"
+
+  validation {
+    condition     = length(var.control_plane_table_name) >= 3 && length(var.control_plane_table_name) <= 255 && can(regex("^[A-Za-z0-9_.-]+$", var.control_plane_table_name))
+    error_message = "control_plane_table_name must be 3-255 characters and contain only letters, digits, dot, underscore or hyphen."
+  }
+}
