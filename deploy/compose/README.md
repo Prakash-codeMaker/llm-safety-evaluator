@@ -97,10 +97,18 @@ before using it for real business actions.
 
 ## Razorpay refund worker
 
-The stack includes a separate external-effect worker. It shares only the
-effect database volume with the effect service and receives only two
-Razorpay API credential files. It does not receive the effect signing key,
-witness signing key, OIDC tokens or witness bearer token.
+The external-effect worker is deliberately opt-in and is not started by the
+default Compose stack. It is assigned the `razorpay-worker` Compose profile
+because enabling it can submit real refund requests when live credentials are
+mounted and eligible outbox rows exist.
+
+Start the core reference stack without payment dispatch:
+
+    docker compose --env-file .env -f compose.yaml up --build -d
+
+The worker shares only the effect database volume with the effect service and
+receives only two Razorpay API credential files. It does not receive the
+effect signing key, witness signing key, OIDC tokens or witness bearer token.
 
 Provision these deployment-only files in deploy/compose/secrets:
 - razorpay-key-id — Razorpay API key ID.
@@ -110,6 +118,18 @@ Use Razorpay Test Mode credentials first. The worker requires the files to be
 readable by UID 10001 and not group/world-readable; the startup guard rejects
 unsafe permissions. Do not copy live credentials into .env, logs, source
 control or the agent runtime.
+
+Only after validating the policy, order data, provider credentials and
+reconciliation procedures, explicitly start the worker profile:
+
+    docker compose --profile razorpay-worker --env-file .env -f compose.yaml up --build -d external-effect-worker
+
+To stop dispatch while leaving the reference services available:
+
+    docker compose --profile razorpay-worker --env-file .env -f compose.yaml stop external-effect-worker
+
+Do not enable this profile with production credentials until a monitored
+Razorpay Test Mode run has been completed and independently reviewed.
 
 The operation uses Razorpay's normal-refund endpoint and the outbox-generated
 stable ID as both the X-Refund-Idempotency header and refund receipt reference.
@@ -215,7 +235,9 @@ workload identity (for example, a cloud task/pod/instance role).
 For external business APIs, use ghostcap_v06/external_effects.py. Enqueue the
 provider request through the active SQLiteEffectTransaction; that writes the
 outbox row in the same commit as the local effect. A separately scheduled
-ExternalEffectWorker then calls an operator-supplied provider adapter using
+ExternalEffectWorker then calls the configured provider adapter using
 the stable outbox_id as the provider's idempotency key. Ambiguous outcomes are
 reconciled by provider lookup; only a confirmed NOT_FOUND can be retried.
-This repository does not include a live payment-provider adapter or keys.
+The repository includes a Razorpay normal-refund adapter, but no Razorpay
+credentials and no live Test Mode or production API call have been used.
+Other providers need their own independently tested adapters.
