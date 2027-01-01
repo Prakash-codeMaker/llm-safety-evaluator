@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from ghostcap_v06.cloudtrail_anchor import S3ObjectLockCloudTrailAnchor
 from ghostcap_v06.cloudtrail_dynamodb import DynamoDBCloudTrailEvidenceStore
 from ghostcap_v06.cloudtrail_evidence import (
+    CloudTrailEvidenceError,
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
@@ -767,7 +768,7 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
         self.assertEqual(store.get_run_closure(run_id)["status"], "closed")
         self.assertFalse(store.has_run(run_id))
 
-        with self.assertRaises(CloudTrailStoreError):
+        with self.assertRaises(CloudTrailEvidenceError):
             adapter.begin_call(
                 run_id=run_id,
                 call_id="late-call",
@@ -804,6 +805,9 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
             signer=lambda payload: b"signature",
         )
         capabilities = adapter.capabilities
+        self.assertTrue(capabilities.supports_observer_ledger_closure)
+        self.assertFalse(capabilities.supports_run_finalization)
+        self.assertIn("dynamodb_transactional_observer_ledger_close", capabilities.evidence_modes)
         self.assertIn("dynamodb_conditional_shared_checkpoint", capabilities.evidence_modes)
         self.assertIn("dynamodb_distributed_account_region_rate_reservation", capabilities.evidence_modes)
         self.assertIn("shared_dynamodb_checkpoint", capabilities.consistency_model)
