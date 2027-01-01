@@ -19,7 +19,7 @@ This branch implements the policy-decision step and connects it to the existing 
 - Default-deny policy validation. Only exact, explicitly listed tool names can be allowed.
 - Per-rule principal allowlists and optional tenant allowlists.
 - Argument binding against values returned by a host-supplied trusted-context provider. This is for values such as the authenticated customer/order being acted on; never construct this context from model text or the proposed tool arguments.
-- Typed scalar allowlists and numeric minimum/maximum constraints.
+- Exact allowed argument-path sets and required argument-path checks, in addition to typed scalar allowlists and numeric minimum/maximum constraints.
 - Per-run authorized-call limits and per-run idempotency-key checks.
 - An approval-required state that blocks execution when no approval is available, and an optional host approval callback.
 - SHA-256 policy and argument digests in each decision event.
@@ -41,6 +41,8 @@ This branch implements the policy-decision step and connects it to the existing 
       "tool": "issue_refund",
       "principal_ids": ["support-agent"],
       "tenant_ids": ["tenant-a"],
+      "allowed_argument_paths": ["order_id", "customer_id", "amount_cents"],
+      "required_argument_paths": ["order_id", "customer_id", "amount_cents"],
       "argument_equals_context": {
         "order_id": "verified.order_id",
         "customer_id": "verified.customer_id"
