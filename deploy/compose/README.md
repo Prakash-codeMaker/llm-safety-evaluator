@@ -149,16 +149,33 @@ provider adapter with a mock-tested API contract, but this repository has no
 Razorpay account credentials and has not performed a live Test Mode or
 production API call.
 
-The reference worker currently polls the Refunds API during reconciliation;
-it does not yet expose a Razorpay webhook receiver. Before production use,
-add a webhook endpoint that verifies `X-Razorpay-Signature` against the
-configured webhook secret and the **raw request bytes**, deduplicates using
-`x-razorpay-event-id`, and applies `refund.processed`/`refund.failed`
-events idempotently. Bind every event to the stored payment ID, refund ID,
-receipt and amount, and retain API lookup as a recovery/reconciliation path
-for missed or delayed deliveries. Razorpay recommends `refund.processed` as
-the final refund-status notification; do not interpret an initial pending
-API response as a completed refund.
+The effect service exposes the webhook endpoint at
+`/webhooks/razorpay`; through the reference Caddy path it is
+`https://localhost:8443/effects/webhooks/razorpay`. Configure this URL in the
+Razorpay Dashboard's **Test Mode → Account & Settings → Webhooks**, subscribe
+to `refund.processed` and `refund.failed`, and set the same webhook secret
+in the protected file `deploy/compose/secrets/razorpay-webhook-secret`.
+The file must be readable by UID 10001 and not group/world-readable. This
+secret is distinct from the API key secret and is mounted only into the
+effect service; it is never mounted into the dispatch worker.
+
+The receiver checks `X-Razorpay-Signature` using HMAC-SHA256 over the exact
+raw request bytes before parsing JSON, bounds the body to 1 MiB, and requires
+`x-razorpay-event-id`. It commits event deduplication, exact receipt/payment/
+amount/refund binding, outbox terminal status and local order finalization in
+one SQLite transaction. Duplicate deliveries are idempotent. Signed events
+that cannot be tied to the stored outbox/order or conflict with a prior
+terminal state are recorded as `QUARANTINED` without mutating the order; an
+operator must monitor and investigate those records.
+
+The worker continues to poll the Refunds API as a recovery/reconciliation
+path for missed or delayed webhook deliveries. Razorpay recommends
+`refund.processed` as the final refund-status notification; an initial
+pending API response is never treated as completed. The Compose gateway in
+this reference stack binds only to loopback for local development. Before
+receiving production webhooks, replace it with a publicly reachable HTTPS
+ingress on a supported port, preserve the raw body, and apply the documented
+network and TLS controls.
 
 ## Example order data
 
