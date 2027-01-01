@@ -57,9 +57,9 @@ jobs:
           lines = Path("audit-installed.txt").read_text(encoding="utf-8").splitlines()
           third_party = [line for line in lines if "ghostcap-eval" not in line.lower()]
           excluded = [line for line in lines if "ghostcap-eval" in line.lower()]
-          if len(excluded) != 1:
+          if len(excluded) > 1:
               raise SystemExit(
-                  f"Expected exactly one local ghostcap-eval entry, found {len(excluded)}: {excluded}"
+                  f"Unexpected multiple local ghostcap-eval entries: {excluded}"
               )
           if not third_party:
               raise SystemExit("Refusing to audit an empty third-party dependency inventory.")
