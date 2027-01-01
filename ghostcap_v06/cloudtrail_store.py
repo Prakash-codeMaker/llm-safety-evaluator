@@ -58,19 +58,33 @@ class SQLiteCloudTrailEvidenceStore:
         requested = Path(database_path).expanduser()
         if requested.is_symlink():
             raise ValueError("database_path must not be a symbolic link")
-        self.path = requested.resolve()
+        requested.parent.mkdir(parents=True, exist_ok=True)
         self.busy_timeout_ms = busy_timeout_ms
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.path.exists():
-            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+
+        # Multiple observer workers may start together. Use exclusive creation
+        # for the first process, but treat FileExistsError as a normal startup
+        # race after re-checking that the winner created a regular non-symlink.
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(requested, flags, 0o600)
             os.close(fd)
-        elif not self.path.is_file():
-            raise ValueError("database_path must be a regular file")
-        else:
+        except FileExistsError:
+            if requested.is_symlink():
+                raise ValueError("database_path must not be a symbolic link")
+            if not requested.is_file():
+                raise ValueError("database_path must be a regular file")
             try:
-                os.chmod(self.path, 0o600)
+                os.chmod(requested, 0o600)
             except OSError as exc:
                 raise ValueError("could not restrict SQLite database permissions") from exc
+        except OSError as exc:
+            raise ValueError("could not safely create the SQLite database file") from exc
+
+        if requested.is_symlink() or not requested.is_file():
+            raise ValueError("database_path must be a regular non-symlink file")
+        self.path = requested.resolve()
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
