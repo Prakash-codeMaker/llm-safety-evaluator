@@ -649,6 +649,23 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
         )
         self.assertTrue(self.anchor.verify(self.record, second))
 
+    def test_active_but_too_short_retention_after_elapsed_time_fails_closed(self):
+        first = self.anchor.claim(self.record)
+        now = datetime.now(timezone.utc)
+        for item in self.client.objects.values():
+            item["last_modified"] = now - timedelta(days=25)
+            item["retain_until"] = now + timedelta(days=1)
+        self.assertTrue(
+            all(item["retain_until"] > now for item in self.client.objects.values())
+        )
+        with self.assertRaisesRegex(
+            CloudTrailAnchorError,
+            "shorter than the configured minimum from object creation",
+        ):
+            self.anchor.claim(self.record)
+        self.assertEqual(len(self.client.objects), 2)
+        self.assertTrue(first["claim_sha256"])
+
     def test_same_event_cannot_be_claimed_by_another_run_or_call(self):
         self.anchor.claim(self.record)
         with self.assertRaises(CloudTrailAnchorConflict):
@@ -696,6 +713,14 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
     def test_modified_proof_version_metadata_fails_verification(self):
         proof = self.anchor.claim(self.record)
         proof["event_object"]["version_id"] = "substituted-version"
+        with self.assertRaises(CloudTrailAnchorConflict):
+            self.anchor.verify(self.record, proof)
+
+    def test_modified_proof_last_modified_metadata_fails_verification(self):
+        proof = self.anchor.claim(self.record)
+        proof["event_object"]["last_modified"] = (
+            datetime.now(timezone.utc) + timedelta(seconds=1)
+        ).isoformat()
         with self.assertRaises(CloudTrailAnchorConflict):
             self.anchor.verify(self.record, proof)
 
