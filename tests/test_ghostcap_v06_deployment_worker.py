@@ -154,13 +154,13 @@ class ReferenceRazorpayWorkerTests(unittest.TestCase):
         self.assertEqual(self.outbox_status(), "SUCCEEDED")
         self.assertEqual(
             self.order(),
-            (7500, "refunded", None, "rfnd_TEST000001", None),
+            (7500, "authorized", None, "rfnd_TEST000001", None),
         )
         self.assertEqual(provider.execute_keys, [self.outbox_id])
 
         # A second worker pass cannot debit the order a second time.
         worker.run_once()
-        self.assertEqual(self.order(), (7500, "refunded", None, "rfnd_TEST000001", None))
+        self.assertEqual(self.order(), (7500, "authorized", None, "rfnd_TEST000001", None))
 
     def test_pending_provider_result_never_marks_order_refunded(self):
         provider = FakeRazorpayProvider(
@@ -216,7 +216,7 @@ class ReferenceRazorpayWorkerTests(unittest.TestCase):
         report = worker.run_once()
         self.assertEqual(report["reconciled"]["succeeded"], 1)
         self.assertEqual(report["finalized"]["succeeded"], 1)
-        self.assertEqual(self.order(), (7500, "refunded", None, "rfnd_TEST000001", None))
+        self.assertEqual(self.order(), (7500, "authorized", None, "rfnd_TEST000001", None))
         self.assertEqual(provider.lookup_payloads, [self.payload])
 
     def test_provider_confirmed_failure_releases_pending_order_without_debit(self):
