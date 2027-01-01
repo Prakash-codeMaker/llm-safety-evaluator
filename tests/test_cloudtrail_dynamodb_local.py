@@ -95,6 +95,14 @@ class FailOnceAfterEventReservationTable:
     def __init__(self, table):
         self.table = table
         self.failed = False
+        self.name = table.name
+        self.meta = table.meta
+
+    def query(self, **kwargs):
+        return self.table.query(**kwargs)
+
+    def transact_write_items(self, **kwargs):
+        return self.table.meta.client.transact_write_items(**kwargs)
 
     def get_item(self, **kwargs):
         return self.table.get_item(**kwargs)
