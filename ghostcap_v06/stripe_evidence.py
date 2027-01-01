@@ -572,10 +572,12 @@ class StripeRefundObserverAdapter:
             or event.event_type != stored_event["event_type"]
             or event.object_id != stored_event["object_id"]
             or event.object_type != "refund"
-            or event.livemode is not expected.livemode
-            or event.idempotency_key != expected.idempotency_key
         ):
-            raise StripeEvidenceError("stored Stripe webhook identity or correlation metadata changed")
+            raise StripeEvidenceError("stored Stripe webhook identity changed")
+        if event.livemode is not expected.livemode or self.api.livemode is not expected.livemode:
+            raise StripeEvidenceError("Stripe test/live mode does not match the observer checkpoint")
+        if event.idempotency_key != expected.idempotency_key:
+            raise StripeEvidenceError("stored Stripe webhook idempotency key does not match the observer checkpoint")
         event_metadata = event.object_snapshot.get("metadata")
         required_metadata = {
             "ghostcap_run_id": expected.run_id,
