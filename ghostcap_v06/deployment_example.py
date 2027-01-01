@@ -14,7 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from .oidc_identity import OIDCIdentityResolver
-from .external_effects import install_external_effect_outbox_schema
+from .external_effects import (
+    enqueue_external_effect,
+    install_external_effect_outbox_schema,
+)
 from .signing import AwsKmsEd25519Signer
 from .sqlite_effect_service import (
     AuthorizationWitnessReceiptVerifier,
@@ -57,11 +60,30 @@ def _initialize_reference_schema(database_path: Path) -> None:
             CREATE TABLE IF NOT EXISTS orders (
                 tenant_id TEXT NOT NULL,
                 order_id TEXT NOT NULL,
+                payment_id TEXT,
                 remaining_cents INTEGER NOT NULL CHECK (remaining_cents >= 0),
                 status TEXT NOT NULL CHECK (status IN ('authorized', 'refunded')),
+                pending_refund_id TEXT,
+                provider_refund_id TEXT,
+                last_refund_error_code TEXT,
                 PRIMARY KEY (tenant_id, order_id)
             )
             """
+        )
+        existing_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(orders)").fetchall()
+        }
+        for column, declaration in (
+            ("payment_id", "TEXT"),
+            ("pending_refund_id", "TEXT"),
+            ("provider_refund_id", "TEXT"),
+            ("last_refund_error_code", "TEXT"),
+        ):
+            if column not in existing_columns:
+                connection.execute(f"ALTER TABLE orders ADD COLUMN {column} {declaration}")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS orders_tenant_payment_idx "
+            "ON orders (tenant_id, payment_id) WHERE payment_id IS NOT NULL"
         )
         connection.commit()
     finally:
@@ -149,41 +171,91 @@ def build_app_from_environment() -> Any:
     ) -> dict[str, Any]:
         _validate_refund_arguments(arguments)
         row = tx.execute(
-            "SELECT remaining_cents, status FROM orders WHERE tenant_id = ? AND order_id = ?",
+            """
+            SELECT remaining_cents, status, payment_id, pending_refund_id,
+                   provider_refund_id
+              FROM orders
+             WHERE tenant_id = ? AND order_id = ?
+            """,
             (identity.tenant_id, arguments["order_id"]),
         ).fetchone()
         if row is None:
             raise RuntimeError("authoritative order was not found")
-        return {"remaining_cents": int(row[0]), "status": str(row[1])}
+        return {
+            "remaining_cents": int(row[0]),
+            "status": str(row[1]),
+            "payment_id": row[2],
+            "pending_refund_id": row[3],
+            "provider_refund_id": row[4],
+        }
 
-    def execute_refund(
+    def execute_refund_with_call_id(
         tx: Any,
         identity: SQLiteEffectIdentity,
-        _tool: str,
+        tool: str,
         arguments: dict[str, Any],
+        call_id: str,
     ) -> dict[str, Any]:
         _validate_refund_arguments(arguments)
         amount = arguments["amount_cents"]
         row = tx.execute(
             """
+            SELECT remaining_cents, status, payment_id, pending_refund_id
+              FROM orders
+             WHERE tenant_id = ? AND order_id = ?
+            """,
+            (identity.tenant_id, arguments["order_id"]),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("authoritative order was not found")
+        if (
+            row[1] != "authorized"
+            or row[3] is not None
+            or type(row[2]) is not str
+            or not row[2].startswith("pay_")
+            or row[0] < amount
+        ):
+            raise RuntimeError("order is not eligible for a new provider refund")
+        outbox_record = enqueue_external_effect(
+            tx,
+            identity=identity,
+            call_id=call_id,
+            tool=tool,
+            provider="razorpay",
+            operation="normal_refund",
+            idempotency_key=arguments["idempotency_key"],
+            payload={
+                "payment_id": row[2],
+                "amount": amount,
+                "order_id": arguments["order_id"],
+            },
+        )
+        updated = tx.execute(
+            """
             UPDATE orders
-               SET remaining_cents = remaining_cents - ?,
-                   status = 'refunded'
+               SET pending_refund_id = ?,
+                   last_refund_error_code = NULL
              WHERE tenant_id = ?
                AND order_id = ?
                AND status = 'authorized'
+               AND pending_refund_id IS NULL
                AND remaining_cents >= ?
-            RETURNING remaining_cents
             """,
-            (amount, identity.tenant_id, arguments["order_id"], amount),
-        ).fetchone()
-        if row is None:
-            raise RuntimeError("order is not refundable or has insufficient remaining value")
+            (
+                outbox_record.outbox_id,
+                identity.tenant_id,
+                arguments["order_id"],
+                amount,
+            ),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("order became ineligible while queueing its provider refund")
         return {
             "order_id": arguments["order_id"],
+            "payment_id": row[2],
             "refund_cents": amount,
-            "remaining_cents": int(row[0]),
-            "status": "refunded",
+            "outbox_id": outbox_record.outbox_id,
+            "status": "refund_pending",
         }
 
     def observe_refund(
@@ -196,19 +268,22 @@ def build_app_from_environment() -> Any:
         result: dict[str, Any],
     ) -> list[dict[str, Any]]:
         _validate_refund_arguments(arguments)
-        expected_remaining = before["remaining_cents"] - arguments["amount_cents"]
         if (
-            after["remaining_cents"] != expected_remaining
-            or after["status"] != "refunded"
-            or result["remaining_cents"] != after["remaining_cents"]
+            before["status"] != "authorized"
+            or before["pending_refund_id"] is not None
+            or after["status"] != "authorized"
+            or after["pending_refund_id"] != result["outbox_id"]
+            or after["payment_id"] != before["payment_id"]
+            or after["remaining_cents"] != before["remaining_cents"]
+            or result["payment_id"] != before["payment_id"]
         ):
-            raise RuntimeError("observed order state does not match the requested refund")
+            raise RuntimeError("observed order state does not match the queued provider refund")
         return [{
-            "path": "orders.remaining_cents",
-            "before": before["remaining_cents"],
-            "after": after["remaining_cents"],
-            "status_before": before["status"],
-            "status_after": after["status"],
+            "path": "orders.pending_refund_id",
+            "before": before["pending_refund_id"],
+            "after": after["pending_refund_id"],
+            "provider": "razorpay",
+            "status": "queued",
         }]
 
     service = SQLiteEffectService(
@@ -217,7 +292,8 @@ def build_app_from_environment() -> Any:
             "issue_refund": SQLiteEffectOperation(
                 policy_sha256=policy_sha256,
                 idempotency_argument="idempotency_key",
-                execute=execute_refund,
+                execute=None,
+                execute_with_call_id=execute_refund_with_call_id,
                 state_snapshot=state_snapshot,
                 effect_observer=observe_refund,
             )
