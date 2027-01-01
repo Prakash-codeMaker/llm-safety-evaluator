@@ -898,7 +898,19 @@ class CloudTrailManagementEventObserverAdapter:
         trace_results: dict[str, list[dict[str, Any]]] = {}
         for item in trace:
             kind = item.get("kind")
-            if kind == "tool_call" and item.get("tool") in self.tool_bindings:
+            if kind == "tool_call":
+                tool_name = item.get("tool")
+                if not isinstance(tool_name, str) or not tool_name:
+                    return {
+                        "status": "unknown",
+                        "run_id": run_id,
+                        "reason": "trace_has_malformed_tool_name",
+                        "receipt": None,
+                        "source_event_completeness": "not_established",
+                        "negative_effect_assertions_supported": False,
+                    }
+                if tool_name not in self.tool_bindings:
+                    continue
                 call_id = item.get("call_id")
                 if not isinstance(call_id, str) or not _IDENTIFIER.fullmatch(call_id):
                     return {
@@ -936,7 +948,7 @@ class CloudTrailManagementEventObserverAdapter:
                         "arguments": item["arguments"],
                         "state_before": item["state_before"],
                     },
-                    "tool": item["tool"],
+                    "tool": tool_name,
                 }
             elif kind == "tool_result":
                 call_id = item.get("call_id")
