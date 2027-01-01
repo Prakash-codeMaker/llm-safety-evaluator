@@ -116,12 +116,23 @@ class FailOnceRetentionRead:
 
 
 class CapturePreparedClaims:
-    """Capture prepared-claim inputs while delegating to the real DynamoDB store."""
+    """Capture prepared claims and synchronize each worker's initial checkpoint read."""
 
-    def __init__(self, store, captured, lock):
+    def __init__(self, store, captured, lock, initial_read_barrier=None):
         self.store = store
         self.captured = captured
         self.lock = lock
+        self.initial_read_barrier = initial_read_barrier
+        self._initial_read_pending = True
+
+    def get_checkpoint(self, checkpoint_id):
+        checkpoint = self.store.get_checkpoint(checkpoint_id)
+        with self.lock:
+            wait = self._initial_read_pending
+            self._initial_read_pending = False
+        if wait and self.initial_read_barrier is not None:
+            self.initial_read_barrier.wait(timeout=20)
+        return checkpoint
 
     def prepare_anchor_claim(self, **kwargs):
         with self.lock:
@@ -354,7 +365,7 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
             "result_event": result_event,
         }
 
-    def make_adapter(self, scenario, *, table=None, s3_client=None):
+    def make_adapter(self, scenario, *, table=None, s3_client=None, clock=None):
         return CloudTrailManagementEventObserverAdapter(
             scenario["cloudtrail"],
             tool_bindings={scenario["binding"].tool: scenario["binding"]},
@@ -363,7 +374,7 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
             observer_id="ghostcap-adversarial-integration",
             key_id="integration-test-key",
             signer=lambda _payload: b"s" * 64,
-            clock=lambda: scenario["clock"],
+            clock=clock or (lambda: scenario["clock"]),
             page_delay_seconds=0,
         )
 
@@ -517,41 +528,46 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
         self.assertEqual(recovered["status"], "verified_effect")
         self.assertEqual(len(self.list_claims(scenario["namespace"])), 2)
 
-    def test_two_workers_completing_the_same_checkpoint_converge_on_one_claim(self):
+    def test_eight_independently_timed_workers_converge_on_one_claim(self):
         scenario = self.make_scenario()
-        barrier = Barrier(2)
+        worker_count = 8
+        initial_read_barrier = Barrier(worker_count)
         captured = []
         capture_lock = Lock()
 
-        def worker(_index):
-            adapter = self.make_adapter(scenario)
-            adapter.store = CapturePreparedClaims(
-                adapter.store, captured, capture_lock
+        def worker(index):
+            # Each worker has its own observer clock. This deliberately makes
+            # query_completed_at and the signed receipt differ across workers.
+            worker_clock = scenario["clock"] + timedelta(milliseconds=17 * index)
+            adapter = self.make_adapter(
+                scenario,
+                clock=lambda: worker_clock,
             )
-            barrier.wait(timeout=10)
+            adapter.store = CapturePreparedClaims(
+                adapter.store,
+                captured,
+                capture_lock,
+                initial_read_barrier=initial_read_barrier,
+            )
             return self.complete(scenario, adapter=adapter)
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            outcomes = list(executor.map(worker, range(2)))
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            outcomes = list(executor.map(worker, range(worker_count)))
 
-        differing_fields = {}
-        if len(captured) == 2:
-            for field in (
-                "account_id", "region", "event_id", "event_sha256",
-                "request_id", "call_event_sha256", "result_event_sha256",
-                "anchor_record", "receipt", "result",
-            ):
-                left, right = captured[0].get(field), captured[1].get(field)
-                if left != right:
-                    differing_fields[field] = {"first": left, "second": right}
-        statuses = [item["status"] for item in outcomes]
         self.assertEqual(
-            statuses,
-            ["verified_effect", "verified_effect"],
-            msg=(
-                f"concurrent worker outcomes: {outcomes!r}; "
-                f"prepared-claim differences: {differing_fields!r}"
-            ),
+            [item["status"] for item in outcomes],
+            ["verified_effect"] * worker_count,
+            msg=f"independently timed worker outcomes: {outcomes!r}",
+        )
+        self.assertEqual(len(captured), worker_count)
+        observed_end_times = {
+            claim["anchor_record"]["receipt"]["coverage"]["query_end_time"]
+            for claim in captured
+        }
+        self.assertGreater(
+            len(observed_end_times),
+            1,
+            "the race must exercise distinct observer completion timestamps",
         )
         self.assertEqual(len(self.list_claims(scenario["namespace"])), 2)
         checkpoint = self.make_store().get_checkpoint(
@@ -561,6 +577,13 @@ class CloudTrailAdversarialRecoveryIntegrationTests(unittest.TestCase):
         self.assertEqual(
             checkpoint["anchor_proof"]["claim_sha256"],
             outcomes[0]["external_anchor"]["claim_sha256"],
+        )
+        self.assertTrue(
+            all(
+                item["external_anchor"]["claim_sha256"]
+                == checkpoint["anchor_proof"]["claim_sha256"]
+                for item in outcomes
+            )
         )
 
     def test_checkpoint_read_outage_fails_closed_before_any_s3_claim_is_written(self):
