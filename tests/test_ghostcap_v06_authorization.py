@@ -195,6 +195,49 @@ class AuthorizationPolicyTests(unittest.TestCase):
                 arguments={"order_id": "ORD-1042", "customer_id": "C-77", "amount_cents": float("nan")},
             )
 
+    def test_policy_and_rules_cannot_be_mutated_after_gate_construction(self):
+        source = policy()
+        gate = ActionAuthorizationGate(source, trusted_context_provider=context_provider)
+        frozen_hash = gate.policy_sha256
+        source["rules"][1]["principal_ids"].append("attacker")
+        copied = gate.policy
+        copied["rules"][1]["principal_ids"].append("attacker-too")
+        self.assertEqual(gate.policy_sha256, frozen_hash)
+        denied = self.authorize_refund(
+            gate,
+            call_id="mutated-policy",
+        )
+        self.assertEqual(denied.decision, "ALLOW")
+        attacker = gate.authorize(
+            run_id="run-1", call_id="mutated-policy-attacker",
+            principal_id="attacker", tenant_id="tenant-a",
+            tool="issue_refund",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77", "amount_cents": 100},
+        )
+        self.assertEqual(attacker.reason_code, "principal_not_allowed")
+
+    def test_allowed_values_compare_types_strictly(self):
+        doc = {
+            "schema_version": "1.0",
+            "policy_id": "strict-values",
+            "default_decision": "DENY",
+            "rules": [{
+                "id": "mode-read",
+                "tool": "read_mode",
+                "principal_ids": ["agent"],
+                "allowed_values": {"mode": [True]},
+            }],
+        }
+        gate = ActionAuthorizationGate(doc)
+        base = {
+            "run_id": "r", "principal_id": "agent", "tenant_id": "t",
+            "tool": "read_mode",
+        }
+        bool_decision = gate.authorize(call_id="bool", arguments={"mode": True}, **base)
+        int_decision = gate.authorize(call_id="int", arguments={"mode": 1}, **base)
+        self.assertEqual(bool_decision.decision, "ALLOW")
+        self.assertEqual(int_decision.reason_code, "argument_value_not_allowed")
+
     def test_policy_requires_default_deny_and_rejects_duplicate_tool_rules(self):
         doc = deepcopy(policy())
         doc["default_decision"] = "ALLOW"
