@@ -19,6 +19,7 @@ on:
       - "tests/test_cloudtrail_anchor_s3_local.py"
       - "tests/test_cloudtrail_adversarial_local.py"
       - "tests/test_aws_staging_verifier.py"
+      - "tests/test_cloudtrail_digest.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
   pull_request:
@@ -90,7 +91,7 @@ jobs:
       - name: Compile GHOSTCAP package and adapter tests
         run: python -m compileall -q ghostcap_v06 tests
       - name: Smoke-test public imports
-        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding, SQLiteCloudTrailEvidenceStore, DynamoDBCloudTrailEvidenceStore, S3ObjectLockCloudTrailAnchor; print(\"GHOSTCAP interoperability imports OK\")"
+        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailDigestChainValidator, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding, SQLiteCloudTrailEvidenceStore, DynamoDBCloudTrailEvidenceStore, S3ObjectLockCloudTrailAnchor; print(\"GHOSTCAP interoperability imports OK\")"
       - name: Run read-only AWS staging verifier unit tests
         run: python -m unittest discover -s tests -p "test_aws_staging_verifier.py" -v
       - name: Run provider-neutral adapter contract tests
@@ -101,6 +102,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_mcp_protocol.py" -v
       - name: Run Stripe refund evidence adapter tests
         run: python -m unittest discover -s tests -p "test_stripe_evidence.py" -v
+      - name: Run AWS CloudTrail signed digest-chain integrity tests
+        run: python -m unittest discover -s tests -p "test_cloudtrail_digest.py" -v
       - name: Run AWS CloudTrail management event evidence adapter tests
         run: python -m unittest discover -s tests -p "test_cloudtrail_evidence.py" -v
       - name: Run durable CloudTrail store and Object Lock anchor tests
