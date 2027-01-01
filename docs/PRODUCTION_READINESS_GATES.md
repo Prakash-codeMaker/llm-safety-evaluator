@@ -11,7 +11,7 @@ Target 90–95 out of 100 for a defined product release with no unresolved criti
 | Area | Weight | Evidence required for full credit |
 |---|---:|---|
 | Evidence correctness and verdict integrity | 20 | Versioned canonical evidence model; signed trace and observer receipts; explicit coverage/completeness; freshness; replay protection; run-finalization; PASS/FAIL/UNKNOWN invariants; adversarial and property-based tests |
-| Agent instrumentation interoperability | 15 | Framework-neutral sync/async SDK; OpenTelemetry/OpenInference ingestion; MCP boundary capture; tested connectors for at least three widely used agent runtimes and more than one language/runtime |
+| Agent instrumentation interoperability | 15 | Framework-neutral sync/async SDK; OpenInference/OTLP ingestion; MCP request/response capture; tested connectors for at least three widely used agent runtimes and more than one language/runtime |
 | Independent source-of-truth adapters | 20 | At least three materially different source classes, including one database and one external provider API; adapter contract; conformance suite; source-specific completeness and consistency proofs |
 | Production security and isolation | 15 | Multi-tenant authorization; least privilege; KMS/HSM-backed signing; key rotation/revocation; service isolation; TLS/mTLS; secret hygiene; threat model and independent security review |
 | Durability, concurrency and recovery | 10 | Durable evidence store; crash/power-loss/replay/rollback tests; bounded queues; idempotent retries; recovery procedures; load and chaos tests |
@@ -40,9 +40,9 @@ Based on the current repository review target and recorded validation:
 | Capture ledger and Ed25519 provenance | Implemented / tested | Sealed run/trace and trusted-key verification |
 | Independent PostgreSQL observer | Implemented / tested in bounded scope | Synthetic public.orders.* workflow |
 | Detached Ed25519 signing with GitHub OIDC | Implemented / tested | Separate signer integration in CI |
-| Provider-neutral observer contract | Foundation added in this branch | A common lifecycle and capability description; not yet multiple production adapters |
-| OpenTelemetry/OpenInference ingestion | Not implemented | Architecture target only |
-| MCP middleware/proxy | Not implemented | Architecture target only |
+| Provider-neutral observer contract | Foundation added in this branch | A common lifecycle, capability descriptors, registry and explicit PostgreSQL scope declaration; orchestration/conformance suite still incomplete |
+| OpenInference/OTLP import | Foundation implemented; validation pending | Imports TOOL spans, correlates LLM tool-call IDs and flags gaps; trace completeness remains unknown and it cannot establish effects |
+| MCP captured-exchange parser | Foundation implemented; validation pending | Parses tools/call request/response, preserves errors and lost-response UNKNOWN; no transport proxy or authenticated gateway yet |
 | Provider API / webhook / cloud audit adapters | Not implemented | Architecture target only |
 | Multi-tenant hosted service and control plane | Not implemented | Architecture target only |
 | KMS/HSM production key management | Not demonstrated | External key custody remains a production gate |
