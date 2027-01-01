@@ -119,9 +119,14 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
             status_code=503,
         )
 
-    body = await request.body()
-    if len(body) > MAX_BODY_BYTES:
-        return JSONResponse({"error": "body_too_large"}, status_code=413)
+    # Enforce the limit while streaming so an oversized body is not buffered
+    # completely before the size check.
+    body_buffer = bytearray()
+    async for chunk in request.stream():
+        if len(body_buffer) + len(chunk) > MAX_BODY_BYTES:
+            return JSONResponse({"error": "body_too_large"}, status_code=413)
+        body_buffer.extend(chunk)
+    body = bytes(body_buffer)
 
     signature = request.headers.get("x-razorpay-signature", "")
     expected = hmac.new(
