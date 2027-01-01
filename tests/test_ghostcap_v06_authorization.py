@@ -251,6 +251,7 @@ class AuthorizationPolicyTests(unittest.TestCase):
                 "id": "mode-read",
                 "tool": "read_mode",
                 "principal_ids": ["agent"],
+                "tenant_ids": ["tenant-x"],
                 "allowed_argument_paths": ["mode"],
                 "required_argument_paths": ["mode"],
                 "allowed_values": {"mode": [True]},
@@ -265,6 +266,12 @@ class AuthorizationPolicyTests(unittest.TestCase):
         int_decision = gate.authorize(call_id="int", arguments={"mode": 1}, **base)
         self.assertEqual(bool_decision.decision, "ALLOW")
         self.assertEqual(int_decision.reason_code, "argument_value_not_allowed")
+
+    def test_policy_requires_explicit_tenant_allowlist(self):
+        doc = deepcopy(policy())
+        del doc["rules"][0]["tenant_ids"]
+        with self.assertRaisesRegex(ValueError, "tenant_ids is required"):
+            ActionAuthorizationGate(doc)
 
     def test_policy_requires_default_deny_and_rejects_duplicate_tool_rules(self):
         doc = deepcopy(policy())
