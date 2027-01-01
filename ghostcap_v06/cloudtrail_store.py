@@ -10,6 +10,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
@@ -416,6 +418,126 @@ class SQLiteCloudTrailEvidenceStore:
             db.commit()
         self._restrict_sidecar_permissions()
         return self._row(completed)
+
+
+    @contextmanager
+    def lookup_rate_slot(
+        self,
+        *,
+        account_id: str,
+        region: str,
+        min_interval_seconds: float,
+    ):
+        """Serialize CloudTrail LookupEvents calls across local processes.
+
+        The lock file is on the same local filesystem as the SQLite database.
+        It is held across the API call, and the next allowed start time is
+        durably reserved before yielding. A process crash releases the OS lock
+        while preserving the reservation. This is not a multi-host/NFS lock.
+        """
+        if not isinstance(account_id, str) or len(account_id) != 12 or not account_id.isdigit():
+            raise ValueError("account_id must be a 12-digit AWS account ID")
+        if (
+            not isinstance(region, str)
+            or not region
+            or len(region) > 32
+            or any(not (char.islower() or char.isdigit() or char == "-") for char in region)
+        ):
+            raise ValueError("region must be a bounded AWS Region identifier")
+        if (
+            not isinstance(min_interval_seconds, (int, float))
+            or isinstance(min_interval_seconds, bool)
+            or not 0 <= min_interval_seconds <= 10
+        ):
+            raise ValueError("min_interval_seconds must be between 0 and 10 seconds")
+
+        lock_path = Path(str(self.path) + ".lookup.lock")
+        flags = os.O_CREAT | os.O_RDWR
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(lock_path, flags, 0o600)
+        except OSError as exc:
+            raise CloudTrailStoreError("could not open the shared CloudTrail rate-limit lock") from exc
+
+        stream = None
+        locked = False
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise CloudTrailStoreError("CloudTrail rate-limit lock must be a regular file")
+            try:
+                os.chmod(lock_path, 0o600)
+                stream = os.fdopen(fd, "r+b", buffering=0)
+                fd = -1
+            except OSError as exc:
+                raise CloudTrailStoreError("could not secure the CloudTrail rate-limit lock") from exc
+
+            if os.name == "nt":
+                import msvcrt
+
+                stream.seek(0, os.SEEK_END)
+                if stream.tell() == 0:
+                    stream.write(b"\x00")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                while not locked:
+                    try:
+                        stream.seek(0)
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked = True
+                    except OSError:
+                        time.sleep(0.01)
+            else:
+                import fcntl
+
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+                locked = True
+
+            stream.seek(0)
+            raw = stream.read(256)
+            try:
+                next_allowed = float(raw.decode("ascii").strip()) if raw else 0.0
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise CloudTrailStoreError("shared CloudTrail rate-limit state is corrupt") from exc
+
+            now = time.time()
+            scheduled_start = max(now, next_allowed)
+            wait_seconds = scheduled_start - now
+            if wait_seconds > 0:
+                time.sleep(wait_seconds)
+            actual_start = max(scheduled_start, time.time())
+
+            # Persist before the provider call, so a killed worker cannot
+            # release the lock and immediately permit a second request.
+            stream.seek(0)
+            stream.truncate()
+            stream.write(f"{actual_start + float(min_interval_seconds):.9f}".encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+
+            yield
+        except CloudTrailStoreError:
+            raise
+        except Exception as exc:
+            raise CloudTrailStoreError("shared CloudTrail rate-limit coordination failed") from exc
+        finally:
+            if stream is not None:
+                if locked:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            stream.seek(0)
+                            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                stream.close()
+            elif fd >= 0:
+                os.close(fd)
 
     def pending_anchor_count(self) -> int:
         with self._connection() as db:
