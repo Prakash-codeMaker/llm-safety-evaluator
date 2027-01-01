@@ -150,6 +150,22 @@ Keep the capture-ledger signing key and observer signing key in separate trust d
 
 The repository test `tests/test_ghostcap_capture_service.py` exercises this path against a controlled SQLite orders database with trigger-maintained audit rows. It is a reproducible integration test, not a deployed independent-observer service, production database integration, customer pilot, or live commerce provider result.
 
+## OpenInference and OTLP trace import
+
+GHOSTCAP can import OpenInference TOOL spans from flat span exports or OTLP JSON. It preserves trace/span/parent IDs, tool-call IDs, tool names, parsed JSON arguments when valid, raw input/output values, status and the LLM input spans that report a matching tool result as visible.
+
+```python
+from ghostcap_v06 import import_openinference_spans
+
+report = import_openinference_spans(otlp_or_flat_export)
+for execution in report.tool_executions:
+    print(execution.tool_call_id, execution.tool_name, execution.status)
+```
+
+This is **agent-execution telemetry, not system-of-record evidence**. The importer always reports capture completeness as unknown and does not create effect-observer receipts, prove a state change, prove that no state change happened, or authorize a strict PASS. Missing tool spans for model-requested calls are reported as import issues. Arguments that are missing, oversized, malformed or not strict JSON are not guessed. A model-requested argument is never substituted for the actual tool input.
+
+OpenInference conventions define TOOL spans and correlate model tool calls and results with `tool_call.id` and `message.tool_call_id`; see the [semantic conventions](https://openinf.dev/spec/attributes/semantic-conventions.html) and [span kinds](https://openinf.dev/spec/general/span-kinds.html). For MCP interception, see the [MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools). These standards describe execution and protocol boundaries, not authoritative side-effect verification.
+
 ## Provider-neutral observer adapter contract
 
 The general-purpose adapter foundation defines a common run/call/finalize lifecycle and immutable capability descriptors for independently observing systems of record. Adapter capabilities declare the exact effect scope, evidence modes, consistency model, completeness basis and limitations. These declarations help the verifier reject unsupported requirements; they are not proof by themselves and never replace signed receipts or trusted key configuration.
