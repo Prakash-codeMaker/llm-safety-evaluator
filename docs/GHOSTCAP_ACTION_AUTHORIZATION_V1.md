@@ -663,6 +663,16 @@ adapter and worker have deterministic HTTP-stub tests, but no live Razorpay
 credentials were supplied and no live Test Mode or production API call has
 been made. A real staging run remains necessary before handling customer funds.
 
+The current reference worker polls the Refunds API and does not yet implement
+a webhook receiver. A production integration must add an endpoint that checks
+`X-Razorpay-Signature` against HMAC-SHA256 of the raw request body using the
+configured webhook secret, deduplicates the `x-razorpay-event-id`, and
+idempotently handles `refund.processed` and `refund.failed`. Each event
+must be bound to the expected payment ID, refund ID, receipt and amount;
+retain API lookup for missed-delivery recovery. Razorpay recommends the
+`refund.processed` webhook for final refund status, so an initial pending
+API response must not finalize the local order.
+
 ## OIDC-backed service identity
 
 The effect service includes OIDCIdentityResolver in
