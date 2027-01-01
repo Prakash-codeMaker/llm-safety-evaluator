@@ -83,6 +83,18 @@ def _policy_document(source: str) -> str:
     return source[match.start() : _matching_brace(source, opening) + 1]
 
 
+def _terraform_block(source: str, declaration: str) -> str:
+    """Extract one named Terraform block without parsing HCL strings as braces."""
+    match = re.search(
+        r"(?m)^" + re.escape(declaration) + r"\s*\{",
+        source,
+    )
+    if match is None:
+        raise AssertionError(f"Terraform block {declaration!r} is missing")
+    opening = source.index("{", match.start(), match.end())
+    return source[match.start() : _matching_brace(source, opening) + 1]
+
+
 def _statement(policy: str, sid: str) -> str:
     for match in re.finditer(r"(?m)^[ \t]*statement[ \t]*\{", policy):
         opening = policy.index("{", match.start(), match.end())
@@ -273,6 +285,108 @@ class AWSStagingIAMContractTests(unittest.TestCase):
             "iam:AttachRolePolicy",
         }
         self.assertFalse(forbidden & granted_actions)
+
+
+class AWSAnchorBucketPolicyContractTests(unittest.TestCase):
+    """Guard the WORM bucket's resource policy and encryption/lock posture."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = TERRAFORM.read_text(encoding="utf-8")
+        cls.policy = _terraform_block(
+            cls.source,
+            'data "aws_iam_policy_document" "cloudtrail_anchor"',
+        )
+
+    def test_bucket_policy_denies_insecure_transport_and_all_object_deletion(self):
+        transport = _statement(self.policy, "DenyInsecureTransport")
+        self.assertRegex(transport, r'\beffect\s*=\s*"Deny"')
+        self.assertEqual(_array_values(transport, "actions"), {"s3:*"})
+        self.assertIn("aws_s3_bucket.cloudtrail_anchor.arn", transport)
+        self.assertIn("cloudtrail_anchor.arn}/*", transport)
+        self.assertIn('test = "Bool"', _normalise(transport))
+        self.assertIn('variable = "aws:SecureTransport"', _normalise(transport))
+        self.assertIn('values = ["false"]', _normalise(transport))
+
+        deletion = _statement(self.policy, "DenyObjectDeletion")
+        self.assertRegex(deletion, r'\beffect\s*=\s*"Deny"')
+        self.assertEqual(
+            _array_values(deletion, "actions"),
+            {"s3:DeleteObject", "s3:DeleteObjectVersion"},
+        )
+        normalized = _normalise(deletion)
+        self.assertIn("cloudtrail_anchor.arn", normalized)
+        self.assertIn("object_prefix", normalized)
+
+    def test_bucket_policy_requires_conditional_anchor_puts(self):
+        conditional = _statement(self.policy, "DenyUnconditionalAnchorWrites")
+        self.assertRegex(conditional, r'\beffect\s*=\s*"Deny"')
+        self.assertEqual(_array_values(conditional, "actions"), {"s3:PutObject"})
+        normalized = _normalise(conditional)
+        self.assertIn('test = "Null"', normalized)
+        self.assertIn('variable = "s3:if-none-match"', normalized)
+        self.assertIn('values = ["true"]', normalized)
+        self.assertIn("cloudtrail_anchor.arn", normalized)
+        self.assertIn("object_prefix", normalized)
+
+    def test_bucket_policy_scopes_claim_access_to_the_observer_and_anchor_prefix(self):
+        claims = _statement(self.policy, "AllowObserverReadAndWriteClaims")
+        self.assertRegex(claims, r'\beffect\s*=\s*"Allow"')
+        self.assertEqual(
+            _array_values(claims, "actions"),
+            {
+                "s3:PutObject",
+                "s3:GetObject",
+                "s3:GetObjectRetention",
+                "s3:PutObjectRetention",
+            },
+        )
+        normalized = _normalise(claims)
+        self.assertIn('type = "AWS"', normalized)
+        self.assertIn("identifiers = [var.observer_role_arn]", normalized)
+        self.assertIn("cloudtrail_anchor.arn", normalized)
+        self.assertIn("object_prefix", normalized)
+
+    def test_bucket_requires_versioning_compliance_lock_public_block_and_encryption(self):
+        bucket = _terraform_block(
+            self.source,
+            'resource "aws_s3_bucket" "cloudtrail_anchor"',
+        )
+        self.assertIn("force_destroy = false", _normalise(bucket))
+
+        versioning = _terraform_block(
+            self.source,
+            'resource "aws_s3_bucket_versioning" "cloudtrail_anchor"',
+        )
+        self.assertIn('status = "Enabled"', _normalise(versioning))
+
+        object_lock = _terraform_block(
+            self.source,
+            'resource "aws_s3_bucket_object_lock_configuration" "cloudtrail_anchor"',
+        )
+        normalized_lock = _normalise(object_lock)
+        self.assertIn('object_lock_enabled = "Enabled"', normalized_lock)
+        self.assertIn('mode = "COMPLIANCE"', normalized_lock)
+        self.assertIn("days = var.object_lock_retention_days", normalized_lock)
+
+        public_access = _terraform_block(
+            self.source,
+            'resource "aws_s3_bucket_public_access_block" "cloudtrail_anchor"',
+        )
+        normalized_public = _normalise(public_access)
+        for field in (
+            "block_public_acls",
+            "block_public_policy",
+            "ignore_public_acls",
+            "restrict_public_buckets",
+        ):
+            self.assertIn(f"{field} = true", normalized_public)
+
+        encryption = _terraform_block(
+            self.source,
+            'resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail_anchor"',
+        )
+        self.assertIn('sse_algorithm = "AES256"', _normalise(encryption))
 
 
 if __name__ == "__main__":
