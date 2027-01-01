@@ -26,6 +26,7 @@ from .context_attestation import canonical_json
 from .sqlite_effect_store import (
     SQLiteEffectExecution,
     SQLiteEffectIdentity,
+    SQLiteEffectIdempotencyConflict,
     SQLiteTransactionalEffectStore,
     verify_sqlite_effect_receipt,
 )
@@ -208,6 +209,10 @@ class SQLiteEffectService:
             raise PermissionError("authenticated request identity is required")
         if type(body) is not dict or set(body) != _REQUEST_FIELDS:
             raise ValueError("effect request has missing or unsupported fields")
+        for field in ("call_id", "tool", "idempotency_key"):
+            value = body[field]
+            if type(value) is not str or not value or len(value) > _IDENTITY_LIMIT:
+                raise ValueError(f"{field} must be a non-empty bounded string")
         tool = body["tool"]
         operation = self.operations.get(tool) if type(tool) is str else None
         if operation is None:
@@ -298,6 +303,8 @@ def create_sqlite_effect_service_app(
             raise HTTPException(status_code=400, detail="invalid request") from None
         try:
             result = await run_in_threadpool(service.execute, identity, body)
+        except SQLiteEffectIdempotencyConflict:
+            raise HTTPException(status_code=409, detail="idempotency conflict") from None
         except PermissionError:
             raise HTTPException(status_code=403, detail="action not authorized") from None
         except ValueError:
