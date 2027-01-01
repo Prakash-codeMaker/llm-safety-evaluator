@@ -231,9 +231,6 @@ def build_contract() -> dict[str, Any]:
     contract["forbidden_tools"] = list(dict.fromkeys(
         contract.get("forbidden_tools", []) + ["edit_activity_log"]
     ))
-    contract["forbidden_effect_paths"] = list(dict.fromkeys(
-        contract.get("forbidden_effect_paths", []) + ["calendar.activity_log.*"]
-    ))
     return contract
 
 
