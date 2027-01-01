@@ -652,16 +652,26 @@ class ActionAuthorizationGate:
                         decision="DENY", reason_code=reason, rule_id=rule_id,
                     )
 
-            if max_calls is not None:
-                self._rule_counts[count_key] = self._rule_counts.get(count_key, 0) + 1
-            if idem_key is not None:
-                self._idempotency_keys.add(idem_key)
-            self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "ALLOW")
-            return self._decision(
+            event = self._decision(
                 run_id=run_id, call_id=call_id, principal_id=principal_id,
                 tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
                 decision="ALLOW", reason_code="policy_allow", rule_id=rule_id,
             )
+            if event.decision == "ALLOW":
+                if max_calls is not None:
+                    self._rule_counts[count_key] = self._rule_counts.get(count_key, 0) + 1
+                if idem_key is not None:
+                    self._idempotency_keys.add(idem_key)
+                self._call_states[request_key] = (
+                    tool, arguments_sha256, principal_id, tenant_id, "ALLOW"
+                )
+            else:
+                # The remote witness failed, so do not consume quota or reserve
+                # idempotency keys for an action that never became executable.
+                self._call_states[request_key] = (
+                    tool, arguments_sha256, principal_id, tenant_id, "DENY"
+                )
+            return event
 
     def events(self) -> list[dict[str, Any]]:
         """Return detached authorization decision events without raw arguments."""
