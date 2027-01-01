@@ -159,6 +159,7 @@ class ReferenceRazorpayRefundWorker:
                             or type(response.get("amount")) is not int
                             or response.get("amount") != amount
                             or response.get("receipt") != record["outbox_id"]
+                            or response.get("currency") != "INR"
                             or response.get("status") != "processed"
                         ):
                             raise RuntimeError("successful provider receipt does not match the order refund")
