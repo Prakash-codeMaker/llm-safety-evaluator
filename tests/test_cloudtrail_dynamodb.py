@@ -255,6 +255,10 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
         restored = second.get_checkpoint("checkpoint-1")
         self.assertEqual(restored["anchor_record"], make_claim())
         self.assertEqual(second.pending_anchor_count(), 1)
+        alternate_receipt = {"scheme": "test", "signature": "different-worker-timestamp"}
+        converged = self.make_prepared_claim(receipt=alternate_receipt)
+        self.assertEqual(converged["status"], "anchoring")
+        self.assertEqual(converged["receipt"], make_claim()["receipt"])
         self.assertEqual(second.prepare_anchor_claim(
             checkpoint_id="checkpoint-1",
             account_id=ACCOUNT,
