@@ -13,6 +13,69 @@ provider "aws" {
   region = var.aws_region
 }
 
+
+locals {
+  observer_role_name = element(reverse(split("/", var.observer_role_arn)), 0)
+}
+
+resource "aws_dynamodb_table" "cloudtrail_control_plane" {
+  name                        = var.control_plane_table_name
+  billing_mode                = "PAY_PER_REQUEST"
+  hash_key                    = "PK"
+  range_key                   = "SK"
+  deletion_protection_enabled = true
+
+  attribute {
+    name = "PK"
+    type = "S"
+  }
+
+  attribute {
+    name = "SK"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+
+  tags = {
+    ManagedBy = "Terraform"
+    Purpose   = "GHOSTCAP shared CloudTrail checkpoints and rate reservations"
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+data "aws_iam_policy_document" "cloudtrail_control_plane" {
+  statement {
+    sid    = "AllowObserverSharedCheckpointsAndRateSlots"
+    effect = "Allow"
+
+    actions = [
+      "dynamodb:DescribeTable",
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:Scan",
+    ]
+
+    resources = [aws_dynamodb_table.cloudtrail_control_plane.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "cloudtrail_control_plane" {
+  name   = "ghostcap-cloudtrail-shared-control-plane"
+  role   = local.observer_role_name
+  policy = data.aws_iam_policy_document.cloudtrail_control_plane.json
+}
+
 resource "aws_s3_bucket" "cloudtrail_anchor" {
   bucket        = var.bucket_name
   force_destroy = false
