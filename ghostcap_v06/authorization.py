@@ -30,7 +30,10 @@ _ALLOWED_RULE_FIELDS = {
     "max_calls_per_run",
     "idempotency_argument",
     "approval_required",
+    "allowed_argument_paths",
+    "required_argument_paths",
 }
+_ALLOWED_POLICY_FIELDS = {"schema_version", "policy_id", "default_decision", "rules"}
 _JSON_SCALARS = (str, int, float, bool, type(None))
 
 
@@ -62,6 +65,27 @@ def _valid_path(value: Any) -> bool:
     )
 
 
+def _path_list(value: Any, field: str, *, allow_empty: bool) -> list[str]:
+    if not isinstance(value, list) or (not allow_empty and not value) or len(value) > 128:
+        raise ValueError(f"{field} must be a list of at most 128 valid argument paths")
+    if any(not _valid_path(path) for path in value) or len(value) != len(set(value)):
+        raise ValueError(f"{field} must contain unique valid argument paths")
+    return list(value)
+
+
+def _argument_leaf_paths(value: Any, prefix: str = "") -> set[str]:
+    """Return exact object leaf paths; nested empty objects count as leaves."""
+    if isinstance(value, dict) and value:
+        paths: set[str] = set()
+        for key, child in value.items():
+            if not isinstance(key, str) or not key:
+                raise ValueError("tool argument object keys must be non-empty strings")
+            child_path = f"{prefix}.{key}" if prefix else key
+            paths.update(_argument_leaf_paths(child, child_path))
+        return paths
+    return {prefix} if prefix else set()
+
+
 def _finite_number(value: Any) -> bool:
     return (
         isinstance(value, (int, float))
@@ -85,6 +109,8 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(policy, Mapping):
         raise TypeError("policy must be an object")
     normalized = deepcopy(dict(policy))
+    if set(normalized) - _ALLOWED_POLICY_FIELDS:
+        raise ValueError("policy has unsupported fields")
     if normalized.get("schema_version") != ACTION_POLICY_SCHEMA_VERSION:
         raise ValueError(f"policy schema_version must be {ACTION_POLICY_SCHEMA_VERSION}")
     policy_id = normalized.get("policy_id")
@@ -122,6 +148,21 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
         seen_tools.add(tool)
 
         rule["principal_ids"] = _string_list(rule.get("principal_ids"), f"rules[{index}].principal_ids")
+        allowed_argument_paths = _path_list(
+            rule.get("allowed_argument_paths"),
+            f"rules[{index}].allowed_argument_paths",
+            allow_empty=True,
+        )
+        required_argument_paths = _path_list(
+            rule.get("required_argument_paths", []),
+            f"rules[{index}].required_argument_paths",
+            allow_empty=True,
+        )
+        if not set(required_argument_paths).issubset(allowed_argument_paths):
+            raise ValueError(f"rules[{index}].required_argument_paths must be a subset of allowed_argument_paths")
+        rule["allowed_argument_paths"] = allowed_argument_paths
+        rule["required_argument_paths"] = required_argument_paths
+        allowed_path_set = set(allowed_argument_paths)
         tenants = rule.get("tenant_ids")
         if tenants is not None:
             rule["tenant_ids"] = _string_list(tenants, f"rules[{index}].tenant_ids")
@@ -132,13 +173,15 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
         for argument_path, context_path in bindings.items():
             if not _valid_path(argument_path) or not _valid_path(context_path):
                 raise ValueError(f"rules[{index}] contains an invalid argument/context path")
+            if argument_path not in allowed_path_set:
+                raise ValueError(f"rules[{index}].argument_equals_context path is not allowed")
 
         allowed = rule.get("allowed_values", {})
         if not isinstance(allowed, dict):
             raise ValueError(f"rules[{index}].allowed_values must be an object")
         for argument_path, values in allowed.items():
-            if not _valid_path(argument_path):
-                raise ValueError(f"rules[{index}] contains an invalid allowed_values path")
+            if not _valid_path(argument_path) or argument_path not in allowed_path_set:
+                raise ValueError(f"rules[{index}] contains an invalid or disallowed allowed_values path")
             if (
                 not isinstance(values, list)
                 or not values
@@ -151,7 +194,7 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(limits, dict):
             raise ValueError(f"rules[{index}].numeric_limits must be an object")
         for argument_path, bounds in limits.items():
-            if not _valid_path(argument_path) or not isinstance(bounds, dict) or not bounds:
+            if not _valid_path(argument_path) or argument_path not in allowed_path_set or not isinstance(bounds, dict) or not bounds:
                 raise ValueError(f"rules[{index}] contains an invalid numeric limit")
             if set(bounds) - {"min", "max"} or not set(bounds) & {"min", "max"}:
                 raise ValueError(f"rules[{index}].numeric_limits supports min and/or max only")
@@ -353,6 +396,22 @@ class ActionAuthorizationGate:
                     decision="DENY", reason_code="no_matching_allow_rule", rule_id=None,
                 )
             rule_id = rule["id"]
+
+            try:
+                actual_argument_paths = _argument_leaf_paths(arguments)
+            except ValueError:
+                actual_argument_paths = None
+            if (
+                actual_argument_paths is None
+                or not actual_argument_paths.issubset(set(rule["allowed_argument_paths"]))
+                or not set(rule["required_argument_paths"]).issubset(actual_argument_paths)
+            ):
+                self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
+                return self._decision(
+                    run_id=run_id, call_id=call_id, principal_id=principal_id,
+                    tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
+                    decision="DENY", reason_code="argument_shape_not_allowed", rule_id=rule_id,
+                )
 
             if principal_id not in rule["principal_ids"]:
                 self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
