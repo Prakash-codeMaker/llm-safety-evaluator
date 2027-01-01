@@ -119,49 +119,57 @@ class SQLiteCloudTrailEvidenceStore:
                     raise CloudTrailStoreError("could not restrict CloudTrail store permissions") from exc
 
     def _initialize(self) -> None:
-        with self._connection() as db:
-            db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS cloudtrail_runs (
-                    run_id TEXT PRIMARY KEY,
-                    status TEXT NOT NULL CHECK (status = 'active'),
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
+        schema = """
+            CREATE TABLE IF NOT EXISTS cloudtrail_runs (
+                run_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL CHECK (status = 'active'),
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            );
 
-                CREATE TABLE IF NOT EXISTS cloudtrail_checkpoints (
-                    checkpoint_id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL REFERENCES cloudtrail_runs(run_id),
-                    call_id TEXT NOT NULL,
-                    tool TEXT NOT NULL,
-                    arguments_json TEXT NOT NULL,
-                    binding_json TEXT NOT NULL,
-                    resource_name TEXT NOT NULL,
-                    resource_arn TEXT,
-                    query_start_time TEXT NOT NULL,
-                    state_before_json TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK (status IN ('pending','anchoring','completed')),
-                    account_id TEXT,
-                    region TEXT,
-                    event_id TEXT,
-                    event_sha256 TEXT,
-                    request_id TEXT,
-                    call_event_sha256 TEXT,
-                    result_event_sha256 TEXT,
-                    anchor_record_json TEXT,
-                    receipt_json TEXT,
-                    result_json TEXT,
-                    anchor_proof_json TEXT,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    completed_at TEXT,
-                    UNIQUE(run_id, call_id)
-                );
+            CREATE TABLE IF NOT EXISTS cloudtrail_checkpoints (
+                checkpoint_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL REFERENCES cloudtrail_runs(run_id),
+                call_id TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                arguments_json TEXT NOT NULL,
+                binding_json TEXT NOT NULL,
+                resource_name TEXT NOT NULL,
+                resource_arn TEXT,
+                query_start_time TEXT NOT NULL,
+                state_before_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('pending','anchoring','completed')),
+                account_id TEXT,
+                region TEXT,
+                event_id TEXT,
+                event_sha256 TEXT,
+                request_id TEXT,
+                call_event_sha256 TEXT,
+                result_event_sha256 TEXT,
+                anchor_record_json TEXT,
+                receipt_json TEXT,
+                result_json TEXT,
+                anchor_proof_json TEXT,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                completed_at TEXT,
+                UNIQUE(run_id, call_id)
+            );
 
-                CREATE UNIQUE INDEX IF NOT EXISTS uq_cloudtrail_event_claim
-                    ON cloudtrail_checkpoints(account_id, region, event_id)
-                    WHERE event_id IS NOT NULL;
-                """
-            )
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_cloudtrail_event_claim
+                ON cloudtrail_checkpoints(account_id, region, event_id)
+                WHERE event_id IS NOT NULL;
+        """
+        deadline = time.monotonic() + self.busy_timeout_ms / 1000
+        while True:
+            try:
+                with self._connection() as db:
+                    db.execute("PRAGMA journal_mode = WAL")
+                    db.executescript(schema)
+                break
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                if ("locked" not in message and "busy" not in message) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.025)
         self._restrict_sidecar_permissions()
 
     @staticmethod
