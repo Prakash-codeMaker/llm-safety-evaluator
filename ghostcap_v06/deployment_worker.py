@@ -173,7 +173,10 @@ class ReferenceRazorpayRefundWorker:
                                 """
                                 UPDATE orders
                                    SET remaining_cents = remaining_cents - ?,
-                                       status = 'refunded',
+                                       status = CASE
+                                           WHEN remaining_cents = ? THEN 'refunded'
+                                           ELSE 'authorized'
+                                       END,
                                        pending_refund_id = NULL,
                                        provider_refund_id = ?,
                                        last_refund_error_code = NULL
@@ -184,6 +187,7 @@ class ReferenceRazorpayRefundWorker:
                                    AND remaining_cents >= ?
                                 """,
                                 (
+                                    amount,
                                     amount,
                                     record["provider_reference"],
                                     record["tenant_id"],
