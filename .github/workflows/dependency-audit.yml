@@ -67,7 +67,10 @@ jobs:
               "\n".join(third_party) + "\n", encoding="utf-8"
           )
           print(f"Prepared {len(third_party)} pinned third-party packages.")
-          print(f"Excluded only the unpublished local package: {excluded[0]}")
+          if excluded:
+    print(f"Excluded only the unpublished local package: {excluded[0]}")
+else:
+    print("pip freeze omitted the editable local package; no project entry needed exclusion.")
           PY
 
       - name: Check third-party dependencies for known vulnerabilities
