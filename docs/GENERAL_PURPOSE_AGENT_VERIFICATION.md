@@ -124,6 +124,16 @@ Adapters declare their source kind, supported evidence modes, scopes, consistenc
 
 The current PostgreSQL orders adapter is the first implementation of this lifecycle. Its scope remains public.orders.*. It is not generic CDC and must not be marketed as a universal database observer.
 
+## Observer-ledger closure is distinct from source-side run finalization
+
+The AWS CloudTrail adapter now has a bounded trace-bound observer-ledger close for its SQLite backend. It verifies the supplied trace digest, reconciles every registered CloudTrail-bound tool call/result one-to-one with a completed positive-event checkpoint, re-reads each per-call Object Lock claim, atomically fences new local calls, and stores a signed run-close receipt in a third Object Lock object.
+
+The receipt proves only that the declared registered-call subset of the supplied trace matches the observer's completed and re-verified checkpoint ledger. It is not a claim that all effects in the source system have been observed. The trace digest and call-manifest digest are both signed; consumers must independently validate the receipt against the same sealed trace and pinned observer key.
+
+The close fence is currently SQLite-only. The DynamoDB shared backend remains UNKNOWN because call admission and run closure are not yet fenced in one multi-item transaction across hosts. The adapter therefore continues to declare `supports_run_finalization = false`, and `supports_negative_effect_assertions = false`.
+
+This distinction is intentional: a durable observer-ledger close is useful for binding what was observed to the sealed trace, but it does not create a source-side watermark. The product must not infer source-event completeness, absence of effects, or whole-run PASS from it.
+
 ## AWS CloudTrail signed digest integrity boundary
 
 The current CloudTrail Event History observer remains positive-only. A separate `CloudTrailDigestChainValidator` can verify a bounded delivery-time interval for one explicitly configured, single-Region, non-organization trail with log-file validation enabled. It validates the digest RSA signatures, previous-digest hash/signature chain, and SHA-256 hashes of every referenced uncompressed log file. It also checks the configured trail's basic management-event selectors for the event sources required by the verifier.
