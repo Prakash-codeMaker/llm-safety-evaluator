@@ -15,6 +15,8 @@ on:
       - "tests/test_cloudtrail_evidence.py"
       - "tests/test_cloudtrail_store.py"
       - "tests/test_cloudtrail_dynamodb.py"
+      - "tests/test_cloudtrail_dynamodb_local.py"
+      - "tests/test_cloudtrail_dynamodb_local.py"
       - "infra/cloudtrail-anchor/**"
       - "tests/test_cloudtrail_dynamodb.py"
       - "infra/cloudtrail-anchor/**"
@@ -41,7 +43,12 @@ permissions:
 jobs:
   adapter-contract:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:latest
+        ports:
+          - 8000:8000
     strategy:
       fail-fast: false
       matrix:
@@ -75,6 +82,13 @@ jobs:
         run: python -m unittest discover -s tests -p "test_cloudtrail_store.py" -v
       - name: Run shared DynamoDB CloudTrail control plane tests
         run: python -m unittest discover -s tests -p "test_cloudtrail_dynamodb.py" -v
+      - name: Run integration tests against Amazon DynamoDB Local
+        env:
+          DYNAMODB_ENDPOINT_URL: http://localhost:8000
+          AWS_ACCESS_KEY_ID: local-testing-only
+          AWS_SECRET_ACCESS_KEY: local-testing-only
+          AWS_DEFAULT_REGION: us-east-1
+        run: python -m unittest discover -s tests -p "test_cloudtrail_dynamodb_local.py" -v
 
 # This focused workflow is intentionally isolated from external credentials and services.
 
