@@ -273,6 +273,18 @@ jobs:
             ${{ runner.temp }}/ollama.log
           if-no-files-found: warn
           retention-days: 14
+  docker-reference-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Build separated-service reference image
+        run: docker build --pull --file deploy/compose/Dockerfile --tag ghostcap-reference-service:ci .
+      - name: Smoke-test OIDC and service modules in the built image
+        run: |
+          docker run --rm --entrypoint python ghostcap-reference-service:ci -c "import jwt, yaml; from ghostcap_v06.oidc_identity import OIDCIdentityResolver; from ghostcap_v06.sqlite_effect_service import create_sqlite_effect_service_app; print('OIDC, effect-service and deployment dependencies import successfully')"
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
