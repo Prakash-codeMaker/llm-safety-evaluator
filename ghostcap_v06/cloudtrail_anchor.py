@@ -334,7 +334,26 @@ class S3ObjectLockCloudTrailAnchor:
         if len(body) > self.max_claim_bytes:
             raise CloudTrailAnchorError("run-finalization claim exceeds the configured size limit")
         key = self._run_finalization_key(normalized, self.prefix)
-        stored = self._write_once(key, body)
+        # A retry must remain idempotent after time has elapsed. Re-applying
+        # the configured retention-days minimum relative to every retry would
+        # incorrectly reject an unchanged object written earlier. The exact
+        # version's active COMPLIANCE retention is still re-read and enforced.
+        try:
+            existing = self._read_locked_object(key)
+        except CloudTrailAnchorError:
+            stored = self._write_once(key, body)
+        else:
+            if existing["body"] != body:
+                raise CloudTrailAnchorConflict(
+                    "an immutable S3 run-finalization claim already exists with different evidence"
+                )
+            stored = {
+                "key": key,
+                "version_id": existing["version_id"],
+                "etag": existing["etag"],
+                "retain_until": existing["retain_until"],
+                "object_lock_mode": existing["object_lock_mode"],
+            }
         return {
             "anchor_type": "s3_object_lock_compliance_run_finalization",
             "namespace": self.namespace,
