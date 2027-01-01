@@ -184,7 +184,6 @@ class FakeDynamoDBTable:
                 item["status"] = values[":closing"]
                 item["close_trace_sha256"] = values[":trace"]
                 item["close_trace_call_manifest_sha256"] = values[":manifest"]
-                item["close_checkpoint_ids_json"] = values[":ids"]
                 return {"Attributes": copy.deepcopy(item)}
 
             if "anchor_proof_json" in UpdateExpression and Key.get("SK") == "CLOSE":
