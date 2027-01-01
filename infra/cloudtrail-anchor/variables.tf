@@ -35,7 +35,6 @@ variable "object_lock_retention_days" {
   }
 }
 
-
 variable "control_plane_table_name" {
   description = "Regional DynamoDB table for shared CloudTrail checkpoints and account/Region rate reservations."
   type        = string
@@ -47,22 +46,21 @@ variable "control_plane_table_name" {
   }
 }
 
-
 variable "cloudtrail_digest_source" {
   description = "Optional, read-only source trail configuration for validating CloudTrail signed digest chains."
-  type = object({
-    trail_arn     = string
-    account_id    = string
+  type        = object({
+    trail_arn        = string
+    account_id       = string
     region           = string
     bucket_arn       = string
     s3_bucket_region = optional(string)
-    object_prefix = optional(string, "")
-    kms_key_arn   = optional(string)
+    object_prefix    = optional(string, "")
+    kms_key_arn      = optional(string)
   })
   default = null
 
   validation {
-    condition = var.cloudtrail_digest_source == null ? true : (
+    condition     = var.cloudtrail_digest_source == null ? true : (
       can(regex("^[0-9]{12}$", var.cloudtrail_digest_source.account_id)) &&
       can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", var.cloudtrail_digest_source.region)) &&
       (
