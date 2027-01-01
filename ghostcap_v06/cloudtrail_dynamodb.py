@@ -353,13 +353,13 @@ class DynamoDBCloudTrailEvidenceStore:
             self.table.update_item(
                 Key=self._call_key(checkpoint["run_id"], checkpoint["call_id"]),
                 UpdateExpression=(
-                    "SET #status = :anchoring, account_id = :account, region = :region, "
+                    "SET #status = :anchoring, account_id = :account, #region = :region, "
                     "event_id = :event, event_sha256 = :event_hash, request_id = :request, "
                     "call_event_sha256 = :call_hash, result_event_sha256 = :result_hash, "
                     "anchor_record_json = :anchor, receipt_json = :receipt, result_json = :result"
                 ),
                 ConditionExpression="#status = :pending",
-                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeNames={"#status": "status", "#region": "region"},
                 ExpressionAttributeValues={
                     ":anchoring": "anchoring",
                     ":pending": "pending",
