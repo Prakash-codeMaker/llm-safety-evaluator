@@ -455,7 +455,7 @@ class AuthorizationWitnessTests(unittest.TestCase):
             "trusted_context": {"verified": {"order_id": "ORD-1"}},
             "trusted_context_available": True,
         }
-        with self.assertRaisesRegex(Exception, "independent policy validation failed"):
+        with self.assertRaisesRegex(Exception, "submitted decision differs from independent policy evaluation"):
             witness.record_decision_with_evidence(forged, evidence)
         self.assertEqual(witness.get_chain()["head_sequence"], 0)
 
