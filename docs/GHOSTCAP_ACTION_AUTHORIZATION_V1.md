@@ -635,6 +635,16 @@ characters, underscores or hyphens. The same key and identical request body
 must be reused for retries. A 409 can indicate a request with that key is
 already in progress or a conflicting idempotency request; GHOSTCAP therefore
 moves the outbox record to reconciliation instead of blindly resubmitting.
+Before a new refund POST, the adapter searches the payment's refund
+listing for the exact outbox receipt. If it already exists, the prior provider
+result is returned without posting again. Only after a complete lookup proves
+the receipt absent does the adapter fetch the payment and check exact payment
+ID, captured status, currency and the remaining unrefunded amount. The
+reference configuration permits INR only; other currencies require an
+explicitly configured expected currency and the provider's minor-unit rules.
+A fully refunded payment without the exact matching receipt is treated as
+ambiguous, not as permission to create another refund.
+
 The adapter maps processed to SUCCEEDED, pending to PENDING and failed to
 FAILED. A response that does not match the exact payment, amount, receipt or
 refund ID is treated as ambiguous.
