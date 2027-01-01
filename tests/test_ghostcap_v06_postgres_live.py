@@ -486,7 +486,11 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             principal_id="support-agent-a",
             tenant_id="tenant-a",
         )
-        arguments = {"order_id": "ORD-NO-WITNESS", "amount_cents": 100}
+        arguments = {
+            "order_id": "ORD-NO-WITNESS",
+            "amount_cents": 100,
+            "idempotency_key": "refund-no-witness-" + uuid.uuid4().hex,
+        }
         call_id = "effect-verifier-call-" + uuid.uuid4().hex
         authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
         rejecting_store = PostgresTransactionalEffectStore(
