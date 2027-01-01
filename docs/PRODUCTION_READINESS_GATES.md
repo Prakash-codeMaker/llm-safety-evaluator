@@ -1,0 +1,56 @@
+# GHOSTCAP production-like readiness gates
+
+Status: target scorecard for the general-purpose product. This is an acceptance framework, not a measured current score. Each point is awarded only when implementation and reproducible evidence exist on one immutable release candidate.
+
+## Target
+
+Target 90–95 out of 100 for a defined product release with no unresolved critical or high-severity security/correctness blockers. A high weighted score cannot override a failed hard gate.
+
+## Weighted score
+
+| Area | Weight | Evidence required for full credit |
+|---|---:|---|
+| Evidence correctness and verdict integrity | 20 | Versioned canonical evidence model; signed trace and observer receipts; explicit coverage/completeness; freshness; replay protection; run-finalization; PASS/FAIL/UNKNOWN invariants; adversarial and property-based tests |
+| Agent instrumentation interoperability | 15 | Framework-neutral sync/async SDK; OpenTelemetry/OpenInference ingestion; MCP boundary capture; tested connectors for at least three widely used agent runtimes and more than one language/runtime |
+| Independent source-of-truth adapters | 20 | At least three materially different source classes, including one database and one external provider API; adapter contract; conformance suite; source-specific completeness and consistency proofs |
+| Production security and isolation | 15 | Multi-tenant authorization; least privilege; KMS/HSM-backed signing; key rotation/revocation; service isolation; TLS/mTLS; secret hygiene; threat model and independent security review |
+| Durability, concurrency and recovery | 10 | Durable evidence store; crash/power-loss/replay/rollback tests; bounded queues; idempotent retries; recovery procedures; load and chaos tests |
+| Operations and developer experience | 10 | Deployment manifests; configuration validation; health/readiness; metrics and traces; dashboards/alerts; documented SLOs; SDK/API versioning; migration and support docs |
+| External validation and real use | 10 | Independent review closed or mitigated; reproducible end-to-end staging pilot; measured false-pass/false-unknown rates, latency, throughput and evidence lag; clear limitations and incident process |
+
+## Hard gates (must all pass)
+
+1. No known path from missing, sampled, delayed, untrusted or out-of-scope evidence to strict PASS.
+2. A tool trace or model narration alone can never establish that an external side effect occurred or did not occur.
+3. Negative assertions require an adapter-specific completeness basis and a source-side run-finalization boundary.
+4. Retries, idempotency keys, duplicate webhooks, out-of-order events, partial failures, cancellation and late commits are covered by tests.
+5. Adapter credentials and signing keys are separate from the agent/tool caller; production keys are not embedded in traces, environment dumps or logs.
+6. Tenant isolation, authorization, retention, deletion/export behavior and audit access are tested.
+7. Critical and high findings from an independent review are resolved or explicitly accepted with compensating controls before a production claim.
+8. A staging integration against an actual provider sandbox or real system of record has completed; mocks alone do not satisfy this gate.
+
+## Current evidence baseline
+
+Based on the current repository review target and recorded validation:
+
+| Capability | Status | What is actually supported |
+|---|---|---|
+| Contract-based deterministic scorer | Implemented / tested | Generic tool-call contract checks in the current Python package |
+| Sync and async Python instrumentation | Implemented / tested | Framework-neutral wrappers; no automatic framework integrations |
+| Capture ledger and Ed25519 provenance | Implemented / tested | Sealed run/trace and trusted-key verification |
+| Independent PostgreSQL observer | Implemented / tested in bounded scope | Synthetic public.orders.* workflow |
+| Detached Ed25519 signing with GitHub OIDC | Implemented / tested | Separate signer integration in CI |
+| Provider-neutral observer contract | Foundation added in this branch | A common lifecycle and capability description; not yet multiple production adapters |
+| OpenTelemetry/OpenInference ingestion | Not implemented | Architecture target only |
+| MCP middleware/proxy | Not implemented | Architecture target only |
+| Provider API / webhook / cloud audit adapters | Not implemented | Architecture target only |
+| Multi-tenant hosted service and control plane | Not implemented | Architecture target only |
+| KMS/HSM production key management | Not demonstrated | External key custody remains a production gate |
+| Independent third-party audit | Not completed | Review package exists; no completed independent audit |
+| Actual customer/staging integration | Not completed | Synthetic fixtures only |
+
+## Scoring discipline
+
+Do not assign a 90–95 score based on code volume, number of tests or the number of frameworks named in documentation. Score each area against the evidence required above, on one immutable release candidate. If one hard gate is not met, the result must be stated as "not release-ready" regardless of the weighted score.
+
+A 90–95 target means a strong, limited-scope production-like release with clearly declared supported adapters. It does not mean every agent, model, tool or external system is observable. Unsupported paths must remain UNKNOWN.
