@@ -366,3 +366,14 @@ responses by querying the provider. No live payment-provider adapter is
 included because provider-specific idempotency and lookup semantics need to
 be verified against the actual provider contract. See the outbox section in
 docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md.
+
+
+### Razorpay normal-refund adapter
+
+GHOSTCAP now includes a provider-specific Razorpay normal-refund adapter
+(ghostcap_v06/razorpay.py) and a separate reference dispatcher/reconciler
+(ghostcap_v06/deployment_worker.py). The outbox-generated ID is reused as the
+X-Refund-Idempotency header and refund receipt. The worker reconciles by
+payment ID and exact receipt reference, and only finalizes a local order after
+Razorpay reports the refund as processed. Pending and failed states remain
+distinct. Tests use a local HTTP stub and never contact a live Razorpay account.
