@@ -13,6 +13,7 @@ The GHOSTCAP CloudTrail adapter verifies one configured AWS management event for
 A verified result is returned only after both external S3 claims are written and read back. One object reserves the account/Region/EventId. The other reserves the account/Region/run_id/call_id. This prevents a previously claimed event from being rebound to another call and a previously claimed call from being rebound to another event, including after an older SQLite backup is restored.
 
 The adapter is intentionally positive-only. No matching event, an API error, delayed event visibility, ambiguous matches, incomplete pagination or unavailable/unverifiable S3 claims returns UNKNOWN. It never treats an empty CloudTrail query as proof that no effect happened.
+A positive match also requires the raw event's `eventCategory` to be exactly `Management` and its `readOnly` flag to be explicitly false (the boolean `false` or exact string `"false"`). Missing categories, `Data` categories, read-only events and malformed flag values are rejected as evidence. This is intentionally stricter than inferring event type from the other fields. See the [AWS CloudTrail event record field definitions](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-record-contents.html).
 
 ## Provider limits that matter
 
