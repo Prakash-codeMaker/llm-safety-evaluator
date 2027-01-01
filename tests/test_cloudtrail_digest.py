@@ -108,7 +108,6 @@ class FakeS3:
         if signature is not None:
             self.metadata[key] = {
                 "signature": signature,
-                "signature-algorithm": algorithm or "SHA256withRSA",
             }
 
     def list_objects_v2(self, **kwargs):
