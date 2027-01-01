@@ -787,7 +787,7 @@ class FakeS3Client:
                 ":identity_tokens": {identity_token},
                 ":call_id": call_id,
                 ":one": 1,
-                ":max_count": 1000,
+                ":max_count": 800,
             },
         )
 
