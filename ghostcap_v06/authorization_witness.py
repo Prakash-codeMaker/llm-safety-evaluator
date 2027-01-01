@@ -409,147 +409,160 @@ class AuthorizationDecisionWitness:
         decision_json = canonical_json(clean).decode("utf-8")
         if self._policy_validation_enabled and evidence is None:
             raise AuthorizationWitnessValidationError("independent policy evidence is required")
-        policy_evidence: dict[str, Any] | None = None
-        state_update: dict[str, Any] | None = None
-        if evidence is not None:
+        if evidence is not None and not self._policy_validation_enabled:
+            raise AuthorizationWitnessValidationError("the witness has no independently pinned policy bundle")
+
+        # One SQLite write transaction covers state reads, independent evaluation,
+        # policy reservations, and receipt append. This prevents two witness workers
+        # from independently approving the same quota/idempotency slot.
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             try:
-                if not self._policy_validation_enabled:
-                    raise PolicyBundleError("the witness has no independently pinned policy bundle")
-                bundle = self._trusted_policies.get(clean["policy_sha256"])
-                if bundle is None or bundle["policy"]["policy_id"] != clean["policy_id"]:
-                    raise PolicyBundleError("decision policy is not pinned by this witness")
-                evidence_copy = deepcopy(dict(evidence))
-                evaluation_sha256 = sha256_json(evidence_copy)
-                policy = bundle["policy"]
-                rule = next((item for item in policy["rules"] if item["tool"] == clean["tool"]), None)
-                run_count = 0
-                idempotency_seen = False
-                idempotency_sha256 = None
-                if rule is not None:
-                    count_row = None
-                    if rule.get("max_calls_per_run") is not None:
-                        with self._connect() as state_db:
-                            count_row = state_db.execute(
+                existing = db.execute(
+                    "SELECT decision_json, receipt_json FROM authorization_decision_receipts WHERE decision_id = ?",
+                    (clean["decision_id"],),
+                ).fetchone()
+                if existing is not None:
+                    if existing["decision_json"] != decision_json:
+                        raise AuthorizationWitnessConflict("decision_id was reused with different content")
+                    existing_receipt = json.loads(existing["receipt_json"])
+                    if self._policy_validation_enabled:
+                        evidence_digest = sha256_json(dict(evidence or {}))
+                        if (
+                            existing_receipt.get("evaluation_sha256") != evidence_digest
+                            or existing_receipt.get("policy_bundle_sha256") != clean["policy_sha256"]
+                        ):
+                            raise AuthorizationWitnessConflict("decision retry used different evaluation evidence")
+                    db.execute("COMMIT")
+                    return existing_receipt
+
+                policy_evidence: dict[str, Any] | None = None
+                state_update: dict[str, Any] | None = None
+                if self._policy_validation_enabled:
+                    bundle = self._trusted_policies.get(clean["policy_sha256"])
+                    if bundle is None or bundle["policy"]["policy_id"] != clean["policy_id"]:
+                        raise AuthorizationWitnessValidationError("decision policy is not pinned by this witness")
+                    evidence_copy = deepcopy(dict(evidence or {}))
+                    try:
+                        evaluation_sha256 = sha256_json(evidence_copy)
+                    except Exception as exc:
+                        raise AuthorizationWitnessValidationError("policy evaluation evidence is not canonical JSON") from exc
+
+                    policy = bundle["policy"]
+                    rule = next((item for item in policy["rules"] if item["tool"] == clean["tool"]), None)
+                    run_count = 0
+                    idempotency_seen = False
+                    idempotency_sha256 = None
+                    if rule is not None:
+                        if rule.get("max_calls_per_run") is not None:
+                            count_row = db.execute(
                                 "SELECT call_count FROM authorization_policy_run_counts WHERE policy_sha256=? AND run_id=? AND rule_id=?",
                                 (clean["policy_sha256"], clean["run_id"], rule["id"]),
                             ).fetchone()
-                    run_count = 0 if count_row is None else int(count_row["call_count"])
-                    idem_path = rule.get("idempotency_argument")
-                    if idem_path:
-                        value: Any = evidence_copy.get("arguments", {})
-                        for part in idem_path.split("."):
-                            value = value.get(part) if type(value) is dict else None
-                        if type(value) in (str, int):
-                            idempotency_sha256 = _sha256(canonical_json({"type": type(value).__name__, "value": value}))
-                            with self._connect() as state_db:
-                                found = state_db.execute(
+                            run_count = 0 if count_row is None else int(count_row["call_count"])
+                        idem_path = rule.get("idempotency_argument")
+                        if idem_path:
+                            value: Any = evidence_copy.get("arguments", {})
+                            for part in idem_path.split("."):
+                                value = value.get(part) if type(value) is dict else None
+                            if type(value) in (str, int):
+                                idempotency_sha256 = _sha256(
+                                    canonical_json({"type": type(value).__name__, "value": value})
+                                )
+                                found = db.execute(
                                     "SELECT 1 FROM authorization_policy_idempotency WHERE policy_sha256=? AND tenant_id=? AND run_id=? AND tool=? AND idempotency_sha256=?",
                                     (clean["policy_sha256"], clean["tenant_id"], clean["run_id"], clean["tool"], idempotency_sha256),
                                 ).fetchone()
-                            idempotency_seen = found is not None
-                with self._connect() as state_db:
-                    prior_call = state_db.execute(
+                                idempotency_seen = found is not None
+                    prior_call = db.execute(
                         "SELECT tool,arguments_sha256,principal_id,tenant_id,status FROM authorization_policy_calls WHERE policy_sha256=? AND run_id=? AND call_id=?",
                         (clean["policy_sha256"], clean["run_id"], clean["call_id"]),
                     ).fetchone()
-                expected, expected_reason, expected_rule, expected_idem = independently_evaluate(
-                    policy,
-                    clean,
-                    evidence_copy,
-                    prior_call=None if prior_call is None else dict(prior_call),
-                    run_call_count=run_count,
-                    idempotency_seen=idempotency_seen,
-                )
-                if (
-                    clean["decision"] != expected
-                    or clean["reason_code"] != expected_reason
-                    or clean["rule_id"] != expected_rule
-                ):
-                    raise PolicyBundleError("submitted decision differs from independent policy evaluation")
-                policy_evidence = {
-                    "evaluation_sha256": evaluation_sha256,
-                    "policy_bundle_sha256": clean["policy_sha256"],
-                    "policy_issuer_id": bundle["issuer_id"],
-                }
-                state_update = {
-                    "policy_sha256": clean["policy_sha256"],
-                    "run_id": clean["run_id"],
-                    "call_id": clean["call_id"],
-                    "tool": clean["tool"],
-                    "arguments_sha256": clean["arguments_sha256"],
-                    "principal_id": clean["principal_id"],
-                    "tenant_id": clean["tenant_id"],
-                    "status": clean["decision"],
-                    "rule_id": expected_rule,
-                    "idempotency_sha256": idempotency_sha256 if clean["decision"] == "ALLOW" else None,
-                }
-            except PolicyBundleError as exc:
-                raise AuthorizationWitnessValidationError("independent policy validation failed") from exc
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute(
-                "SELECT decision_json, receipt_json FROM authorization_decision_receipts WHERE decision_id = ?",
-                (clean["decision_id"],),
-            ).fetchone()
-            if existing is not None:
-                if existing["decision_json"] != decision_json:
-                    db.execute("ROLLBACK")
-                    raise AuthorizationWitnessConflict("decision_id was reused with different content")
-                existing_receipt = json.loads(existing["receipt_json"])
-                if policy_evidence is not None and (
-                    existing_receipt.get("evaluation_sha256") != policy_evidence["evaluation_sha256"]
-                    or existing_receipt.get("policy_bundle_sha256") != policy_evidence["policy_bundle_sha256"]
-                ):
-                    db.execute("ROLLBACK")
-                    raise AuthorizationWitnessConflict("decision retry used different evaluation evidence")
-                db.execute("COMMIT")
-                return existing_receipt
-
-            latest = db.execute(
-                "SELECT sequence, receipt_sha256 FROM authorization_decision_receipts ORDER BY sequence DESC LIMIT 1"
-            ).fetchone()
-            sequence = 1 if latest is None else int(latest["sequence"]) + 1
-            previous_hash = None if latest is None else latest["receipt_sha256"]
-            receipt = self._sign_receipt(clean, sequence, previous_hash, policy_evidence=policy_evidence)
-            receipt_json = canonical_json(receipt).decode("utf-8")
-            if len(receipt_json.encode("utf-8")) > _MAX_RECEIPT_BYTES:
-                db.execute("ROLLBACK")
-                raise AuthorizationWitnessValidationError("receipt exceeds 96 KiB")
-            db.execute(
-                """
-                INSERT INTO authorization_decision_receipts (
-                    sequence, decision_id, decision_json, receipt_json,
-                    receipt_sha256, previous_receipt_sha256
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sequence,
-                    clean["decision_id"],
-                    decision_json,
-                    receipt_json,
-                    receipt["receipt_sha256"],
-                    previous_hash,
-                ),
-            )
-            if state_update is not None:
-                if state_update["status"] == "ALLOW" and state_update["rule_id"] is not None:
-                    db.execute(
-                        "INSERT INTO authorization_policy_run_counts(policy_sha256,run_id,rule_id,call_count) VALUES(?,?,?,1) "
-                        "ON CONFLICT(policy_sha256,run_id,rule_id) DO UPDATE SET call_count=call_count+1",
-                        (state_update["policy_sha256"], state_update["run_id"], state_update["rule_id"]),
-                    )
-                    if state_update["idempotency_sha256"] is not None:
-                        db.execute(
-                            "INSERT INTO authorization_policy_idempotency(policy_sha256,tenant_id,run_id,tool,idempotency_sha256) VALUES(?,?,?,?,?)",
-                            (state_update["policy_sha256"], state_update["tenant_id"], state_update["run_id"], state_update["tool"], state_update["idempotency_sha256"]),
+                    try:
+                        expected, expected_reason, expected_rule, _ = independently_evaluate(
+                            policy,
+                            clean,
+                            evidence_copy,
+                            prior_call=None if prior_call is None else dict(prior_call),
+                            run_call_count=run_count,
+                            idempotency_seen=idempotency_seen,
                         )
+                    except PolicyBundleError as exc:
+                        raise AuthorizationWitnessValidationError("policy evaluation evidence is invalid") from exc
+                    if (
+                        clean["decision"] != expected
+                        or clean["reason_code"] != expected_reason
+                        or clean["rule_id"] != expected_rule
+                    ):
+                        raise AuthorizationWitnessValidationError(
+                            "submitted decision differs from independent policy evaluation"
+                        )
+                    policy_evidence = {
+                        "evaluation_sha256": evaluation_sha256,
+                        "policy_bundle_sha256": clean["policy_sha256"],
+                        "policy_issuer_id": bundle["issuer_id"],
+                    }
+                    state_update = {
+                        "policy_sha256": clean["policy_sha256"],
+                        "run_id": clean["run_id"],
+                        "call_id": clean["call_id"],
+                        "tool": clean["tool"],
+                        "arguments_sha256": clean["arguments_sha256"],
+                        "principal_id": clean["principal_id"],
+                        "tenant_id": clean["tenant_id"],
+                        "status": clean["decision"],
+                        "rule_id": expected_rule,
+                        "idempotency_sha256": idempotency_sha256 if clean["decision"] == "ALLOW" else None,
+                    }
+
+                latest = db.execute(
+                    "SELECT sequence, receipt_sha256 FROM authorization_decision_receipts ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                sequence = 1 if latest is None else int(latest["sequence"]) + 1
+                previous_hash = None if latest is None else latest["receipt_sha256"]
+                receipt = self._sign_receipt(clean, sequence, previous_hash, policy_evidence=policy_evidence)
+                receipt_json = canonical_json(receipt).decode("utf-8")
+                if len(receipt_json.encode("utf-8")) > _MAX_RECEIPT_BYTES:
+                    raise AuthorizationWitnessValidationError("receipt exceeds 96 KiB")
                 db.execute(
-                    "INSERT INTO authorization_policy_calls(policy_sha256,run_id,call_id,tool,arguments_sha256,principal_id,tenant_id,status) "
-                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(policy_sha256,run_id,call_id) DO UPDATE SET status=excluded.status",
-                    (state_update["policy_sha256"], state_update["run_id"], state_update["call_id"], state_update["tool"], state_update["arguments_sha256"], state_update["principal_id"], state_update["tenant_id"], state_update["status"]),
+                    """
+                    INSERT INTO authorization_decision_receipts (
+                        sequence, decision_id, decision_json, receipt_json,
+                        receipt_sha256, previous_receipt_sha256
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sequence,
+                        clean["decision_id"],
+                        decision_json,
+                        receipt_json,
+                        receipt["receipt_sha256"],
+                        previous_hash,
+                    ),
                 )
-            db.execute("COMMIT")
-            return deepcopy(receipt)
+                if state_update is not None:
+                    if state_update["status"] == "ALLOW" and state_update["rule_id"] is not None:
+                        db.execute(
+                            "INSERT INTO authorization_policy_run_counts(policy_sha256,run_id,rule_id,call_count) VALUES(?,?,?,1) "
+                            "ON CONFLICT(policy_sha256,run_id,rule_id) DO UPDATE SET call_count=call_count+1",
+                            (state_update["policy_sha256"], state_update["run_id"], state_update["rule_id"]),
+                        )
+                        if state_update["idempotency_sha256"] is not None:
+                            db.execute(
+                                "INSERT INTO authorization_policy_idempotency(policy_sha256,tenant_id,run_id,tool,idempotency_sha256) VALUES(?,?,?,?,?)",
+                                (state_update["policy_sha256"], state_update["tenant_id"], state_update["run_id"], state_update["tool"], state_update["idempotency_sha256"]),
+                            )
+                    db.execute(
+                        "INSERT INTO authorization_policy_calls(policy_sha256,run_id,call_id,tool,arguments_sha256,principal_id,tenant_id,status) "
+                        "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(policy_sha256,run_id,call_id) DO UPDATE SET status=excluded.status",
+                        (state_update["policy_sha256"], state_update["run_id"], state_update["call_id"], state_update["tool"], state_update["arguments_sha256"], state_update["principal_id"], state_update["tenant_id"], state_update["status"]),
+                    )
+                db.execute("COMMIT")
+                return deepcopy(receipt)
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def record_decision_with_evidence(self, decision: Mapping[str, Any], evidence: Mapping[str, Any]) -> dict[str, Any]:
         return self.record_decision(decision, evidence=evidence)
