@@ -16,6 +16,7 @@ See the current trust-boundary, runtime and release documentation before deployi
 - Incident response procedure: [docs/INCIDENT_RESPONSE.md](docs/INCIDENT_RESPONSE.md)
 - Independent review scope: [docs/SECURITY_REVIEW_SCOPE.md](docs/SECURITY_REVIEW_SCOPE.md)
 - OSTIF feedback and audit-readiness plan: [docs/SECURITY_AUDIT_READINESS_OSTIF.md](docs/SECURITY_AUDIT_READINESS_OSTIF.md)
+- Alpha-Omega Q1 2027 grant inquiry draft: [docs/ALPHA_OMEGA_Q1_2027_APPLICATION_DRAFT.md](docs/ALPHA_OMEGA_Q1_2027_APPLICATION_DRAFT.md)
 - Public security contact metadata: [/.well-known/security.txt](.well-known/security.txt)
 
 This project is research-stage software. CI and automated scans do not constitute an independent security audit or production-security certification. See the security policy for responsible disclosure and deployment limitations.
