@@ -19,7 +19,11 @@ from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterator, Mapping
 
-from .cloudtrail_store import CloudTrailStoreError, canonical_json
+from .cloudtrail_store import (
+    CloudTrailStoreError,
+    canonical_json,
+    cloudtrail_call_identity_sha256,
+)
 
 
 _ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
@@ -220,6 +224,8 @@ class DynamoDBCloudTrailEvidenceStore:
         raw = run_item.get("admitted_call_identity_tokens", set())
         if raw is None or not isinstance(raw, (set, list, tuple)):
             raise CloudTrailStoreError("DynamoDB admitted-call identity manifest must be a string set")
+        if any(not isinstance(token, str) for token in raw):
+            raise CloudTrailStoreError("DynamoDB admitted-call identity tokens must be strings")
         if len(raw) != len(set(raw)):
             raise CloudTrailStoreError("DynamoDB admitted-call identity manifest contains duplicates")
         identities: dict[str, str] = {}
@@ -486,6 +492,14 @@ class DynamoDBCloudTrailEvidenceStore:
         arguments_json = canonical_json(arguments)
         binding_json = canonical_json(binding)
         state_before_json = canonical_json(state_before)
+        identity_sha256 = cloudtrail_call_identity_sha256(
+            tool=tool,
+            arguments=arguments,
+            binding=binding,
+            resource_name=resource_name,
+            resource_arn=resource_arn,
+        )
+        identity_token = f"{call_id}|{identity_sha256}"
         expected_identity = {
             "tool": tool,
             "arguments_json": arguments_json,
@@ -536,6 +550,13 @@ class DynamoDBCloudTrailEvidenceStore:
         if run_status not in ("active", "closing"):
             raise CloudTrailStoreError("DynamoDB run is not active or closing")
         admitted = self._admitted_call_ids(run_item)
+        admitted_identities = self._admitted_call_identity_hashes(run_item)
+
+        if call_id in admitted:
+            if admitted_identities.get(call_id) != identity_sha256:
+                raise CloudTrailStoreError(
+                    "pre-admitted call ID was rebound to a different tool, arguments, binding or resource"
+                )
 
         if call_id not in admitted:
             if run_status != "active":
@@ -552,7 +573,11 @@ class DynamoDBCloudTrailEvidenceStore:
                 # two operations are serialized across every observer host.
                 self.table.update_item(
                     Key=run_key,
-                    UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
+                    UpdateExpression=(
+                        "ADD admitted_call_ids :call_ids, "
+                        "admitted_call_identity_tokens :identity_tokens, "
+                        "admission_count :one"
+                    ),
                     ConditionExpression=(
                         "#status = :active "
                         "AND (attribute_not_exists(admitted_call_ids) "
@@ -563,6 +588,7 @@ class DynamoDBCloudTrailEvidenceStore:
                     ExpressionAttributeValues={
                         ":active": "active",
                         ":call_ids": {call_id},
+                        ":identity_tokens": {identity_token},
                         ":call_id": call_id,
                         ":one": 1,
                         ":max_count": _MAX_DYNAMODB_ADMITTED_CALL_IDS,
@@ -572,21 +598,36 @@ class DynamoDBCloudTrailEvidenceStore:
                 latest = self._get(run_key)
                 latest_status = latest.get("status") if latest is not None else None
                 latest_admitted = self._admitted_call_ids(latest) if latest is not None else set()
-                if call_id not in latest_admitted or latest_status not in ("active", "closing"):
+                latest_identities = (
+                    self._admitted_call_identity_hashes(latest)
+                    if latest is not None else {}
+                )
+                if (
+                    call_id not in latest_admitted
+                    or latest_identities.get(call_id) != identity_sha256
+                    or latest_status not in ("active", "closing")
+                ):
                     raise CloudTrailStoreError(
-                        "DynamoDB run admission was fenced by a concurrent close or failed"
+                        "DynamoDB run admission was fenced or this call ID has a different durable identity"
                     ) from exc
                 # A lost response after a committed UpdateItem is safe: the
-                # read-back proves this exact call ID was already enrolled.
+                # read-back proves this exact ID and exact stable identity
+                # digest were enrolled before the close fence.
                 admitted = latest_admitted
+                admitted_identities = latest_identities
             else:
                 latest = self._get(run_key)
                 latest_admitted = self._admitted_call_ids(latest)
-                if call_id not in latest_admitted:
+                latest_identities = self._admitted_call_identity_hashes(latest)
+                if (
+                    call_id not in latest_admitted
+                    or latest_identities.get(call_id) != identity_sha256
+                ):
                     raise CloudTrailStoreError(
-                        "DynamoDB call admission was not durably read back"
+                        "DynamoDB call admission identity was not durably read back"
                     )
                 admitted = latest_admitted
+                admitted_identities = latest_identities
         try:
             self.table.put_item(
                 Item=checkpoint,
@@ -929,6 +970,7 @@ class DynamoDBCloudTrailEvidenceStore:
         # but no new call ID can be added.
         run_item = self._get(run_key)
         admitted_call_ids = self._admitted_call_ids(run_item)
+        admitted_identity_hashes = self._admitted_call_identity_hashes(run_item)
         checkpoints = self.list_run_checkpoints(run_id)
         actual_ids = sorted(item["checkpoint_id"] for item in checkpoints)
         actual_call_ids = {item["call_id"] for item in checkpoints}
@@ -940,6 +982,18 @@ class DynamoDBCloudTrailEvidenceStore:
             raise CloudTrailStoreError(
                 "durable admitted-call manifest does not match the strongly consistent checkpoint set"
             )
+        for checkpoint in checkpoints:
+            checkpoint_identity = cloudtrail_call_identity_sha256(
+                tool=checkpoint["tool"],
+                arguments=checkpoint["arguments"],
+                binding=checkpoint["binding"],
+                resource_name=checkpoint["resource_name"],
+                resource_arn=checkpoint["resource_arn"],
+            )
+            if admitted_identity_hashes.get(checkpoint["call_id"]) != checkpoint_identity:
+                raise CloudTrailStoreError(
+                    "durable admitted-call identity does not match its checkpoint tool, arguments, binding or resource"
+                )
         if any(item["status"] != "completed" for item in checkpoints):
             raise CloudTrailStoreError("run contains pending or anchoring CloudTrail checkpoints")
 
