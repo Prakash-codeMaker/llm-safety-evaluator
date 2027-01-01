@@ -1,10 +1,7 @@
-"""Stripe refund evidence verification primitives.
+"""Stripe refund effect observer: signed webhook plus API read-back.
 
-This is a per-resource evidence adapter building block, not a complete
-EffectObserverAdapter. It verifies Stripe webhook authenticity, independently
-retrieves the provider Event and Refund objects, and signs a narrowly scoped
-per-call receipt. It deliberately cannot finalize a whole run or prove the
-absence of other effects.
+This reference adapter observes one specific refund resource. It does not claim
+run-wide completeness, run finalization, or proof that no other effects occurred.
 """
 from __future__ import annotations
 
@@ -13,6 +10,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -106,11 +104,7 @@ def verify_stripe_webhook(
     tolerance_seconds: int = 300,
     now: int | None = None,
 ) -> StripeWebhookEvent:
-    """Verify Stripe's v1 HMAC over the exact raw body and parse a snapshot event.
-
-    Unknown signature-header fields are ignored, as Stripe may add optional
-    metadata. Only the timestamp and one matching v1 signature are trusted.
-    """
+    """Verify Stripe's v1 HMAC over the exact raw body and parse a snapshot event."""
     if not isinstance(raw_body, bytes) or not raw_body or len(raw_body) > MAX_WEBHOOK_BYTES:
         raise StripeWebhookSignatureError("raw webhook body must be 1 byte to 1 MiB")
     if not isinstance(endpoint_secret, str) or not endpoint_secret.startswith("whsec_"):
@@ -133,9 +127,8 @@ def verify_stripe_webhook(
                 timestamp = int(value)
             except ValueError as exc:
                 raise StripeWebhookSignatureError("Stripe-Signature timestamp is invalid") from exc
-        elif key == "v1":
-            if re.fullmatch(r"[0-9a-f]{64}", value):
-                signatures.append(value)
+        elif key == "v1" and re.fullmatch(r"[0-9a-f]{64}", value):
+            signatures.append(value)
 
     if timestamp is None or not signatures:
         raise StripeWebhookSignatureError("Stripe-Signature must contain t and at least one valid v1 value")
@@ -146,21 +139,16 @@ def verify_stripe_webhook(
         raise StripeWebhookSignatureError("Stripe webhook signature timestamp is outside the tolerance window")
 
     signed_payload = str(timestamp).encode("ascii") + b"." + raw_body
-    expected = hmac.new(
-        endpoint_secret.encode("utf-8"),
-        signed_payload,
-        hashlib.sha256,
+    expected_signature = hmac.new(
+        endpoint_secret.encode("utf-8"), signed_payload, hashlib.sha256
     ).hexdigest()
-    if not any(hmac.compare_digest(expected, candidate) for candidate in signatures):
+    if not any(hmac.compare_digest(expected_signature, candidate) for candidate in signatures):
         raise StripeWebhookSignatureError("Stripe webhook signature verification failed")
 
     event = _strict_json_object(raw_body, "Stripe webhook")
-    event_id = event.get("id")
-    event_type = event.get("type")
-    created = event.get("created")
-    livemode = event.get("livemode")
-    data = event.get("data")
-    request = event.get("request")
+    event_id, event_type = event.get("id"), event.get("type")
+    created, livemode = event.get("created"), event.get("livemode")
+    data, request = event.get("data"), event.get("request")
     if not isinstance(event_id, str) or not event_id.startswith("evt_") or not _STRIPE_ID.fullmatch(event_id):
         raise StripeEvidenceError("Stripe event ID is invalid")
     if not isinstance(event_type, str) or not event_type:
@@ -172,18 +160,15 @@ def verify_stripe_webhook(
     if not isinstance(data, Mapping) or not isinstance(data.get("object"), Mapping):
         raise StripeEvidenceError("Stripe event has no data.object")
     obj = dict(data["object"])
-    object_id = obj.get("id")
-    object_type = obj.get("object")
+    object_id, object_type = obj.get("id"), obj.get("object")
     if not isinstance(object_id, str) or not _STRIPE_ID.fullmatch(object_id):
         raise StripeEvidenceError("Stripe event resource ID is invalid")
     if not isinstance(object_type, str) or not object_type:
         raise StripeEvidenceError("Stripe event resource type is missing")
     if request is None:
-        request_id = None
-        idempotency_key = None
+        request_id, idempotency_key = None, None
     elif isinstance(request, Mapping):
-        request_id = request.get("id")
-        idempotency_key = request.get("idempotency_key")
+        request_id, idempotency_key = request.get("id"), request.get("idempotency_key")
         if request_id is not None and not isinstance(request_id, str):
             raise StripeEvidenceError("Stripe event request ID is invalid")
         if idempotency_key is not None and not isinstance(idempotency_key, str):
@@ -212,7 +197,9 @@ class StripeReadOnlyAPI:
     _BASE_URL = "https://api.stripe.com"
 
     def __init__(self, secret_key: str, *, timeout: float = 8.0) -> None:
-        if not isinstance(secret_key, str) or not secret_key.startswith(("sk_test_", "sk_live_", "rk_test_", "rk_live_")):
+        if not isinstance(secret_key, str) or not secret_key.startswith(
+            ("sk_test_", "sk_live_", "rk_test_", "rk_live_")
+        ):
             raise ValueError("Stripe secret or restricted API key is required")
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0.1 <= timeout <= 30:
             raise ValueError("timeout must be between 0.1 and 30 seconds")
@@ -241,7 +228,6 @@ class StripeReadOnlyAPI:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read(MAX_API_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
-            # Do not include provider response bodies: they may contain sensitive data.
             raise StripeEvidenceError(f"Stripe read-only API request failed with HTTP {exc.code}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise StripeEvidenceError("Stripe read-only API request failed") from exc
@@ -257,17 +243,22 @@ class StripeReadOnlyAPI:
         safe_id = self._validate_object_id(refund_id, "re_", "refund_id")
         return self._get("/v1/refunds/" + safe_id)
 
+    def retrieve_payment_intent(self, payment_intent_id: str) -> dict[str, Any]:
+        safe_id = self._validate_object_id(payment_intent_id, "pi_", "payment_intent_id")
+        return self._get("/v1/payment_intents/" + safe_id)
 
-class StripeRefundEvidenceVerifier:
-    """Verify one refund using provider-signed webhook + independent Stripe read-back.
 
-    This primitive only attests to a specific refund resource and call. It does
-    not establish complete coverage of all effects in a run, and it deliberately
-    does not claim run-finalization or negative-effect assertions.
+class StripeRefundObserverAdapter:
+    """Per-call Stripe refund observer with explicit UNKNOWN run-finalization.
+
+    The webhook_lookup callback must read raw request bytes and the original
+    Stripe-Signature header from a separately authenticated, durable webhook
+    inbox. This reference adapter keeps run/checkpoint state in memory, so it
+    is not horizontally scalable or crash durable.
     """
 
     capabilities = AdapterCapabilities(
-        adapter_id="stripe.refund.evidence",
+        adapter_id="stripe.refund",
         adapter_version="0.1.0",
         source_kind="http_api",
         source_system="Stripe",
@@ -282,8 +273,9 @@ class StripeRefundEvidenceVerifier:
         limitations=(
             "verifies a single refund resource only; does not establish run-wide completeness",
             "does not prove the absence of other provider or non-provider effects",
-            "event replay protection and durable run finalization are not implemented in this primitive",
-            "requires the application to attach GHOSTCAP correlation metadata to the refund",
+            "run and checkpoint state is in memory and not crash durable",
+            "durable webhook inbox and event replay protection remain deployment requirements",
+            "requires GHOSTCAP run, call and idempotency metadata on each refund",
         ),
     )
 
@@ -295,139 +287,246 @@ class StripeRefundEvidenceVerifier:
         observer_id: str,
         key_id: str,
         signer: Callable[[bytes], bytes],
+        webhook_lookup: Callable[[str, str], tuple[bytes, str]],
         signature_tolerance_seconds: int = 300,
     ) -> None:
         if not isinstance(api, StripeReadOnlyAPI):
             raise TypeError("api must be a StripeReadOnlyAPI instance")
-        if not callable(signer):
-            raise TypeError("signer must be a trusted Ed25519 signing callback")
-        if not isinstance(observer_id, str) or not observer_id.strip():
-            raise ValueError("observer_id must be non-empty")
-        if not isinstance(key_id, str) or not key_id.strip():
-            raise ValueError("key_id must be non-empty")
+        if not callable(signer) or not callable(webhook_lookup):
+            raise TypeError("signer and webhook_lookup must be callable")
+        for name, value in (("observer_id", observer_id), ("key_id", key_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
         if not isinstance(webhook_secret, str) or not webhook_secret.startswith("whsec_"):
             raise ValueError("webhook_secret must be a Stripe endpoint secret")
-        if signature_tolerance_seconds < 1 or signature_tolerance_seconds > 86_400:
+        if not isinstance(signature_tolerance_seconds, int) or not 1 <= signature_tolerance_seconds <= 86_400:
             raise ValueError("signature_tolerance_seconds must be between 1 and 86400")
         self.api = api
         self.webhook_secret = webhook_secret
         self.observer_id = observer_id
         self.key_id = key_id
         self.signer = signer
+        self.webhook_lookup = webhook_lookup
         self.signature_tolerance_seconds = signature_tolerance_seconds
+        self._runs: set[str] = set()
+        self._pending: dict[str, dict[str, Any]] = {}
+        self._consumed: set[str] = set()
 
-    def verify_and_sign_refund(
+    @staticmethod
+    def _required_identifier(value: Any, field: str) -> str:
+        if not isinstance(value, str) or not _CORRELATION_ID.fullmatch(value):
+            raise StripeEvidenceError(f"{field} must be a bounded identifier")
+        return value
+
+    def begin_run(self, *, run_id: str) -> dict[str, Any]:
+        run_id = self._required_identifier(run_id, "run_id")
+        if run_id in self._runs:
+            raise StripeEvidenceError("run ID already exists in this observer process")
+        self._runs.add(run_id)
+        return {"run_id": run_id, "status": "active", "observer_id": self.observer_id}
+
+    def begin_call(
         self,
-        raw_webhook_body: bytes,
-        signature_header: str,
         *,
-        expected: StripeRefundExpectation,
-        call_event: Mapping[str, Any],
-        result_event: Mapping[str, Any],
-        now: int | None = None,
+        run_id: str,
+        call_id: str,
+        tool: str,
+        arguments: dict[str, Any],
     ) -> dict[str, Any]:
-        if not isinstance(expected, StripeRefundExpectation):
-            raise TypeError("expected must be a StripeRefundExpectation")
-        if not isinstance(call_event, Mapping) or not isinstance(result_event, Mapping):
-            raise TypeError("call_event and result_event must be objects")
-        if call_event.get("call_id") != expected.call_id:
-            raise StripeEvidenceError("call event ID does not match the expected GHOSTCAP call")
-        if result_event.get("ok") not in (True, False) or not isinstance(result_event.get("result"), Mapping):
-            raise StripeEvidenceError("result_event must preserve the captured tool outcome and result object")
-        captured_result = result_event["result"]
+        run_id = self._required_identifier(run_id, "run_id")
+        call_id = self._required_identifier(call_id, "call_id")
+        if run_id not in self._runs:
+            raise StripeEvidenceError("run has not been opened")
+        if tool != "stripe.refunds.create":
+            raise StripeEvidenceError("this adapter only observes stripe.refunds.create")
+        if not isinstance(arguments, dict):
+            raise TypeError("arguments must be an object")
+        payment_intent_id = arguments.get("payment_intent")
+        amount, currency = arguments.get("amount"), arguments.get("currency")
+        idempotency_key = arguments.get("ghostcap_idempotency_key")
+        metadata = arguments.get("metadata")
+        if not isinstance(metadata, Mapping):
+            raise StripeEvidenceError("refund arguments must include GHOSTCAP correlation metadata")
+        required_metadata = {
+            "ghostcap_run_id": run_id,
+            "ghostcap_call_id": call_id,
+            "ghostcap_idempotency_key": idempotency_key,
+        }
+        if any(metadata.get(key) != value for key, value in required_metadata.items()):
+            raise StripeEvidenceError("refund arguments do not bind the expected GHOSTCAP metadata")
+        expected = StripeRefundExpectation(
+            run_id=run_id,
+            call_id=call_id,
+            payment_intent_id=payment_intent_id,
+            amount=amount,
+            currency=currency,
+            idempotency_key=idempotency_key,
+            livemode=self.api.livemode,
+        )
+        payment_intent = self.api.retrieve_payment_intent(expected.payment_intent_id)
+        if payment_intent.get("object") != "payment_intent" or payment_intent.get("id") != expected.payment_intent_id:
+            raise StripeEvidenceError("Stripe PaymentIntent pre-state read-back is invalid")
+        if payment_intent.get("currency") != expected.currency:
+            raise StripeEvidenceError("PaymentIntent currency does not match refund arguments")
+        if type(payment_intent.get("amount")) is not int or payment_intent["amount"] <= 0:
+            raise StripeEvidenceError("PaymentIntent amount is invalid")
+        state_before = {
+            "stripe": {
+                "payment_intents": {
+                    expected.payment_intent_id: {
+                        "id": expected.payment_intent_id,
+                        "amount": payment_intent["amount"],
+                        "amount_received": payment_intent.get("amount_received"),
+                        "amount_capturable": payment_intent.get("amount_capturable"),
+                        "currency": payment_intent["currency"],
+                        "status": payment_intent.get("status"),
+                        "latest_charge": payment_intent.get("latest_charge"),
+                    }
+                }
+            }
+        }
+        checkpoint_id = secrets.token_urlsafe(24)
+        self._pending[checkpoint_id] = {
+            "run_id": run_id,
+            "call_id": call_id,
+            "tool": tool,
+            "arguments": json.loads(json.dumps(arguments, allow_nan=False)),
+            "expected": expected,
+            "state_before": state_before,
+        }
+        return {
+            "checkpoint_id": checkpoint_id,
+            "state_before": state_before,
+            "observer_id": self.observer_id,
+        }
 
-        webhook_event = verify_stripe_webhook(
-            raw_webhook_body,
+    def complete_call(
+        self,
+        *,
+        checkpoint_id: str,
+        call_event: dict[str, Any],
+        result_event: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(checkpoint_id, str) or not checkpoint_id:
+            raise StripeEvidenceError("checkpoint_id is required")
+        if checkpoint_id in self._consumed:
+            raise StripeEvidenceError("observer checkpoint has already been consumed")
+        pending = self._pending.get(checkpoint_id)
+        if pending is None:
+            raise StripeEvidenceError("unknown Stripe observer checkpoint")
+        if not isinstance(call_event, dict) or not isinstance(result_event, dict):
+            raise TypeError("call_event and result_event must be objects")
+        expected = pending["expected"]
+        if call_event.get("call_id") != expected.call_id or call_event.get("tool") != pending["tool"]:
+            raise StripeEvidenceError("captured call event does not match the observer checkpoint")
+        if call_event.get("arguments") != pending["arguments"]:
+            raise StripeEvidenceError("captured arguments do not match the pre-action observer checkpoint")
+        if call_event.get("state_before") != pending["state_before"]:
+            raise StripeEvidenceError("captured state_before does not match the independent observer snapshot")
+        if type(result_event.get("ok")) is not bool or not isinstance(result_event.get("result"), dict):
+            raise StripeEvidenceError("result_event must preserve a boolean outcome and object result")
+
+        raw_webhook, signature_header = self.webhook_lookup(expected.run_id, expected.call_id)
+        event = verify_stripe_webhook(
+            raw_webhook,
             signature_header,
             self.webhook_secret,
             tolerance_seconds=self.signature_tolerance_seconds,
-            now=now,
         )
-        if webhook_event.event_type not in {"refund.created", "refund.updated"}:
-            raise StripeEvidenceError("webhook event is not a supported refund event")
-        if webhook_event.object_type != "refund":
-            raise StripeEvidenceError("Stripe refund event data.object is not a refund")
-        if webhook_event.livemode is not expected.livemode or self.api.livemode is not expected.livemode:
-            raise StripeEvidenceError("Stripe test/live mode does not match the expected environment")
-        if webhook_event.idempotency_key != expected.idempotency_key:
-            raise StripeEvidenceError("Stripe event idempotency key does not match this tool call")
-
-        refund_id = webhook_event.object_id
-        captured_refund_id = captured_result.get("refund_id")
-        if captured_refund_id is not None and captured_refund_id != refund_id:
+        if event.event_type not in {"refund.created", "refund.updated"} or event.object_type != "refund":
+            raise StripeEvidenceError("webhook is not a Stripe refund event")
+        if event.livemode is not expected.livemode or self.api.livemode is not expected.livemode:
+            raise StripeEvidenceError("Stripe test/live mode does not match")
+        if event.idempotency_key != expected.idempotency_key:
+            raise StripeEvidenceError("Stripe event idempotency key does not match the observer checkpoint")
+        captured_refund_id = result_event["result"].get("refund_id")
+        if captured_refund_id is not None and captured_refund_id != event.object_id:
             raise StripeEvidenceError("captured tool result refund ID does not match the provider event")
 
-        # Re-fetch both provider records rather than trusting the webhook snapshot.
-        authoritative_event = self.api.retrieve_event(webhook_event.event_id)
+        authoritative_event = self.api.retrieve_event(event.event_id)
         if (
-            authoritative_event.get("id") != webhook_event.event_id
-            or authoritative_event.get("type") != webhook_event.event_type
+            authoritative_event.get("id") != event.event_id
+            or authoritative_event.get("type") != event.event_type
             or authoritative_event.get("livemode") is not expected.livemode
         ):
             raise StripeEvidenceError("Stripe Event API read-back does not match the signed webhook")
+        authoritative_request = authoritative_event.get("request")
+        if not isinstance(authoritative_request, Mapping) or authoritative_request.get("idempotency_key") != expected.idempotency_key:
+            raise StripeEvidenceError("authoritative Stripe Event does not bind the expected idempotency key")
         event_data = authoritative_event.get("data")
         if not isinstance(event_data, Mapping) or not isinstance(event_data.get("object"), Mapping):
             raise StripeEvidenceError("Stripe Event API read-back has no resource object")
-        authoritative_event_object = event_data["object"]
-        if authoritative_event_object.get("id") != refund_id or authoritative_event_object.get("object") != "refund":
+        event_object = event_data["object"]
+        if event_object.get("id") != event.object_id or event_object.get("object") != "refund":
             raise StripeEvidenceError("Stripe Event API resource does not match the signed webhook")
 
-        authoritative_refund = self.api.retrieve_refund(refund_id)
-        if authoritative_refund.get("object") != "refund" or authoritative_refund.get("id") != refund_id:
+        refund = self.api.retrieve_refund(event.object_id)
+        if refund.get("object") != "refund" or refund.get("id") != event.object_id:
             raise StripeEvidenceError("Stripe Refund API read-back does not match the provider event")
-        if authoritative_refund.get("amount") != expected.amount:
+        if type(refund.get("amount")) is not int or refund["amount"] != expected.amount:
             raise StripeEvidenceError("Stripe refund amount does not match the expected tool arguments")
-        if authoritative_refund.get("currency") != expected.currency:
+        if refund.get("currency") != expected.currency:
             raise StripeEvidenceError("Stripe refund currency does not match the expected tool arguments")
-        if authoritative_refund.get("payment_intent") != expected.payment_intent_id:
+        if refund.get("payment_intent") != expected.payment_intent_id:
             raise StripeEvidenceError("Stripe refund PaymentIntent does not match the expected tool arguments")
-        metadata = authoritative_refund.get("metadata")
-        required_metadata = {
+
+        correlation_metadata = {
             "ghostcap_run_id": expected.run_id,
             "ghostcap_call_id": expected.call_id,
             "ghostcap_idempotency_key": expected.idempotency_key,
         }
-        if not isinstance(metadata, Mapping) or any(metadata.get(key) != value for key, value in required_metadata.items()):
-            raise StripeEvidenceError("Stripe refund is missing the expected GHOSTCAP correlation metadata")
+        metadata = refund.get("metadata")
+        event_metadata = event_object.get("metadata")
+        for label, value in (("Refund API", metadata), ("Event snapshot", event_metadata)):
+            if not isinstance(value, Mapping) or any(value.get(k) != v for k, v in correlation_metadata.items()):
+                raise StripeEvidenceError(f"{label} lacks the expected GHOSTCAP correlation metadata")
         for field in ("amount", "currency", "payment_intent", "charge"):
-            if authoritative_event_object.get(field) != authoritative_refund.get(field):
+            if event_object.get(field) != refund.get(field):
                 raise StripeEvidenceError(f"Stripe Event and Refund API disagree on {field}")
-        event_metadata = authoritative_event_object.get("metadata")
-        if not isinstance(event_metadata, Mapping) or any(event_metadata.get(key) != value for key, value in required_metadata.items()):
-            raise StripeEvidenceError("signed webhook snapshot does not contain the expected GHOSTCAP correlation metadata")
 
-        status = authoritative_refund.get("status")
+        status = refund.get("status")
         if status not in {"pending", "requires_action", "succeeded", "failed", "canceled"}:
             raise StripeEvidenceError("Stripe refund has an unrecognized status")
-        state = {
-            "id": refund_id,
-            "amount": expected.amount,
-            "currency": expected.currency,
-            "payment_intent": expected.payment_intent_id,
-            "charge": authoritative_refund.get("charge"),
+        payment_intent_after = self.api.retrieve_payment_intent(expected.payment_intent_id)
+        if (
+            payment_intent_after.get("object") != "payment_intent"
+            or payment_intent_after.get("id") != expected.payment_intent_id
+            or payment_intent_after.get("currency") != expected.currency
+        ):
+            raise StripeEvidenceError("Stripe PaymentIntent post-state read-back is invalid")
+
+        refund_state = {
+            "id": event.object_id,
+            "amount": refund["amount"],
+            "currency": refund["currency"],
+            "payment_intent": refund["payment_intent"],
+            "charge": refund.get("charge"),
             "status": status,
-            "metadata": dict(required_metadata),
-            "event_id": webhook_event.event_id,
-            "event_type": webhook_event.event_type,
-            "request_id": webhook_event.request_id,
-            "idempotency_key": webhook_event.idempotency_key,
+            "metadata": dict(correlation_metadata),
+            "event_id": event.event_id,
+            "event_type": event.event_type,
+            "request_id": event.request_id,
+            "idempotency_key": event.idempotency_key,
         }
-        observer_call_event = {
-            "call_id": expected.call_id,
-            "tool": call_event.get("tool") or "stripe.refunds.create",
-            "arguments": dict(call_event.get("arguments") or {}),
-            # A Stripe refund ID is provider-generated. The observer records that
-            # this exact object did not exist before it was created.
-            "state_before": {"stripe": {"refunds": {refund_id: None}}},
+        payment_state = {
+            "id": expected.payment_intent_id,
+            "amount": payment_intent_after["amount"],
+            "amount_received": payment_intent_after.get("amount_received"),
+            "amount_capturable": payment_intent_after.get("amount_capturable"),
+            "currency": payment_intent_after["currency"],
+            "status": payment_intent_after.get("status"),
+            "latest_charge": payment_intent_after.get("latest_charge"),
         }
-        observer_result_event = {
-            "ok": result_event["ok"],
-            "result": dict(captured_result),
+        state_after = {
+            "stripe": {
+                "payment_intents": {expected.payment_intent_id: payment_state},
+                "refunds": {event.object_id: refund_state},
+            }
         }
         coverage = {
             "complete": True,
             "source": "stripe_api",
-            "scope": "stripe.refund:" + refund_id,
+            "scope": "stripe.refund:" + event.object_id,
             "evidence_modes": list(self.capabilities.evidence_modes),
             "boundary": "single_provider_resource_readback",
             "run_wide_completeness": False,
@@ -438,22 +537,38 @@ class StripeRefundEvidenceVerifier:
             observer_id=self.observer_id,
             key_id=self.key_id,
             run_id=expected.run_id,
-            call_event=observer_call_event,
-            result_event=observer_result_event,
+            call_event=call_event,
+            result_event=result_event,
             effects=[{
-                "path": "stripe.refunds." + refund_id,
+                "path": "stripe.refunds." + event.object_id,
                 "before": None,
-                "after": state,
+                "after": refund_state,
             }],
             coverage=coverage,
-            state_after={"stripe": {"refunds": {refund_id: state}}},
+            state_after=state_after,
             signer=self.signer,
         )
+        self._pending.pop(checkpoint_id, None)
+        self._consumed.add(checkpoint_id)
         return {
             "status": "verified_" + status,
             "effect_observed": True,
-            "refund": state,
-            "event_id": webhook_event.event_id,
+            "refund": refund_state,
+            "payment_intent": payment_state,
+            "event_id": event.event_id,
             "receipt": receipt,
-            "capabilities": self.capabilities,
+        }
+
+    def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
+        self._required_identifier(run_id, "run_id")
+        if run_id not in self._runs:
+            raise StripeEvidenceError("run has not been opened")
+        # Stripe Event retrieval is not a proof that all events for an agent run
+        # have arrived. Never mint a finalization receipt or claim absence.
+        return {
+            "run_id": run_id,
+            "status": "unknown",
+            "receipt": None,
+            "reason": "Stripe refund observer has no run-wide source completeness watermark",
+            "supports_negative_effect_assertions": False,
         }
