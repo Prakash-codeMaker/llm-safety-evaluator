@@ -276,6 +276,52 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             result=record["result"],
         )
 
+    def test_raw_dynamodb_transaction_conditioncheck_and_put_shapes(self):
+        table = self.make_table()
+        store = self.make_store(table=table)
+        run_id = "local-transaction-shape-" + uuid.uuid4().hex
+        store.create_or_get_run(run_id)
+        client = table.meta.client
+        serializer = __import__(
+            "boto3.dynamodb.types", fromlist=["TypeSerializer"]
+        ).TypeSerializer()
+        key = store._run_key(run_id)
+        client.transact_write_items(
+            TransactItems=[{
+                "ConditionCheck": {
+                    "TableName": table.name,
+                    "Key": {name: serializer.serialize(value) for name, value in key.items()},
+                    "ConditionExpression": "#status = :active",
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": {":active": serializer.serialize("active")},
+                }
+            }],
+        )
+        item = {
+            "PK": f"RUN#{run_id}",
+            "SK": "CALL#raw-put",
+            "checkpoint_id": "raw-put-checkpoint",
+            "run_id": run_id,
+            "call_id": "raw-put",
+            "tool": "iam.create_role",
+            "arguments_json": "{}",
+            "binding_json": "{}",
+            "resource_name": "raw-role",
+            "query_start_time": "2027-01-01T00:00:00+00:00",
+            "state_before_json": "{}",
+            "status": "pending",
+        }
+        client.transact_write_items(
+            TransactItems=[{
+                "Put": {
+                    "TableName": table.name,
+                    "Item": {name: serializer.serialize(value) for name, value in item.items()},
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }],
+        )
+        self.assertIsNotNone(store.get_checkpoint_for_call(run_id, "raw-put"))
+
     def test_conditional_checkpoint_creation_and_readback_use_real_dynamodb_api(self):
         store = self.make_store()
         run_id = "local-run-" + uuid.uuid4().hex
