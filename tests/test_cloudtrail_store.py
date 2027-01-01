@@ -56,6 +56,7 @@ class FakeS3ObjectLockClient:
                 else kwargs["ObjectLockRetainUntilDate"]
             ),
             "mode": kwargs["ObjectLockMode"],
+            "last_modified": datetime.now(timezone.utc),
             "version_id": f"v{self.put_count}",
             "etag": f'"fake-etag-{self.put_count}"',
         }
@@ -72,6 +73,7 @@ class FakeS3ObjectLockClient:
             "Body": stream,
             "VersionId": item["version_id"],
             "ETag": item["etag"],
+            "LastModified": item["last_modified"],
         }
 
     def get_object_retention(self, *, Bucket, Key, VersionId=None):
@@ -633,6 +635,19 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
         second = self.anchor.claim(self.record)
         self.assertEqual(first["claim_sha256"], second["claim_sha256"])
         self.assertEqual(len(self.client.objects), 2)
+
+    def test_identical_claim_retry_after_elapsed_time_uses_object_creation_time(self):
+        first = self.anchor.claim(self.record)
+        for item in self.client.objects.values():
+            item["last_modified"] = datetime.now(timezone.utc) - timedelta(days=25)
+            item["retain_until"] = item["last_modified"] + timedelta(days=30)
+        second = self.anchor.claim(self.record)
+        self.assertEqual(first["claim_sha256"], second["claim_sha256"])
+        self.assertEqual(
+            first["event_object"]["version_id"],
+            second["event_object"]["version_id"],
+        )
+        self.assertTrue(self.anchor.verify(self.record, second))
 
     def test_same_event_cannot_be_claimed_by_another_run_or_call(self):
         self.anchor.claim(self.record)
