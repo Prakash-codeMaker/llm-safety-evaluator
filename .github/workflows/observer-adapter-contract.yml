@@ -18,6 +18,7 @@ on:
       - "tests/test_cloudtrail_dynamodb_local.py"
       - "tests/test_cloudtrail_anchor_s3_local.py"
       - "tests/test_cloudtrail_adversarial_local.py"
+      - "tests/test_aws_staging_verifier.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
   pull_request:
@@ -36,6 +37,7 @@ on:
       - "tests/test_cloudtrail_dynamodb_local.py"
       - "tests/test_cloudtrail_anchor_s3_local.py"
       - "tests/test_cloudtrail_adversarial_local.py"
+      - "tests/test_aws_staging_verifier.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
       - "requirements-test.txt"
@@ -89,6 +91,8 @@ jobs:
         run: python -m compileall -q ghostcap_v06 tests
       - name: Smoke-test public imports
         run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding, SQLiteCloudTrailEvidenceStore, DynamoDBCloudTrailEvidenceStore, S3ObjectLockCloudTrailAnchor; print(\"GHOSTCAP interoperability imports OK\")"
+      - name: Run read-only AWS staging verifier unit tests
+        run: python -m unittest discover -s tests -p "test_aws_staging_verifier.py" -v
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
       - name: Run OpenInference and OTLP import tests
@@ -127,10 +131,6 @@ jobs:
           S3_SECRET_ACCESS_KEY: GHOSTCAPTESTSECRETKEY0123456789ABCDEFGHIJ
           AWS_DEFAULT_REGION: us-east-1
         run: python -m unittest discover -s tests -p "test_cloudtrail_adversarial_local.py" -v
-
-
-# This focused workflow is intentionally isolated from external credentials and services.
-
 
   terraform-anchor:
     runs-on: ubuntu-latest
