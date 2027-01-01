@@ -262,6 +262,44 @@ class AuthorizationWitnessTests(unittest.TestCase):
         self.assertEqual(denied.decision, "DENY")
         self.assertEqual(denied.reason_code, "authorization_witness_unavailable")
 
+    def test_witness_outage_does_not_consume_per_run_quota_or_idempotency(self):
+        policy = sample_policy()
+        policy["rules"][0]["max_calls_per_run"] = 1
+        policy["rules"][0]["idempotency_argument"] = "order_id"
+        witness_calls = {"count": 0}
+
+        def witness_once_then_recover(event):
+            witness_calls["count"] += 1
+            if witness_calls["count"] == 1:
+                raise TimeoutError("witness unavailable")
+            return self.witness.record_decision(event)
+
+        gate = ActionAuthorizationGate(
+            policy,
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=witness_once_then_recover,
+        )
+        first = gate.authorize(
+            run_id="run-quota",
+            call_id="call-witness-outage",
+            principal_id="support-agent",
+            tenant_id="tenant-01",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1"},
+        )
+        second = gate.authorize(
+            run_id="run-quota",
+            call_id="call-witness-recovered",
+            principal_id="support-agent",
+            tenant_id="tenant-01",
+            tool="lookup_order",
+            arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(first.reason_code, "authorization_witness_unavailable")
+        self.assertEqual(first.decision, "DENY")
+        self.assertEqual(second.decision, "ALLOW")
+        self.assertEqual(second.witness_receipt["sequence"], 1)
+
     def test_executor_never_runs_tool_when_required_witness_fails(self):
         calls = []
         snapshots = []
