@@ -17,7 +17,11 @@ from ghostcap_v06.cloudtrail_evidence import (
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
-from ghostcap_v06.cloudtrail_store import CloudTrailStoreError, canonical_sha256
+from ghostcap_v06.cloudtrail_store import (
+    CloudTrailStoreError,
+    canonical_sha256,
+    cloudtrail_call_identity_sha256,
+)
 
 
 ACCOUNT = "123456789012"
@@ -107,7 +111,10 @@ class FakeDynamoDBTable:
                 if int(item.get("admission_count", 0)) >= int(values[":max_count"]):
                     raise ConditionalCheckFailedException()
                 admitted.update(values[":call_ids"])
+                identity_tokens = set(item.get("admitted_call_identity_tokens", set()))
+                identity_tokens.update(values[":identity_tokens"])
                 item["admitted_call_ids"] = admitted
+                item["admitted_call_identity_tokens"] = identity_tokens
                 item["admission_count"] = int(item.get("admission_count", 0)) + int(values[":one"])
                 return {"Attributes": copy.deepcopy(item)}
 
@@ -633,15 +640,41 @@ class FakeS3Client:
     def test_pre_admitted_call_can_finish_checkpoint_after_close_fence(self):
         run_id = "pre-admitted-close-resume"
         call_id = "pre-admitted-call"
+        arguments = {"RoleName": "resumed-role"}
+        binding_record = {
+            "tool": "iam.create_role",
+            "event_source": "iam.amazonaws.com",
+            "event_name": "CreateRole",
+            "resource_type": "Role",
+            "resource_argument": "RoleName",
+            "account_id": ACCOUNT,
+            "region": REGION,
+            "principal_arn": "arn:aws:iam::123456789012:role/observer",
+            "resource_arn_argument": None,
+            "raw_resource_type": None,
+        }
+        identity_sha256 = cloudtrail_call_identity_sha256(
+            tool="iam.create_role",
+            arguments=arguments,
+            binding=binding_record,
+            resource_name=arguments["RoleName"],
+            resource_arn=None,
+        )
+        identity_token = f"{call_id}|{identity_sha256}"
         self.store.create_or_get_run(run_id)
         self.table.update_item(
             Key=self.store._run_key(run_id),
-            UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
+            UpdateExpression=(
+                "ADD admitted_call_ids :call_ids, "
+                "admitted_call_identity_tokens :identity_tokens, "
+                "admission_count :one"
+            ),
             ConditionExpression="#status = :active AND NOT contains(admitted_call_ids, :call_id)",
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={
                 ":active": "active",
                 ":call_ids": {call_id},
+                ":identity_tokens": {identity_token},
                 ":call_id": call_id,
                 ":one": 1,
                 ":max_count": 1000,
@@ -671,7 +704,8 @@ class FakeS3Client:
                 anchor_record=record,
             )
         self.assertEqual(self.store.get_run_status(run_id), "closing")
-        self.assertTrue(self.store.is_call_admitted(run_id, call_id))
+        self.assertTrue(self.store.is_call_admitted(run_id, call_id, identity_sha256))
+        self.assertFalse(self.store.is_call_admitted(run_id, call_id, "f" * 64))
 
         anchor = S3ObjectLockCloudTrailAnchor(
             FakeS3Client(),
@@ -702,7 +736,7 @@ class FakeS3Client:
             run_id=run_id,
             call_id=call_id,
             tool=binding.tool,
-            arguments={"RoleName": "resumed-role"},
+            arguments=arguments,
         )
         self.assertEqual(checkpoint["observer_id"], "observer")
         self.assertEqual(
