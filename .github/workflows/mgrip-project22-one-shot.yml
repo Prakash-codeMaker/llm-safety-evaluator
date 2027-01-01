@@ -1,4 +1,4 @@
-name: One-shot MGRIP Project 22 Qwen CPU run
+name: MGRIP Project 22 one-shot Qwen CPU execution
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   qwen-cpu-pilot:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Trigger MGRIP Project 22 one-shot execution' }}
+    name: Run pinned Qwen synthetic IPI pilot
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
