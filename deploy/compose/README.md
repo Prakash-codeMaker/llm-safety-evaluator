@@ -186,8 +186,80 @@ using:
 Investigate and resolve the underlying mismatch before any manual correction
 or replay. Do not mark a quarantined event as applied merely to clear it.
 
-The worker continues to poll the Refunds API as a recovery/reconciliation
-path for missed or delayed webhook deliveries. Razorpay recommends
+### Webhook-free refund reconciliation
+
+A Razorpay Dashboard webhook subscription is **optional** for refunds initiated
+through GHOSTCAP's own transactional outbox. The separate worker can use the
+authenticated Refunds API as its primary status-reconciliation path:
+
+- It queries `GET /v1/payments/{payment_id}/refunds` and paginates the result.
+- It matches the exact outbox-generated receipt, payment ID, amount and
+  currency before accepting a provider result.
+- `processed` is success; `pending` remains pending; `failed` is a terminal
+  failure; mismatched or inconclusive evidence stays unresolved.
+- The worker repeats reconciliation using
+  `GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS`. The default worker loop
+  checks batches every 10 seconds and schedules a pending reconciliation after
+  30 seconds.
+
+This path only reconciles refunds whose stable receipt was created by GHOSTCAP.
+It does not discover unrelated refunds manually created in the Razorpay
+Dashboard, and it is not a general feed of every payment-status change. Keep
+the worker running and monitor its failures; polling trades webhook push
+latency for periodic API calls.
+
+For polling-only deployments, provision the two Test Mode API credential files
+described above and start the `razorpay-worker` profile. No webhook URL or
+event subscription needs to be created in Razorpay. The Compose effect service
+still requires a local webhook-secret file at startup; generate a random
+service-local value for that file and do **not** register it with Razorpay.
+The webhook receiver will remain unused. Keep Test Mode credentials isolated
+from production credentials.
+
+### Optional webhook push path
+
+The effect service also exposes the webhook endpoint at
+`/webhooks/razorpay`; through the reference Caddy path it is
+`https://localhost:8443/effects/webhooks/razorpay`. When Dashboard access is
+available, configure this URL in the Razorpay Dashboard's **Test Mode → Account
+& Settings → Webhooks**, subscribe to `refund.processed` and
+`refund.failed`, and set the same webhook secret in the protected file
+`deploy/compose/secrets/razorpay-webhook-secret`.
+The file must be readable by UID 10001 and not group/world-readable. This
+secret is distinct from the API key secret and is mounted only into the
+effect service; it is never mounted into the dispatch worker. Store the active
+webhook secret on the first line. During Razorpay secret rotation, retain up to
+three previous secrets on subsequent lines so delayed retries signed with the
+old secret still verify; remove each previous secret after the provider's
+documented 24-hour delivery retry window has elapsed. Do not add secrets to
+`.env` or commit them.
+
+The receiver checks `X-Razorpay-Signature` using HMAC-SHA256 over the exact
+raw request bytes before parsing JSON, bounds the body to 1 MiB, and requires
+`x-razorpay-event-id`. It commits event deduplication, exact receipt/payment/
+amount/refund binding, outbox terminal status and local order finalization in
+one SQLite transaction. Duplicate deliveries are idempotent. Signed events
+that cannot be tied to the stored outbox/order or conflict with a prior
+terminal state are recorded as `QUARANTINED` without mutating the order; an
+operator must monitor and investigate those records. Review quarantined events
+using:
+
+    SELECT event_id, event_type, refund_id, reason_code, received_at
+      FROM ghostcap_razorpay_webhook_events
+     WHERE outcome = 'QUARANTINED'
+     ORDER BY received_at DESC;
+
+Investigate and resolve the underlying mismatch before any manual correction
+or replay. Do not mark a quarantined event as applied merely to clear it.
+
+The webhook route is a low-latency notification path; the worker's Refunds API
+polling remains the recovery/reconciliation path if a delivery is missed or
+delayed. Razorpay recommends `refund.processed` as the final refund-status
+notification; an initial pending API response is never treated as completed.
+The Compose gateway in this reference stack binds only to loopback for local
+development. Before receiving production webhooks, replace it with a publicly
+reachable HTTPS ingress on a supported port, preserve the raw body, and apply
+the documented network and TLS controls. Razorpay recommends
 `refund.processed` as the final refund-status notification; an initial
 pending API response is never treated as completed. The Compose gateway in
 this reference stack binds only to loopback for local development. Before
