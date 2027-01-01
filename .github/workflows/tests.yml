@@ -283,7 +283,7 @@ jobs:
         run: docker build --pull --file deploy/compose/Dockerfile --tag ghostcap-reference-service:ci .
       - name: Smoke-test OIDC and service modules in the built image
         run: |
-          docker run --rm --entrypoint python ghostcap-reference-service:ci -c "import jwt; from ghostcap_v06.oidc_identity import OIDCIdentityResolver; from ghostcap_v06.sqlite_effect_service import create_sqlite_effect_service_app; print('OIDC and effect-service runtime dependencies import successfully')"
+          docker run --rm --entrypoint python ghostcap-reference-service:ci -c "import jwt, boto3; from ghostcap_v06.oidc_identity import OIDCIdentityResolver; from ghostcap_v06.sqlite_effect_service import create_sqlite_effect_service_app; print('OIDC, AWS KMS and effect-service runtime dependencies import successfully')"
 
   dependency-audit:
     runs-on: ubuntu-latest
@@ -303,6 +303,23 @@ jobs:
         # merged but no patched PyPI release exists yet. The preceding guard
         # pins the exception to Pillow 13.0.0 and expires it on 2027-01-20.
         run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
+
+  kms-signing-outbox-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies and optional signer runtime
+        run: python -m pip install -r requirements-test.txt ".[aws-kms]"
+      - name: Run KMS signing and external outbox integration tests
+        run: |
+          python -m unittest discover -s tests -p "test_ghostcap_v06_signing.py" -v
+          python -m unittest discover -s tests -p "test_ghostcap_v06_external_effects.py" -v
 
   postgres-integration:
     runs-on: ubuntu-latest
