@@ -50,25 +50,35 @@ closed = observer.finalize_run(
 
 The trace must be the exact sealed trace whose digest is supplied. For every tool call whose name is present in the observer's trusted `tool_bindings`, the adapter:
 1. requires exactly one matching tool result in the trace;
-2. reconstructs the normalized call/result records and compares their canonical hashes with the durable observer checkpoint;
-3. requires the checkpoint to be completed with a positive CloudTrail effect;
-4. re-reads and verifies the event/call Object Lock claims;
-5. atomically fences call admission: SQLite uses `BEGIN IMMEDIATE`; DynamoDB updates the run item from `active` to `closing` in `TransactWriteItems`;
-6. strongly consistently queries the frozen DynamoDB `CALL#` partition (or reads the SQLite transaction snapshot) and checks that the complete admitted checkpoint set matches the sealed trace;
+2. reconstructs normalized call/result records and compares their canonical hashes with the durable observer checkpoint;
+3. requires a completed positive CloudTrail effect for each registered call;
+4. re-reads and verifies each event/call Object Lock claim;
+5. fences new call admissions: SQLite uses `BEGIN IMMEDIATE`; DynamoDB conditionally transitions the run META item from `active` to `closing`;
+6. verifies that the durable admitted-call manifest exactly matches a strongly consistent DynamoDB `CALL#` partition query (or the SQLite transaction snapshot);
 7. writes a third S3 Object Lock COMPLIANCE object containing the trace-bound close receipt and exact call-ledger snapshot; and
-8. transactionally persists and reads back the immutable run-close proof.
+8. persists and reads back the immutable run-close proof.
 
-On success, the result is `observer_ledger_closed`, not a generic source-system `finalized` or run PASS. The signed receipt states that coverage is complete **only for the registered CloudTrail-bound calls present in the supplied sealed trace**. The receipt includes the exact trace digest and normalized call-manifest digest. The consumer must still validate the signed receipt against the same sealed trace and trusted observer key.
+On success, the result is `observer_ledger_closed`, not a generic source-system `finalized` or run PASS. The signed receipt states that coverage is complete **only for the registered CloudTrail-bound calls present in the supplied sealed trace**. It includes the exact trace digest and normalized call-manifest digest. The consumer must independently validate the signed receipt against the same sealed trace and trusted observer key.
 
-This close is supported by both `SQLiteCloudTrailEvidenceStore` and `DynamoDBCloudTrailEvidenceStore`. SQLite serializes close against checkpoint creation with `BEGIN IMMEDIATE`. DynamoDB admits a new checkpoint only in a transaction that condition-checks the run item is still `active` while inserting the `CALL#` item. Closure conditionally updates that same run item to `closing`; DynamoDB's transactional isolation serializes the competing admission and close writes. A strongly consistent query then enumerates every admitted checkpoint. If a call wins before the fence, it appears in the query and must be present in the trace; if close wins, later admissions fail. A pending checkpoint can finish because its admission preceded the fence, and an identical close retry can resume after it is completed.
+### Shared DynamoDB admission and close fence
 
-The shared DynamoDB close requires the table's `Query`, `PutItem`, `UpdateItem`, and `GetItem` IAM permissions. New-call admission uses a conditional `Update` of the active run metadata item plus a `Put` of the call checkpoint in one transaction; closure conditionally updates that same run item to `closing`. Both sides therefore contend on the same run metadata item, without a separate `ConditionCheck` operation. The adapter declares the independent `supports_observer_ledger_closure` capability when the selected store exposes the atomic close primitive. It deliberately continues to declare `supports_run_finalization = false`.
+The DynamoDB META item is the single serialization point for call admission and close:
 
-The DynamoDB close record is preflight-bounded to 350,000 serialized JSON bytes before the active-to-closing transaction. Oversized run snapshots are rejected before fencing so the backend does not strand a run in `closing` when its durable close item cannot fit DynamoDB's item limit.
+- A new call ID is admitted with one conditional `UpdateItem` that atomically adds the ID to the `admitted_call_ids` String Set and increments `admission_count`, requiring `status = active`, the ID not already present, and the count below the configured 1,000-call limit.
+- The call checkpoint is then written to its `CALL#` item with conditional `PutItem`.
+- Closing conditionally updates that same META item from `active` to `closing`. DynamoDB serializes updates to this item: either the call ID is durably enrolled before close, or its admission condition fails after the close fence.
+- A pre-admitted call may finish its checkpoint write after the fence. This recovers a worker that crashed between the META enrollment and `CALL#` persistence. New call IDs are rejected while closing.
+- The closer strongly consistently reads the META admission set and queries the complete `CALL#` partition. It rejects mismatches, missing checkpoint rows, or any checkpoint not completed. The run stays `closing`/UNKNOWN until the already-admitted call resumes and the close is retried.
 
-**Assurance boundary:** this is an observer-ledger closure, not a CloudTrail source-side run watermark. It does not establish that all AWS effects were captured, that all delayed or backfill events have arrived, or that an absent event did not occur. `supports_run_finalization` remains false, `cloudtrail_event_completeness` remains `not_established`, and negative-effect assertions remain unsupported. The separate digest-chain validator proves integrity of digest-referenced delivered log files only; it is not a source-side finalization fence.
+The DynamoDB admission manifest is bounded to 1,000 unique IDs of at most 128 characters. The serialized close item is preflight-bounded to 350,000 JSON bytes before the close fence, avoiding a stranded run whose close record could not fit the DynamoDB item limit. The required IAM actions are `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, and `dynamodb:Query`; no transaction or ConditionCheck permission is needed.
 
-A run with pending/anchoring calls, a missing result, a trace/checkpoint mismatch, a tampered per-call claim, or a conflicting S3 close object remains UNKNOWN. If the run-close S3 write is interrupted, the durable SQLite close intent or DynamoDB `closing` state fences further call admissions and an identical retry resumes the same immutable claim.
+After the S3 close claim is written, the DynamoDB close item is moved from `anchoring` to `closed`, then the META item is moved from `closing` to `closed`. These two updates are independently recoverable, not presented as a multi-item atomic transaction. If a process stops between them, an identical close retry finishes the META transition before returning success.
+
+The adapter advertises this separately as `supports_observer_ledger_closure`. It deliberately keeps `supports_run_finalization = false` because CloudTrail has no per-agent-run source watermark.
+
+**Assurance boundary:** this is an observer-ledger closure, not a CloudTrail source-side run watermark. It does not establish that all AWS effects were captured, that delayed/backfill events have arrived, or that an absent event did not occur. `cloudtrail_event_completeness` remains `not_established`; negative-effect assertions remain unsupported. The separate digest-chain validator proves integrity of digest-referenced delivered log files only.
+
+A run with a missing result, trace/checkpoint mismatch, incomplete admitted-call manifest, pending/anchoring checkpoint, tampered per-call claim, or conflicting S3 close object remains UNKNOWN. If the run-close S3 write is interrupted, the durable SQLite close intent or DynamoDB `closing` META item fences new call IDs and an identical retry resumes the same immutable claim.
 
 ## Bounded CloudTrail signed digest-chain integrity validation
 
