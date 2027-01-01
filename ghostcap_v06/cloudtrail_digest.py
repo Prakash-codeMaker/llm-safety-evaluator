@@ -383,9 +383,9 @@ class CloudTrailDigestChainValidator:
                 # CloudTrail ListPublicKeys returns a DER-encoded PKCS#1
                 # RSA public key, not an X.509 SubjectPublicKeyInfo wrapper.
                 pem = (
-                    b"-----BEGIN RSA PUBLIC KEY-----\\n"
+                    b"-----BEGIN RSA PUBLIC KEY-----\n"
                     + base64.encodebytes(bytes(value))
-                    + b"-----END RSA PUBLIC KEY-----\\n"
+                    + b"-----END RSA PUBLIC KEY-----\n"
                 )
                 try:
                     public_key = serialization.load_pem_public_key(pem)
