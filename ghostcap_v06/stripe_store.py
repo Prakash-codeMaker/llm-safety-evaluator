@@ -180,6 +180,14 @@ class SQLiteStripeEvidenceStore:
             ).fetchone()
         return self._checkpoint_row(row) if row is not None else None
 
+    def get_checkpoint(self, checkpoint_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM stripe_checkpoints WHERE checkpoint_id = ?",
+                (checkpoint_id,),
+            ).fetchone()
+        return self._checkpoint_row(row) if row is not None else None
+
     @staticmethod
     def _checkpoint_row(row: sqlite3.Row) -> dict[str, Any]:
         return {
@@ -273,8 +281,11 @@ class SQLiteStripeEvidenceStore:
             metadata.get("ghostcap_run_id"),
             metadata.get("ghostcap_call_id"),
         )
-        if any(value is not None and not isinstance(value, (str, int, bytes, sqlite3.Binary)) for value in values):
-            raise StripeStoreError("verified event contains unsupported values")
+        if not isinstance(event.event_id, str) or not isinstance(event.event_type, str):
+            raise StripeStoreError("verified event identity fields are invalid")
+        for key in ("ghostcap_run_id", "ghostcap_call_id"):
+            if metadata.get(key) is not None and not isinstance(metadata.get(key), str):
+                raise StripeStoreError("verified event correlation metadata is invalid")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
