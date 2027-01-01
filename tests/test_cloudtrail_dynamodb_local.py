@@ -553,6 +553,103 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
                 state_before={"source": "after-close-race"},
             )
 
+    def test_pre_admitted_checkpoint_put_resumes_after_real_dynamodb_close_fence(self):
+        run_id = "local-pre-admitted-resume-" + uuid.uuid4().hex
+        call_id = "pre-admitted-call"
+        store = self.make_store()
+        store.create_or_get_run(run_id)
+        # Simulate a worker crash after the atomic META-item enrollment and
+        # before it writes the CALL# checkpoint.
+        self.client.update_item(
+            TableName=self.table_name,
+            Key={
+                "PK": {"S": f"RUN#{run_id}"},
+                "SK": {"S": "META"},
+            },
+            UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
+            ConditionExpression=(
+                "#status = :active "
+                "AND (attribute_not_exists(admitted_call_ids) "
+                "OR NOT contains(admitted_call_ids, :call_id)) "
+                "AND (attribute_not_exists(admission_count) OR admission_count < :max_count)"
+            ),
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":active": {"S": "active"},
+                ":call_ids": {"SS": [call_id]},
+                ":call_id": {"S": call_id},
+                ":one": {"N": "1"},
+                ":max_count": {"N": "1000"},
+            },
+        )
+
+        snapshot = {"cloudtrail_run": {"run_id": run_id, "registered_call_count": 0}}
+        receipt = {
+            "scheme": "test-close",
+            "finalized_at": "2027-01-01T00:00:00+00:00",
+        }
+        record = {
+            "run_id": run_id,
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "state_snapshot": snapshot,
+            "receipt": receipt,
+        }
+        with self.assertRaisesRegex(CloudTrailStoreError, "admitted-call manifest"):
+            store.prepare_run_close(
+                run_id=run_id,
+                trace_sha256="a" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=[],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=record,
+            )
+        self.assertEqual(store.get_run_status(run_id), "closing")
+        self.assertTrue(store.is_call_admitted(run_id, call_id))
+
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn=PRINCIPAL,
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient(),
+            tool_bindings={binding.tool: binding},
+            store=store,
+            anchor=S3ObjectLockCloudTrailAnchor(
+                FakeS3ObjectLockClient(),
+                bucket="ghostcap-local-pre-admitted-anchor",
+                namespace="pre-admitted",
+                retention_days=30,
+            ),
+            observer_id="dynamodb-local-pre-admitted",
+            key_id="test-key",
+            signer=lambda _payload: b"s" * 64,
+            page_delay_seconds=0,
+        )
+        checkpoint = adapter.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool=binding.tool,
+            arguments={"RoleName": "resumed-after-fence"},
+        )
+        self.assertEqual(checkpoint["observer_id"], "dynamodb-local-pre-admitted")
+        self.assertEqual(store.get_checkpoint_for_call(run_id, call_id)["status"], "pending")
+
+        with self.assertRaises(CloudTrailEvidenceError):
+            adapter.begin_call(
+                run_id=run_id,
+                call_id="late-unadmitted-call",
+                tool=binding.tool,
+                arguments={"RoleName": "late-role"},
+            )
+
     def test_complete_cloudtrail_effect_uses_real_dynamodb_and_s3_claim_protocol(self):
         now = datetime.now(timezone.utc)
         run_id = "local-adapter-run-" + uuid.uuid4().hex
