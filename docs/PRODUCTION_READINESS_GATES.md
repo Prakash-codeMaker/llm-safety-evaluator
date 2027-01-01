@@ -43,7 +43,7 @@ Based on the current repository review target and recorded validation:
 | Provider-neutral observer contract | Foundation added in this branch | A common lifecycle, capability descriptors, registry and explicit PostgreSQL scope declaration; orchestration/conformance suite still incomplete |
 | OpenInference/OTLP import | Foundation implemented; validation pending | Imports TOOL spans, correlates LLM tool-call IDs and flags gaps; trace completeness remains unknown and it cannot establish effects |
 | MCP captured-exchange parser | Foundation implemented; validation pending | Parses tools/call request/response, preserves errors and lost-response UNKNOWN; no transport proxy or authenticated gateway yet |
-| Provider API / webhook / cloud audit adapters | Not implemented | Architecture target only |
+| Stripe refund provider evidence | Implemented in this branch; CI and Stripe test-mode staging pending | Signed webhook verification plus independent Event/Refund/PaymentIntent read-back and signed per-call receipt; no run-finalization, negative assertions or durable replay protection |\n| Additional provider API / webhook / cloud audit adapters | Not implemented | Architecture target only; Stripe is one bounded provider-specific connector |
 | Multi-tenant hosted service and control plane | Not implemented | Architecture target only |
 | KMS/HSM production key management | Not demonstrated | External key custody remains a production gate |
 | Independent third-party audit | Not completed | Review package exists; no completed independent audit |
