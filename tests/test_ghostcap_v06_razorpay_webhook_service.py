@@ -89,13 +89,15 @@ class RazorpayWebhookStagingServiceTests(unittest.TestCase):
             "event": "refund.processed",
             "payload": {
                 "refund": {
-                    "entity": "refund",
-                    "id": "rfnd_STAGE0001",
-                    "payment_id": "pay_STAGE0001",
-                    "amount": 100,
-                    "receipt": "outbox-not-present",
-                    "currency": "INR",
-                    "status": "processed",
+                    "entity": {
+                        "entity": "refund",
+                        "id": "rfnd_STAGE0001",
+                        "payment_id": "pay_STAGE0001",
+                        "amount": 100,
+                        "receipt": "outbox-not-present",
+                        "currency": "INR",
+                        "status": "processed",
+                    }
                 }
             },
         }
