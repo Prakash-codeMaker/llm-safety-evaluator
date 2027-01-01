@@ -350,8 +350,18 @@ class RazorpayRefundWebhookHandler:
                         payload_digest, "terminal_refund_id_mismatch", now,
                     )
 
+            already_finalized = (
+                outbox["status"] == terminal_status
+                and prior_finalization is not None
+                and outbox["provider_reference"] == refund_id
+            )
             if terminal_status == "SUCCEEDED":
-                if (
+                if already_finalized:
+                    # A later partial refund may have changed the order's last
+                    # provider_refund_id; the exact outbox/finalization pair is
+                    # the durable idempotency record for this earlier refund.
+                    pass
+                elif (
                     order["status"] == "authorized"
                     and order["pending_refund_id"] == outbox["outbox_id"]
                     and type(order["remaining_cents"]) is int
@@ -361,7 +371,10 @@ class RazorpayRefundWebhookHandler:
                         """
                         UPDATE orders
                            SET remaining_cents = remaining_cents - ?,
-                               status = 'refunded',
+                               status = CASE
+                                   WHEN remaining_cents = ? THEN 'refunded'
+                                   ELSE 'authorized'
+                               END,
                                pending_refund_id = NULL,
                                provider_refund_id = ?,
                                last_refund_error_code = NULL
@@ -371,8 +384,9 @@ class RazorpayRefundWebhookHandler:
                            AND remaining_cents >= ?
                         """,
                         (
-                            expected_amount, refund_id, outbox["tenant_id"],
-                            order_id, outbox["outbox_id"], expected_amount,
+                            expected_amount, expected_amount, refund_id,
+                            outbox["tenant_id"], order_id, outbox["outbox_id"],
+                            expected_amount,
                         ),
                     )
                     if updated.rowcount != 1:
@@ -380,16 +394,15 @@ class RazorpayRefundWebhookHandler:
                             connection, event_id, event_type, refund_id,
                             payload_digest, "order_changed_during_refund_finalization", now,
                         )
-                elif not (
-                    order["status"] == "refunded"
-                    and order["provider_refund_id"] == refund_id
-                ):
+                else:
                     return self._quarantine(
                         connection, event_id, event_type, refund_id,
                         payload_digest, "order_not_waiting_for_this_refund", now,
                     )
             else:
-                if (
+                if already_finalized:
+                    pass
+                elif (
                     order["status"] == "authorized"
                     and order["pending_refund_id"] == outbox["outbox_id"]
                 ):
@@ -404,13 +417,7 @@ class RazorpayRefundWebhookHandler:
                         """,
                         (outbox["tenant_id"], order_id, outbox["outbox_id"]),
                     )
-                elif not (
-                    order["status"] == "authorized"
-                    and order["pending_refund_id"] is None
-                    and order["last_refund_error_code"] == "provider_confirmed_failure"
-                    and outbox["status"] == "FAILED"
-                    and outbox["provider_reference"] == refund_id
-                ):
+                else:
                     return self._quarantine(
                         connection, event_id, event_type, refund_id,
                         payload_digest, "order_not_waiting_for_failed_refund", now,
