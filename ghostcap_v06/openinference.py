@@ -365,7 +365,7 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
         if argument_issue:
             diagnostics.append(argument_issue)
         if tool_call_id is None:
-            diagnostics.append("tool_call_id_missing;span_id_is_not_a_replacement_for_model_call_correlation")
+            diagnostics.extend(("tool_call_id_missing", "span_id_is_not_a_replacement_for_model_call_correlation"))
 
         raw_output = attrs.get("output.value")
         parsed_output, output_issue = _json_object(raw_output, "parsed_output")
