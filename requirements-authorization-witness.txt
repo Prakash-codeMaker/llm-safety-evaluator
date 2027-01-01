@@ -1,4 +1,4 @@
 # Optional dependencies for the separately hosted authorization-decision witness.
-cryptography>=42,<48
+cryptography>=50.0.0,<52
 fastapi>=0.110,<1.0
 uvicorn>=0.27,<1.0
