@@ -471,10 +471,13 @@ Example:
 
     @tool(
         failure_error_function=guardrails.failure_error_function,
+        timeout_error_function=guardrails.timeout_error_function,
+        timeout=5.0,
+        timeout_behavior="error_as_result",
         tool_input_guardrails=[guardrails.input_guardrail],
         tool_output_guardrails=[guardrails.output_guardrail],
     )
-    def issue_refund(order_id: str, amount_cents: int) -> dict:
+    async def issue_refund(order_id: str, amount_cents: int) -> dict:
         """Issue a refund."""
         ...
 
@@ -485,17 +488,28 @@ as the host advances the model turn. The offline integration tests use the
 SDK's `ScriptedModel` so the real tool/guardrail pipeline runs without a
 provider API request.
 
-This adapter covers custom function tools using the Agents SDK
-`FunctionTool` pipeline. It does not govern hosted tools, built-in computer/
-shell tools, the Hosted MCP tool, or handoffs. The SDK documents those as
-separate execution paths; protect them with their own server-side controls or
-an explicit handoff authorization callback. For failure capture, pass
-`failure_error_function=guardrails.failure_error_function` when creating each
-decorated FunctionTool. The callback records a sanitized `ok=false` tool
-result, optionally observes partial state changes, and can attach an HMAC
-effect receipt over the failed outcome. The SDK may return its safe error
-message through the output guardrail; the adapter recognizes that already
-recorded failure and does not duplicate the result. Tools created without this
-callback can still leave an incomplete trace when their handler raises. The
-optional SDK dependency is pinned to the tested 0.30 minor series; verify SDK
-upgrades before changing that range.
+The adapter covers custom FunctionTools and can also authorize SDK handoffs.
+For a handoff, pass
+`on_handoff=guardrails.handoff_authorization_callback("transfer_to_refund_agent", call_id_resolver=...)`
+to the SDK's `handoff(...)` helper and use the same exact destination name
+in the GHOSTCAP policy rule (for example, with
+`tool_name_override="transfer_to_refund_agent"`). The SDK calls
+`on_handoff` before transferring control; a DENY or resolver/witness failure
+raises and stops the transfer. Tool input guardrails do not apply to handoffs.
+The host should supply a stable call-ID resolver when handoff retries must be
+recognized across attempts.
+
+The adapter still does not govern hosted provider tools, built-in
+computer/shell/apply-patch tools, or HostedMCPTool. For SDK-local MCP servers,
+the same guardrails can be attached directly to
+`MCPServerStdio`, `MCPServerSse`, or `MCPServerStreamableHttp` via their
+`tool_input_guardrails` and `tool_output_guardrails` constructor arguments.
+For failure capture on ordinary FunctionTools, pass
+`failure_error_function=guardrails.failure_error_function`; for async
+FunctionTool timeouts using `timeout_behavior="error_as_result"`, also pass
+`timeout_error_function=guardrails.timeout_error_function`. Both callbacks
+record sanitized `ok=false` outcomes, optionally observe partial state
+changes, and can attach HMAC effect receipts. The timeout callback is a
+separate SDK hook and is not invoked when the timeout behavior is
+`raise_exception`. The optional SDK dependency is pinned to the tested
+0.30 minor series; verify SDK upgrades before changing that range.
