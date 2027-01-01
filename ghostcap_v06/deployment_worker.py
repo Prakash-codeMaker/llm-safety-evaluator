@@ -271,8 +271,8 @@ def build_worker_from_environment() -> ReferenceRazorpayRefundWorker:
         database_path=database_path,
         providers={"razorpay": provider},
         worker_id=os.getenv("GHOSTCAP_RAZORPAY_WORKER_ID") or None,
-        retry_delay_seconds=float(os.getenv("GHOSTCAP_RAZORPAY_RETRY_DELAY_SECONDS", "5")),
-        reconciliation_delay_seconds=float(os.getenv("GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS", "10")),
+        retry_delay_seconds=float(os.getenv("GHOSTCAP_RAZORPAY_RETRY_DELAY_SECONDS", "10")),
+        reconciliation_delay_seconds=float(os.getenv("GHOSTCAP_RAZORPAY_RECONCILIATION_DELAY_SECONDS", "30")),
         batch_size=int(os.getenv("GHOSTCAP_RAZORPAY_BATCH_SIZE", "25")),
     )
 
@@ -280,7 +280,7 @@ def build_worker_from_environment() -> ReferenceRazorpayRefundWorker:
 def main() -> int:
     try:
         worker = build_worker_from_environment()
-        poll_seconds = float(os.getenv("GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS", "3"))
+        poll_seconds = float(os.getenv("GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS", "10"))
         if not 0.2 <= poll_seconds <= 300:
             raise ValueError("GHOSTCAP_RAZORPAY_WORKER_POLL_SECONDS must be between 0.2 and 300")
     except Exception as exc:
