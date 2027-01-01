@@ -217,7 +217,6 @@ class CloudTrailManagementEventObserverAdapter:
         self.max_pages = max_pages
         self.page_delay_seconds = float(page_delay_seconds)
         self._lookup_lock = threading.Lock()
-        self._last_lookup_monotonic = 0.0
 
 
     @property
@@ -403,10 +402,6 @@ class CloudTrailManagementEventObserverAdapter:
         seen_tokens: set[str] = set()
         for page_number in range(self.max_pages):
             with self._lookup_lock:
-                if self.page_delay_seconds and self._last_lookup_monotonic:
-                    wait = self.page_delay_seconds - (time.monotonic() - self._last_lookup_monotonic)
-                    if wait > 0:
-                        time.sleep(wait)
                 request: dict[str, Any] = {
                     "LookupAttributes": [
                         {"AttributeKey": "ResourceName", "AttributeValue": resource_name}
@@ -417,9 +412,17 @@ class CloudTrailManagementEventObserverAdapter:
                 }
                 if next_token is not None:
                     request["NextToken"] = next_token
-                self._last_lookup_monotonic = time.monotonic()
                 try:
-                    response = self.client.lookup_events(**request)
+                    with self.store.lookup_rate_slot(
+                        account_id=binding.account_id,
+                        region=binding.region,
+                        min_interval_seconds=self.page_delay_seconds,
+                    ):
+                        response = self.client.lookup_events(**request)
+                except CloudTrailStoreError as exc:
+                    raise CloudTrailEvidenceError(
+                        "shared CloudTrail account/Region rate limiter failed"
+                    ) from exc
                 except Exception as exc:
                     raise CloudTrailEvidenceError("CloudTrail LookupEvents request failed") from exc
  
