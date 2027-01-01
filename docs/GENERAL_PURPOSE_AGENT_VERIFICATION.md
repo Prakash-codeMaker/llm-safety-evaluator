@@ -130,7 +130,7 @@ The AWS CloudTrail adapter now has a bounded trace-bound observer-ledger close f
 
 The receipt proves only that the declared registered-call subset of the supplied trace matches the observer's completed and re-verified checkpoint ledger. It is not a claim that all effects in the source system have been observed. The trace digest and call-manifest digest are both signed; consumers must independently validate the receipt against the same sealed trace and pinned observer key.
 
-The close fence is currently SQLite-only. The DynamoDB shared backend remains UNKNOWN because call admission and run closure are not yet fenced in one multi-item transaction across hosts. The adapter therefore continues to declare `supports_run_finalization = false`, and `supports_negative_effect_assertions = false`.
+SQLite uses `BEGIN IMMEDIATE` for the close fence. DynamoDB uses `TransactWriteItems` to change the run item from `active` to `closing`, while new checkpoint admission uses a transaction that condition-checks the same run item remains `active` and inserts the checkpoint. A strongly consistent `Query` of the run partition then confirms the full admitted call set. The shared backend's run and close receipt are persisted through a second transaction. The adapter advertises this separately as `supports_observer_ledger_closure`; it continues to declare `supports_run_finalization = false` and `supports_negative_effect_assertions = false`.
 
 This distinction is intentional: a durable observer-ledger close is useful for binding what was observed to the sealed trace, but it does not create a source-side watermark. The product must not infer source-event completeness, absence of effects, or whole-run PASS from it.
 
