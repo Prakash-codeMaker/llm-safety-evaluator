@@ -660,10 +660,12 @@ The reference operation no longer marks an order refunded when the agent
 submits the request. It atomically writes a PENDING provider outbox record and
 sets the local pending_refund_id marker alongside the normal GHOSTCAP effect
 ledger and signed receipt. A separate deployment worker dispatches and
-reconciles the provider call. It changes remaining_cents and the order status
-to refunded only after a provider-processed result is durably recorded. A
+reconciles the provider call. After a provider-processed result is durably
+recorded, it deducts the exact refund amount from remaining_cents. A partial
+refund leaves the order `authorized` while a refundable balance remains;
+only a zero remaining balance changes the order status to `refunded`. A
 provider-confirmed failed refund clears the pending marker without debiting
-the order. A finalization ledger makes worker restarts idempotent.
+the order. A finalization ledger makes worker and webhook retries idempotent.
 
 The Compose reference adds an external-effect-worker container sharing the
 effect database volume. It receives only Razorpay API credentials, not
