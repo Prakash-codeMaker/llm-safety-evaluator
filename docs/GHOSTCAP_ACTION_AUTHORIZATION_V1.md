@@ -369,11 +369,13 @@ Example:
         # when all requests enter through this MCPServer middleware chain.
         ...
 
-The integration tests use the official SDK's in-memory `Client(server)`
-transport. They exercise actual middleware dispatch for ALLOW, policy DENY,
-identity-resolver failure, replayed call IDs, witness outage, and middleware
-ordering. No real network transport, OAuth provider, or customer system is
-claimed as tested.
+The integration tests use both the official SDK's in-memory `Client(server)`
+transport and a real loopback TCP Streamable HTTP listener. The HTTP tests
+connect through `Client("http://127.0.0.1:<port>/mcp")` and exercise both
+client-side denial-before-send and server-side denial-before-handler, plus an
+allowed round trip with response/effect evidence. This validates the SDK HTTP
+transport and middleware chain over a local socket; it does not validate TLS,
+OAuth, reverse proxies, public ingress, or a customer network.
 
 This integration guards inbound calls to this specific MCP server. It does not
 intercept a direct Python call to the underlying function, a second server
@@ -511,5 +513,12 @@ FunctionTool timeouts using `timeout_behavior="error_as_result"`, also pass
 record sanitized `ok=false` outcomes, optionally observe partial state
 changes, and can attach HMAC effect receipts. The timeout callback is a
 separate SDK hook and is not invoked when the timeout behavior is
-`raise_exception`. The optional SDK dependency is pinned to the tested
-0.30 minor series; verify SDK upgrades before changing that range.
+`raise_exception`. For local MCP tools, pass the same guardrails to
+`MCPServerStreamableHttp` (or `MCPServerStdio`/`MCPServerSse`) and keep
+server-side authorization enabled as the authoritative boundary. The
+integration suite validates the OpenAI Agents SDK local MCP adapter over a
+real loopback Streamable HTTP connection using `ScriptedModel`. It does not
+validate hosted `HostedMCPTool`, OpenAI-hosted tools, computer/shell/apply-patch
+tools, or other execution types outside the local MCP/FunctionTool/handoff
+callbacks. The optional SDK dependency is pinned to the tested 0.30 minor
+series; verify SDK upgrades before changing that range.
