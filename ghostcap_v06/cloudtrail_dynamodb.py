@@ -522,6 +522,8 @@ class DynamoDBCloudTrailEvidenceStore:
             run_item = self._get(self._run_key(run_id))
             if run_item is None or run_item.get("status") == "closed":
                 raise CloudTrailStoreError("CloudTrail run is closed")
+            if self.get_run_closure(run_id) is not None:
+                raise CloudTrailStoreError("CloudTrail run already has a durable close intent")
             admitted_ids = self._admitted_call_ids(run_item)
             admitted_identities = self._admitted_call_identity_hashes(run_item)
             if (
