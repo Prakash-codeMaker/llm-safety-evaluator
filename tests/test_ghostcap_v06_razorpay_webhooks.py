@@ -336,6 +336,45 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         self.assertEqual(result.outcome, "QUARANTINED")
         self.assertEqual(self.order(), (10000, "authorized", self.OUTBOX_ID, None, None))
 
+    def test_authoritative_order_payment_id_must_still_match_outbox(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE orders SET payment_id = 'pay_CHANGED00001' WHERE tenant_id = 'tenant-1' AND order_id = 'ORD-0001'"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        result = self.signed(
+            self.event_body(),
+            event_id="evt_ORDERPAYMENT1",
+        )
+        self.assertEqual(result.outcome, "QUARANTINED")
+        self.assertEqual(
+            self.order(),
+            (10000, "authorized", self.OUTBOX_ID, None, None),
+        )
+
+    def test_existing_provider_refund_reference_must_match_webhook_refund_id(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE ghostcap_external_effect_outbox SET provider_reference = 'rfnd_OTHER0001' WHERE outbox_id = ?",
+                (self.OUTBOX_ID,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        result = self.signed(
+            self.event_body(),
+            event_id="evt_PROVIDERREF1",
+        )
+        self.assertEqual(result.outcome, "QUARANTINED")
+        self.assertEqual(
+            self.order(),
+            (10000, "authorized", self.OUTBOX_ID, None, None),
+        )
+
     def test_unsupported_currency_is_quarantined_without_order_mutation(self):
         result = self.signed(
             self.event_body(currency="USD"),
