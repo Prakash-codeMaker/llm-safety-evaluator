@@ -15,6 +15,8 @@ import re
 from copy import deepcopy
 from typing import Any, Mapping
 
+from .context_attestation import CONTEXT_ATTESTATION_EVIDENCE_KEY
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
@@ -307,14 +309,25 @@ def independently_evaluate(
     if set(evidence) != {"arguments", "trusted_context", "trusted_context_available"}:
         raise PolicyBundleError("evaluation evidence has unsupported or missing fields")
     arguments = evidence.get("arguments")
-    context = evidence.get("trusted_context")
+    context_evidence = evidence.get("trusted_context")
     context_available = evidence.get("trusted_context_available")
-    if type(arguments) is not dict or type(context) is not dict or type(context_available) is not bool:
+    if type(arguments) is not dict or type(context_evidence) is not dict or type(context_available) is not bool:
         raise PolicyBundleError("arguments, trusted_context, and context availability must be valid")
     _validate_evidence_json(arguments)
-    _validate_evidence_json(context)
-    if len(canonical_json(arguments)) > 131072 or len(canonical_json(context)) > 131072:
+    _validate_evidence_json(context_evidence)
+    if len(canonical_json(arguments)) > 131072 or len(canonical_json(context_evidence)) > 131072:
         raise PolicyBundleError("evaluation evidence exceeds the 128 KiB per-object limit")
+    if set(context_evidence) == {CONTEXT_ATTESTATION_EVIDENCE_KEY}:
+        envelope = context_evidence.get(CONTEXT_ATTESTATION_EVIDENCE_KEY)
+        body = envelope.get("body") if type(envelope) is dict else None
+        context = body.get("context") if type(body) is dict else None
+        if type(context) is not dict:
+            raise PolicyBundleError("signed context evidence is malformed")
+    else:
+        context = context_evidence
+    _validate_evidence_json(context)
+    if len(canonical_json(context)) > 131072:
+        raise PolicyBundleError("trusted context exceeds the 128 KiB limit")
     if hashlib.sha256(canonical_json(arguments)).hexdigest() != decision.get("arguments_sha256"):
         raise PolicyBundleError("argument evidence does not match the decision digest")
 
