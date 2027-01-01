@@ -461,10 +461,15 @@ class CloudTrailManagementEventObserverAdapter:
         ):
             return False
         raw_resources = event.get("resources")
+        require_raw_resource_match = (
+            binding.raw_resource_type is not None or resource_arn is not None
+        )
+        if require_raw_resource_match and not isinstance(raw_resources, list):
+            return False
         if raw_resources is not None:
             if not isinstance(raw_resources, list):
                 return False
-            if binding.raw_resource_type is not None or resource_arn is not None:
+            if require_raw_resource_match:
                 if not any(
                     isinstance(item, Mapping)
                     and (
