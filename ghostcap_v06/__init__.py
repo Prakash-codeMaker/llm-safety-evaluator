@@ -13,6 +13,11 @@ from .postgres_context_issuer import (
     PostgresSourceContextIssuer,
     create_postgres_context_issuer_app,
 )
+from .mcp_middleware import (
+    AuthenticatedMCPIdentity,
+    create_mcp_authorization_middleware,
+    install_mcp_authorization_middleware,
+)
 from .scorer import SCHEMA_VERSION, evaluate
 
 __all__ = [
@@ -29,6 +34,9 @@ __all__ = [
     "PostgresContextIssuerClient",
     "PostgresSourceContextIssuer",
     "create_postgres_context_issuer_app",
+    "AuthenticatedMCPIdentity",
+    "create_mcp_authorization_middleware",
+    "install_mcp_authorization_middleware",
     "ToolExecutionError",
     "evaluate",
 ]
