@@ -80,3 +80,23 @@ __all__.extend([
     "PostgresTransactionalEffectStore",
     "verify_postgres_effect_receipt",
 ])
+
+from .sqlite_effect_store import (
+    SQLiteEffectExecution,
+    SQLiteEffectIdentity,
+    SQLiteEffectIdempotencyConflict,
+    SQLiteEffectStoreError,
+    SQLiteTransactionalEffectStore,
+    SQLiteEffectTransaction,
+    verify_sqlite_effect_receipt,
+)
+
+__all__.extend([
+    "SQLiteEffectExecution",
+    "SQLiteEffectIdentity",
+    "SQLiteEffectIdempotencyConflict",
+    "SQLiteEffectStoreError",
+    "SQLiteTransactionalEffectStore",
+    "SQLiteEffectTransaction",
+    "verify_sqlite_effect_receipt",
+])
