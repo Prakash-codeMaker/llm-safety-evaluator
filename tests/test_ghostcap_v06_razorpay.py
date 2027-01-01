@@ -209,7 +209,10 @@ class RazorpayRefundProviderTests(unittest.TestCase):
             )
 
     def test_timeout_and_conflict_require_reconciliation(self):
-        provider, _ = self.provider([TimeoutError("request timed out after send")])
+        provider, _ = self.provider([
+            {"entity": "collection", "count": 0, "items": []},
+            TimeoutError("request timed out after send"),
+        ])
         with self.assertRaises(AmbiguousProviderOutcome):
             provider.execute(
                 operation="normal_refund",
@@ -224,7 +227,10 @@ class RazorpayRefundProviderTests(unittest.TestCase):
             {},
             io.BytesIO(b'{"error":{"description":"same key is processing"}}'),
         )
-        provider, _ = self.provider([conflict])
+        provider, _ = self.provider([
+            {"entity": "collection", "count": 0, "items": []},
+            conflict,
+        ])
         with self.assertRaises(AmbiguousProviderOutcome):
             provider.execute(
                 operation="normal_refund",
@@ -237,7 +243,10 @@ class RazorpayRefundProviderTests(unittest.TestCase):
             "http://127.0.0.1:9999/refund", 429, "Too Many Requests", {},
             io.BytesIO(b'{"error":{"description":"rate limited"}}'),
         )
-        provider, _ = self.provider([rate_limited])
+        provider, _ = self.provider([
+            {"entity": "collection", "count": 0, "items": []},
+            rate_limited,
+        ])
         with self.assertRaises(ProviderRetryableError):
             provider.execute(
                 operation="normal_refund",
@@ -249,7 +258,10 @@ class RazorpayRefundProviderTests(unittest.TestCase):
             "http://127.0.0.1:9999/refund", 400, "Bad Request", {},
             io.BytesIO(b'{"error":{"description":"invalid payment"}}'),
         )
-        provider, _ = self.provider([bad_request])
+        provider, _ = self.provider([
+            {"entity": "collection", "count": 0, "items": []},
+            bad_request,
+        ])
         with self.assertRaises(ProviderPermanentError):
             provider.execute(
                 operation="normal_refund",
