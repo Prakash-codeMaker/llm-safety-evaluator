@@ -122,6 +122,7 @@ class SQLiteCloudTrailEvidenceStore:
             raise ValueError("database_path must not be a symbolic link")
         requested.parent.mkdir(parents=True, exist_ok=True)
         self.busy_timeout_ms = busy_timeout_ms
+        self.supports_atomic_run_close = True
 
         # Multiple observer workers may start together. Use exclusive creation
         # for the first process, but treat FileExistsError as a normal startup
