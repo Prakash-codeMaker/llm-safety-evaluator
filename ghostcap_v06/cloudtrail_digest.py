@@ -10,6 +10,7 @@ log-file hashing.
 """
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import io
@@ -379,10 +380,17 @@ class CloudTrailDigestChainValidator:
                     raise CloudTrailDigestValidationError("CloudTrail public key has no fingerprint")
                 if not isinstance(value, (bytes, bytearray)):
                     raise CloudTrailDigestValidationError("CloudTrail public key is not a binary DER value")
+                # CloudTrail ListPublicKeys returns a DER-encoded PKCS#1
+                # RSA public key, not an X.509 SubjectPublicKeyInfo wrapper.
+                pem = (
+                    b"-----BEGIN RSA PUBLIC KEY-----\\n"
+                    + base64.encodebytes(bytes(value))
+                    + b"-----END RSA PUBLIC KEY-----\\n"
+                )
                 try:
-                    public_key = serialization.load_der_public_key(bytes(value))
+                    public_key = serialization.load_pem_public_key(pem)
                 except (ValueError, TypeError) as exc:
-                    raise CloudTrailDigestValidationError("CloudTrail public key is not valid DER") from exc
+                    raise CloudTrailDigestValidationError("CloudTrail public key is not valid DER PKCS#1 RSA") from exc
                 if not isinstance(public_key, rsa.RSAPublicKey):
                     raise CloudTrailDigestValidationError("CloudTrail digest signing key is not RSA")
                 prior = keys.get(fingerprint)
