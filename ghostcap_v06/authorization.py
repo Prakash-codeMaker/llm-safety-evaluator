@@ -231,9 +231,13 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
         ):
             raise ValueError(f"rules[{index}].max_calls_per_run must be a positive integer")
         idempotency_argument = rule.get("idempotency_argument")
-        if idempotency_argument is not None and not _valid_path(idempotency_argument):
-            raise ValueError(f"rules[{index}].idempotency_argument must be a valid dotted path")
-        approval_required = rule.get("approval_required", False)
+        if idempotency_argument is not None and (
+            not _valid_path(idempotency_argument) or idempotency_argument not in allowed_path_set
+        ):
+            raise ValueError(f"rules[{index}].idempotency_argument must reference an allowed dotted path")
+        if "approval_required" not in rule:
+            raise ValueError(f"rules[{index}].approval_required must be explicit")
+        approval_required = rule.get("approval_required")
         if not isinstance(approval_required, bool):
             raise ValueError(f"rules[{index}].approval_required must be a boolean")
         rule["approval_required"] = approval_required
