@@ -126,7 +126,7 @@ Decision events contain identities, tool/call identifiers, policy identifiers/di
 2. **Trusted context is host supplied.** The provider must query a system of record and authenticate its connection. The module does not independently prove the truth or freshness of that context.
 3. **Approval is host supplied.** The callback must validate a human approval cryptographically or through a strongly authenticated approval service and bind it to the exact policy digest, run, principal, tenant, call ID, tool, and argument digest. The current interface accepts a boolean-like result; it is not itself a signed approval protocol.
 4. **State is process local.** Rule counters, idempotency keys, replay state, and decision events are in-memory. They are not safe across multiple workers, restarts, retries, or regions. They must move to a transactional shared store with unique constraints and atomic reservations before a multi-instance deployment.
-5. **No independent witness yet.** Policy and argument SHA-256 digests are identifiers/integrity aids, not proof that the policy was deployed or that the decision was made by an uncompromised runtime. Decision events are not independently signed receipts.
+5. **Policy-verified witness mode is opt-in.** When enabled, the witness loads a separately signed policy bundle and pins its issuer public key out of band. Its separate policy interpreter recomputes the result from the signed snapshot, identities, arguments, and supplied trusted-context values before it issues the v2 policy-verified receipt. A bare policy digest is not accepted as a substitute for a pinned bundle. Legacy witness mode still records the submitted decision without independent policy adjudication.
 6. **Not every provider integration is intercepted.** Enforcement only applies where execution actually passes through the instrumented executor or an equivalent mandatory adapter. Native provider tools, MCP servers, framework handoffs, browser/computer tools, and other side channels require their own enforcement adapters and negative bypass tests.
 7. **Approval and external context callbacks currently execute within the gate's serialized decision path.** A slow remote callback can increase authorization latency and limit throughput. Production work should add bounded timeouts, cancellation semantics, rate limits, and a concurrency-safe reservation protocol.
 8. **Idempotency is scoped to this process-local gate/run.** It is not a substitute for the target system's own durable idempotency key, uniqueness constraint, or transactional action API.
@@ -136,16 +136,17 @@ Decision events contain identities, tool/call identifiers, policy identifiers/di
 
 The optional ghostcap_v06.authorization_witness module provides a separate-process witness for policy decisions. It is deliberately separate from the PostgreSQL effect observer identity and key: authorization evidence and database-effect evidence are different trust domains.
 
-The witness:
-- receives a decision envelope containing the decision ID, policy ID and digest, run/call IDs, authenticated principal/tenant labels supplied by the host, tool name, argument digest, decision, reason code, rule ID and decision timestamp;
-- validates the exact schema and JSON bounds;
-- assigns a monotonic sequence and service timestamp;
-- signs the complete receipt with its own Ed25519 private key;
-- persists the signed receipt in a SQLite journal with a previous-receipt hash link;
-- rejects conflicting retries using the same decision ID, while returning the original receipt for an exact idempotent retry;
-- verifies the full journal on process startup and exposes receipt retrieval and bounded chain pages.
+The witness supports two modes:
 
-The GHOSTCAP policy engine can be configured with decision_witness=client.record_decision. When configured, it requires the remote response to be a valid receipt bound to the expected witness ID and pinned public key. A failed call, invalid signature, wrong key, malformed receipt or timeout turns an otherwise-ALLOW decision into DENY with reason code authorization_witness_unavailable, before the executor takes a state snapshot or invokes the tool.
+- **Legacy recording mode:** receives the decision envelope, validates its shape, then signs and journals the submitted decision. This preserves the original witness behavior, but does not establish that the decision follows policy.
+- **Policy-verified mode:** loads one or more signed policy bundles at startup. Each bundle contains a normalized policy snapshot, its SHA-256 digest, issuer ID, key ID, and Ed25519 signature. The witness verifies the signature using a policy-issuer public key pinned out of band. The runtime cannot register or replace policy bundles through the attestation API.
+- In policy-verified mode, the attestation request includes the action arguments and trusted-context values as transient evaluation evidence. A separately maintained interpreter revalidates the policy schema and recomputes the expected decision, reason code, and rule ID. It compares these with the runtime decision before signing.
+- The witness keeps only the evaluation-evidence digest in the signed receipt and does not persist raw arguments or context values. The request still traverses the HTTPS ingress, so reverse proxies and observability systems must not log request bodies.
+- A v2 receipt binds the original decision fields to the policy digest, policy issuer ID, and evaluation-evidence digest. The v1 receipt scheme remains supported for legacy recording mode.
+- Policy call-ID replay records, per-run call counters, and idempotency reservations are stored in witness-side SQLite tables and updated in the same write transaction as the receipt. This provides a second, durable enforcement state across runtime-gate restarts when all runtimes use the same witness.
+- Conflicting decision-ID retries are rejected; exact retries return the original receipt only when the evidence digest also matches. The witness verifies the full receipt chain on startup and exposes receipt retrieval and bounded chain pages.
+
+The GHOSTCAP policy engine can be configured with decision_witness=client.record_decision. In legacy mode the client verifies the v1 receipt. For policy-verified mode, construct the client with require_policy_validation=True; the gate then sends the evidence envelope and requires a v2 receipt bound to the expected witness ID, pinned witness key, signed policy digest, and exact evidence digest. A failed call, invalid signature, policy mismatch, wrong key, malformed receipt or timeout turns an otherwise-ALLOW decision into DENY with reason code authorization_witness_unavailable, before the executor takes a state snapshot or invokes the tool.
 
 ### Example wiring
 
@@ -177,13 +178,24 @@ The server binds to loopback by default and should be placed behind authenticate
         decision_witness=witness.record_decision,
     )
 
+For policy-verified mode, the witness service must additionally be started with a policy bundle file and the public key that was independently pinned by its operator. Example environment configuration:
+
+    GHOSTCAP_AUTH_WITNESS_POLICY_BUNDLE_FILE=/run/config/orders-policy-bundle.json
+    GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_ID=internal-policy-authority
+    GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_KEY_ID=policy-ed25519-2027-01
+    GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_PUBLIC_KEY_FILE=/run/secrets/policy-issuer-public.pem
+
+The policy bundle is created by the policy issuer using create_signed_policy_bundle(...). Keep the issuer private key outside both the agent runtime and the witness host. The runtime must use a policy whose canonical digest exactly matches the pinned bundle. On the runtime side, construct AuthorizationWitnessClient with require_policy_validation=True; otherwise the client deliberately stays in legacy v1 mode.
+
 A deployment that configures a witness must not provide an unguarded alternate executor. The witness key is not copied into the policy engine. Keep the witness database on a durable volume and back it up using a process that preserves SQLite WAL consistency.
 
 ### What the signature establishes—and what it does not
 
-The receipt establishes that the configured witness service durably recorded and signed the exact decision envelope it received, in a sequence linked to the previous receipt. It binds the statement to a policy digest, principal/tenant labels, run/call IDs, tool, argument digest, decision and reason.
+A v2 policy-verified receipt establishes that the configured witness service: (1) accepted a policy snapshot signed by the separately pinned policy issuer, (2) independently recomputed the decision against the evidence supplied with the request, (3) found the decision, reason, and rule ID to match, and (4) durably recorded and signed that result in its hash-linked sequence. The receipt binds the statement to the policy digest, policy issuer, evaluation-evidence digest, principal/tenant labels, run/call IDs, tool, argument digest, decision and reason.
 
-It does not independently re-evaluate the policy or establish that the supplied principal identity, tenant identity, trusted context, or policy digest was truthful. The witness is an independent key-custody and append-only recording boundary, not an independent policy adjudicator. To make the witness independently adjudicate decisions, a future version must provision signed policy snapshots and a separate authoritative-context source to the witness and independently recompute the decision.
+This is a meaningful independent policy check, but it does **not** independently authenticate the principal or tenant. Those identity labels still come from the host. It also does **not** prove that supplied trusted-context values are true or fresh: the witness recomputes the policy against the values sent by the runtime, but those values are not yet signed by a separate source-system authority. A future context-attestation integration must bind context issuer, run, principal, tenant, tool, argument digest, issuance time, and expiry. In policy-verified mode, approval-required rules remain REQUIRE_APPROVAL: the current host boolean callback is not enough for the witness to issue a verified ALLOW. A signed, one-time, exact-action approval receipt is still required future work.
+
+The policy issuer signature proves that the issuer signed the policy snapshot; it does not prove that the policy is correct, safe, or approved by an external auditor. The witness is an independent runtime adjudicator, not an external certification body.
 
 The SQLite triggers block ordinary application UPDATE/DELETE, and signed chain verification detects record alteration, reordering and broken links. A host/root/database administrator can still delete the database, remove triggers, or restore an older volume snapshot. Consumers that need deletion/rollback detection must retain and compare a separately stored chain-head checkpoint or periodically anchor it in another independently controlled transparency service. A single local SQLite file is not a globally distributed ledger.
 
@@ -196,7 +208,8 @@ The added regression suite covers exact request binding, wrong-key and wrong-ide
 ## Required next work before production claims
 
 - Move policy versions, counters, pending approvals, replay state and idempotency reservations into a transactional shared database; the witness journal persists receipts but does not yet coordinate distributed policy quotas.
-- Add policy signing, deployment attestation, key rotation, and independent policy-digest pinning.
+- Add policy signing-key rotation, policy revocation/expiry, deployment attestation, and multi-bundle rollout controls. (The current branch supports startup-pinned signed bundles, but not remote rotation or revocation.)
+- Add signed source-system context attestations, independently validate their issuer/expiry, and bind them to the exact run/principal/tenant/tool/argument digest.
 - Replace the approval callback contract with signed, one-time, exact-action approval receipts and expiry.
 - Add a durable decision journal plus detached Ed25519 signer and independent verifier.
 - Add provider/framework adapters for OpenAI Agents SDK, MCP, and at least one additional agent framework, with fail-closed bypass tests.
