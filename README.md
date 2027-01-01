@@ -62,10 +62,10 @@ Do not configure production credentials or expose the local capture API as part 
 The command accepts a task contract, captured trace, initial state and final state:
 
 ```bash
-ghostcap \\
-  --contract path/to/contract.json \\
-  --trace path/to/signed-trace.json \\
-  --initial-state path/to/initial-state.json \\
+ghostcap \
+  --contract path/to/contract.json \
+  --trace path/to/signed-trace.json \
+  --initial-state path/to/initial-state.json \
   --final-state path/to/final-state.json \\
   --out report.json
 ```
