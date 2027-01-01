@@ -95,6 +95,15 @@ class DeploymentExampleTests(unittest.TestCase):
                 self.assertIn("orders", tables)
                 self.assertIn("ghostcap_effect_idempotency", tables)
                 self.assertIn("ghostcap_external_effect_outbox", tables)
+                order_columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(orders)").fetchall()
+                }
+                self.assertTrue({
+                    "payment_id",
+                    "pending_refund_id",
+                    "provider_refund_id",
+                    "last_refund_error_code",
+                }.issubset(order_columns))
                 if os.name == "posix":
                     import stat
                     self.assertEqual(
