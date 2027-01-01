@@ -365,8 +365,12 @@ generated outbox idempotency key, then reconciles ambiguous responses by
 querying the provider. GHOSTCAP includes a Razorpay normal-refund adapter in
 ghostcap_v06/razorpay.py and a separate reference worker in
 ghostcap_v06/deployment_worker.py. The adapter's HTTP contract is tested with
-deterministic stubs; no Razorpay credentials or live provider API calls are
-included in CI. The Compose worker uses an explicit opt-in profile so payment
+deterministic stubs; no Razorpay API credentials or live provider API calls
+are included in CI. The effect service also exposes a signed webhook receiver
+for `refund.processed` and `refund.failed`, using raw-body HMAC verification,
+event-ID deduplication and an atomic outbox/order/finalization transaction.
+The receiver quarantines unmatched or contradictory signed events without
+mutating orders. The Compose worker uses an explicit opt-in profile so payment
 dispatch is not enabled by the default stack. See the provider and deployment
 sections in docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md and deploy/compose/README.md.
 
