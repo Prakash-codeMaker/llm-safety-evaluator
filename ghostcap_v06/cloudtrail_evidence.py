@@ -297,7 +297,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "DynamoDB control-plane durability and rate coordination depend on the configured table, IAM policy, region and AWS availability",
                 "the S3 bucket must have Object Lock and versioning enabled with a restrictive bucket policy",
                 "a local SQLite rollback can lose local state, but cannot silently reuse an anchored event or run/call during retention",
-                "observer-ledger closure is serialized by SQLite BEGIN IMMEDIATE or by DynamoDB conditional DynamoDB META-item UpdateItem plus strongly consistent Query; it is not a CloudTrail source-side run watermark",
+                "observer-ledger closure is serialized by SQLite BEGIN IMMEDIATE or by a conditional DynamoDB META-item UpdateItem plus strongly consistent Query; it is not a CloudTrail source-side run watermark",
                 "a closed observer ledger certifies only the registered CloudTrail-bound calls present in the sealed trace; it does not prove that all AWS effects or delayed events were captured",
                 "the trace call manifest is derived from the supplied sealed trace; the verifier must independently check the close receipt against the same trace",
                 "negative-effect assertions remain unsupported",
