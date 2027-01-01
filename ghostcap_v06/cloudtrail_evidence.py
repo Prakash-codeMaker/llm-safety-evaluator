@@ -511,7 +511,13 @@ class CloudTrailManagementEventObserverAdapter:
             raise CloudTrailEvidenceError("call_event does not match the observer checkpoint")
         if type(result_event.get("ok")) is not bool or not isinstance(result_event.get("result"), dict):
             raise CloudTrailEvidenceError("result_event must preserve a boolean outcome and object result")
-        aws_request_id = result_event.get("aws_request_id")
+        tool_result = result_event["result"]
+        response_metadata = tool_result.get("ResponseMetadata")
+        aws_request_id = (
+            response_metadata.get("RequestId")
+            if isinstance(response_metadata, Mapping)
+            else None
+        )
         if not isinstance(aws_request_id, str) or not _IDENTIFIER.fullmatch(aws_request_id):
             return {
                 "status": "unknown",
