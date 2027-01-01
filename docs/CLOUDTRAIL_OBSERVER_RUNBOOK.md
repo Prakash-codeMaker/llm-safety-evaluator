@@ -137,6 +137,15 @@ principal_arn may match the event's direct userIdentity ARN or its STS session i
 
 An adapter instance targets exactly one AWS Region. Create a separate CloudTrail client/adapter for each Region. The adapter paces LookupEvents requests within one process; a horizontally scaled deployment needs a shared rate limiter because AWS applies the lookup quota per account and Region.
 
+## Same-host multi-process deployment boundary
+
+The SQLite evidence store supports multiple observer processes on the **same host** when every process opens the exact same database path. SQLite WAL and transactional `BEGIN IMMEDIATE` operations serialize run/call creation and event claims. A race-safe first-start path retries transient SQLite busy/locked errors while creating the database schema.
+
+CloudTrail LookupEvents pacing is also coordinated across processes on that host. The store creates a restrictive account/Region-specific `.lookup.*.lock` sidecar next to the SQLite database. The OS file lock is held across the provider request; the next allowed request time is written and fsynced before the API call, so a crashed process releases the lock but leaves its reservation. All worker processes must use the same database path and consistent `page_delay_seconds` configuration.
+
+**Do not place this SQLite database or its lock sidecars on NFS/EFS or use it as a shared multi-host coordination mechanism.** SQLite WAL and this OS-lock implementation are validated for same-host processes on a local filesystem, not for cross-host locking semantics. A horizontally scaled deployment needs a service-managed transactional evidence store and a distributed account/Region rate limiter (for example, DynamoDB conditional updates or a dedicated coordination service). The current S3 Object Lock anchor continues to enforce claim uniqueness across hosts, but it does not coordinate CloudTrail API request rates.
+
+CI runs actual separate processes for simultaneous first database creation, same-run/call checkpoint races, duplicate event claim races, and shared rate-limit slot allocation. These are same-host process tests, not a multi-host or network-filesystem test.
 ## Call lifecycle
 
 Open the run and checkpoint immediately before dispatching the actual tool:
