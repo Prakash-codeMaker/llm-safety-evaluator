@@ -55,7 +55,7 @@ The Terraform module accepts an optional `cloudtrail_digest_source` object. Unco
 - `s3:ListBucket` for only the configured digest/log prefixes;
 - `s3:GetObject` for only those digest/log prefixes.
 
-No CloudTrail or source-bucket write permission is added. If the source bucket belongs to another account, its bucket policy must also allow the observer role to list the specified prefixes and read the referenced objects. If the bucket uses SSE-KMS, configure the optional `kms_key_arn` and ensure the KMS key policy permits decrypt for this observer through S3. The source log bucket is distinct from the GHOSTCAP Object Lock claim-anchor bucket.
+No CloudTrail or source-bucket write permission is added. If the source bucket belongs to another account, its bucket policy must also allow the observer role to list the specified prefixes and read the referenced objects. If the source bucket Region differs from the trail Region, set `s3_bucket_region`; it defaults to the trail Region. If the bucket uses SSE-KMS, configure the optional `kms_key_arn` in the source bucket Region and ensure the KMS key policy permits decrypt for this observer through S3. The source log bucket is distinct from the GHOSTCAP Object Lock claim-anchor bucket.
 
 ### Example
 
