@@ -515,6 +515,95 @@ does not replace testing with an operator's production schema, filesystem
 permissions, backup/restore, key lifecycle, independent review or customer
 pilot.
 
+## Separate HTTP system-of-record effect service
+
+The HTTP deployment boundary is implemented in
+ghostcap_v06/sqlite_effect_service.py. Run create_sqlite_effect_service_app
+inside the separately operated system-of-record process, with an
+operator-owned SQLiteEffectService registry. The registry is closed: request
+bodies can choose only a tool name already registered by the operator; they
+cannot submit Python, SQL callbacks, database paths or connection options.
+
+The ASGI app requires a mandatory identity_resolver callback. That callback
+must authenticate the caller using a validated OIDC/JWT credential, mTLS-derived
+identity or equivalent and return SQLiteEffectIdentity. The HTTP body does
+not accept run_id, principal_id or tenant_id. Do not trust identity headers
+from the public internet: a reverse proxy must strip client-supplied identity
+headers and inject its verified identity claims over a protected private hop.
+The example static bearer-to-identity resolver in the loopback tests is only a
+test fixture, not a production identity provider.
+
+Each registered SQLiteEffectOperation pins a policy SHA-256 digest and the
+idempotency_argument path for its exact tool. The service checks that the
+request's separate idempotency key exactly equals the configured argument
+value before calling the store. The service also verifies the GHOSTCAP witness
+receipt using AuthorizationWitnessReceiptVerifier: the witness public key,
+witness ID and key ID are pinned out of band; the Ed25519 signature and exact
+decision/action binding are checked; policy-verified receipts are required by
+default; and witness age/future clock skew are bounded. A separate effect key
+is used by SQLiteTransactionalEffectStore to sign the committed system-of-
+record receipt.
+
+The agent uses SQLiteEffectServiceClient. It refuses remote plain HTTP, requires
+a trusted effect-issuer key map and expected database ID, sends no identity
+claims in the body, and verifies the returned Ed25519 receipt against tenant,
+principal, tool, arguments and business-idempotency digests. Cross-run retries
+may legitimately return the original committed receipt; the client verifies
+the signed business scope rather than pretending the old receipt belongs to
+the new run.
+
+The loopback integration suite starts two distinct Uvicorn TCP listeners:
+one for the authorization witness and another for the effect service. It then
+authorizes an action through the real AuthorizationWitnessClient, executes a
+refund against a separate on-disk SQLite database through the HTTP client,
+verifies the returned receipt, tests cross-run idempotency, tampers with a
+witness signature, and checks that body-supplied identities and invalid
+credentials are rejected. These tests validate the local process/network
+boundary and protocol, not production TLS termination, OIDC/mTLS, container
+isolation, remote host separation, real merchant integrations or deployment
+key custody. Those must be configured and tested by the operator.
+
+Minimal service composition (the identity resolver and operation functions
+must be supplied by the deployment):
+
+    from ghostcap_v06.sqlite_effect_service import (
+        SQLiteEffectService, SQLiteEffectOperation,
+        create_sqlite_effect_service_app,
+    )
+
+    store = SQLiteTransactionalEffectStore(
+        dsn="/var/lib/ghostcap/orders.sqlite3",
+        database_id="orders-primary",
+        issuer_id="orders-service",
+        key_id="orders-effect-key-1",
+        private_key_pem=effect_private_key_pem,
+        authorization_verifier=witness_receipt_verifier,
+    )
+    service = SQLiteEffectService(
+        store=store,
+        operations={
+            "issue_refund": SQLiteEffectOperation(
+                policy_sha256=PINNED_POLICY_SHA256,
+                idempotency_argument="idempotency_key",
+                execute=refund_in_transaction,
+                state_snapshot=read_order_state,
+                effect_observer=observe_refund,
+            )
+        },
+    )
+    app = create_sqlite_effect_service_app(
+        service,
+        identity_resolver=verify_oidc_or_mtls_request,
+    )
+
+Run the ASGI app behind a TLS/mTLS ingress with its own OS service account.
+The SQLite database directory must be writable only by that service account,
+and the effect signing key must be mounted read-only from the service's secret
+store. The witness service must run separately and the effect service must
+pin its public key. The agent runtime must hold only a short-lived delegated
+client credential and the effect service's public verification key, never the
+SQLite file or effect private key.
+
 ## MCP server action enforcement adapter
 
 The optional MCP Python SDK v2 integration is in
