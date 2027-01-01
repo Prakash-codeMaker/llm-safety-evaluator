@@ -52,6 +52,25 @@ Pass this `store` to `CloudTrailManagementEventObserverAdapter` in place of `SQL
 
 DynamoDB point-in-time recovery is enabled. The table is deletion-protected in AWS and Terraform has `prevent_destroy`; this is not a substitute for IAM separation, AWS account protection, or the external S3 Object Lock event/call claims. The observer role receives only DescribeTable, GetItem, PutItem, UpdateItem and Scan on this table. CloudTrail LookupEvents permission remains a separate read-only permission that must be granted in the configured account/Region.
 
+## DynamoDB Local integration testing
+
+The repository CI runs the shared control-plane integration tests against the official Amazon DynamoDB Local Docker image using boto3. This exercises the real DynamoDB HTTP API locally and does not require an AWS account or billable AWS resources.
+
+To reproduce the integration suite:
+
+~~~bash
+docker run --rm -p 8000:8000 amazon/dynamodb-local
+
+# In a second terminal:
+export DYNAMODB_ENDPOINT_URL=http://localhost:8000
+export AWS_ACCESS_KEY_ID=LOCALTESTING123
+export AWS_SECRET_ACCESS_KEY=LOCALTESTING123
+export AWS_DEFAULT_REGION=us-east-1
+python -m unittest discover -s tests -p 'test_cloudtrail_dynamodb_local.py' -v
+~~~
+
+The six integration tests cover conditional checkpoints, competing client claims, exact-retry recovery after a real event reservation, shared rate reservations and a full CloudTrail-to-DynamoDB-to-S3-claim flow. The final flow uses DynamoDB Local but a fake S3 Object Lock client; it does not test S3, AWS IAM or real AWS account behavior. DynamoDB Local is an API-compatible local implementation for development and testing, not a substitute for staging against the managed AWS service.
+
 ## Runtime configuration
 
 Pass the Terraform outputs to the observer deployment. Set S3ObjectLockCloudTrailAnchor.retention_days to exactly the same retention value as object_lock_retention_days, and use the same object_prefix as the prefix argument. The anchor implementation writes explicit per-object COMPLIANCE retention and conditional If-None-Match: * puts.
