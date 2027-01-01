@@ -100,6 +100,7 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
     def test_razorpay_worker_is_separate_and_only_receives_provider_credentials(self):
         worker = self.services["external-effect-worker"]
         effect = self.services["sqlite-effect-service"]
+        self.assertEqual(worker["profiles"], ["razorpay-worker"])
         self.assertNotIn("ports", worker)
         self.assertEqual(worker["user"], "10001:10001")
         self.assertTrue(worker["read_only"])
