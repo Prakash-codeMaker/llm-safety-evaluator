@@ -190,3 +190,54 @@ class OpenInferenceImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_tool_ids_do_not_cross_link_between_traces(self):
+        payload = [
+            {
+                "trace_id": "trace-A",
+                "span_id": "tool-A",
+                "attributes": {
+                    "openinference.span.kind": "TOOL",
+                    "tool.id": "reused-call-id",
+                    "tool.name": "search",
+                    "input.value": "{\"q\": \"one\"}",
+                },
+            },
+            {
+                "trace_id": "trace-B",
+                "span_id": "llm-B",
+                "attributes": {
+                    "openinference.span.kind": "LLM",
+                    "llm.input_messages.0.message.role": "tool",
+                    "llm.input_messages.0.message.tool_call_id": "reused-call-id",
+                },
+            },
+        ]
+        report = import_openinference_spans(payload)
+        execution = report.tool_executions[0]
+        self.assertEqual(execution.model_input_span_ids_reporting_result_visible, ())
+
+    def test_model_visibility_requires_tool_message_role(self):
+        payload = [
+            {
+                "trace_id": "trace-A",
+                "span_id": "tool-A",
+                "attributes": {
+                    "openinference.span.kind": "TOOL",
+                    "tool.id": "call-1",
+                    "tool.name": "search",
+                    "input.value": "{\"q\": \"one\"}",
+                },
+            },
+            {
+                "trace_id": "trace-A",
+                "span_id": "llm-A",
+                "attributes": {
+                    "openinference.span.kind": "LLM",
+                    "llm.input_messages.0.message.role": "assistant",
+                    "llm.input_messages.0.message.tool_call_id": "call-1",
+                },
+            },
+        ]
+        report = import_openinference_spans(payload)
+        self.assertEqual(report.tool_executions[0].model_input_span_ids_reporting_result_visible, ())
