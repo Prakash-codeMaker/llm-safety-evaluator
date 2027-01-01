@@ -105,6 +105,28 @@ class AuthorizationPolicyTests(unittest.TestCase):
         self.assertEqual(decision.decision, "DENY")
         self.assertEqual(decision.reason_code, "no_matching_allow_rule")
 
+    def test_unknown_and_missing_argument_paths_are_rejected(self):
+        gate = self.make_gate()
+        extra = gate.authorize(
+            run_id="run-1", call_id="extra-field",
+            principal_id="support-agent", tenant_id="tenant-a",
+            tool="issue_refund",
+            arguments={
+                "order_id": "ORD-1042",
+                "customer_id": "C-77",
+                "amount_cents": 100,
+                "force_override": True,
+            },
+        )
+        missing = gate.authorize(
+            run_id="run-1", call_id="missing-field",
+            principal_id="support-agent", tenant_id="tenant-a",
+            tool="issue_refund",
+            arguments={"order_id": "ORD-1042", "customer_id": "C-77"},
+        )
+        self.assertEqual(extra.reason_code, "argument_shape_not_allowed")
+        self.assertEqual(missing.reason_code, "argument_shape_not_allowed")
+
     def test_principal_and_tenant_are_bound_to_exact_rule(self):
         gate = self.make_gate()
         wrong_principal = gate.authorize(
