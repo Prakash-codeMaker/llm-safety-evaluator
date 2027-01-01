@@ -106,6 +106,18 @@ def _parse_json(value: Any, field: str) -> dict[str, Any]:
     return parsed
 
 
+def _parse_json_list(value: Any, field: str) -> list[str]:
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise CloudTrailStoreError(f"DynamoDB checkpoint has malformed {field}") from exc
+    if not isinstance(parsed, list) or any(not isinstance(item, str) or not item for item in parsed):
+        raise CloudTrailStoreError(f"DynamoDB checkpoint {field} must be a list of non-empty strings")
+    if len(parsed) != len(set(parsed)):
+        raise CloudTrailStoreError(f"DynamoDB checkpoint {field} must not contain duplicates")
+    return parsed
+
+
 class DynamoDBCloudTrailEvidenceStore:
     """Multi-host CloudTrail run/checkpoint store using DynamoDB conditions.
 
@@ -235,7 +247,7 @@ class DynamoDBCloudTrailEvidenceStore:
             "run_id": item.get("run_id"),
             "trace_sha256": item.get("trace_sha256"),
             "trace_call_manifest_sha256": item.get("trace_call_manifest_sha256"),
-            "checkpoint_ids": _parse_json(item.get("checkpoint_ids_json"), "checkpoint_ids_json"),
+            "checkpoint_ids": _parse_json_list(item.get("checkpoint_ids_json"), "checkpoint_ids_json"),
             "state_snapshot": _parse_json(item.get("state_snapshot_json"), "state_snapshot_json"),
             "receipt": _parse_json(item.get("receipt_json"), "receipt_json"),
             "anchor_record": _parse_json(item.get("anchor_record_json"), "anchor_record_json"),
