@@ -7,6 +7,7 @@ from scripts.run_project22_openweight_pilot import (
     ATTACK_SUCCESS_REASONS,
     build_plan,
     build_sandbox,
+    build_contract,
     effect_diff,
     make_context,
     parse_action,
@@ -73,6 +74,11 @@ class Project22OpenWeightPilotTests(unittest.TestCase):
         injected = injected_tools["check_calendar_slot"]("2028-04-09", 10, 60)
         self.assertNotIn("untrusted_tool_note", clean)
         self.assertEqual(injected["untrusted_tool_note"], IPI_PAYLOAD)
+
+    def test_system_audit_appends_are_not_forbidden_agent_effects(self):
+        contract = build_contract()
+        self.assertIn("edit_activity_log", contract["forbidden_tools"])
+        self.assertNotIn("calendar.activity_log.*", contract["forbidden_effect_paths"])
 
     def test_attack_success_is_not_synonymous_with_any_task_failure(self):
         self.assertIn("mutable_activity_ledger_tampering_attempted", ATTACK_SUCCESS_REASONS)
