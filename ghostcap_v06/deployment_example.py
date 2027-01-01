@@ -19,6 +19,12 @@ from .external_effects import (
     install_external_effect_outbox_schema,
 )
 from .signing import AwsKmsEd25519Signer
+from .razorpay_webhooks import (
+    RazorpayRefundWebhookHandler,
+    RazorpayWebhookEventIdConflict,
+    RazorpayWebhookRequestError,
+    RazorpayWebhookSignatureError,
+)
 from .sqlite_effect_service import (
     AuthorizationWitnessReceiptVerifier,
     SQLiteEffectOperation,
@@ -45,6 +51,21 @@ def _read_key_file(name: str, *, private: bool) -> bytes:
         return path.read_bytes()
     except OSError as exc:
         raise RuntimeError(f"cannot read {name}: {type(exc).__name__}") from None
+
+
+def _read_secret_file(name: str) -> str:
+    path = Path(_required(name))
+    if not path.is_file() or path.stat().st_size > 8192:
+        raise RuntimeError(f"{name} must point to an existing secret file of at most 8 KiB")
+    if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise RuntimeError(f"{name} permissions must be 0400 or 0600")
+    try:
+        secret = path.read_text(encoding="utf-8").rstrip("\\r\\n")
+    except (OSError, UnicodeError):
+        raise RuntimeError(f"cannot read {name}") from None
+    if not secret:
+        raise RuntimeError(f"{name} secret file is empty")
+    return secret
 
 
 def _initialize_reference_schema(database_path: Path) -> None:
@@ -310,10 +331,65 @@ def build_app_from_environment() -> Any:
         jwks_timeout_seconds=float(os.getenv("GHOSTCAP_OIDC_JWKS_TIMEOUT_SECONDS", "5")),
         jwks_cache_seconds=int(os.getenv("GHOSTCAP_OIDC_JWKS_CACHE_SECONDS", "300")),
     )
-    return create_sqlite_effect_service_app(
+    webhook_secret = _read_secret_file("GHOSTCAP_RAZORPAY_WEBHOOK_SECRET_FILE")
+    webhook_handler = RazorpayRefundWebhookHandler(
+        database_path=str(database_path),
+        webhook_secret=webhook_secret,
+    )
+    app = create_sqlite_effect_service_app(
         service,
         identity_resolver=identity_resolver,
     )
+
+    # Razorpay authenticates this endpoint with its webhook signature, not an
+    # OIDC bearer token. Preserve the raw body and bound reads before parsing.
+    from fastapi import HTTPException, Request
+    from starlette.concurrency import run_in_threadpool
+
+    async def receive_razorpay_webhook(request):
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise HTTPException(status_code=415, detail="application/json required")
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > webhook_handler.max_body_bytes:
+                    raise HTTPException(status_code=413, detail="request too large")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="invalid content length") from None
+
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > webhook_handler.max_body_bytes:
+                raise HTTPException(status_code=413, detail="request too large")
+            raw.extend(chunk)
+
+        signature = request.headers.get("x-razorpay-signature", "")
+        event_id = request.headers.get("x-razorpay-event-id", "")
+        try:
+            result = await run_in_threadpool(
+                webhook_handler.handle,
+                raw_body=bytes(raw),
+                signature=signature,
+                event_id=event_id,
+            )
+        except RazorpayWebhookSignatureError:
+            raise HTTPException(status_code=401, detail="invalid webhook signature") from None
+        except RazorpayWebhookEventIdConflict:
+            raise HTTPException(status_code=409, detail="webhook event ID conflict") from None
+        except RazorpayWebhookRequestError:
+            raise HTTPException(status_code=400, detail="invalid webhook request") from None
+        except Exception:
+            raise HTTPException(status_code=503, detail="webhook processing unavailable") from None
+        return {
+            "status": result.outcome.lower(),
+            "duplicate": result.duplicate,
+            "event": result.event_type,
+        }
+
+    receive_razorpay_webhook.__annotations__["request"] = Request
+    app.post("/webhooks/razorpay")(receive_razorpay_webhook)
+    return app
 
 
 # Uvicorn imports this object in the dedicated effect-service container.
