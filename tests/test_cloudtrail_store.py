@@ -100,14 +100,14 @@ def _process_initialize_database(path, worker_id, barrier, output):
         output.put(("error", worker_id, type(exc).__name__, str(exc)))
 
 
-def _process_create_same_checkpoint(path, worker_id, barrier, output):
+def _process_create_same_checkpoint(path, worker_id, run_id, call_id, barrier, output):
     try:
         barrier.wait(timeout=20)
         store = SQLiteCloudTrailEvidenceStore(path)
         checkpoint = store.create_or_get_checkpoint(
             checkpoint_id=f"candidate-checkpoint-{worker_id}",
-            run_id=RUN,
-            call_id=CALL,
+            run_id=run_id,
+            call_id=call_id,
             tool="iam.create_role",
             arguments={"RoleName": "test-role"},
             binding={
@@ -278,12 +278,15 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
             self.assertIsNotNone(checkpoint)
 
     def test_concurrent_processes_get_one_checkpoint_for_same_run_call(self):
-        args = [(self.path, worker_id) for worker_id in range(6)]
+        race_run = "race-run"
+        race_call = "race-call"
+        self.store.create_or_get_run(race_run)
+        args = [(self.path, worker_id, race_run, race_call) for worker_id in range(6)]
         results = self.run_processes(_process_create_same_checkpoint, args)
         self.assertEqual(sorted(item[0] for item in results), ["ok"] * 6)
         checkpoint_ids = {item[1] for item in results}
         self.assertEqual(len(checkpoint_ids), 1)
-        self.assertIsNotNone(self.store.get_checkpoint_for_call(RUN, CALL))
+        self.assertIsNotNone(self.store.get_checkpoint_for_call(race_run, race_call))
 
     def test_concurrent_processes_cannot_claim_same_cloudtrail_event_twice(self):
         self.store.create_or_get_run("parallel-run-2")
