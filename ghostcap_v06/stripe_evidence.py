@@ -548,7 +548,6 @@ class StripeRefundObserverAdapter:
                 run_id=expected.run_id,
                 call_id=expected.call_id,
                 idempotency_key=expected.idempotency_key,
-                livemode=expected.livemode,
             )
         except StripeStoreError as exc:
             raise StripeEvidenceError(str(exc)) from exc
