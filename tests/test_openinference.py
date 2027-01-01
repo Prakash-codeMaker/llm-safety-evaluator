@@ -187,10 +187,6 @@ class OpenInferenceImportTests(unittest.TestCase):
         self.assertEqual(len(report.tool_executions), 0)
         self.assertEqual(report.openinference_span_count, 0)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_tool_ids_do_not_cross_link_between_traces(self):
         payload = [
             {
@@ -261,3 +257,6 @@ if __name__ == "__main__":
             issue.code == "duplicate_tool_span_for_call_id"
             for issue in report.issues
         ))
+
+if __name__ == "__main__":
+    unittest.main()
