@@ -149,6 +149,18 @@ class OIDCIdentityResolverTests(unittest.TestCase):
         with self.assertRaises(OIDCAuthenticationError):
             self.resolver(self.request("not.a.jwt"))
 
+    def test_issuer_must_be_https_and_identity_claims_must_be_normalized(self):
+        with self.assertRaisesRegex(ValueError, "issuer must be an exact HTTPS URL"):
+            OIDCIdentityResolver(
+                issuer="http://identity.example.test/",
+                audience="ghostcap-effects",
+                jwks_url=self.jwks_url,
+            )
+        for claim_name, value in (("sub", " "), ("tenant_id", " tenant "), ("ghostcap_run_id", " ")):
+            with self.subTest(claim=claim_name):
+                with self.assertRaises(OIDCAuthenticationError):
+                    self.resolver(self.request(self.token(**{claim_name: value})))
+
     def test_remote_jwks_must_use_https(self):
         with self.assertRaisesRegex(ValueError, "remote JWKS endpoints require HTTPS"):
             OIDCIdentityResolver(
