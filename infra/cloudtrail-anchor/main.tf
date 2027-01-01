@@ -36,6 +36,12 @@ locals {
     var.cloudtrail_digest_source.region,
   ]))
 
+  cloudtrail_source_bucket_region = var.cloudtrail_digest_source == null ? null : (
+    var.cloudtrail_digest_source.s3_bucket_region == null
+    ? var.cloudtrail_digest_source.region
+    : var.cloudtrail_digest_source.s3_bucket_region
+  )
+
   cloudtrail_digest_kms_enabled = var.cloudtrail_digest_source == null ? false : var.cloudtrail_digest_source.kms_key_arn != null
 }
 
@@ -184,7 +190,7 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
       condition {
         test     = "StringEquals"
         variable = "kms:ViaService"
-        values   = ["s3.${statement.value.region}.amazonaws.com"]
+        values   = ["s3.${local.cloudtrail_source_bucket_region}.amazonaws.com"]
       }
     }
   }
