@@ -404,17 +404,24 @@ closed.
 
 The operator must install POSTGRES_EFFECT_IDEMPOTENCY_DDL through a controlled
 migration and provision a least-privilege role. The effect store requires a
-host-authenticated PostgresEffectIdentity and the exact GHOSTCAP ALLOW
-AuthorizationDecision containing a non-empty independent witness receipt.
+host-authenticated PostgresEffectIdentity, the exact GHOSTCAP ALLOW
+AuthorizationDecision containing a non-empty independent witness receipt, and
+a mandatory authorization_verifier callback. That verifier must independently
+check the authorization witness signature, key pin, audience, freshness and
+decision/action bindings; a non-empty receipt alone is not cryptographic proof.
+Verifier errors or any response other than the boolean true block the action
+before the database connection is opened.
 Before/after snapshot callbacks and an effect observer are mandatory. They
 receive the same database connection used by the mutation, so the observed
 state and the idempotency marker are within the transaction boundary.
 
 The system-of-record signs a receipt with its own Ed25519 key, distinct from
-the authorization witness key. The receipt binds tenant, run, principal,
+the authorization witness key. Its mandatory authorization-verifier callback
+must independently validate the separate witness receipt; the adapter does
+not treat the presence of a receipt object as proof of authorization. The receipt binds tenant, run, principal,
 call ID, tool, argument digest, authorization-decision digest, PostgreSQL
 database and transaction ID, observed before/after state digests, result and
-effect digests, and commit timestamp. Verify it with
+effect digests, and receipt timestamp. Verify it with
 verify_postgres_effect_receipt and an out-of-band pinned public key. HMAC
 adapter annotations remain useful as internal telemetry, but they are not a
 substitute for this system-of-record receipt.
