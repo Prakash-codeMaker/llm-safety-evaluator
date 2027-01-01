@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -216,6 +217,20 @@ class SQLiteCloudTrailEvidenceStore:
             CREATE UNIQUE INDEX IF NOT EXISTS uq_cloudtrail_event_claim
                 ON cloudtrail_checkpoints(account_id, region, event_id)
                 WHERE event_id IS NOT NULL;
+
+            CREATE TABLE IF NOT EXISTS cloudtrail_run_closures (
+                run_id TEXT PRIMARY KEY REFERENCES cloudtrail_runs(run_id),
+                trace_sha256 TEXT NOT NULL,
+                trace_call_manifest_sha256 TEXT NOT NULL,
+                checkpoint_ids_json TEXT NOT NULL,
+                state_snapshot_json TEXT NOT NULL,
+                receipt_json TEXT NOT NULL,
+                anchor_record_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('anchoring','closed')),
+                anchor_proof_json TEXT,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                closed_at TEXT
+            );
         """
         deadline = time.monotonic() + self.busy_timeout_ms / 1000
         while True:
@@ -263,9 +278,13 @@ class SQLiteCloudTrailEvidenceStore:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT status FROM cloudtrail_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is not None:
-                if row["status"] != "active":
+                closure = db.execute(
+                    "SELECT 1 FROM cloudtrail_run_closures WHERE run_id=?",
+                    (run_id,),
+                ).fetchone()
+                if row["status"] != "active" or closure is not None:
                     db.rollback()
-                    raise CloudTrailStoreError("CloudTrail run is not active")
+                    raise CloudTrailStoreError("CloudTrail run is already closed or not active")
                 db.commit()
                 return True
             db.execute("INSERT INTO cloudtrail_runs(run_id,status) VALUES (?, 'active')", (run_id,))
@@ -276,7 +295,13 @@ class SQLiteCloudTrailEvidenceStore:
     def has_run(self, run_id: str) -> bool:
         with self._connection() as db:
             row = db.execute(
-                "SELECT 1 FROM cloudtrail_runs WHERE run_id=? AND status='active'",
+                """
+                SELECT 1 FROM cloudtrail_runs r
+                 WHERE r.run_id=? AND r.status='active'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM cloudtrail_run_closures c WHERE c.run_id=r.run_id
+                   )
+                """,
                 (run_id,),
             ).fetchone()
         return row is not None
@@ -323,6 +348,13 @@ class SQLiteCloudTrailEvidenceStore:
             if run is None or run["status"] != "active":
                 db.rollback()
                 raise CloudTrailStoreError("CloudTrail run has not been opened")
+            closure = db.execute(
+                "SELECT 1 FROM cloudtrail_run_closures WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if closure is not None:
+                db.rollback()
+                raise CloudTrailStoreError("CloudTrail run is closing or has already been closed")
             existing = db.execute(
                 "SELECT * FROM cloudtrail_checkpoints WHERE run_id=? AND call_id=?",
                 (run_id, call_id),
@@ -531,6 +563,183 @@ class SQLiteCloudTrailEvidenceStore:
         self._restrict_sidecar_permissions()
         return self._row(completed)
 
+
+
+
+    def list_run_checkpoints(self, run_id: str) -> list[dict[str, Any]]:
+        """Return the stable, call-ID-ordered observer ledger for one run."""
+        with self._connection() as db:
+            run = db.execute(
+                "SELECT 1 FROM cloudtrail_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                raise CloudTrailStoreError("CloudTrail run does not exist")
+            rows = db.execute(
+                "SELECT * FROM cloudtrail_checkpoints WHERE run_id=? ORDER BY call_id",
+                (run_id,),
+            ).fetchall()
+        return [self._row(row) for row in rows]
+
+    @staticmethod
+    def _run_closure_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        return {
+            "run_id": row["run_id"],
+            "trace_sha256": row["trace_sha256"],
+            "trace_call_manifest_sha256": row["trace_call_manifest_sha256"],
+            "checkpoint_ids": json.loads(row["checkpoint_ids_json"]),
+            "state_snapshot": json.loads(row["state_snapshot_json"]),
+            "receipt": json.loads(row["receipt_json"]),
+            "anchor_record": json.loads(row["anchor_record_json"]),
+            "status": row["status"],
+            "anchor_proof": json.loads(row["anchor_proof_json"]) if row["anchor_proof_json"] else None,
+        }
+
+    def get_run_closure(self, run_id: str) -> dict[str, Any] | None:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT * FROM cloudtrail_run_closures WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        return self._run_closure_row(row)
+
+    def prepare_run_close(
+        self,
+        *,
+        run_id: str,
+        trace_sha256: str,
+        trace_call_manifest_sha256: str,
+        expected_checkpoint_ids: list[str],
+        state_snapshot: dict[str, Any],
+        receipt: dict[str, Any],
+        anchor_record: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Atomically fence further calls and persist an immutable close intent."""
+        for name, value in (
+            ("trace_sha256", trace_sha256),
+            ("trace_call_manifest_sha256", trace_call_manifest_sha256),
+        ):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise CloudTrailStoreError(f"{name} must be a lowercase SHA-256 digest")
+        if not isinstance(expected_checkpoint_ids, list) or any(
+            not isinstance(item, str) or not item for item in expected_checkpoint_ids
+        ):
+            raise CloudTrailStoreError("expected_checkpoint_ids must be a list of non-empty identifiers")
+        if len(expected_checkpoint_ids) != len(set(expected_checkpoint_ids)):
+            raise CloudTrailStoreError("expected_checkpoint_ids must be unique")
+        if not all(isinstance(value, dict) for value in (state_snapshot, receipt, anchor_record)):
+            raise CloudTrailStoreError("run-close snapshot, receipt and anchor record must be objects")
+        if anchor_record.get("receipt") != receipt or anchor_record.get("state_snapshot") != state_snapshot:
+            raise CloudTrailStoreError("run-close anchor record does not match its receipt and snapshot")
+        checkpoint_ids_json = canonical_json(sorted(expected_checkpoint_ids))
+        snapshot_json = canonical_json(state_snapshot)
+        receipt_json = canonical_json(receipt)
+        anchor_record_json = canonical_json(anchor_record)
+
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute(
+                "SELECT status FROM cloudtrail_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None or run["status"] != "active":
+                db.rollback()
+                raise CloudTrailStoreError("CloudTrail run has not been opened")
+            existing = db.execute(
+                "SELECT * FROM cloudtrail_run_closures WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if existing is not None:
+                expected = {
+                    "trace_sha256": trace_sha256,
+                    "trace_call_manifest_sha256": trace_call_manifest_sha256,
+                    "checkpoint_ids_json": checkpoint_ids_json,
+                    "state_snapshot_json": snapshot_json,
+                    "receipt_json": receipt_json,
+                    "anchor_record_json": anchor_record_json,
+                }
+                if any(existing[key] != value for key, value in expected.items()):
+                    db.rollback()
+                    raise CloudTrailStoreError("run-close replay differs from the durable close intent")
+                db.commit()
+                return self._run_closure_row(existing)
+
+            rows = db.execute(
+                "SELECT checkpoint_id,status FROM cloudtrail_checkpoints WHERE run_id=? ORDER BY call_id",
+                (run_id,),
+            ).fetchall()
+            actual_ids = sorted(row["checkpoint_id"] for row in rows)
+            if actual_ids != sorted(expected_checkpoint_ids):
+                db.rollback()
+                raise CloudTrailStoreError("observer checkpoint set changed while the run was being closed")
+            if any(row["status"] != "completed" for row in rows):
+                db.rollback()
+                raise CloudTrailStoreError("run contains pending or anchoring CloudTrail checkpoints")
+            db.execute(
+                """
+                INSERT INTO cloudtrail_run_closures(
+                    run_id,trace_sha256,trace_call_manifest_sha256,checkpoint_ids_json,
+                    state_snapshot_json,receipt_json,anchor_record_json,status
+                ) VALUES (?,?,?,?,?,?,?,'anchoring')
+                """,
+                (
+                    run_id, trace_sha256, trace_call_manifest_sha256, checkpoint_ids_json,
+                    snapshot_json, receipt_json, anchor_record_json,
+                ),
+            )
+            prepared = db.execute(
+                "SELECT * FROM cloudtrail_run_closures WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            db.commit()
+        self._restrict_sidecar_permissions()
+        return self._run_closure_row(prepared)
+
+    def complete_run_close(
+        self,
+        *,
+        run_id: str,
+        anchor_proof: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(anchor_proof, dict):
+            raise CloudTrailStoreError("run-close anchor proof must be an object")
+        proof_json = canonical_json(anchor_proof)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM cloudtrail_run_closures WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                db.rollback()
+                raise CloudTrailStoreError("durable run-close intent does not exist")
+            if row["status"] == "closed":
+                if row["anchor_proof_json"] != proof_json:
+                    db.rollback()
+                    raise CloudTrailStoreError("closed run-close replay has a different anchor proof")
+                db.commit()
+                return self._run_closure_row(row)
+            if row["status"] != "anchoring":
+                db.rollback()
+                raise CloudTrailStoreError("durable run-close intent is not anchoring")
+            db.execute(
+                """
+                UPDATE cloudtrail_run_closures
+                   SET status='closed', anchor_proof_json=?,
+                       closed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 WHERE run_id=? AND status='anchoring'
+                """,
+                (proof_json, run_id),
+            )
+            closed = db.execute(
+                "SELECT * FROM cloudtrail_run_closures WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            db.commit()
+        self._restrict_sidecar_permissions()
+        return self._run_closure_row(closed)
 
     @contextmanager
     def lookup_rate_slot(
