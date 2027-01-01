@@ -41,6 +41,7 @@ class ImportedToolExecution:
     actual_arguments: dict[str, Any] | None
     raw_input_value: Any
     raw_output_value: Any
+    parsed_output_object: dict[str, Any] | None
     status: str
     status_description: str | None
     start_time_unix_nano: str | None
@@ -236,13 +237,21 @@ def _indexed_message_fields(attributes: Mapping[str, Any], prefix: str) -> dict[
     return grouped
 
 
-def _model_visible_span_ids(spans: list[dict[str, Any]], tool_call_id: str) -> tuple[str, ...]:
+def _model_visible_span_ids(
+    spans: list[dict[str, Any]], tool_call_id: str, trace_id: str | None
+) -> tuple[str, ...]:
+    if trace_id is None:
+        return ()
     visible: list[str] = []
     for span in spans:
         if span.get("openinference.span.kind") != _LLM_KIND:
             continue
+        span_trace_id = span.get("traceId", span.get("trace_id"))
+        if span_trace_id != trace_id:
+            continue
         for message in _indexed_message_fields(_attributes_to_dict(span.get("attributes", {})), _TOOL_INPUT_PREFIX).values():
-            if message.get("message.tool_call_id") == tool_call_id:
+            if (message.get("message.tool_call_id") == tool_call_id
+                    and message.get("message.role") in ("tool", "function")):
                 # This means telemetry reports that a tool result was included in
                 # an LLM input message. It is not a cryptographic guarantee that
                 # the provider received or processed that input.
@@ -358,6 +367,9 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
             diagnostics.append("tool_call_id_missing;span_id_is_not_a_replacement_for_model_call_correlation")
 
         raw_output = attrs.get("output.value")
+        parsed_output, output_issue = _json_object(raw_output, "parsed_output")
+        if output_issue and raw_output is not None:
+            diagnostics.append(output_issue)
         status, status_description = _span_status(raw_span)
         if status == "unknown":
             diagnostics.append("tool_execution_status_unknown")
@@ -381,7 +393,7 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
             project_name = str(project_name)
 
         visible_ids = (
-            _model_visible_span_ids(normalized_spans, tool_call_id)
+            _model_visible_span_ids(normalized_spans, tool_call_id, trace_id)
             if tool_call_id is not None
             else ()
         )
@@ -394,6 +406,7 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
             actual_arguments=actual_arguments,
             raw_input_value=raw_input,
             raw_output_value=raw_output,
+            parsed_output_object=parsed_output,
             status=status,
             status_description=status_description,
             start_time_unix_nano=raw_span.get("startTimeUnixNano", raw_span.get("start_time_unix_nano")),
@@ -407,13 +420,13 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
 
     requested_calls = _model_tool_calls(normalized_spans)
     executed_ids = {
-        execution.tool_call_id
+        (execution.trace_id, execution.tool_call_id)
         for execution in tool_executions
-        if execution.tool_call_id is not None
+        if execution.trace_id is not None and execution.tool_call_id is not None
     }
     unmatched = tuple(
         call for call in requested_calls
-        if call.tool_call_id not in executed_ids
+        if call.trace_id is None or (call.trace_id, call.tool_call_id) not in executed_ids
     )
     for call in unmatched:
         issues.append(TraceImportIssue(
