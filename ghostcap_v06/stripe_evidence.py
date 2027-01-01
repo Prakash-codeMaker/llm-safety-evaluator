@@ -33,6 +33,13 @@ class StripeEvidenceError(RuntimeError):
     """A Stripe event or object cannot support the requested evidence claim."""
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects so API credentials never leave the pinned Stripe origin."""
+
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        return None
+
+
 class StripeWebhookSignatureError(StripeEvidenceError):
     """A webhook signature is malformed, stale or invalid."""
 
@@ -226,7 +233,8 @@ class StripeReadOnlyAPI:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(MAX_API_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             raise StripeEvidenceError(f"Stripe read-only API request failed with HTTP {exc.code}") from exc
@@ -333,8 +341,6 @@ class StripeRefundObserverAdapter:
         self,
         raw_body: bytes,
         signature_header: str,
-        *,
-        now: int | None = None,
     ) -> dict[str, Any]:
         """Verify and durably ingest the exact raw webhook delivery.
 
@@ -346,11 +352,10 @@ class StripeRefundObserverAdapter:
             signature_header,
             self.webhook_secret,
             tolerance_seconds=self.signature_tolerance_seconds,
-            now=now,
         )
         if event.event_type not in {"refund.created", "refund.updated"} or event.object_type != "refund":
             raise StripeEvidenceError("webhook inbox accepts only Stripe refund events")
-        verified_at = int(time.time()) if now is None else now
+        verified_at = int(time.time())
         try:
             duplicate = self.store.store_verified_webhook(
                 event=event,
@@ -489,17 +494,6 @@ class StripeRefundObserverAdapter:
             "observer_id": self.observer_id,
             "already_completed": stored["status"] == "completed",
         }
-
-    @staticmethod
-    def _signature_timestamp(signature_header: str) -> int:
-        for part in signature_header.split(","):
-            key, separator, value = part.strip().partition("=")
-            if separator and key == "t":
-                try:
-                    return int(value)
-                except ValueError as exc:
-                    raise StripeEvidenceError("stored webhook signature timestamp is invalid") from exc
-        raise StripeEvidenceError("stored webhook signature timestamp is missing")
 
     def complete_call(
         self,
