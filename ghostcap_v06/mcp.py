@@ -130,6 +130,8 @@ def parse_mcp_tool_exchange(
             raise ValueError("response.jsonrpc must be '2.0'")
         if response_obj.get("id") != request_id:
             raise ValueError("response.id does not match request.id")
+        if "error" in response_obj and "result" in response_obj:
+            raise ValueError("response must not contain both error and result")
         if "error" in response_obj:
             error = response_obj.get("error")
             if not isinstance(error, Mapping):
@@ -160,8 +162,11 @@ def parse_mcp_tool_exchange(
                 tool_reported_error = reported_error
                 if reported_error is True:
                     outcome = "tool_reported_error"
-                elif reported_error is False:
+                elif reported_error is False and result_type in (None, "complete"):
                     outcome = "tool_result_returned"
+                elif reported_error is False:
+                    outcome = "unknown_result_type"
+                    diagnostics.append("unrecognized_mcp_result_type_not_treated_as_completed_tool_call")
                 else:
                     outcome = "response_received_status_unspecified"
 
