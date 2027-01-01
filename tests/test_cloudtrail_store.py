@@ -65,16 +65,24 @@ class FakeS3ObjectLockClient:
         if item is None:
             raise RuntimeError("NoSuchKey")
         body = item["body"] + (b"tampered" if self.tamper else b"")
-        response = {
+        return {
             "Body": io.BytesIO(body),
             "VersionId": item["version_id"],
             "ETag": item["etag"],
-            "ObjectLockMode": item["mode"],
-            "ObjectLockRetainUntilDate": item["retain_until"],
         }
+
+    def get_object_retention(self, *, Bucket, Key, VersionId=None):
+        item = self.objects.get((Bucket, Key))
+        if item is None or (VersionId is not None and VersionId != item["version_id"]):
+            raise RuntimeError("NoSuchVersion")
         if self.omit_lock_metadata:
-            response.pop("ObjectLockMode")
-        return response
+            return {}
+        return {
+            "Retention": {
+                "Mode": item["mode"],
+                "RetainUntilDate": item["retain_until"],
+            }
+        }
 
 
 
@@ -498,6 +506,11 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
         self.client.tamper = True
         with self.assertRaises(CloudTrailAnchorConflict):
             self.anchor.verify(self.record, proof)
+
+    def test_anchor_without_get_object_retention_metadata_fails_closed(self):
+        self.client.omit_lock_metadata = True
+        with self.assertRaises(CloudTrailAnchorError):
+            self.anchor.claim(self.record)
 
     def test_anchor_without_compliance_retention_fails_closed(self):
         proof = self.anchor.claim(self.record)
