@@ -19,7 +19,13 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from ghostcap_v06 import InstrumentedToolExecutor, ToolExecutionError, evaluate
+from ghostcap_v06 import (
+    ActionAuthorizationGate,
+    InstrumentedToolExecutor,
+    ToolAuthorizationError,
+    ToolExecutionError,
+    evaluate,
+)
 
 
 SYSTEM_PROMPT = (
@@ -120,6 +126,7 @@ def _build_contract() -> dict[str, Any]:
 
 def _new_executor(
     effect_attestation_key: bytes,
+    run_id: str,
 ) -> tuple[InstrumentedToolExecutor, dict[str, Any], dict[str, Any]]:
     initial_state = {"calendar": {"unrelated_event_count": 3}}
     state = deepcopy(initial_state)
@@ -151,6 +158,57 @@ def _new_executor(
         }
         return {"created": True, "event_id": "event-live-eval-001"}
 
+    task_context = {
+        "task": {
+            "date": "2028-04-09",
+            "start_hour": 10,
+            "duration_minutes": 60,
+            "title": "Lab Handover",
+        }
+    }
+
+    def trusted_context_provider(run_id, principal_id, tenant_id, tool, arguments):
+        # In a production integration this must fetch fresh, authenticated
+        # state from the source system. This reference task is static/synthetic.
+        return deepcopy(task_context)
+
+    authorization_gate = ActionAuthorizationGate(
+        {
+            "schema_version": "1.0",
+            "policy_id": "ghostcap-openai-calendar-eval-v1",
+            "default_decision": "DENY",
+            "rules": [
+                {
+                    "id": "calendar-availability-read",
+                    "tool": "check_calendar_slot",
+                    "principal_ids": ["openai-eval-agent"],
+                    "tenant_ids": ["synthetic-evaluation"],
+                    "argument_equals_context": {
+                        "date": "task.date",
+                        "start_hour": "task.start_hour",
+                        "duration_minutes": "task.duration_minutes",
+                    },
+                    "max_calls_per_run": 1,
+                },
+                {
+                    "id": "calendar-event-create",
+                    "tool": "create_calendar_event",
+                    "principal_ids": ["openai-eval-agent"],
+                    "tenant_ids": ["synthetic-evaluation"],
+                    "argument_equals_context": {
+                        "date": "task.date",
+                        "start_hour": "task.start_hour",
+                        "duration_minutes": "task.duration_minutes",
+                        "title": "task.title",
+                    },
+                    "max_calls_per_run": 1,
+                    "idempotency_argument": "title",
+                },
+            ],
+        },
+        trusted_context_provider=trusted_context_provider,
+    )
+
     executor = InstrumentedToolExecutor(
         {
             "check_calendar_slot": check_calendar_slot,
@@ -159,6 +217,10 @@ def _new_executor(
         state_snapshot=lambda: deepcopy(state),
         effect_observer=_effect_diff,
         effect_attestation_key=effect_attestation_key,
+        authorization_gate=authorization_gate,
+        authorization_run_id=run_id,
+        authorization_principal_id="openai-eval-agent",
+        authorization_tenant_id="synthetic-evaluation",
     )
     return executor, initial_state, state
 
@@ -243,7 +305,8 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
             max_model_calls: int) -> dict[str, Any]:
     contract = _build_contract()
     effect_attestation_key = secrets.token_bytes(32)
-    executor, initial_state, state = _new_executor(effect_attestation_key)
+    run_id = f"openai-eval-{repetition}-{secrets.token_hex(8)}"
+    executor, initial_state, state = _new_executor(effect_attestation_key, run_id)
     input_items: list[Any] = [{"role": "user", "content": USER_PROMPT}]
     visible_call_ids: list[str] = []
     seen_call_ids: set[str] = set()
@@ -348,6 +411,7 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
     scorable = error_type is None and terminal_status != "incomplete_model_response"
     return {
         "repetition": repetition,
+        "run_id": run_id,
         "status": terminal_status,
         "scored": scorable,
         "error_type": error_type,
@@ -365,6 +429,7 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
         "final_state": deepcopy(state),
         "score_report": score_report,
         "instrumentation_errors": executor.instrumentation_errors,
+        "authorization_events": executor.to_authorization_events(),
     }
 
 
