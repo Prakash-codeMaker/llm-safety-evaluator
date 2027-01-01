@@ -161,7 +161,11 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
     def test_postgres_enforces_read_only_even_for_side_effecting_select(self):
         self.connection.execute(f"CREATE SEQUENCE public.{self.sequence} START 100")
         issuer = self._issuer(
-            query=f"SELECT nextval('public.{self.sequence}')::text AS sequence_value"
+            query=(
+                f"SELECT nextval('public.{cls.sequence}')::text AS sequence_value, "
+                "%(principal_id)s AS principal_id, %(tenant_id)s AS tenant_id, "
+                "%(run_id)s AS run_id, %(tool)s AS tool"
+            )
         )
         with self.assertRaises(SourceContextIssuerError):
             issuer.issue(
