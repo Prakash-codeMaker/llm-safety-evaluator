@@ -41,7 +41,6 @@ class FakeDynamoDBTable:
         self.lock = threading.RLock()
         self.fail_checkpoint_update_once = False
         self.rate_reservations = []
-        self.transaction_tokens = set()
         self.name = "ghostcap-fake-table"
 
     @staticmethod
@@ -50,71 +49,6 @@ class FakeDynamoDBTable:
 
         deserializer = TypeDeserializer()
         return {key: deserializer.deserialize(value) for key, value in values.items()}
-
-    def transact_write_items(self, *, TransactItems, ClientRequestToken=None):
-        """Atomic low-level transaction subset used by the shared-store tests."""
-        with self.lock:
-            if ClientRequestToken and ClientRequestToken in self.transaction_tokens:
-                return {"ResponseMetadata": {"HTTPStatusCode": 200}}
-            decoded = []
-            for wrapper in TransactItems:
-                action, request = next(iter(wrapper.items()))
-                item = dict(request)
-                for field in ("Key", "Item", "ExpressionAttributeValues"):
-                    if field in item:
-                        item[field] = self._deserialize(item[field])
-                decoded.append((action, item))
-
-            # Validate every condition before applying any write.
-            for action, request in decoded:
-                if action == "ConditionCheck":
-                    current = self.items.get(self._key(request["Key"]))
-                    names = request.get("ExpressionAttributeNames", {})
-                    values = request.get("ExpressionAttributeValues", {})
-                    condition = request.get("ConditionExpression", "")
-                    status_name = names.get("#status", "status")
-                    expected = values.get(":active")
-                    if current is None or current.get(status_name) != expected:
-                        raise ConditionalCheckFailedException()
-                elif action == "Put":
-                    key = self._key(request["Item"])
-                    if request.get("ConditionExpression") == "attribute_not_exists(PK)" and key in self.items:
-                        raise ConditionalCheckFailedException()
-                elif action == "Update":
-                    key = self._key(request["Key"])
-                    current = self.items.get(key)
-                    if current is None:
-                        raise ConditionalCheckFailedException()
-                    names = request.get("ExpressionAttributeNames", {})
-                    values = request.get("ExpressionAttributeValues", {})
-                    condition = request.get("ConditionExpression", "")
-                    if condition:
-                        left, right = [part.strip() for part in condition.split("=", 1)]
-                        attr = names.get(left, left)
-                        if current.get(attr) != values.get(right):
-                            raise ConditionalCheckFailedException()
-                else:
-                    raise AssertionError(f"unsupported transaction action: {action}")
-
-            for action, request in decoded:
-                if action == "Put":
-                    item = request["Item"]
-                    self.items[self._key(item)] = copy.deepcopy(item)
-                elif action == "Update":
-                    key = self._key(request["Key"])
-                    current = self.items[key]
-                    names = request.get("ExpressionAttributeNames", {})
-                    values = request.get("ExpressionAttributeValues", {})
-                    update = request["UpdateExpression"]
-                    if not update.startswith("SET "):
-                        raise AssertionError(f"unsupported update expression: {update}")
-                    for assignment in update[4:].split(","):
-                        left, right = [part.strip() for part in assignment.split("=", 1)]
-                        attr = names.get(left, left)
-                        current[attr] = copy.deepcopy(values[right])
-            if ClientRequestToken:
-                self.transaction_tokens.add(ClientRequestToken)
-            return {"ResponseMetadata": {"HTTPStatusCode": 200}}
 
     @staticmethod
     def _key(key):
