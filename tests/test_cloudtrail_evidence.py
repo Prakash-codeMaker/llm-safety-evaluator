@@ -56,9 +56,6 @@ def event_record(**overrides):
         "managementEvent": True,
         "recipientAccountId": ACCOUNT_ID,
         "eventCategory": "Management",
-        "resources": [
-            {"ARN": f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}", "accountId": ACCOUNT_ID, "type": "AWS::IAM::Role"}
-        ],
     }
     event.update(overrides)
     return event
@@ -113,14 +110,11 @@ class CloudTrailObserverTests(unittest.TestCase):
             account_id=ACCOUNT_ID,
             region=REGION,
             principal_arn=PRINCIPAL_ARN,
-            resource_arn_argument="RoleArn",
-            raw_resource_type="AWS::IAM::Role",
         )
         self.client = FakeCloudTrailClient([{"Events": [summary_for()]}])
         self.adapter = self.make_adapter(self.client)
         self.arguments = {
             "RoleName": RESOURCE_NAME,
-            "RoleArn": f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}",
             "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
         }
         self.adapter.begin_run(run_id=RUN_ID)
@@ -145,9 +139,10 @@ class CloudTrailObserverTests(unittest.TestCase):
         }
 
     def make_adapter(self, client, **kwargs):
+        binding = kwargs.pop("binding", self.binding)
         return CloudTrailManagementEventObserverAdapter(
             client,
-            tool_bindings={"iam.create_role": self.binding},
+            tool_bindings={binding.tool: binding},
             observer_id="cloudtrail-observer-test",
             key_id="cloudtrail-test-key",
             signer=self.private_key.sign,
@@ -156,6 +151,44 @@ class CloudTrailObserverTests(unittest.TestCase):
             page_delay_seconds=0,
             **kwargs,
         )
+
+
+    def complete_with_raw_resource_binding(self, event):
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT_ID,
+            region=REGION,
+            principal_arn=PRINCIPAL_ARN,
+            resource_arn_argument="RoleArn",
+            raw_resource_type="AWS::IAM::Role",
+        )
+        client = FakeCloudTrailClient([{"Events": [summary_for(event)]}])
+        adapter = self.make_adapter(client, binding=binding)
+        arguments = dict(self.arguments)
+        arguments["RoleArn"] = f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}"
+        adapter.begin_run(run_id=RUN_ID)
+        checkpoint = adapter.begin_call(
+            run_id=RUN_ID,
+            call_id=CALL_ID,
+            tool="iam.create_role",
+            arguments=arguments,
+        )
+        call_event = {
+            "call_id": CALL_ID,
+            "tool": "iam.create_role",
+            "arguments": arguments,
+            "state_before": checkpoint["state_before"],
+        }
+        result = adapter.complete_call(
+            checkpoint_id=checkpoint["checkpoint_id"],
+            call_event=call_event,
+            result_event=self.result_event,
+        )
+        return result, client
 
     def test_valid_event_emits_pinned_signed_per_call_receipt(self):
         result = self.adapter.complete_call(
@@ -306,14 +339,7 @@ class CloudTrailObserverTests(unittest.TestCase):
 
 
     def test_missing_raw_resources_fail_when_arn_check_is_configured(self):
-        event = event_record()
-        event.pop("resources")
-        self.client.pages = [{"Events": [summary_for(event)]}]
-        result = self.adapter.complete_call(
-            checkpoint_id=self.checkpoint["checkpoint_id"],
-            call_event=self.call_event,
-            result_event=self.result_event,
-        )
+        result, _ = self.complete_with_raw_resource_binding(event_record())
         self.assertEqual(result["status"], "unknown")
 
     def test_wrong_resource_does_not_match(self):
@@ -340,13 +366,17 @@ class CloudTrailObserverTests(unittest.TestCase):
             "accountId": ACCOUNT_ID,
             "type": "AWS::IAM::Role",
         }])
-        self.client.pages = [{"Events": [summary_for(event)]}]
-        result = self.adapter.complete_call(
-            checkpoint_id=self.checkpoint["checkpoint_id"],
-            call_event=self.call_event,
-            result_event=self.result_event,
-        )
+        result, _ = self.complete_with_raw_resource_binding(event)
         self.assertEqual(result["status"], "unknown")
+
+    def test_raw_event_resource_arn_match_can_produce_positive_evidence(self):
+        event = event_record(resources=[{
+            "ARN": f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}",
+            "accountId": ACCOUNT_ID,
+            "type": "AWS::IAM::Role",
+        }])
+        result, _ = self.complete_with_raw_resource_binding(event)
+        self.assertEqual(result["status"], "verified_effect")
 
     def test_failed_management_event_does_not_prove_effect(self):
         self.client.pages = [{"Events": [summary_for(event_record(errorCode="AccessDenied", errorMessage="denied"))]}]
