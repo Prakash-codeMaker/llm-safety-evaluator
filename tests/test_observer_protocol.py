@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import FrozenInstanceError
 
 from ghostcap_v06.observer_protocol import (
     AdapterCapabilities,
@@ -83,7 +84,7 @@ class ObserverProtocolTests(unittest.TestCase):
         self.assertEqual(caps.source_kind, "http_api")
         self.assertEqual(caps.effect_scopes, ("payments.transaction",))
         self.assertTrue(caps.supports_negative_effect_assertions)
-        with self.assertRaises(Exception):
+        with self.assertRaises(FrozenInstanceError):
             caps.adapter_id = "mutated"
 
     def test_registry_validates_and_returns_registered_adapter(self):
