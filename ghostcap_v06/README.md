@@ -344,3 +344,13 @@ The workflow refuses runs from branches other than `main`, requires explicit sna
 ### Transactional system-of-record effect stores
 
 GHOSTCAP includes PostgreSQL and SQLite transactional effect-store adapters with independent authorization-witness verification, business idempotency and Ed25519 system-of-record receipts. See `docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md` for their operating constraints and deployment requirements.
+
+
+### Separately hosted SQLite effect service
+
+GHOSTCAP v0.6 also includes an authenticated HTTP boundary for a separately
+operated SQLite system of record, an OIDC/JWKS identity resolver, and a
+reference two-container deployment in deploy/compose. The deployment is
+experimental and must be adapted to the operator's real schema, identity
+provider, key management and ingress. It is not a production certification
+or a payment-provider integration.
