@@ -663,13 +663,24 @@ adapter and worker have deterministic HTTP-stub tests, but no live Razorpay
 credentials were supplied and no live Test Mode or production API call has
 been made. A real staging run remains necessary before handling customer funds.
 
-The current reference worker polls the Refunds API and does not yet implement
-a webhook receiver. A production integration must add an endpoint that checks
-`X-Razorpay-Signature` against HMAC-SHA256 of the raw request body using the
-configured webhook secret, deduplicates the `x-razorpay-event-id`, and
-idempotently handles `refund.processed` and `refund.failed`. Each event
-must be bound to the expected payment ID, refund ID, receipt and amount;
-retain API lookup for missed-delivery recovery. Razorpay recommends the
+The reference effect service now exposes
+`POST /webhooks/razorpay`. It verifies `X-Razorpay-Signature` using
+HMAC-SHA256 over the exact raw request bytes before parsing, enforces a 1 MiB
+body limit, requires `x-razorpay-event-id`, and deduplicates that ID in a
+durable SQLite inbox. Event binding, outbox status, local order finalization
+and the finalization ledger commit in one `BEGIN IMMEDIATE` transaction.
+The handler matches the receipt to the outbox ID and then verifies the exact
+stored payment ID, integer minor-unit amount, refund ID and terminal status.
+Duplicate deliveries are idempotent. Unmatched, altered, or contradictory
+signed events are durably quarantined without changing the order. The webhook
+secret is a separate file-backed secret mounted only into the effect service,
+not the Razorpay API worker.
+
+The sample Caddy gateway is loopback-only and is not a public webhook ingress.
+A production deployment still needs a publicly reachable HTTPS endpoint,
+operator-managed secret rotation, network allowlisting/monitoring, and a
+monitored Razorpay Test Mode run. The worker retains Refunds API polling as a
+recovery path for missed webhooks. Razorpay recommends the
 `refund.processed` webhook for final refund status, so an initial pending
 API response must not finalize the local order.
 
