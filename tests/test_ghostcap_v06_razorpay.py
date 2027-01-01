@@ -277,6 +277,40 @@ class RazorpayRefundProviderTests(unittest.TestCase):
                     )
         self.assertEqual(opener.requests, [])
 
+    def test_duplicate_receipt_rejection_requires_lookup(self):
+        duplicate_receipt = urllib.error.HTTPError(
+            "http://127.0.0.1:9999/refund", 400, "Bad Request", {},
+            io.BytesIO(b'{"error":{"description":"Duplicate receipt"}}'),
+        )
+        provider, _ = self.provider([duplicate_receipt])
+        with self.assertRaises(AmbiguousProviderOutcome):
+            provider.execute(
+                operation="normal_refund",
+                payload=self.PAYLOAD,
+                idempotency_key=self.IDEMPOTENCY_KEY,
+            )
+
+    def test_lookup_timeout_never_becomes_confirmed_not_found(self):
+        provider, _ = self.provider([TimeoutError("lookup timed out")])
+        with self.assertRaisesRegex(RuntimeError, "lookup_transport_unavailable"):
+            provider.lookup_by_idempotency_key(
+                operation="normal_refund",
+                idempotency_key=self.IDEMPOTENCY_KEY,
+                payload=self.PAYLOAD,
+            )
+
+    def test_boolean_provider_amount_is_not_accepted_as_integer_amount(self):
+        payload = {**self.PAYLOAD, "amount": 1}
+        provider, _ = self.provider([
+            _refund(amount=True, receipt=self.IDEMPOTENCY_KEY)
+        ])
+        with self.assertRaises(AmbiguousProviderOutcome):
+            provider.execute(
+                operation="normal_refund",
+                payload=payload,
+                idempotency_key=self.IDEMPOTENCY_KEY,
+            )
+
     def test_remote_endpoint_requires_https(self):
         with self.assertRaisesRegex(ValueError, "remote Razorpay endpoints require HTTPS"):
             RazorpayRefundProvider(
