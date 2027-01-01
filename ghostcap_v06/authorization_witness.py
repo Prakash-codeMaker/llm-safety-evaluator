@@ -956,6 +956,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if not token_path.is_file() or token_path.stat().st_size > 8192:
                 parser.error("witness bearer-token file must exist and be at most 8 KiB")
+            if os.name == "posix" and stat.S_IMODE(token_path.stat().st_mode) & 0o077:
+                parser.error("witness bearer-token file permissions must be 0400 or stricter")
             token = token_path.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError) as exc:
             parser.error(f"cannot read witness bearer-token file: {type(exc).__name__}")
@@ -996,6 +998,10 @@ def main(argv: list[str] | None = None) -> int:
             trusted_policy_issuers = {
                 args.policy_issuer_id: {args.policy_issuer_key_id: issuer_public_key}
             }
+        os.umask(0o077)
+        args.database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name == "posix":
+            os.chmod(args.database.parent, 0o700)
         witness = AuthorizationDecisionWitness(
             args.database,
             private_key_pem=_load_private_key_file(args.private_key_file),
