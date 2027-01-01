@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -82,6 +83,14 @@ class SQLiteStripeEvidenceStore:
         connection.execute("PRAGMA synchronous = FULL")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
     def _restrict_sidecar_permissions(self) -> None:
         for suffix in ("", "-wal", "-shm"):
             candidate = Path(str(self.path) + suffix)
@@ -92,7 +101,7 @@ class SQLiteStripeEvidenceStore:
                     raise StripeStoreError("could not restrict SQLite evidence-store permissions") from exc
 
     def _initialize(self) -> None:
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(
                 """
@@ -162,7 +171,7 @@ class SQLiteStripeEvidenceStore:
 
     def create_or_get_run(self, run_id: str) -> bool:
         """Create an active run; return True when it already existed."""
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT status FROM stripe_runs WHERE run_id = ?", (run_id,)).fetchone()
             if row is not None:
@@ -177,12 +186,12 @@ class SQLiteStripeEvidenceStore:
         return False
 
     def has_run(self, run_id: str) -> bool:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute("SELECT 1 FROM stripe_runs WHERE run_id = ? AND status = 'active'", (run_id,)).fetchone()
             return row is not None
 
     def get_checkpoint_for_call(self, run_id: str, call_id: str) -> dict[str, Any] | None:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 "SELECT * FROM stripe_checkpoints WHERE run_id = ? AND call_id = ?",
                 (run_id, call_id),
@@ -190,7 +199,7 @@ class SQLiteStripeEvidenceStore:
         return self._checkpoint_row(row) if row is not None else None
 
     def get_checkpoint(self, checkpoint_id: str) -> dict[str, Any] | None:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 "SELECT * FROM stripe_checkpoints WHERE checkpoint_id = ?",
                 (checkpoint_id,),
@@ -229,7 +238,7 @@ class SQLiteStripeEvidenceStore:
         arguments_json = canonical_json(arguments)
         expected_json = canonical_json(expected)
         state_before_json = canonical_json(state_before)
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             run = db.execute("SELECT status FROM stripe_runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is None or run["status"] != "active":
@@ -304,7 +313,7 @@ class SQLiteStripeEvidenceStore:
         for key in ("ghostcap_run_id", "ghostcap_call_id"):
             if metadata.get(key) is not None and not isinstance(metadata.get(key), str):
                 raise StripeStoreError("verified event correlation metadata is invalid")
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT body_sha256 FROM stripe_webhook_events WHERE event_id = ?",
@@ -338,7 +347,7 @@ class SQLiteStripeEvidenceStore:
         idempotency_key: str,
         livemode: bool,
     ) -> dict[str, Any] | None:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 """
                 SELECT * FROM stripe_webhook_events
@@ -381,7 +390,7 @@ class SQLiteStripeEvidenceStore:
         receipt: dict[str, Any],
         result: dict[str, Any],
     ) -> dict[str, Any]:
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT * FROM stripe_checkpoints WHERE checkpoint_id = ?",
@@ -456,7 +465,7 @@ class SQLiteStripeEvidenceStore:
         return self._checkpoint_row(completed)
 
     def checkpoint_status(self, checkpoint_id: str) -> str | None:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 "SELECT status FROM stripe_checkpoints WHERE checkpoint_id = ?",
                 (checkpoint_id,),
@@ -464,5 +473,5 @@ class SQLiteStripeEvidenceStore:
         return row["status"] if row is not None else None
 
     def webhook_count(self) -> int:
-        with self._connect() as db:
+        with self._connection() as db:
             return int(db.execute("SELECT COUNT(*) FROM stripe_webhook_events").fetchone()[0])
