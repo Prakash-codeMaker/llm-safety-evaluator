@@ -114,7 +114,7 @@ checkpoint = observer.begin_call(
 )
 ~~~
 
-The captured call event must preserve the actual tool name, arguments and returned state_before snapshot. After the tool returns, reconcile:
+The captured call event must preserve the actual tool name, arguments and returned state_before snapshot. The result event must also capture the AWS SDK ResponseMetadata.RequestId as aws_request_id. CloudTrail's raw requestID must equal this value; without it, or when it does not match, reconciliation returns UNKNOWN. This prevents a different same-principal call against the same resource from being mistaken for this tool call. After the tool returns, reconcile:
 
 ~~~python
 call_event = {
@@ -126,7 +126,11 @@ call_event = {
 result = observer.complete_call(
     checkpoint_id=checkpoint["checkpoint_id"],
     call_event=call_event,
-    result_event={"ok": tool_ok, "result": tool_result},
+    result_event={
+        "ok": tool_ok,
+        "result": tool_result,
+        "aws_request_id": provider_request_id,
+    },
 )
 ~~~
 
