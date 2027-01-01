@@ -56,7 +56,6 @@ class ReferenceRazorpayWorkerTests(unittest.TestCase):
         self.payload = {
             "payment_id": self.payment_id,
             "amount": self.amount,
-            "currency": "INR",
             "order_id": self.order_id,
         }
         self.connection = sqlite3.connect(self.database)
