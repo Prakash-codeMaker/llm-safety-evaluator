@@ -268,7 +268,7 @@ and external anti-rollback anchoring remain deployment responsibilities.
 
 ## PostgreSQL-backed source-context issuer
 
-The reference issuer in ghostcap_v06/postgres_context_issuer.py runs as a separate source-authority service. Its HTTP endpoint accepts only run_id, tool, and arguments; it rejects principal or tenant fields in the caller's JSON. A mandatory identity_resolver must authenticate a signed user credential or mTLS identity and return AuthenticatedSourceIdentity. That independently resolved identity is used for both the source lookup and signed attestation.
+The reference issuer in ghostcap_v06/postgres_context_issuer.py runs as a separate source-authority service. Its HTTP endpoint accepts only run_id, tool, and arguments; it rejects principal or tenant fields in the caller's JSON. A mandatory identity_resolver must authenticate the Authorization header (for example, a signed user JWT validated against issuer, audience and expiry) and return AuthenticatedSourceIdentity. That independently resolved identity is used for both the source lookup and signed attestation.
 
 The operator supplies one fixed SQL SELECT at service startup. The issuer executes it in a PostgreSQL BEGIN READ ONLY transaction with a bounded statement timeout. Agent arguments are bound as parameters such as %(arg_order_id)s; authenticated values use %(principal_id)s, %(tenant_id)s, %(run_id)s, and %(tool)s. The query selects only the columns intended for policy evaluation, rejects zero or multiple matching rows, and signs only those fields. Use a dedicated TLS PostgreSQL role with SELECT-only access to schema-qualified, narrow views; query text, DSN and private keys are service configuration, never agent input.
 
