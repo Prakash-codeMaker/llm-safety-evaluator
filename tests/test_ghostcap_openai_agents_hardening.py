@@ -93,6 +93,7 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
             trace[1]["result"]["outcome"],
             "run_ended_without_observed_tool_result",
         )
+        self.assertEqual(trace[1]["capture_status"], "failed")
         self.assertEqual(trace[1]["result"]["execution_status"], "unknown")
         self.assertNotIn("effects", trace[1])
 
@@ -130,6 +131,7 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
             tool_result["result"]["outcome"],
             "result_returned_without_tool_end_observation",
         )
+        self.assertEqual(tool_result["capture_status"], "failed")
         self.assertEqual(tool_result["result"]["execution_status"], "unknown")
         self.assertEqual(tool_result["visible_before_turn"], 2)
 
@@ -231,6 +233,7 @@ class OpenAIAgentsAdapterHardeningTests(unittest.TestCase):
         self.assertEqual(side_effects, ["R-6"])
         trace = adapter.to_trace()
         tool_result = next(event for event in trace if event["kind"] == "tool_result")
+        self.assertEqual(tool_result["capture_status"], "failed")
         self.assertFalse(tool_result["ok"])
         self.assertEqual(tool_result["result"]["outcome"], "result_not_serialized")
         self.assertEqual(tool_result["result"]["execution_status"], "succeeded")

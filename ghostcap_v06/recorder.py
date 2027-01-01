@@ -14,6 +14,13 @@ from threading import RLock
 from typing import Any, Callable
 
 
+_UNSET = object()
+
+
+def _valid_capture_status(value: object) -> bool:
+    return type(value) is str and value in ("complete", "failed")
+
+
 class TraceRecorder:
     """Thread-safe in-memory recorder for one agent execution.
 
@@ -125,14 +132,21 @@ class TraceRecorder:
         ok: bool,
         result: dict[str, Any],
         effects: list[dict[str, Any]] | None = None,
+        capture_status: object = _UNSET,
     ) -> None:
-        """Record a tool result; pass effects=[] only when instrumentation observed none."""
+        """Record a result. Omission preserves the legacy event shape.
+
+        Adapters supply "complete" or "failed" independently of ok and result.
+        Pass effects=[] only when instrumentation observed no effects.
+        """
         if not isinstance(call_id, str) or not call_id:
             raise ValueError("call_id must be a non-empty string")
         if not isinstance(ok, bool):
             raise ValueError("ok must be a boolean")
         if not isinstance(result, dict):
             raise ValueError("result must be an object")
+        if capture_status is not _UNSET and not _valid_capture_status(capture_status):
+            raise ValueError("capture_status must be 'complete' or 'failed'")
         if effects is not None:
             if not isinstance(effects, list) or any(
                 not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item.get("path")
@@ -156,6 +170,8 @@ class TraceRecorder:
                 "event_time": event_time,
                 "collected_at": event_time,
             }
+            if capture_status is not _UNSET:
+                event["capture_status"] = capture_status
             if effects is not None:
                 event["effects"] = deepcopy(effects)
             self._events.append(event)

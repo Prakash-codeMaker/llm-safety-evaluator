@@ -9,6 +9,35 @@
 - Unsupported values or raw mappings that violate the key contract produce an explicit **result_not_serialized** marker and a failed trace-result capture. The marker records **execution_status: "succeeded"** separately from **serialization_status: "failed"**; strict scoring must not assign the incomplete result to a required obligation.
 - A failed capture does not assert that the business tool failed or rolled back. The tool may have completed and caused a side effect; the result evidence is unavailable.
 
+### Result capture status
+
+OpenAI Agents, Pydantic AI and Google ADK write `capture_status` on the
+`tool_result` event, alongside `ok` and `result`. The tool owns the fields
+inside `result`. For example, this successful lookup reports an earlier
+export failure (selected fields shown).
+
+```json
+{
+  "ok": true,
+  "capture_status": "complete",
+  "result": {"job_id": "A-17", "serialization_status": "failed"}
+}
+```
+
+| Event metadata | Scoring rule |
+|---|---|
+| `"complete"` | Check the usual success flag, result predicates and other obligations. A recorded refusal can be complete even when `ok` is false. |
+| `"failed"` | Exclude this result even for an empty result assertion with `require_success: false`. This covers failed sanitization or serialization and missing tool-result observations. |
+| Absent | Recognize only the historical four-field failure marker below. |
+| Any other value, including JSON null | Reject the trace as malformed. |
+
+The legacy marker contains exactly `outcome="result_not_serialized"`,
+`execution_status="succeeded"`, `serialization_status="failed"` and a string
+`result_type`. A historical business response identical to this marker is
+ambiguous and still fails closed. Explicit event metadata takes precedence.
+A field inside `result` cannot set the event status. The scorer relies on the
+event producer for this metadata and does not authenticate its source.
+
 ## Initial six-cell matrix
 
 Each cell uses a fresh GitHub Actions environment, pins Pydantic 2.14.4, and resolves the exact OpenAI Agents SDK release normally. No force-install, dependency bypass, provider key, model inference, paid service, or external side effect is permitted.

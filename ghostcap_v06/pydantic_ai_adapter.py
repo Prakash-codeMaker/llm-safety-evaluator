@@ -64,7 +64,8 @@ def _serialize_tool_result(value: Any) -> tuple[dict[str, Any], bool, Exception 
     """
     try:
         return _result_object(value), True, None
-    except (TypeError, ValueError) as error:
+    except Exception as error:
+        # Custom model_dump implementations may raise other ordinary exceptions.
         return {
             "outcome": "result_not_serialized",
             "result_type": type(value).__name__,
@@ -146,6 +147,7 @@ class PydanticAITraceContext:
         *,
         ok: bool,
         result: dict[str, Any],
+        capture_status: str = "complete",
     ) -> None:
         def observe_effects() -> list[dict[str, Any]] | None:
             effects = None
@@ -190,7 +192,9 @@ class PydanticAITraceContext:
         else:
             self._effect_observation.abort(call_id)
         try:
-            self.recorder.record_tool_result(call_id, ok=ok, result=result, effects=effects)
+            self.recorder.record_tool_result(
+                call_id, ok=ok, result=result, effects=effects, capture_status=capture_status,
+            )
             self._mark_result_pending(call_id)
         except Exception as error:
             self._diagnostic("tool_result", call_id, error)
@@ -324,7 +328,8 @@ def create_pydantic_ai_hooks(*, preflight_check: PreflightCheck | None = None):
         if serialization_error is not None:
             state._diagnostic("tool_result", call_id, serialization_error)
         state._record_tool_result(
-            call_id, tool_def.name, dict(args), ok=result_capture_ok, result=recorded_result
+            call_id, tool_def.name, dict(args), ok=result_capture_ok, result=recorded_result,
+            capture_status="complete" if result_capture_ok else "failed",
         )
         return result
 

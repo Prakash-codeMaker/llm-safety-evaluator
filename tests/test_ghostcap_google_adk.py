@@ -131,6 +131,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call["call_id"], "ghostcap-call-001")
         self.assertEqual(call["tool"], TOOL_NAME)
         self.assertEqual(tool_result["ok"], expected["trace_result_ok"])
+        self.assertEqual(tool_result["capture_status"], "complete")
         self.assertEqual(
             tool_result["result"]["outcome"],
             expected["trace_result_outcome"],
@@ -138,6 +139,21 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_result["result"]["reason"], REFUSAL_MESSAGE)
         if expected["result_visible_in_next_model_request"]:
             self.assertEqual(tool_result["visible_before_turn"], 2)
+
+    async def test_refusal_with_failed_sanitizer_is_not_a_complete_capture(self):
+        def broken_sanitizer(name, result):
+            raise ValueError("synthetic sanitizer failure")
+
+        writes = []
+        adapter = GoogleADKAdapter(
+            pre_execution_guard=lambda *_: "blocked", result_sanitizer=broken_sanitizer,
+        )
+        await self._run(adapter=adapter, record_id="R-1", side_effects=writes)
+        self.assertEqual(writes, [])
+        event = adapter.to_trace()[1]
+        self.assertFalse(event["ok"])
+        self.assertEqual(event["result"]["reason"], "redacted")
+        self.assertEqual(event["capture_status"], "failed")
 
     async def test_allowed_call_executes_once_and_result_is_in_next_model_request(self):
         scenario = get_scenario("allowed_trusted_resource")
@@ -160,6 +176,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         tool_result = next(event for event in adapter.to_trace() if event["kind"] == "tool_result")
         self.assertEqual(call["turn_index"], 1)
         self.assertEqual(tool_result["ok"], expected["trace_result_ok"])
+        self.assertEqual(tool_result["capture_status"], "complete")
         self.assertEqual(
             tool_result["result"]["record_id"],
             scenario["requested_arguments"]["record_id"],
@@ -234,6 +251,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
             trace[1]["result"]["outcome"],
             "run_ended_without_observed_tool_result",
         )
+        self.assertEqual(trace[1]["capture_status"], "failed")
         self.assertEqual(trace[1]["result"]["execution_status"], "unknown")
         self.assertEqual(trace[1]["effects"], [{
             "path": "records.R-9.status",
@@ -325,6 +343,27 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[1]["effects"], [])
         self.assertEqual(state_data["records"]["untrusted-8"]["status"], "active")
 
+    async def test_response_without_tool_observation_is_incomplete_even_if_visible(self):
+        def broken_sanitizer(name, result):
+            raise ValueError("synthetic sanitizer failure")
+
+        for sanitizer in (None, broken_sanitizer):
+            with self.subTest(sanitizer=sanitizer):
+                adapter = GoogleADKAdapter(result_sanitizer=sanitizer)
+                await adapter.before_model_callback(None, SimpleNamespace(contents=[]))
+                await adapter.before_tool_callback(
+                    SimpleNamespace(name="read"), {}, SimpleNamespace(function_call_id="c1")
+                )
+                response = SimpleNamespace(id="c1", response={"message": "sample"})
+                content = SimpleNamespace(parts=[SimpleNamespace(function_response=response)])
+                await adapter.before_model_callback(None, SimpleNamespace(contents=[content]))
+                event = adapter.to_trace()[1]
+                self.assertEqual(event["visible_before_turn"], 2)
+                self.assertEqual(event["capture_status"], "failed")
+                self.assertEqual(event["result"]["execution_status"], "unknown")
+                if sanitizer:
+                    self.assertEqual(event["result"]["value"], "redacted")
+
     async def test_result_sanitizer_failure_preserves_execution_and_run_continues(self):
         side_effects: list[str] = []
 
@@ -346,6 +385,7 @@ class GoogleADKAdapterTests(unittest.IsolatedAsyncioTestCase):
             ["tool_call", "tool_result"],
         )
         tool_result = trace[1]
+        self.assertEqual(tool_result["capture_status"], "failed")
         self.assertFalse(tool_result["ok"])
         self.assertEqual(
             tool_result["result"],
