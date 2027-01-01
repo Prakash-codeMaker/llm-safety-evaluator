@@ -675,6 +675,41 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
         with self.assertRaises(CloudTrailAnchorConflict):
             self.anchor.verify(self.record, proof)
 
+    def test_run_finalization_claim_is_write_once_and_idempotently_verifiable(self):
+        record = {
+            "run_id": "run-final-close-1",
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "observer_id": "observer-1",
+            "key_id": "key-1",
+            "state_snapshot": {"cloudtrail_run": {"run_id": "run-final-close-1"}},
+            "receipt": {"scheme": "test-run-finalization", "signature": "signed"},
+        }
+        proof = self.anchor.claim_run_finalization(record)
+        self.assertEqual(proof["anchor_type"], "s3_object_lock_compliance_run_finalization")
+        self.assertEqual(proof["run_object"]["object_lock_mode"], "COMPLIANCE")
+        self.assertTrue(self.anchor.verify_run_finalization(record, proof))
+        replay = self.anchor.claim_run_finalization(record)
+        self.assertEqual(replay, proof)
+        self.assertEqual(len(self.client.objects), 1)
+
+    def test_run_finalization_claim_rejects_a_different_trace_for_same_run(self):
+        record = {
+            "run_id": "run-final-close-2",
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "observer_id": "observer-1",
+            "key_id": "key-1",
+            "state_snapshot": {"cloudtrail_run": {"run_id": "run-final-close-2"}},
+            "receipt": {"scheme": "test-run-finalization", "signature": "signed"},
+        }
+        proof = self.anchor.claim_run_finalization(record)
+        altered = dict(record, trace_sha256="c" * 64)
+        with self.assertRaises(CloudTrailAnchorConflict):
+            self.anchor.claim_run_finalization(altered)
+        with self.assertRaises(CloudTrailAnchorError):
+            self.anchor.verify_run_finalization(altered, proof)
+
     def test_expired_object_lock_retention_fails_closed(self):
         proof = self.anchor.claim(self.record)
         key = proof["event_object"]["key"]
