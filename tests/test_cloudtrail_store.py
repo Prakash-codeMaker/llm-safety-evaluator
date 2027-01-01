@@ -391,6 +391,10 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
         self.make_prepared_claim()
         same = self.make_prepared_claim()
         self.assertEqual(same["status"], "anchoring")
+        alternate_receipt = {"scheme": "test-signed-receipt", "signature": "other-worker"}
+        converged = self.make_prepared_claim(receipt=alternate_receipt)
+        self.assertEqual(converged["status"], "anchoring")
+        self.assertEqual(converged["receipt"], make_claim()["receipt"])
         with self.assertRaises(CloudTrailStoreError):
             self.make_prepared_claim(event_sha256="9" * 64)
 
