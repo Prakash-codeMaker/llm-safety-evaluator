@@ -25,13 +25,32 @@ class _Response(io.BytesIO):
 
 
 class _Opener:
-    def __init__(self, outcomes):
+    def __init__(self, outcomes, *, payment_response=None):
         self.outcomes = list(outcomes)
+        self.payment_response = payment_response or {
+            "id": "pay_TEST123456",
+            "status": "captured",
+            "amount": 50000,
+            "amount_refunded": 0,
+            "currency": "INR",
+        }
         self.requests = []
 
     def __call__(self, request, timeout):
         self.requests.append((request, timeout))
-        outcome = self.outcomes.pop(0)
+        parsed = urlparse(request.full_url)
+        if request.method == "GET" and parsed.path.endswith("/refunds"):
+            if self.outcomes and (
+                type(self.outcomes[0]) is dict and "items" in self.outcomes[0]
+                or isinstance(self.outcomes[0], Exception)
+            ):
+                outcome = self.outcomes.pop(0)
+            else:
+                outcome = {"entity": "collection", "count": 0, "items": []}
+        elif request.method == "GET" and parsed.path.startswith("/v1/payments/"):
+            outcome = self.payment_response
+        else:
+            outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
         return _Response(json.dumps(outcome).encode("utf-8"))
@@ -62,8 +81,8 @@ class RazorpayRefundProviderTests(unittest.TestCase):
         "tenant_id": "tenant-42",
     }
 
-    def provider(self, outcomes):
-        opener = _Opener(outcomes)
+    def provider(self, outcomes, *, payment_response=None):
+        opener = _Opener(outcomes, payment_response=payment_response)
         provider = RazorpayRefundProvider(
             key_id=self.KEY_ID,
             key_secret=self.KEY_SECRET,
@@ -82,8 +101,15 @@ class RazorpayRefundProviderTests(unittest.TestCase):
         )
         self.assertEqual(result.provider_reference, "rfnd_ABCDEF123456")
         self.assertEqual(result.status, "SUCCEEDED")
-        request, timeout = opener.requests[0]
+        request, timeout = opener.requests[-1]
         self.assertEqual(request.method, "POST")
+        self.assertEqual(
+            [item[0].method for item in opener.requests],
+            ["GET", "GET", "POST"],
+        )
+        payment_request = opener.requests[1][0]
+        self.assertTrue(payment_request.full_url.endswith("/v1/payments/pay_TEST123456"))
+
         self.assertEqual(
             request.full_url,
             "http://127.0.0.1:9999/v1/payments/pay_TEST123456/refund",
@@ -105,6 +131,40 @@ class RazorpayRefundProviderTests(unittest.TestCase):
         self.assertEqual(timeout, 2.0)
         self.assertNotIn("order_id", body)
         self.assertNotIn("tenant_id", body)
+
+    def test_existing_refund_is_recovered_before_payment_preflight_or_new_post(self):
+        existing = _refund(receipt=self.IDEMPOTENCY_KEY, status="processed")
+        provider, opener = self.provider([{
+            "entity": "collection",
+            "count": 1,
+            "items": [existing],
+        }])
+        result = provider.execute(
+            operation="normal_refund",
+            payload=self.PAYLOAD,
+            idempotency_key=self.IDEMPOTENCY_KEY,
+        )
+        self.assertEqual(result.status, "SUCCEEDED")
+        self.assertEqual(result.provider_reference, existing["id"])
+        self.assertEqual([item[0].method for item in opener.requests], ["GET"])
+        self.assertTrue(opener.requests[0][0].full_url.endswith("/refunds?count=100&skip=0"))
+
+    def test_non_captured_or_wrong_currency_payment_is_rejected_before_post(self):
+        for payment_response, expected_error in (
+            ({**_Opener([]).payment_response, "status": "authorized"}, "razorpay_payment_not_captured"),
+            ({**_Opener([]).payment_response, "currency": "USD"}, "razorpay_payment_currency_not_allowed"),
+            ({**_Opener([]).payment_response, "amount_refunded": 48000}, "razorpay_refund_exceeds_unrefunded_capture"),
+        ):
+            with self.subTest(payment=payment_response):
+                provider, opener = self.provider([], payment_response=payment_response)
+                with self.assertRaises(ProviderPermanentError) as caught:
+                    provider.execute(
+                        operation="normal_refund",
+                        payload=self.PAYLOAD,
+                        idempotency_key=self.IDEMPOTENCY_KEY,
+                    )
+                self.assertEqual(str(caught.exception), expected_error)
+                self.assertEqual([item[0].method for item in opener.requests], ["GET", "GET"])
 
     def test_pending_and_failed_refund_responses_are_not_success(self):
         provider, _ = self.provider([_refund(status="pending", receipt=self.IDEMPOTENCY_KEY)])
