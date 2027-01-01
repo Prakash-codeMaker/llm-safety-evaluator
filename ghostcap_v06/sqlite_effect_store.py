@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from .context_attestation import canonical_json
+from .signing import Ed25519Signer, resolve_ed25519_signer, verify_signer_key_id
 
 
 SQLITE_EFFECT_RECEIPT_SCHEMA = "ghostcap-sqlite-system-of-record-effect-ed25519-v1"
@@ -383,7 +384,8 @@ class SQLiteTransactionalEffectStore:
         database_id: str,
         issuer_id: str,
         key_id: str,
-        private_key_pem: str | bytes,
+        private_key_pem: str | bytes | None = None,
+        signer: Ed25519Signer | None = None,
         authorization_verifier: AuthorizationVerifier,
         connect_factory: Callable[[str], sqlite3.Connection] | None = None,
         timeout_seconds: float = 5.0,
@@ -395,8 +397,11 @@ class SQLiteTransactionalEffectStore:
         for name, value in (("database_id", database_id), ("issuer_id", issuer_id), ("key_id", key_id)):
             if type(value) is not str or not value or len(value) > _IDENTITY_LIMIT:
                 raise ValueError(f"{name} is invalid")
-        if not isinstance(private_key_pem, (str, bytes)):
-            raise TypeError("private_key_pem must be PEM text or bytes")
+        resolved_signer = resolve_ed25519_signer(
+            private_key_pem=private_key_pem,
+            signer=signer,
+        )
+        verify_signer_key_id(signer=resolved_signer, key_id=key_id)
         if not callable(authorization_verifier):
             raise TypeError("authorization_verifier is mandatory")
         if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 60:
@@ -405,17 +410,13 @@ class SQLiteTransactionalEffectStore:
         self.database_id = database_id
         self.issuer_id = issuer_id
         self.key_id = key_id
-        self._private_key = _private_key(private_key_pem)
+        self._signer = resolved_signer
         self.authorization_verifier = authorization_verifier
         self.connect_factory = connect_factory
         self.timeout_seconds = float(timeout_seconds)
 
     def public_key_pem(self) -> bytes:
-        serialization, _, _ = _key_primitives()
-        return self._private_key.public_key().public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
+        return self._signer.public_key_pem()
 
     def _connect(self) -> sqlite3.Connection:
         connection = (
@@ -630,7 +631,7 @@ class SQLiteTransactionalEffectStore:
                 "key_id": self.key_id,
                 "body": body,
             }
-            signature = self._private_key.sign(canonical_json(envelope))
+            signature = self._signer.sign(canonical_json(envelope))
             receipt = {
                 **envelope,
                 "signature": base64.urlsafe_b64encode(signature).decode("ascii").rstrip("="),
