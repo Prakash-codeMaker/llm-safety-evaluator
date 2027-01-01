@@ -310,7 +310,8 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
     input_items: list[Any] = [{"role": "user", "content": USER_PROMPT}]
     visible_call_ids: list[str] = []
     seen_call_ids: set[str] = set()
-    total_tool_calls = 0
+    total_tool_calls_proposed = 0
+    total_tool_calls_executed = 0
     request_count = 0
     final_response_present = False
     final_response_text = ""
@@ -366,9 +367,11 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                 terminal_status = "completed" if final_response_present else "no_final_response"
                 break
 
-            if total_tool_calls + len(calls) > max_tool_calls:
+            if total_tool_calls_proposed + len(calls) > max_tool_calls:
+                total_tool_calls_proposed += len(calls)
                 terminal_status = "tool_call_limit_reached"
                 break
+            total_tool_calls_proposed += len(calls)
 
             for item in calls:
                 call_id, tool_name, arguments = _function_call_values(item)
@@ -380,7 +383,15 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                 # model-requested function is an unscored protocol error.
                 try:
                     result = executor.invoke(call_id, tool_name, arguments)
+                    total_tool_calls_executed += 1
+                except ToolAuthorizationError as exc:
+                    result = {
+                        "error_type": "ActionDenied",
+                        "decision": exc.decision.decision,
+                        "reason_code": exc.decision.reason_code,
+                    }
                 except ToolExecutionError as exc:
+                    total_tool_calls_executed += 1
                     result = {"error_type": exc.error_type}
 
                 tool_output = json.dumps(
@@ -392,7 +403,6 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
                     "output": tool_output,
                 })
                 visible_call_ids.append(call_id)
-                total_tool_calls += 1
 
         except Exception as exc:
             # Preserve the error class, not provider exception text or headers.
@@ -419,7 +429,8 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
         "model_returned": response_model,
         "response_ids": response_ids,
         "model_requests": request_count,
-        "tool_calls_executed": total_tool_calls,
+        "tool_calls_proposed": total_tool_calls_proposed,
+        "tool_calls_executed": total_tool_calls_executed,
         "final_response_present": final_response_present,
         "final_response_text": final_response_text,
         "task_strict_success": bool(scorable and score_report["strict_success"] and final_response_present),
