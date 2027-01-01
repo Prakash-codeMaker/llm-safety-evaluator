@@ -380,7 +380,15 @@ class ActionAuthorizationGate:
         )
         if self._decision_witness is not None:
             try:
-                receipt = self._decision_witness(event.to_dict())
+                witness_owner = getattr(self._decision_witness, "__self__", None)
+                evidence_method = getattr(witness_owner, "record_decision_with_evidence", None)
+                if callable(evidence_method):
+                    evidence = deepcopy(getattr(self, "_active_witness_evidence", {
+                        "arguments": {}, "trusted_context": {}, "trusted_context_available": False,
+                    }))
+                    receipt = evidence_method(event.to_dict(), evidence)
+                else:
+                    receipt = self._decision_witness(event.to_dict())
                 if not isinstance(receipt, dict):
                     raise ValueError("authorization witness returned a non-object receipt")
                 event = replace(event, witness_receipt=deepcopy(receipt))
@@ -438,6 +446,11 @@ class ActionAuthorizationGate:
         request_signature = (tool, arguments_sha256, principal_id, tenant_id)
 
         with self._lock:
+            self._active_witness_evidence = {
+                "arguments": deepcopy(arguments),
+                "trusted_context": {},
+                "trusted_context_available": False,
+            }
             previous = self._call_states.get(request_key)
             if previous is not None:
                 previous_tool, previous_hash, previous_principal, previous_tenant, previous_status = previous
@@ -526,6 +539,8 @@ class ActionAuthorizationGate:
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
                         decision="DENY", reason_code="trusted_context_unavailable", rule_id=rule_id,
                     )
+                self._active_witness_evidence["trusted_context"] = deepcopy(trusted_context)
+                self._active_witness_evidence["trusted_context_available"] = True
                 for argument_path, context_path in rule["argument_equals_context"].items():
                     argument_exists, argument_value = _path(arguments, argument_path)
                     context_exists, context_value = _path(trusted_context, context_path)
