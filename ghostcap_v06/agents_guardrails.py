@@ -10,6 +10,7 @@ import copy
 import inspect
 import json
 import threading
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -389,6 +390,87 @@ class OpenAIAgentsToolGuardrails:
         await self._record_handler_failure(context, error)
         return "Tool execution failed. GHOSTCAP recorded an unsuccessful outcome."
 
+    async def timeout_error_function(self, context: Any, error: Exception) -> str:
+        """SDK timeout_error_function for async FunctionTools in error_as_result mode.
+
+        The Agents SDK invokes this separate callback for its per-tool timeout
+        path. It must be attached explicitly alongside failure_error_function.
+        """
+        await self._record_handler_failure(context, error)
+        return "Tool execution timed out. GHOSTCAP recorded an unsuccessful outcome."
+
+    def handoff_authorization_callback(
+        self,
+        destination_tool: str,
+        *,
+        call_id_resolver: Callable[[Any, str, dict[str, Any]], str] | None = None,
+    ) -> Callable[..., Any]:
+        """Build a fail-closed callback for SDK `handoff(..., on_handoff=...)`.
+
+        The SDK invokes on_handoff before transferring control. Tool input
+        guardrails do not run on handoffs, so this callback independently
+        resolves the host identity and authorizes the exact destination and
+        parsed handoff payload. Raising prevents the transfer. The optional
+        call-ID resolver should return a stable host-owned ID for replay
+        detection; a fresh random ID is used when no resolver is supplied.
+        """
+        if type(destination_tool) is not str or not destination_tool or len(destination_tool) > 256:
+            raise ValueError("destination_tool must be a non-empty bounded string")
+        if call_id_resolver is not None and not callable(call_id_resolver):
+            raise TypeError("call_id_resolver must be callable")
+
+        async def authorize_handoff(context: Any, input_data: Any = None) -> None:
+            try:
+                if input_data is None:
+                    arguments: dict[str, Any] = {}
+                elif type(input_data) is dict:
+                    arguments = _json_object(input_data, "handoff arguments")
+                elif callable(getattr(input_data, "model_dump", None)):
+                    arguments = _json_object(
+                        input_data.model_dump(mode="json", exclude_none=True),
+                        "handoff arguments",
+                    )
+                else:
+                    raise ValueError("handoff input must be a JSON object")
+
+                identity = await _invoke(self._identity_resolver, context)
+                if not isinstance(identity, AuthenticatedAgentIdentity):
+                    raise PermissionError("identity resolver did not return authenticated identity")
+
+                raw_call_id = (
+                    await _invoke(call_id_resolver, context, destination_tool, copy.deepcopy(arguments))
+                    if call_id_resolver is not None
+                    else uuid.uuid4().hex
+                )
+                if type(raw_call_id) is not str or not raw_call_id or len(raw_call_id) > 240:
+                    raise ValueError("handoff call ID is invalid")
+                call_id = f"handoff:{raw_call_id}"
+
+                decision = await asyncio.to_thread(
+                    self._gate.authorize,
+                    run_id=identity.run_id,
+                    call_id=call_id,
+                    principal_id=identity.principal_id,
+                    tenant_id=identity.tenant_id,
+                    tool=destination_tool,
+                    arguments=copy.deepcopy(arguments),
+                )
+                event = decision.to_dict()
+                event["authorization_surface"] = "handoff"
+                event["destination_tool"] = destination_tool
+                with self._lock:
+                    self._events.append(event)
+
+                if decision.decision != "ALLOW":
+                    raise PermissionError(f"GHOSTCAP denied handoff ({decision.reason_code})")
+            except Exception as exc:
+                self._record_error(destination_tool, "handoff_authorization", exc)
+                if isinstance(exc, PermissionError) and str(exc).startswith("GHOSTCAP denied handoff"):
+                    raise
+                raise PermissionError("GHOSTCAP handoff authorization unavailable") from None
+
+        return authorize_handoff
+
     async def _on_output(self, data: Any) -> Any:
         context = self._context(data)
         call_id = getattr(context, "tool_call_id", None) if context is not None else None
@@ -491,6 +573,15 @@ class OpenAIAgentsToolGuardrails:
 
     def to_trace(self) -> list[dict[str, Any]]:
         return self.recorder.to_list()
+
+    def to_handoff_authorization_events(self) -> list[dict[str, Any]]:
+        """Return only the SDK handoff pre-transfer authorization decisions."""
+        with self._lock:
+            return [
+                copy.deepcopy(event)
+                for event in self._events
+                if event.get("authorization_surface") == "handoff"
+            ]
 
     def to_adapter_errors(self) -> list[dict[str, str]]:
         with self._lock:
