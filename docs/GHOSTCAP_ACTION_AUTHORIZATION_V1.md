@@ -290,7 +290,8 @@ The identity resolver is an explicit integration seam: this package does not pre
 - Add policy signing-key rotation, policy revocation/expiry, deployment attestation, and multi-bundle rollout controls. (The current branch supports startup-pinned signed bundles, but not remote rotation or revocation.)
 - Replace the approval callback contract with signed, one-time, exact-action approval receipts and expiry.
 - Anchor witness chain heads in an independently controlled transparency service to detect volume rollback, truncation or deletion.
-- Add provider/framework adapters for OpenAI Agents SDK, MCP, and at least one additional agent framework, with fail-closed bypass tests.
+- Close remaining hosted-provider and built-in tool bypass paths where the provider/runtime exposes an enforceable interception seam; otherwise require server-side controls at the system of record.
+- Add signed, one-time exact-action approval receipts; policy/source-key rotation and revocation; external anti-rollback anchoring; and target-system transactional idempotency/effect observers.
 - Add target-system transactional idempotency and before/after effect observers for at least two system-of-record types.
 - Benchmark concurrency, races, retries, callback outages, policy rollback, replay, stale context, and bypass attempts.
 - Obtain independent security review and a customer-operated pilot.
