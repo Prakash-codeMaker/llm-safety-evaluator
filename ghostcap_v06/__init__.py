@@ -11,6 +11,11 @@ from .openinference import (
     UnmatchedModelToolCall,
     import_openinference_spans,
 )
+from .cloudtrail_evidence import (
+    CloudTrailEvidenceError,
+    CloudTrailManagementEventObserverAdapter,
+    CloudTrailToolBinding,
+)
 from .stripe_store import SQLiteStripeEvidenceStore, StripeStoreError
 from .stripe_evidence import (
     StripeEvidenceError,
@@ -55,6 +60,9 @@ __all__ = [
     "validate_observer_adapter",
     "SQLiteStripeEvidenceStore",
     "StripeStoreError",
+    "CloudTrailEvidenceError",
+    "CloudTrailManagementEventObserverAdapter",
+    "CloudTrailToolBinding",
     "StripeEvidenceError",
     "StripeReadOnlyAPI",
     "StripeRefundExpectation",
