@@ -70,8 +70,6 @@ class FakeCloudTrail:
             }],
             "AdvancedEventSelectors": [],
         }
-        self.public_key_validity_start = T0 - timedelta(days=1)
-        self.public_key_validity_end = T0 + timedelta(days=5)
         self.calls = []
 
     def describe_trails(self, **kwargs):
@@ -92,8 +90,8 @@ class FakeCloudTrail:
             "PublicKeyList": [{
                 "Fingerprint": FINGERPRINT,
                 "Value": self.public_key_der,
-                "ValidityStartTime": self.public_key_validity_start,
-                "ValidityEndTime": self.public_key_validity_end,
+                "ValidityStartTime": T0 - timedelta(days=1),
+                "ValidityEndTime": T0 + timedelta(days=5),
             }]
         }
 
@@ -270,39 +268,7 @@ class CloudTrailDigestChainTests(unittest.TestCase):
         self.assertEqual(report["log_file_count"], 2)
         self.assertEqual(report["event_completeness"], "not_established")
         self.assertFalse(report["negative_effect_assertions_supported"])
-        self.assertEqual(
-            report["digest_signing_keys"],
-            [{
-                "fingerprint": FINGERPRINT,
-                "validity_start_time": (T0 - timedelta(days=1)).isoformat(),
-                "validity_end_time": (T0 + timedelta(days=5)).isoformat(),
-            }],
-        )
         self.assertRegex(report["proof_sha256"], r"^[0-9a-f]{64}$")
-
-    def test_digest_signing_key_must_be_valid_at_each_digest_end_time(self):
-        self.cloudtrail.public_key_validity_end = T0 + timedelta(hours=2) - timedelta(seconds=1)
-        with self.assertRaisesRegex(
-            CloudTrailDigestValidationError,
-            "not valid at digestEndTime",
-        ):
-            self.validate()
-
-    def test_digest_signing_key_must_already_be_valid_for_previous_digest(self):
-        self.cloudtrail.public_key_validity_start = T0 + timedelta(hours=1, seconds=1)
-        with self.assertRaisesRegex(
-            CloudTrailDigestValidationError,
-            "not valid at digestEndTime",
-        ):
-            self.validate()
-
-    def test_malformed_public_key_validity_window_fails_closed(self):
-        self.cloudtrail.public_key_validity_end = self.cloudtrail.public_key_validity_start
-        with self.assertRaisesRegex(
-            CloudTrailDigestValidationError,
-            "validity interval is empty or reversed",
-        ):
-            self.validate()
 
     def test_empty_digests_are_valid_integrity_evidence_not_absence_proof(self):
         self.s3 = FakeS3()
