@@ -615,6 +615,46 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
         self.assertEqual(stored["event_id"], "event-dynamodb-1")
 
 
+    def test_shared_dynamodb_backend_refuses_non_atomic_run_finalization(self):
+        table = FakeDynamoDBTable()
+        store = DynamoDBCloudTrailEvidenceStore(table)
+        anchor = S3ObjectLockCloudTrailAnchor(
+            FakeS3Client(),
+            bucket="ghostcap-test-anchor",
+            namespace="test-close",
+            retention_days=30,
+        )
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn="arn:aws:iam::123456789012:role/observer",
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient(),
+            tool_bindings={binding.tool: binding},
+            store=store,
+            anchor=anchor,
+            observer_id="observer",
+            key_id="key",
+            signer=lambda payload: b"signature",
+        )
+        result = adapter.finalize_run(
+            run_id="ddb-close-run",
+            trace_sha256="a" * 64,
+            trace=[],
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(
+            result["reason"],
+            "store_does_not_support_atomic_observer_ledger_closure",
+        )
+        self.assertFalse(adapter.capabilities.supports_run_finalization)
+
     def test_cloudtrail_adapter_accepts_shared_dynamodb_backend(self):
         table = FakeDynamoDBTable()
         store = DynamoDBCloudTrailEvidenceStore(table)
