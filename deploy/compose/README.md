@@ -139,8 +139,8 @@ readiness.
 
 ### KMS signing and external-provider outbox
 
-The witness, SQLite effect store and PostgreSQL effect store accept an
-Ed25519Signer. The AWS KMS implementation in ghostcap_v06/signing.py uses an
+The witness, signed source-context issuer, SQLite effect store and PostgreSQL
+effect store accept an Ed25519Signer. The AWS KMS implementation in ghostcap_v06/signing.py uses an
 immutable Ed25519 KMS key ARN, the default AWS workload credential chain and
 locally verifies every returned signature. Install the aws-kms extra; grant
 kms:GetPublicKey and kms:Sign on the exact key ARN. KMS RAW receipt signing is
