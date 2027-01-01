@@ -69,6 +69,23 @@ The API client is GET-only, uses the fixed `https://api.stripe.com` origin and r
 
 The first staging exercise should use Stripe test mode, a restricted read-only API key where feasible, a dedicated webhook endpoint secret, and a test refund whose metadata includes `ghostcap_run_id`, `ghostcap_call_id` and `ghostcap_idempotency_key`. The webhook ingress must preserve the original raw request bytes and signature header, call `ingest_webhook`, and acknowledge delivery only after durable storage succeeds. Test duplicate delivery, conflicting event IDs, delayed delivery, missing request idempotency metadata, out-of-order refund status changes, API read-back failures, process restart before and after receipt commit, and restoration from an older SQLite backup.
 
+
+## First cloud-audit reference adapter: AWS CloudTrail Event History
+
+The CloudTrail adapter is deliberately positive-only. A trusted operator configures a static mapping from each supported GHOSTCAP tool name to the expected AWS event source/name, resource type, account ID, Region, and IAM principal ARN. The actual call arguments provide only the resource identifier; they cannot redefine the expected event or principal.
+
+For a call, the adapter:
+- captures a local observer start time and bounded clock-skew allowance;
+- queries LookupEvents with one exact ResourceName filter and the call's time window;
+- consumes every NextToken page and rejects repeated tokens, conflicting event IDs, malformed event JSON and page-limit exhaustion;
+- cross-checks the summary and raw event's ID, name, source, timestamp, account, Region, resource, mutating status and userIdentity/session-issuer ARN;
+- signs one per-call positive-effect receipt only when exactly one event matches;
+- returns UNKNOWN for no visible match, multiple matches, a provider/API failure or incomplete pagination.
+
+This connector uses Event History, not an S3-delivered CloudTrail trail or CloudTrail Lake. Event History is regional, account-scoped, management-event-only and limited to the previous 90 days. AWS documents a maximum of one lookup attribute per request, 50 events per page and a two-requests-per-second lookup rate per account/Region. CloudTrail may also be eventually consistent. See the [LookupEvents API reference](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_LookupEvents.html), [Event History limitations](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html) and [CloudTrail security best practices](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html).
+
+**Assurance boundary:** fully consuming the pages means the adapter completed that exact API query; it does not establish that CloudTrail has delivered every event or that every AWS event category/Region was configured. No matching event is UNKNOWN, never proof of no action. The adapter does not claim replay protection, durable checkpoint recovery, run finalization or negative-effect assertions. Its GHOSTCAP receipt signature is not the same as validating CloudTrail's S3 log-file digest/signature chain. The implementation currently uses in-memory checkpoints and one regional client; production needs durable event claims, multi-process rate limiting, source-side trail configuration checks, stronger log-integrity validation and staging against a real AWS account.
+
 ## MCP protocol boundary
 
 A first MCP exchange parser accepts JSON-RPC 2.0 tools/call requests and matching responses. It preserves the request ID, tool name, arguments, server identity supplied out of band, structured result content and error states. It treats missing responses as UNKNOWN because the server may have executed the tool before the response was lost. It preserves input-required and unrecognized future result types rather than converting them into completed actions.
