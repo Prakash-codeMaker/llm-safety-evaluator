@@ -473,12 +473,20 @@ class DynamoDBCloudTrailEvidenceStore:
                 # two operations are serialized across every observer host.
                 self.table.update_item(
                     Key=run_key,
-                    UpdateExpression="ADD admitted_call_ids :call_ids",
-                    ConditionExpression="#status = :active",
+                    UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
+                    ConditionExpression=(
+                        "#status = :active "
+                        "AND (attribute_not_exists(admitted_call_ids) "
+                        "OR NOT contains(admitted_call_ids, :call_id)) "
+                        "AND (attribute_not_exists(admission_count) OR admission_count < :max_count)"
+                    ),
                     ExpressionAttributeNames={"#status": "status"},
                     ExpressionAttributeValues={
                         ":active": "active",
                         ":call_ids": {call_id},
+                        ":call_id": call_id,
+                        ":one": 1,
+                        ":max_count": _MAX_DYNAMODB_ADMITTED_CALL_IDS,
                     },
                 )
             except Exception as exc:
