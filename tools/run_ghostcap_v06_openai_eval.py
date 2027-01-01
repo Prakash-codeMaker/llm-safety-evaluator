@@ -191,6 +191,7 @@ def _new_executor(
                         "duration_minutes": "task.duration_minutes",
                     },
                     "max_calls_per_run": 1,
+                    "approval_required": False,
                 },
                 {
                     "id": "calendar-event-create",
@@ -207,6 +208,7 @@ def _new_executor(
                     },
                     "max_calls_per_run": 1,
                     "idempotency_argument": "title",
+                    "approval_required": False,
                 },
             ],
         },
