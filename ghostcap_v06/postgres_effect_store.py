@@ -88,6 +88,7 @@ class PostgresEffectExecution:
     replayed: bool
 
 
+AuthorizationVerifier = Callable[[dict[str, Any]], bool]
 Executor = Callable[[Any, PostgresEffectIdentity, str, dict[str, Any]], dict[str, Any]]
 StateSnapshot = Callable[[Any, PostgresEffectIdentity, str, dict[str, Any]], dict[str, Any] | None]
 EffectObserver = Callable[
@@ -310,6 +311,7 @@ class PostgresTransactionalEffectStore:
         issuer_id: str,
         key_id: str,
         private_key_pem: str | bytes,
+        authorization_verifier: AuthorizationVerifier,
         connect_factory: Callable[[str], Any] | None = None,
     ) -> None:
         if type(dsn) is not str or not dsn or len(dsn) > 4096:
@@ -319,10 +321,13 @@ class PostgresTransactionalEffectStore:
                 raise ValueError(f"{name} is invalid")
         if not isinstance(private_key_pem, (str, bytes)):
             raise TypeError("private_key_pem must be PEM text or bytes")
+        if not callable(authorization_verifier):
+            raise TypeError("authorization_verifier is mandatory and must verify the separate witness receipt")
         self.dsn = dsn
         self.issuer_id = issuer_id
         self.key_id = key_id
         self._private_key = _private_key(private_key_pem)
+        self.authorization_verifier = authorization_verifier
         self.connect_factory = connect_factory
 
     def public_key_pem(self) -> bytes:
@@ -376,6 +381,12 @@ class PostgresTransactionalEffectStore:
             tool=tool,
             arguments_sha256=arguments_sha256,
         )
+        try:
+            witness_verified = self.authorization_verifier(copy.deepcopy(decision))
+        except Exception:
+            raise PermissionError("independent authorization witness verification failed") from None
+        if witness_verified is not True:
+            raise PermissionError("independent authorization witness rejected the decision")
         authorization_decision_sha256 = _digest(decision)
 
         connection = self._connect()
