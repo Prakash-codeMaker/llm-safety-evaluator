@@ -683,6 +683,11 @@ class ExternalEffectWorker:
                         error_code="provider_confirmed_failure",
                     )
                     counts["failed"] += 1
+            except ExternalEffectOutboxStateConflict:
+                # A separately verified webhook or another worker may have
+                # finalized/reclaimed this row while provider I/O was in flight.
+                # Never overwrite that newer terminal/lease state.
+                continue
             except ProviderRetryableError:
                 self.outbox.mark_retryable(
                     record=record,
@@ -785,6 +790,10 @@ class ExternalEffectWorker:
                     counts["still_ambiguous"] += 1
                 else:
                     raise ValueError("provider lookup status is unsupported")
+            except ExternalEffectOutboxStateConflict:
+                # A verified webhook or another worker advanced the row while
+                # this lookup was in flight; preserve the newer state.
+                continue
             except Exception:
                 self.outbox.mark_needs_reconciliation(
                     record=record,
