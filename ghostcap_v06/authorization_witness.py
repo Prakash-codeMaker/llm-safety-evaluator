@@ -136,7 +136,8 @@ def validate_decision(decision: Any) -> dict[str, Any]:
         value = clean.get(field)
         if type(value) is not str or not _DIGEST.fullmatch(value):
             raise AuthorizationWitnessValidationError(f"{field} must be a lowercase SHA-256 digest")
-    if clean.get("decision") not in {"ALLOW", "DENY", "REQUIRE_APPROVAL"}:
+    decision_value = clean.get("decision")
+    if type(decision_value) is not str or decision_value not in {"ALLOW", "DENY", "REQUIRE_APPROVAL"}:
         raise AuthorizationWitnessValidationError("decision value is unsupported")
     reason = clean.get("reason_code")
     if type(reason) is not str or not _REASON.fullmatch(reason):
