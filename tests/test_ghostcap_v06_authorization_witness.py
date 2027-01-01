@@ -1,0 +1,298 @@
+"""Tests for the separate durable authorization-decision witness."""
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi.testclient import TestClient
+
+from ghostcap_v06 import ActionAuthorizationGate, InstrumentedToolExecutor, ToolAuthorizationError
+from ghostcap_v06.authorization_witness import (
+    AuthorizationDecisionWitness,
+    AuthorizationWitnessConflict,
+    create_app,
+    verify_authorization_receipt,
+    verify_authorization_receipt_chain,
+)
+
+
+WITNESS_ID = "ghostcap-auth-witness-test"
+KEY_ID = "auth-ed25519-test-1"
+BEARER = "unit-test-witness-bearer-token-32-bytes-minimum"
+
+
+def key_pair():
+    private = Ed25519PrivateKey.generate()
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_pem, public_pem
+
+
+def decision(*, decision_id="decision-001", action="ALLOW"):
+    return {
+        "decision_id": decision_id,
+        "policy_id": "support-actions-v1",
+        "policy_sha256": "a" * 64,
+        "run_id": "run-001",
+        "call_id": "call-001",
+        "principal_id": "support-agent",
+        "tenant_id": "tenant-01",
+        "tool": "lookup_order",
+        "arguments_sha256": "b" * 64,
+        "decision": action,
+        "reason_code": "policy_allow" if action == "ALLOW" else "principal_not_allowed",
+        "rule_id": "orders-read",
+        "decided_at": "2027-01-01T10:00:00+00:00",
+    }
+
+
+def sample_policy():
+    return {
+        "schema_version": "1.0",
+        "policy_id": "orders-read-v1",
+        "default_decision": "DENY",
+        "rules": [{
+            "id": "orders-read",
+            "tool": "lookup_order",
+            "principal_ids": ["support-agent"],
+            "tenant_ids": ["tenant-01"],
+            "allowed_argument_paths": ["order_id"],
+            "required_argument_paths": ["order_id"],
+            "argument_equals_context": {"order_id": "verified.order_id"},
+            "approval_required": False,
+        }],
+    }
+
+
+class AuthorizationWitnessTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.database = Path(self.temp.name) / "authorization-witness.sqlite3"
+        self.private_pem, self.public_pem = key_pair()
+        self.witness = AuthorizationDecisionWitness(
+            self.database,
+            private_key_pem=self.private_pem,
+            witness_id=WITNESS_ID,
+            key_id=KEY_ID,
+            bearer_token=BEARER,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_decision_receipt_is_signed_and_bound_to_exact_request(self):
+        request = decision()
+        receipt = self.witness.record_decision(request)
+        self.assertTrue(verify_authorization_receipt(
+            receipt,
+            request,
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
+        changed = deepcopy(request)
+        changed["decision"] = "DENY"
+        self.assertFalse(verify_authorization_receipt(
+            receipt,
+            changed,
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
+
+    def test_receipt_is_invalid_under_wrong_key_witness_or_key_id(self):
+        receipt = self.witness.record_decision(decision())
+        _, wrong_public = key_pair()
+        self.assertFalse(verify_authorization_receipt(
+            receipt, decision(), trusted_public_key=wrong_public,
+            expected_witness_id=WITNESS_ID, expected_key_id=KEY_ID,
+        ))
+        self.assertFalse(verify_authorization_receipt(
+            receipt, decision(), trusted_public_key=self.public_pem,
+            expected_witness_id="other-witness", expected_key_id=KEY_ID,
+        ))
+        self.assertFalse(verify_authorization_receipt(
+            receipt, decision(), trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID, expected_key_id="other-key",
+        ))
+
+    def test_durable_chain_survives_restart_and_detects_receipt_tampering(self):
+        first = self.witness.record_decision(decision())
+        second_request = decision(decision_id="decision-002", action="DENY")
+        second = self.witness.record_decision(second_request)
+        self.assertEqual(first["sequence"], 1)
+        self.assertIsNone(first["previous_receipt_sha256"])
+        self.assertEqual(second["sequence"], 2)
+        self.assertEqual(second["previous_receipt_sha256"], first["receipt_sha256"])
+
+        reopened = AuthorizationDecisionWitness(
+            self.database,
+            private_key_pem=self.private_pem,
+            witness_id=WITNESS_ID,
+            key_id=KEY_ID,
+            bearer_token=BEARER,
+        )
+        chain = reopened.get_chain()
+        self.assertEqual(chain["head_sequence"], 2)
+        self.assertTrue(verify_authorization_receipt_chain(
+            chain["entries"],
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
+        self.assertTrue(reopened.verify_stored_chain())
+
+        tampered = deepcopy(chain["entries"])
+        tampered[1]["reason_code"] = "policy_allow"
+        self.assertFalse(verify_authorization_receipt_chain(
+            tampered,
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
+
+    def test_duplicate_delivery_is_idempotent_and_decision_id_reuse_is_rejected(self):
+        request = decision()
+        first = self.witness.record_decision(request)
+        retry = self.witness.record_decision(request)
+        self.assertEqual(first, retry)
+        self.assertEqual(self.witness.get_chain()["head_sequence"], 1)
+        altered = deepcopy(request)
+        altered["decision"] = "DENY"
+        altered["reason_code"] = "policy_denied"
+        with self.assertRaises(AuthorizationWitnessConflict):
+            self.witness.record_decision(altered)
+
+    def test_sqlite_journal_rejects_update_and_delete_and_startup_detects_schema_bypass_tamper(self):
+        self.witness.record_decision(decision())
+        with self.assertRaises(Exception):
+            with self.witness._connect() as db:
+                db.execute(
+                    "UPDATE authorization_decision_receipts SET decision_id = ? WHERE sequence = 1",
+                    ("tampered",),
+                )
+        with self.assertRaises(Exception):
+            with self.witness._connect() as db:
+                db.execute("DELETE FROM authorization_decision_receipts WHERE sequence = 1")
+
+        # Simulate an administrator who can alter the local SQLite schema and
+        # bypass application triggers. The signed chain must still detect it.
+        with self.witness._connect() as db:
+            db.execute("DROP TRIGGER authorization_receipts_no_update")
+            db.execute(
+                "UPDATE authorization_decision_receipts SET receipt_json = ? WHERE sequence = 1",
+                ('{"tampered":true}',),
+            )
+        with self.assertRaises(AuthorizationWitnessConflict):
+            AuthorizationDecisionWitness(
+                self.database,
+                private_key_pem=self.private_pem,
+                witness_id=WITNESS_ID,
+                key_id=KEY_ID,
+                bearer_token=BEARER,
+            )
+
+    def test_api_requires_bearer_and_returns_verifiable_receipts_and_chain(self):
+        client = TestClient(create_app(self.witness, bearer_token=BEARER))
+        self.assertEqual(client.get("/v1/identity").status_code, 401)
+        headers = {"Authorization": "Bearer " + BEARER}
+        identity = client.get("/v1/identity", headers=headers)
+        self.assertEqual(identity.status_code, 200)
+        self.assertEqual(identity.json()["witness_id"], WITNESS_ID)
+
+        request = decision()
+        created = client.post(
+            "/v1/decisions/attest",
+            json={"decision": request},
+            headers=headers,
+        )
+        self.assertEqual(created.status_code, 200)
+        receipt = created.json()["receipt"]
+        self.assertTrue(verify_authorization_receipt(
+            receipt, request, trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID, expected_key_id=KEY_ID,
+        ))
+        fetched = client.get("/v1/decisions/decision-001", headers=headers)
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.json()["receipt"], receipt)
+        chain = client.get("/v1/chain", headers=headers)
+        self.assertEqual(chain.status_code, 200)
+        self.assertEqual(chain.json()["head_sequence"], 1)
+
+    def test_policy_gate_attaches_witness_receipt_and_fails_closed_on_witness_outage(self):
+        gate = ActionAuthorizationGate(
+            sample_policy(),
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=self.witness.record_decision,
+        )
+        allowed = gate.authorize(
+            run_id="run-001", call_id="call-001",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(allowed.decision, "ALLOW")
+        self.assertIsInstance(allowed.witness_receipt, dict)
+        self.assertTrue(verify_authorization_receipt(
+            allowed.witness_receipt,
+            {key: value for key, value in allowed.to_dict().items() if key != "witness_receipt"},
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
+
+        failing_gate = ActionAuthorizationGate(
+            sample_policy(),
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=lambda event: (_ for _ in ()).throw(TimeoutError("unavailable")),
+        )
+        denied = failing_gate.authorize(
+            run_id="run-002", call_id="call-002",
+            principal_id="support-agent", tenant_id="tenant-01",
+            tool="lookup_order", arguments={"order_id": "ORD-1"},
+        )
+        self.assertEqual(denied.decision, "DENY")
+        self.assertEqual(denied.reason_code, "authorization_witness_unavailable")
+
+    def test_executor_never_runs_tool_when_required_witness_fails(self):
+        calls = []
+        snapshots = []
+        gate = ActionAuthorizationGate(
+            sample_policy(),
+            trusted_context_provider=lambda *args: {"verified": {"order_id": "ORD-1"}},
+            decision_witness=lambda event: (_ for _ in ()).throw(ConnectionError("offline")),
+        )
+        executor = InstrumentedToolExecutor(
+            {"lookup_order": lambda **kwargs: calls.append(kwargs) or {"status": "paid"}},
+            state_snapshot=lambda: snapshots.append("snapshot") or {"orders": {}},
+            authorization_gate=gate,
+            authorization_run_id="run-no-witness",
+            authorization_principal_id="support-agent",
+            authorization_tenant_id="tenant-01",
+        )
+        executor.begin_turn(1)
+        with self.assertRaises(ToolAuthorizationError):
+            executor.invoke("call-no-witness", "lookup_order", {"order_id": "ORD-1"})
+        self.assertEqual(calls, [])
+        self.assertEqual(snapshots, [])
+        self.assertEqual(executor.to_trace(), [])
+        self.assertEqual(
+            executor.to_authorization_events()[0]["reason_code"],
+            "authorization_witness_unavailable",
+        )
+
+    def test_required_witness_cannot_be_enabled_without_a_witness_client(self):
+        with self.assertRaisesRegex(ValueError, "decision_witness is required"):
+            ActionAuthorizationGate(sample_policy(), require_decision_witness=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
