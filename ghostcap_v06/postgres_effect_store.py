@@ -41,14 +41,14 @@ CREATE TABLE IF NOT EXISTS public.ghostcap_effect_idempotency (
     effects_json JSONB,
     receipt_json JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    committed_at TIMESTAMPTZ,
+    recorded_at TIMESTAMPTZ,
     PRIMARY KEY (tenant_id, run_id, call_id),
     CHECK (
         (status = 'PENDING' AND result_json IS NULL AND effects_json IS NULL
-         AND receipt_json IS NULL AND committed_at IS NULL)
+         AND receipt_json IS NULL AND recorded_at IS NULL)
         OR
         (status = 'COMMITTED' AND result_json IS NOT NULL AND effects_json IS NOT NULL
-         AND receipt_json IS NOT NULL AND committed_at IS NOT NULL)
+         AND receipt_json IS NOT NULL AND recorded_at IS NOT NULL)
     )
 )
 """
@@ -202,7 +202,7 @@ def _receipt_body(
     effects: list[dict[str, Any]],
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
-    committed_at: int,
+    recorded_at: int,
 ) -> dict[str, Any]:
     return {
         "issuer_id": issuer_id,
@@ -220,7 +220,7 @@ def _receipt_body(
         "effects_sha256": _digest(effects),
         "state_before_sha256": None if before is None else _digest(before),
         "state_after_sha256": None if after is None else _digest(after),
-        "committed_at": committed_at,
+        "recorded_at": recorded_at,
     }
 
 
@@ -253,7 +253,7 @@ def verify_postgres_effect_receipt(
         "issuer_id", "key_id", "run_id", "principal_id", "tenant_id", "call_id",
         "tool", "arguments_sha256", "authorization_decision_sha256",
         "database_name", "postgres_transaction_id", "result_sha256",
-        "effects_sha256", "state_before_sha256", "state_after_sha256", "committed_at",
+        "effects_sha256", "state_before_sha256", "state_after_sha256", "recorded_at",
     }
     if type(body) is not dict or set(body) != required_fields:
         raise ValueError("effect receipt body has missing or unsupported fields")
@@ -266,8 +266,8 @@ def verify_postgres_effect_receipt(
         value = body.get(field)
         if value is not None and (type(value) is not str or not _DIGEST.fullmatch(value)):
             raise ValueError(f"effect receipt {field} is malformed")
-    if type(body.get("committed_at")) is not int or body["committed_at"] <= 0:
-        raise ValueError("effect receipt committed_at is invalid")
+    if type(body.get("recorded_at")) is not int or body["recorded_at"] <= 0:
+        raise ValueError("effect receipt recorded_at is invalid")
     result_obj = _json_object(result, "result")
     effects_obj = _json_value(effects, "effects")
     if type(effects_obj) is not list:
@@ -476,6 +476,8 @@ class PostgresTransactionalEffectStore:
                 )
                 after_raw = state_snapshot(connection, identity, tool, copy.deepcopy(arguments_obj))
                 after = None if after_raw is None else _json_object(after_raw, "after-state snapshot")
+                if before is None or after is None:
+                    raise PostgresEffectStoreError("authoritative before/after state snapshots are required")
                 observed = effect_observer(
                     connection,
                     identity,
@@ -493,7 +495,7 @@ class PostgresTransactionalEffectStore:
                     for item in effects_value
                 ):
                     raise ValueError("effect_observer must return a list of effect objects with non-empty paths")
-                committed_at = int(time.time())
+                recorded_at = int(time.time())
                 body = _receipt_body(
                     issuer_id=self.issuer_id,
                     key_id=self.key_id,
@@ -508,7 +510,7 @@ class PostgresTransactionalEffectStore:
                     effects=effects_value,
                     before=before,
                     after=after,
-                    committed_at=committed_at,
+                    recorded_at=recorded_at,
                 )
                 envelope = {
                     "schema": POSTGRES_EFFECT_RECEIPT_SCHEMA,
@@ -528,7 +530,7 @@ class PostgresTransactionalEffectStore:
                         result_json = %s::jsonb,
                         effects_json = %s::jsonb,
                         receipt_json = %s::jsonb,
-                        committed_at = clock_timestamp()
+                        recorded_at = clock_timestamp()
                     WHERE tenant_id = %s AND run_id = %s AND call_id = %s
                       AND status = 'PENDING'
                     """,
