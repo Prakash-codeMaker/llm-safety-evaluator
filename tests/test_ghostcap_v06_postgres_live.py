@@ -85,7 +85,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         return (
             "SELECT order_id, customer_id, "
             "current_setting('transaction_read_only') AS transaction_read_only, "
-            "current_setting('statement_timeout') AS statement_timeout "
+            "current_setting('statement_timeout')::interval = interval '2 seconds' AS statement_timeout_is_two_seconds "
             f"FROM public.{cls.table} "
             "WHERE order_id = %(arg_order_id)s "
             "AND principal_id = %(principal_id)s "
@@ -127,7 +127,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         )
         verified = attestation_a["body"]["context"]["verified"]
         self.assertEqual(verified["transaction_read_only"], "on")
-        self.assertEqual(verified["statement_timeout"], "2000ms")
+        self.assertIs(verified["statement_timeout_is_two_seconds"], True)
 
         claims = verify_signed_context_attestation(
             attestation_a,
