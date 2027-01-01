@@ -360,12 +360,15 @@ or a payment-provider integration.
 
 A transactional outbox can be enqueued within SQLiteEffectTransaction so the
 local state change and provider work item commit or roll back together.
-ExternalEffectWorker dispatches through an operator-provided provider adapter
-using a stable generated outbox idempotency key, then reconciles ambiguous
-responses by querying the provider. No live payment-provider adapter is
-included because provider-specific idempotency and lookup semantics need to
-be verified against the actual provider contract. See the outbox section in
-docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md.
+ExternalEffectWorker dispatches through a provider adapter using a stable
+generated outbox idempotency key, then reconciles ambiguous responses by
+querying the provider. GHOSTCAP includes a Razorpay normal-refund adapter in
+ghostcap_v06/razorpay.py and a separate reference worker in
+ghostcap_v06/deployment_worker.py. The adapter's HTTP contract is tested with
+deterministic stubs; no Razorpay credentials or live provider API calls are
+included in CI. The Compose worker uses an explicit opt-in profile so payment
+dispatch is not enabled by the default stack. See the provider and deployment
+sections in docs/GHOSTCAP_ACTION_AUTHORIZATION_V1.md and deploy/compose/README.md.
 
 
 ### Razorpay normal-refund adapter
