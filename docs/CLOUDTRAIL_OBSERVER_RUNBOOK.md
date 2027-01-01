@@ -33,6 +33,38 @@ Official references:
 For an ongoing record, data events, or records beyond 90 days, configure and independently validate a CloudTrail trail or event data store. The per-call Event History adapter still does not establish run-wide completeness. A separate, bounded signed-digest verifier is now available for validating delivered log-file integrity; it does not turn the absence of a matching event into proof that no effect occurred.
 
 
+## Trace-bound observer-ledger closure
+
+The adapter exposes a deliberately narrower close operation through:
+
+~~~python
+from ghostcap_v06.cloudtrail_store import canonical_sha256
+
+trace = recorder.to_list()
+closed = observer.finalize_run(
+    run_id=run_id,
+    trace_sha256=canonical_sha256(trace),
+    trace=trace,
+)
+~~~
+
+The trace must be the exact sealed trace whose digest is supplied. For every tool call whose name is present in the observer's trusted `tool_bindings`, the adapter:
+1. requires exactly one matching tool result in the trace;
+2. reconstructs the normalized call/result records and compares their canonical hashes with the durable observer checkpoint;
+3. requires the checkpoint to be completed with a positive CloudTrail effect;
+4. re-reads and verifies the event/call Object Lock claims;
+5. atomically prepares a SQLite run-close fence that blocks further calls for that run;
+6. writes a third S3 Object Lock COMPLIANCE object containing the trace-bound close receipt and exact call-ledger snapshot; and
+7. persists and reads back the immutable run-close proof.
+
+On success, the result is `observer_ledger_closed`, not a generic source-system `finalized` or run PASS. The signed receipt states that coverage is complete **only for the registered CloudTrail-bound calls present in the supplied sealed trace**. The receipt includes the exact trace digest and normalized call-manifest digest. The consumer must still validate the signed receipt against the same sealed trace and trusted observer key.
+
+This close is currently supported only by `SQLiteCloudTrailEvidenceStore`, whose `BEGIN IMMEDIATE` transaction serializes run close against checkpoint creation. With `DynamoDBCloudTrailEvidenceStore`, finalization remains UNKNOWN until a conditional multi-item transaction can atomically fence call admission and close the run across hosts.
+
+**Assurance boundary:** this is an observer-ledger closure, not a CloudTrail source-side run watermark. It does not establish that all AWS effects were captured, that all delayed or backfill events have arrived, or that an absent event did not occur. `supports_run_finalization` remains false, `cloudtrail_event_completeness` remains `not_established`, and negative-effect assertions remain unsupported. The separate digest-chain validator proves integrity of digest-referenced delivered log files only; it is not a source-side finalization fence.
+
+A run with pending/anchoring calls, a missing result, a trace/checkpoint mismatch, a tampered per-call claim, or a conflicting S3 close object remains UNKNOWN. If the run-close S3 write is interrupted, the durable SQLite close intent fences further calls and an identical retry resumes the same immutable claim.
+
 ## Bounded CloudTrail signed digest-chain integrity validation
 
 The optional `CloudTrailDigestChainValidator` validates the AWS-signed digest chain for one configured, non-organization, single-Region trail. It verifies the current digest's RSA signature, walks the previous-digest hash/signature links back to the requested delivery-time interval, and fetches every referenced log file to verify its SHA-256 hash over the uncompressed content. It checks the configured trail's logging status and basic management-event selectors before accepting the chain.
