@@ -89,7 +89,7 @@ class RazorpayRefundWebhookHandler:
         self,
         *,
         database_path: str,
-        webhook_secret: str | bytes,
+        webhook_secret: str | bytes | tuple[str | bytes, ...] | list[str | bytes],
         max_body_bytes: int = _MAX_WEBHOOK_BYTES,
     ) -> None:
         if type(database_path) is not str or not database_path:
