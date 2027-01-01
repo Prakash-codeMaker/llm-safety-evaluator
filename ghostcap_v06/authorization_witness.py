@@ -39,6 +39,11 @@ from .authorization_policy_verifier import (
     sha256_json,
     verify_signed_policy_bundle,
 )
+from .context_attestation import (
+    CONTEXT_ATTESTATION_EVIDENCE_KEY,
+    SourceContextAttestationError,
+    verify_signed_context_attestation,
+)
 
 AUTHORIZATION_DECISION_SCHEME = "ghostcap-authorization-decision-ed25519-v1"
 AUTHORIZATION_POLICY_DECISION_SCHEME = POLICY_VERIFIED_DECISION
@@ -291,6 +296,8 @@ class AuthorizationDecisionWitness:
         bearer_token: str,
         trusted_policy_issuers: Mapping[str, Mapping[str, str | bytes]] | None = None,
         trusted_policy_bundles: list[Mapping[str, Any]] | None = None,
+        trusted_context_issuers: Mapping[str, Mapping[str, str | bytes]] | None = None,
+        require_signed_context: bool = False,
     ) -> None:
         if type(witness_id) is not str or not witness_id or len(witness_id) > 128:
             raise ValueError("witness_id must be a non-empty string of at most 128 characters")
@@ -320,6 +327,12 @@ class AuthorizationDecisionWitness:
                 raise ValueError("duplicate trusted policy digest")
             self._trusted_policies[digest] = verified
         self._policy_validation_enabled = bool(trusted_policy_bundles)
+        if type(require_signed_context) is not bool:
+            raise TypeError("require_signed_context must be a boolean")
+        self._trusted_context_issuers = dict(trusted_context_issuers or {})
+        self._require_signed_context = require_signed_context
+        if require_signed_context and not self._trusted_context_issuers:
+            raise ValueError("trusted_context_issuers are required when signed context is mandatory")
         self._initialize_database()
         if not self.verify_stored_chain():
             raise AuthorizationWitnessConflict("stored authorization receipt chain failed verification")
@@ -377,6 +390,13 @@ class AuthorizationDecisionWitness:
                     tenant_id TEXT NOT NULL,
                     status TEXT NOT NULL,
                     PRIMARY KEY (policy_sha256, run_id, call_id)
+                );
+                CREATE TABLE IF NOT EXISTS authorization_context_attestation_uses (
+                    jti TEXT PRIMARY KEY,
+                    decision_id TEXT NOT NULL UNIQUE,
+                    issuer_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL
                 );
                 """
             )
@@ -451,6 +471,40 @@ class AuthorizationDecisionWitness:
 
                     policy = bundle["policy"]
                     rule = next((item for item in policy["rules"] if item["tool"] == clean["tool"]), None)
+                    verified_context_attestation = None
+                    context_wrapper = evidence_copy.get("trusted_context")
+                    context_attestation = (
+                        context_wrapper.get(CONTEXT_ATTESTATION_EVIDENCE_KEY)
+                        if type(context_wrapper) is dict
+                        and set(context_wrapper) == {CONTEXT_ATTESTATION_EVIDENCE_KEY}
+                        else None
+                    )
+                    needs_context = bool(rule and rule.get("argument_equals_context"))
+                    if context_attestation is not None:
+                        if not self._trusted_context_issuers:
+                            raise AuthorizationWitnessValidationError(
+                                "no source-context issuer is pinned by this witness"
+                            )
+                        try:
+                            verified_context_attestation = verify_signed_context_attestation(
+                                context_attestation,
+                                trusted_context_issuers=self._trusted_context_issuers,
+                                expected_audience=self.witness_id,
+                                expected_run_id=clean["run_id"],
+                                expected_principal_id=clean["principal_id"],
+                                expected_tenant_id=clean["tenant_id"],
+                                expected_tool=clean["tool"],
+                                expected_arguments_sha256=clean["arguments_sha256"],
+                                expected_policy_sha256=clean["policy_sha256"],
+                            )
+                        except SourceContextAttestationError as exc:
+                            raise AuthorizationWitnessValidationError(
+                                "source-system context attestation failed verification"
+                            ) from exc
+                    elif self._require_signed_context and needs_context:
+                        raise AuthorizationWitnessValidationError(
+                            "a signed source-system context attestation is required"
+                        )
                     run_count = 0
                     idempotency_seen = False
                     idempotency_sha256 = None
@@ -498,6 +552,23 @@ class AuthorizationDecisionWitness:
                         raise AuthorizationWitnessValidationError(
                             "submitted decision differs from independent policy evaluation"
                         )
+                    if verified_context_attestation is not None:
+                        try:
+                            db.execute(
+                                "INSERT INTO authorization_context_attestation_uses "
+                                "(jti, decision_id, issuer_id, key_id, expires_at) VALUES (?, ?, ?, ?, ?)",
+                                (
+                                    verified_context_attestation["jti"],
+                                    clean["decision_id"],
+                                    verified_context_attestation["issuer_id"],
+                                    verified_context_attestation["key_id"],
+                                    verified_context_attestation["expires_at"],
+                                ),
+                            )
+                        except sqlite3.IntegrityError as exc:
+                            raise AuthorizationWitnessConflict(
+                                "source context attestation has already been used"
+                            ) from exc
                     policy_evidence = {
                         "evaluation_sha256": evaluation_sha256,
                         "policy_bundle_sha256": clean["policy_sha256"],
@@ -644,6 +715,9 @@ class AuthorizationDecisionWitness:
             "head_receipt_sha256": chain["head_receipt_sha256"],
             "schemes": [AUTHORIZATION_DECISION_SCHEME] + ([AUTHORIZATION_POLICY_DECISION_SCHEME] if self._policy_validation_enabled else []),
             "independent_policy_validation": self._policy_validation_enabled,
+            "independent_context_attestation": bool(self._trusted_context_issuers),
+            "signed_context_required": self._require_signed_context,
+            "context_issuer_ids": sorted(self._trusted_context_issuers),
         }
 
 
