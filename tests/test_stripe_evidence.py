@@ -23,7 +23,7 @@ from ghostcap_v06.stripe_evidence import (
     StripeWebhookSignatureError,
     verify_stripe_webhook,
 )
-from ghostcap_v06.stripe_store import SQLiteStripeEvidenceStore
+from ghostcap_v06.stripe_store import SQLiteStripeEvidenceStore, StripeStoreError
 
 
 WEBHOOK_SECRET = "whsec_test_endpoint_secret"
@@ -343,32 +343,35 @@ class StripeRefundObserverTests(unittest.TestCase):
         self.ingest()
         first = self.complete()
         self.assertEqual(first["status"], "verified_succeeded")
+
         other_run = "run-456"
         other_call = "call-456"
-        self.adapter.begin_run(run_id=other_run)
-        args = copy.deepcopy(self.arguments)
-        args["ghostcap_idempotency_key"] = "different-idempotency"
-        args["metadata"] = {
-            "ghostcap_run_id": other_run,
-            "ghostcap_call_id": other_call,
-            "ghostcap_idempotency_key": "different-idempotency",
-        }
-        other_checkpoint = self.adapter.begin_call(
+        self.store.create_or_get_run(other_run)
+        other_checkpoint = self.store.create_or_get_checkpoint(
+            checkpoint_id="checkpoint-other",
             run_id=other_run,
             call_id=other_call,
             tool="stripe.refunds.create",
-            arguments=args,
+            arguments={"payment_intent": PAYMENT_INTENT_ID},
+            expected={
+                "run_id": other_run,
+                "call_id": other_call,
+                "payment_intent_id": PAYMENT_INTENT_ID,
+                "amount": 1250,
+                "currency": "usd",
+                "idempotency_key": "different-idempotency",
+                "livemode": False,
+            },
+            state_before={},
         )
-        with self.assertRaisesRegex(StripeEvidenceError, "no verified Stripe refund webhook"):
-            self.adapter.complete_call(
+        with self.assertRaisesRegex(StripeStoreError, "already been bound"):
+            self.store.complete_checkpoint(
                 checkpoint_id=other_checkpoint["checkpoint_id"],
-                call_event={
-                    "call_id": other_call,
-                    "tool": "stripe.refunds.create",
-                    "arguments": args,
-                    "state_before": other_checkpoint["state_before"],
-                },
-                result_event=self.result_event,
+                event_id=EVENT_ID,
+                call_event_sha256="a" * 64,
+                result_event_sha256="b" * 64,
+                receipt={},
+                result={},
             )
 
     def test_capabilities_declare_per_call_replay_protection_but_not_run_completeness(self):
