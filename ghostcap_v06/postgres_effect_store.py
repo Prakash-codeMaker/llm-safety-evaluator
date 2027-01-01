@@ -12,7 +12,6 @@ import copy
 import hashlib
 import json
 import re
-import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
@@ -512,14 +511,15 @@ class PostgresTransactionalEffectStore:
                     copy.deepcopy(result),
                 )
                 effects_value = _json_value(observed, "effect observations")
-                if type(effects_value) is not list or any(
+                if type(effects_value) is not list or not effects_value or any(
                     type(item) is not dict
                     or type(item.get("path")) is not str
                     or not item["path"]
                     for item in effects_value
                 ):
-                    raise ValueError("effect_observer must return a list of effect objects with non-empty paths")
-                recorded_at = int(time.time())
+                    raise ValueError("effect_observer must return at least one effect object with a non-empty path")
+                cursor.execute("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+                recorded_at = int(cursor.fetchone()[0])
                 body = _receipt_body(
                     issuer_id=self.issuer_id,
                     key_id=self.key_id,
@@ -555,7 +555,7 @@ class PostgresTransactionalEffectStore:
                         result_json = %s::jsonb,
                         effects_json = %s::jsonb,
                         receipt_json = %s::jsonb,
-                        recorded_at = clock_timestamp()
+                        recorded_at = to_timestamp(%s)
                     WHERE tenant_id = %s AND run_id = %s AND call_id = %s
                       AND status = 'PENDING'
                     """,
@@ -563,6 +563,7 @@ class PostgresTransactionalEffectStore:
                         canonical_json(result).decode("utf-8"),
                         canonical_json(effects_value).decode("utf-8"),
                         canonical_json(receipt).decode("utf-8"),
+                        recorded_at,
                         identity.tenant_id, identity.run_id, call_id,
                     ),
                 )
