@@ -681,6 +681,102 @@ the local gateway, client URL/pin setup, and production rollout requirements.
 Tests validate the YAML topology and the runnable reference app; they do not
 launch Docker or certify a production host.
 
+## KMS-backed Ed25519 receipt signing
+
+ghostcap_v06/signing.py defines a small Ed25519Signer interface and two
+implementations: LocalEd25519Signer for local development/test custody and
+AwsKmsEd25519Signer for private-key operations inside AWS KMS. The SQLite and
+PostgreSQL effect stores and the authorization witness accept either a local
+PEM key or an injected signer, but reject ambiguous configuration where both
+or neither are supplied. A remote signer's key ID must exactly match the
+receipt key_id, and the returned KMS signature is locally verified against the
+pinned KMS public key before it is returned to the receipt writer.
+
+The AWS implementation accepts only an immutable KMS key ARN (not an alias),
+validates KeySpec ECC_NIST_EDWARDS25519, KeyUsage SIGN_VERIFY and the
+ED25519_SHA_512 signing algorithm, and calls Sign with MessageType RAW. It
+uses boto3's default credential chain so AWS workload roles can authorize
+kms:GetPublicKey and kms:Sign without static access keys in the application
+configuration. The optional package extra is ghostcap-eval[aws-kms].
+
+The KMS RAW signing API accepts messages up to 4096 bytes. The adapter enforces
+this limit before making a KMS request and does not silently pre-hash or
+change receipt signature semantics. GHOSTCAP receipts currently sign canonical
+JSON envelopes; oversized envelopes must be reduced or a separately versioned
+and independently verified signature scheme must be designed. Do not raise
+the limit or switch to ED25519_PH_SHA_512 without updating the verifier,
+schema and compatibility tests as a single reviewed change.
+
+KMS setup checklist:
+1. Create an asymmetric KMS key with key spec ECC_NIST_EDWARDS25519 and
+   key usage SIGN_VERIFY. Pin the full key ARN in deployment configuration.
+2. Grant only the service workload role kms:GetPublicKey and kms:Sign on that
+   exact key ARN. Do not embed AWS access keys or KMS credentials in source,
+   .env files or container images.
+3. Install the aws-kms extra and configure AWS workload identity/default
+   credential-chain access in the witness/effect-service task or pod.
+4. Set the receipt key_id to the exact KMS key ARN. Publish the KMS public key
+   to the independent verifier pin set through an authenticated change process.
+5. On key replacement, deploy the new key ARN and public key pin, preserve old
+   public keys for verification of existing receipts, then retire the old key
+   only after the signed-data retention period and revocation procedure permit.
+
+The witness CLI supports GHOSTCAP_AUTH_WITNESS_KMS_KEY_ARN (or --kms-key-arn)
+and requires GHOSTCAP_AUTH_WITNESS_KEY_ID to equal the exact ARN. The reference
+effect app supports GHOSTCAP_EFFECT_KMS_KEY_ARN and likewise requires
+GHOSTCAP_EFFECT_KEY_ID to equal the ARN. The Compose stack retains its
+file-backed PEM path as the local/reference default; a production KMS deployment
+must remove the corresponding private-key file mount and supply the task/pod
+workload role instead. The KMS mock integration tests verify the actual
+sign/verify protocol and plug the signer into both the witness and SQLite
+receipt store; they do not call an AWS account.
+
+## External-provider transactional outbox and reconciliation
+
+ghostcap_v06/external_effects.py adds an operator-migrated
+ghostcap_external_effect_outbox table and a provider-neutral adapter protocol.
+Call enqueue_external_effect from the trusted execute callback using the
+current SQLiteEffectTransaction. The row is committed or rolled back in the
+same SQLite transaction as the local business mutation and effect receipt.
+The raw caller idempotency key is stored only as SHA-256; the generated
+outbox_id is the stable provider idempotency key used on every submission and
+reconciliation attempt.
+
+The dispatcher is intentionally separate from the local business transaction.
+ExternalEffectWorker.dispatch_batch claims PENDING work, performs provider I/O
+outside the SQLite transaction, and writes the provider outcome back to the
+outbox. Provider adapters must implement execute and
+lookup_by_idempotency_key and must honor provider-native idempotency. The
+worker distinguishes:
+- A successful provider result: mark SUCCEEDED with the provider reference and
+  bounded response evidence.
+- A ProviderRetryableError that explicitly means the provider did not accept
+  the request: return to PENDING with the same outbox_id/provider key.
+- A ProviderPermanentError that explicitly means no effect occurred: mark
+  FAILED for operator review.
+- A timeout, generic exception or malformed response whose effect status is
+  unknown: move to NEEDS_RECONCILIATION; do not blindly resubmit.
+
+ExternalEffectWorker.reconcile_batch uses the same provider idempotency key
+to query the provider. Only a confirmed NOT_FOUND moves back to PENDING; a
+confirmed SUCCEEDED marks the outbox complete; PENDING/UNKNOWN and lookup
+failures stay in NEEDS_RECONCILIATION. A worker lease can be reclaimed after
+expiry, but every repeat submission uses the same provider idempotency key.
+This design requires the provider to retain/query idempotency records for the
+relevant recovery window. A provider without idempotency and reliable lookup
+cannot safely be wired into this worker for non-idempotent financial actions.
+
+The library supplies no real Stripe/Razorpay/Adyen/etc. adapter because the
+target provider, account, operation semantics and credentials must be chosen
+by the operator. Provider responses and reconciliation semantics must be
+validated against that provider's official API contract. Outbox payloads may
+contain business data: store only the minimum fields needed for dispatch,
+protect the SQLite volume and backups, apply retention controls, and never put
+secrets, full card data or authentication tokens into outbox payloads. The
+worker is one-shot and returns counts; an operator must schedule it, monitor
+stale leases/NEEDS_RECONCILIATION, and define human escalation for unresolved
+provider states.
+
 ## MCP server action enforcement adapter
 
 The optional MCP Python SDK v2 integration is in
