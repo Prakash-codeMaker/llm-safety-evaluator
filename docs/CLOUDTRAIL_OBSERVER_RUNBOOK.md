@@ -64,6 +64,8 @@ This close is supported by both `SQLiteCloudTrailEvidenceStore` and `DynamoDBClo
 
 The shared DynamoDB close requires the table's `Query` operation and `ConditionCheckItem`, `PutItem`, `UpdateItem`, and `GetItem` IAM permissions. The Terraform module grants `dynamodb:Query` and `dynamodb:ConditionCheckItem` in addition to the existing checkpoint permissions. The adapter declares the independent `supports_observer_ledger_closure` capability when the selected store exposes the atomic close primitive. It deliberately continues to declare `supports_run_finalization = false`.
 
+The DynamoDB close record is preflight-bounded to 350,000 serialized JSON bytes before the active-to-closing transaction. Oversized run snapshots are rejected before fencing so the backend does not strand a run in `closing` when its durable close item cannot fit DynamoDB's item limit.
+
 **Assurance boundary:** this is an observer-ledger closure, not a CloudTrail source-side run watermark. It does not establish that all AWS effects were captured, that all delayed or backfill events have arrived, or that an absent event did not occur. `supports_run_finalization` remains false, `cloudtrail_event_completeness` remains `not_established`, and negative-effect assertions remain unsupported. The separate digest-chain validator proves integrity of digest-referenced delivered log files only; it is not a source-side finalization fence.
 
 A run with pending/anchoring calls, a missing result, a trace/checkpoint mismatch, a tampered per-call claim, or a conflicting S3 close object remains UNKNOWN. If the run-close S3 write is interrupted, the durable SQLite close intent or DynamoDB `closing` state fences further call admissions and an identical retry resumes the same immutable claim.
