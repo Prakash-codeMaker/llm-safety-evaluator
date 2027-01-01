@@ -427,7 +427,7 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
         self.store.create_or_get_run(race_run)
         args = [(self.path, worker_id, race_run, race_call) for worker_id in range(6)]
         results = self.run_processes(_process_create_same_checkpoint, args)
-        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 6)
+        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 6, repr(results))
         checkpoint_ids = {item[1] for item in results}
         self.assertEqual(len(checkpoint_ids), 1)
         self.assertIsNotNone(self.store.get_checkpoint_for_call(race_run, race_call))
