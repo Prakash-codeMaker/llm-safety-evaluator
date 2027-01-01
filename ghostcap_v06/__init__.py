@@ -124,3 +124,10 @@ __all__.extend([
     "SQLiteEffectServiceUnavailable",
     "create_sqlite_effect_service_app",
 ])
+
+from .oidc_identity import OIDCAuthenticationError, OIDCIdentityResolver
+
+__all__.extend([
+    "OIDCAuthenticationError",
+    "OIDCIdentityResolver",
+])
