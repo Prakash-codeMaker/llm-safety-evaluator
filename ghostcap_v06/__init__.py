@@ -71,8 +71,6 @@ __all__ = [
     "CloudTrailEvidenceError",
     "CloudTrailDigestChainValidator",
     "CloudTrailDigestValidationError",
-    "CloudTrailDigestChainValidator",
-    "CloudTrailDigestValidationError",
     "CloudTrailAnchorConflict",
     "CloudTrailAnchorError",
     "S3ObjectLockCloudTrailAnchor",
