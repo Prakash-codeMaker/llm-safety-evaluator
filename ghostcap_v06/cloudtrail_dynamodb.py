@@ -547,11 +547,6 @@ class DynamoDBCloudTrailEvidenceStore:
                         "DynamoDB call admission was not durably read back"
                     )
                 admitted = latest_admitted
-        elif run_status == "closed":
-            raise CloudTrailStoreError(
-                "CloudTrail run is closed; a missing checkpoint cannot be admitted retroactively"
-            )
-
         try:
             self.table.put_item(
                 Item=checkpoint,
