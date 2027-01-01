@@ -20,6 +20,7 @@ on:
       - "tests/test_cloudtrail_adversarial_local.py"
       - "tests/test_aws_staging_verifier.py"
       - "tests/test_aws_staging_iam_contract.py"
+      - "tests/test_aws_staging_preflight.py"
       - "tests/test_cloudtrail_digest.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
@@ -41,6 +42,7 @@ on:
       - "tests/test_cloudtrail_adversarial_local.py"
       - "tests/test_aws_staging_verifier.py"
       - "tests/test_aws_staging_iam_contract.py"
+      - "tests/test_aws_staging_preflight.py"
       - "infra/cloudtrail-anchor/**"
       - "pyproject.toml"
       - "requirements-test.txt"
@@ -98,6 +100,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_aws_staging_verifier.py" -v
       - name: Check read-only verifier and Terraform IAM contract
         run: python -m unittest discover -s tests -p "test_aws_staging_iam_contract.py" -v
+      - name: Guard staging against IAM inline policy collisions
+        run: |
+          bash -n infra/cloudtrail-anchor/scripts/staging-preflight.sh
+          python -m unittest discover -s tests -p "test_aws_staging_preflight.py" -v
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
       - name: Run OpenInference and OTLP import tests
