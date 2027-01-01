@@ -61,7 +61,7 @@ variable "cloudtrail_digest_source" {
   default = null
 
   validation {
-    condition = var.cloudtrail_digest_source == null || (
+    condition = var.cloudtrail_digest_source == null ? true : (
       can(regex("^[0-9]{12}$", var.cloudtrail_digest_source.account_id)) &&
       can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", var.cloudtrail_digest_source.region)) &&
       can(regex(
@@ -72,8 +72,7 @@ variable "cloudtrail_digest_source" {
       !startswith(var.cloudtrail_digest_source.object_prefix, "/") &&
       !strcontains(var.cloudtrail_digest_source.object_prefix, "..") &&
       (
-        var.cloudtrail_digest_source.kms_key_arn == null ||
-        can(regex(
+        var.cloudtrail_digest_source.kms_key_arn == null ? true : can(regex(
           "^arn:[^:]+:kms:${var.cloudtrail_digest_source.region}:${var.cloudtrail_digest_source.account_id}:key/[A-Fa-f0-9-]+$",
           var.cloudtrail_digest_source.kms_key_arn
         ))
