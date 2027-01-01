@@ -1,9 +1,10 @@
 """Separate-process, durable witness for GHOSTCAP authorization decisions.
 
-The witness stores and signs the decision submitted by the policy engine. It
-provides independent key custody, durable append-only sequencing, and a
-hash-linked receipt journal. It does NOT independently re-evaluate policy or
-authenticate the principal; those remain explicit upstream trust boundaries.
+The witness provides independent key custody, durable append-only sequencing,
+and a hash-linked receipt journal. When separately signed policy bundles are
+pinned at startup, it independently re-evaluates action decisions against the
+policy and evidence envelope before issuing a policy-verified receipt. Context
+truth and principal authentication remain upstream trust boundaries.
 """
 from __future__ import annotations
 
@@ -565,6 +566,8 @@ class AuthorizationDecisionWitness:
                 raise
 
     def record_decision_with_evidence(self, decision: Mapping[str, Any], evidence: Mapping[str, Any]) -> dict[str, Any]:
+        if not self._policy_validation_enabled:
+            return self.record_decision(decision)
         return self.record_decision(decision, evidence=evidence)
 
     def get_receipt(self, decision_id: str) -> dict[str, Any] | None:
@@ -656,6 +659,7 @@ class AuthorizationWitnessClient:
         expected_witness_id: str,
         expected_key_id: str,
         timeout: float = 5.0,
+        require_policy_validation: bool = False,
     ) -> None:
         parsed = urllib.parse.urlparse(base_url)
         if parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username or parsed.password:
@@ -678,6 +682,9 @@ class AuthorizationWitnessClient:
         self.trusted_public_key = trusted_public_key
         self.expected_witness_id = expected_witness_id
         self.expected_key_id = expected_key_id
+        if type(require_policy_validation) is not bool:
+            raise TypeError("require_policy_validation must be a boolean")
+        self.require_policy_validation = require_policy_validation
         self.timeout = float(timeout)
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -730,6 +737,8 @@ class AuthorizationWitnessClient:
         evidence: Mapping[str, Any],
     ) -> dict[str, Any]:
         clean = validate_decision(dict(decision))
+        if not self.require_policy_validation:
+            return self.record_decision(decision)
         evidence_copy = deepcopy(dict(evidence))
         result = self._request(
             "POST",
