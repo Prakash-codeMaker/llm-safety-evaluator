@@ -499,6 +499,9 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             key_id="live-postgres-effect-key-1",
             private_key_pem=self.private_pem,
             authorization_verifier=lambda _decision: False,
+            connect_factory=lambda _dsn: self.fail(
+                "witness verification must fail before opening the system-of-record database"
+            ),
         )
         with self.assertRaises(PermissionError):
             rejecting_store.execute_once(
@@ -548,11 +551,16 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             state_snapshot=self._effect_state_snapshot,
             effect_observer=self._effect_observer,
         )
+        retry_identity = PostgresEffectIdentity(
+            run_id="effect-business-key-retry-run-" + uuid.uuid4().hex,
+            principal_id=identity.principal_id,
+            tenant_id=identity.tenant_id,
+        )
         second_authorization = self._effect_authorization(
-            identity, second_call, "issue_refund", arguments
+            retry_identity, second_call, "issue_refund", arguments
         )
         replay = store.execute_once(
-            identity=identity,
+            identity=retry_identity,
             call_id=second_call,
             tool="issue_refund",
             idempotency_key=arguments["idempotency_key"],
