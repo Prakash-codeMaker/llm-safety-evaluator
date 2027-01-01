@@ -8,8 +8,19 @@ items and does not prove that S3 claim writes/retention read-back succeed.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from typing import Any
+
+
+_IAM_ROLE_ARN = re.compile(
+    r"^arn:(?P<partition>aws(?:-[a-z0-9-]+)?):iam::"
+    r"(?P<account>[0-9]{12}):role/(?P<path>[A-Za-z0-9+=,.@_/-]+)$"
+)
+_ASSUMED_ROLE_ARN = re.compile(
+    r"^arn:(?P<partition>aws(?:-[a-z0-9-]+)?):sts::"
+    r"(?P<account>[0-9]{12}):assumed-role/(?P<role_name>[^/]+)/(?P<session>[^/]+)$"
+)
 
 
 def _check(condition: bool, message: str) -> None:
@@ -18,12 +29,36 @@ def _check(condition: bool, message: str) -> None:
     print(f"PASS {message}")
 
 
+def _expected_role_identity(observer_role_arn: str, expected_account_id: str) -> tuple[str, str]:
+    """Parse the full IAM role ARN and bind both its partition and account."""
+    if not isinstance(expected_account_id, str) or not re.fullmatch(r"[0-9]{12}", expected_account_id):
+        raise RuntimeError("expected account ID must be exactly 12 digits")
+    if not isinstance(observer_role_arn, str):
+        raise RuntimeError("observer role ARN must be a string")
+    match = _IAM_ROLE_ARN.fullmatch(observer_role_arn)
+    if match is None:
+        raise RuntimeError("observer role ARN must be a full IAM role ARN")
+    if match.group("account") != expected_account_id:
+        raise RuntimeError("observer role ARN account does not match the expected staging account")
+    role_name = match.group("path").rsplit("/", 1)[-1]
+    if not role_name:
+        raise RuntimeError("observer role ARN must include a role name")
+    return match.group("partition"), role_name
+
+
 def _bucket_region(s3: Any, bucket: str) -> str:
     value = s3.get_bucket_location(Bucket=bucket).get("LocationConstraint")
     return value or "us-east-1"
 
 
 def verify(args: argparse.Namespace) -> None:
+    expected_partition, expected_role_name = _expected_role_identity(
+        args.observer_role_arn,
+        args.expected_account_id,
+    )
+    if not 1 <= args.retention_days <= 36500:
+        raise RuntimeError("retention days must be between 1 and 36500")
+
     try:
         import boto3
     except ImportError as exc:  # pragma: no cover - depends on local extra installation
@@ -32,16 +67,25 @@ def verify(args: argparse.Namespace) -> None:
     session = boto3.Session(region_name=args.region)
     sts = session.client("sts")
     identity = sts.get_caller_identity()
-    expected_role_name = args.observer_role_arn.rsplit("/", 1)[-1]
-    expected_sts_fragment = f":sts::{args.expected_account_id}:assumed-role/{expected_role_name}/"
     _check(identity.get("Account") == args.expected_account_id, "caller account matches the expected staging account")
-    _check(expected_sts_fragment in identity.get("Arn", ""), "caller is an assumed session of the dedicated observer role")
+    assumed_role = _ASSUMED_ROLE_ARN.fullmatch(identity.get("Arn", ""))
+    _check(
+        assumed_role is not None
+        and assumed_role.group("partition") == expected_partition
+        and assumed_role.group("account") == args.expected_account_id
+        and assumed_role.group("role_name") == expected_role_name,
+        "caller is an assumed session of the exact dedicated observer role",
+    )
 
     cloudtrail = session.client("cloudtrail")
     # This is a real, read-only managed-service permission check. Event History
-    # may legitimately return zero or one rows in a quiet staging account.
+    # may legitimately return zero events in a quiet staging account. A missing
+    # Events field is not treated as an empty result because that is malformed.
     lookup = cloudtrail.lookup_events(MaxResults=1)
-    _check(isinstance(lookup.get("Events", []), list), "CloudTrail LookupEvents is authorized in the configured Region")
+    _check(
+        isinstance(lookup, dict) and "Events" in lookup and isinstance(lookup["Events"], list),
+        "CloudTrail LookupEvents is authorized and returned a valid Events list",
+    )
 
     s3 = session.client("s3")
     _check(_bucket_region(s3, args.bucket) == args.region, "anchor bucket is in the expected Region")
@@ -81,7 +125,7 @@ def verify(args: argparse.Namespace) -> None:
     pitr = backups.get("ContinuousBackupsDescription", {}).get("PointInTimeRecoveryDescription", {})
     _check(pitr.get("PointInTimeRecoveryStatus") == "ENABLED", "DynamoDB point-in-time recovery is enabled")
 
-    print("\nAWS staging read-only smoke check PASSED.")
+    print("\\nAWS staging read-only smoke check PASSED.")
     print("No S3 objects or DynamoDB items were written. Run the separate controlled anchor-write and multi-host contention tests before calling the AWS pilot complete.")
 
 
