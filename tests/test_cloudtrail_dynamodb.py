@@ -1,0 +1,446 @@
+"""Tests for the shared DynamoDB CloudTrail checkpoint and rate-limit backend."""
+from __future__ import annotations
+
+import copy
+import threading
+import unittest
+from decimal import Decimal
+from types import SimpleNamespace
+
+from ghostcap_v06.cloudtrail_anchor import S3ObjectLockCloudTrailAnchor
+from ghostcap_v06.cloudtrail_dynamodb import DynamoDBCloudTrailEvidenceStore
+from ghostcap_v06.cloudtrail_evidence import (
+    CloudTrailManagementEventObserverAdapter,
+    CloudTrailToolBinding,
+)
+from ghostcap_v06.cloudtrail_store import CloudTrailStoreError
+
+
+ACCOUNT = "123456789012"
+REGION = "us-east-1"
+RUN = "dynamodb-run"
+CALL = "dynamodb-call"
+EVENT = "dynamodb-event"
+
+
+class ConditionalCheckFailedException(Exception):
+    def __init__(self):
+        super().__init__("conditional check failed")
+        self.response = {"Error": {"Code": "ConditionalCheckFailedException"}}
+
+
+class FakeDynamoDBTable:
+    """Thread-safe in-memory subset of the boto3 DynamoDB Table resource."""
+
+    def __init__(self):
+        self.items = {}
+        self.lock = threading.RLock()
+        self.fail_checkpoint_update_once = False
+
+    @staticmethod
+    def _key(key):
+        return key["PK"], key["SK"]
+
+    def get_item(self, *, Key, ConsistentRead=False):
+        with self.lock:
+            item = self.items.get(self._key(Key))
+            return {"Item": copy.deepcopy(item)} if item is not None else {}
+
+    def put_item(self, *, Item, ConditionExpression=None):
+        with self.lock:
+            key = self._key(Item)
+            if ConditionExpression and key in self.items:
+                raise ConditionalCheckFailedException()
+            self.items[key] = copy.deepcopy(Item)
+            return {"ResponseMetadata": {"HTTPStatusCode": 200}}
+
+    def update_item(
+        self,
+        *,
+        Key,
+        UpdateExpression,
+        ExpressionAttributeValues,
+        ConditionExpression=None,
+        ExpressionAttributeNames=None,
+    ):
+        with self.lock:
+            key = self._key(Key)
+            item = self.items.get(key)
+            if "next_allowed_at" in UpdateExpression:
+                now = ExpressionAttributeValues[":now"]
+                next_slot = item.get("next_allowed_at") if item else None
+                if next_slot is not None and next_slot > now:
+                    raise ConditionalCheckFailedException()
+                if item is None:
+                    item = dict(Key)
+                    self.items[key] = item
+                item["next_allowed_at"] = ExpressionAttributeValues[":next"]
+                return {"Attributes": copy.deepcopy(item)}
+
+            if item is None:
+                raise ConditionalCheckFailedException()
+            names = ExpressionAttributeNames or {}
+            status_key = names.get("#status", "status")
+            if ":pending" in ExpressionAttributeValues:
+                if item.get(status_key) != ExpressionAttributeValues[":pending"]:
+                    raise ConditionalCheckFailedException()
+                if self.fail_checkpoint_update_once:
+                    self.fail_checkpoint_update_once = False
+                    raise RuntimeError("simulated failure after event reservation")
+                mapping = {
+                    "account_id": ":account",
+                    "region": ":region",
+                    "event_id": ":event",
+                    "event_sha256": ":event_hash",
+                    "request_id": ":request",
+                    "call_event_sha256": ":call_hash",
+                    "result_event_sha256": ":result_hash",
+                    "anchor_record_json": ":anchor",
+                    "receipt_json": ":receipt",
+                    "result_json": ":result",
+                }
+                for attribute, token in mapping.items():
+                    item[attribute] = ExpressionAttributeValues[token]
+                item[status_key] = ExpressionAttributeValues[":anchoring"]
+            else:
+                if item.get(status_key) != ExpressionAttributeValues[":anchoring"]:
+                    raise ConditionalCheckFailedException()
+                item[status_key] = ExpressionAttributeValues[":completed"]
+                item["anchor_proof_json"] = ExpressionAttributeValues[":proof"]
+                item["result_json"] = ExpressionAttributeValues[":result"]
+                item["completed_at"] = ExpressionAttributeValues[":completed_at"]
+            return {"Attributes": copy.deepcopy(item)}
+
+    def scan(self, *, FilterExpression, ExpressionAttributeNames, ExpressionAttributeValues,
+             ProjectionExpression, ConsistentRead=False, ExclusiveStartKey=None):
+        with self.lock:
+            status_key = ExpressionAttributeNames["#status"]
+            target = ExpressionAttributeValues[":anchoring"]
+            count = sum(1 for item in self.items.values() if item.get(status_key) == target)
+            return {"Count": count}
+
+
+class FakeClock:
+    def __init__(self, start=1_800_000_000.0):
+        self.value = start
+        self.lock = threading.Lock()
+
+    def now(self):
+        with self.lock:
+            return self.value
+
+    def sleep(self, seconds):
+        with self.lock:
+            self.value += seconds
+
+
+def make_claim(**updates):
+    record = {
+        "account_id": ACCOUNT,
+        "region": REGION,
+        "event_id": EVENT,
+        "event_sha256": "1" * 64,
+        "request_id": "request-1",
+        "run_id": RUN,
+        "call_id": CALL,
+        "tool": "iam.create_role",
+        "call_event_sha256": "2" * 64,
+        "result_event_sha256": "3" * 64,
+        "receipt": {"scheme": "test", "signature": "receipt"},
+        "result": {"status": "verified_effect"},
+    }
+    record.update(updates)
+    return record
+
+
+class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.table = FakeDynamoDBTable()
+        self.store = DynamoDBCloudTrailEvidenceStore(self.table)
+        self.binding = {
+            "tool": "iam.create_role",
+            "event_source": "iam.amazonaws.com",
+            "event_name": "CreateRole",
+            "resource_type": "Role",
+            "resource_argument": "RoleName",
+            "account_id": ACCOUNT,
+            "region": REGION,
+            "principal_arn": "arn:aws:iam::123456789012:role/observer",
+        }
+        self.arguments = {"RoleName": "test-role"}
+        self.state_before = {"cloudtrail": {"query_start_time": "2027-01-01T00:00:00+00:00"}}
+        self.store.create_or_get_run(RUN)
+        self.checkpoint = self.make_checkpoint()
+
+    def make_checkpoint(self, *, run_id=RUN, call_id=CALL, checkpoint_id="checkpoint-1"):
+        return self.store.create_or_get_checkpoint(
+            checkpoint_id=checkpoint_id,
+            run_id=run_id,
+            call_id=call_id,
+            tool="iam.create_role",
+            arguments=self.arguments,
+            binding=self.binding,
+            resource_name="test-role",
+            resource_arn=None,
+            query_start_time="2027-01-01T00:00:00+00:00",
+            state_before=self.state_before,
+        )
+
+    def make_prepared_claim(self, checkpoint_id="checkpoint-1", **updates):
+        record = make_claim(**updates)
+        return self.store.prepare_anchor_claim(
+            checkpoint_id=checkpoint_id,
+            account_id=record["account_id"],
+            region=record["region"],
+            event_id=record["event_id"],
+            event_sha256=record["event_sha256"],
+            request_id=record["request_id"],
+            call_event_sha256=record["call_event_sha256"],
+            result_event_sha256=record["result_event_sha256"],
+            anchor_record=record,
+            receipt=record["receipt"],
+            result=record["result"],
+        )
+
+    def test_new_run_and_idempotent_run_reopen(self):
+        self.assertFalse(self.store.create_or_get_run("new-run"))
+        self.assertTrue(self.store.create_or_get_run("new-run"))
+        self.assertTrue(self.store.has_run("new-run"))
+
+    def test_missing_run_rejects_checkpoint_creation(self):
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_checkpoint(run_id="not-open")
+
+    def test_checkpoint_survives_new_store_instance(self):
+        second = DynamoDBCloudTrailEvidenceStore(self.table)
+        restored = second.get_checkpoint_for_call(RUN, CALL)
+        self.assertEqual(restored["checkpoint_id"], "checkpoint-1")
+        self.assertEqual(restored["state_before"], self.state_before)
+        self.assertEqual(restored["status"], "pending")
+        self.assertEqual(second.get_checkpoint("checkpoint-1")["call_id"], CALL)
+
+    def test_same_call_checkpoint_retry_is_idempotent(self):
+        same = self.make_checkpoint(checkpoint_id="different-generated-id")
+        self.assertEqual(same["checkpoint_id"], "checkpoint-1")
+
+    def test_same_call_cannot_change_arguments_or_binding(self):
+        with self.assertRaises(CloudTrailStoreError):
+            self.store.create_or_get_checkpoint(
+                checkpoint_id="checkpoint-2",
+                run_id=RUN,
+                call_id=CALL,
+                tool="iam.create_role",
+                arguments={"RoleName": "changed"},
+                binding=self.binding,
+                resource_name="changed",
+                resource_arn=None,
+                query_start_time="2027-01-01T00:00:00+00:00",
+                state_before=self.state_before,
+            )
+
+    def test_checkpoint_id_cannot_be_rebound_to_another_call(self):
+        self.store.create_or_get_run("second-run")
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_checkpoint(run_id="second-run", call_id="other-call")
+
+    def test_anchor_claim_is_durable_and_idempotent(self):
+        prepared = self.make_prepared_claim()
+        self.assertEqual(prepared["status"], "anchoring")
+        second = DynamoDBCloudTrailEvidenceStore(self.table)
+        restored = second.get_checkpoint("checkpoint-1")
+        self.assertEqual(restored["anchor_record"], make_claim())
+        self.assertEqual(second.pending_anchor_count(), 1)
+        self.assertEqual(second.prepare_anchor_claim(
+            checkpoint_id="checkpoint-1",
+            account_id=ACCOUNT,
+            region=REGION,
+            event_id=EVENT,
+            event_sha256="1" * 64,
+            request_id="request-1",
+            call_event_sha256="2" * 64,
+            result_event_sha256="3" * 64,
+            anchor_record=make_claim(),
+            receipt=make_claim()["receipt"],
+            result=make_claim()["result"],
+        )["status"], "anchoring")
+
+    def test_event_claim_conflict_rejects_another_call(self):
+        self.make_prepared_claim()
+        self.store.create_or_get_run("other-run")
+        self.make_checkpoint(run_id="other-run", call_id="other-call", checkpoint_id="other-checkpoint")
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_prepared_claim(
+                checkpoint_id="other-checkpoint",
+                run_id="other-run",
+                call_id="other-call",
+            )
+
+    def test_identical_retry_recovers_after_event_claim_put_but_before_checkpoint_update(self):
+        self.table.fail_checkpoint_update_once = True
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_prepared_claim()
+        # The global event reservation exists even though the checkpoint was not
+        # advanced. A retry of the exact same record finishes the state update.
+        self.assertEqual(self.store.get_checkpoint("checkpoint-1")["status"], "pending")
+        self.assertEqual(self.make_prepared_claim()["status"], "anchoring")
+
+    def test_changed_prepared_claim_is_rejected(self):
+        self.make_prepared_claim()
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_prepared_claim(event_sha256="9" * 64)
+
+    def test_completion_is_idempotent_and_rejects_changed_proof(self):
+        self.make_prepared_claim()
+        proof = {"anchor_type": "s3_object_lock_compliance", "claim_sha256": "a" * 64}
+        result = {"status": "verified_effect", "external_anchor": proof}
+        completed = self.store.complete_checkpoint(
+            checkpoint_id="checkpoint-1",
+            anchor_proof=proof,
+            result=result,
+        )
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(self.store.pending_anchor_count(), 0)
+        self.assertEqual(
+            self.store.complete_checkpoint(
+                checkpoint_id="checkpoint-1",
+                anchor_proof=proof,
+                result=result,
+            )["result"],
+            result,
+        )
+        with self.assertRaises(CloudTrailStoreError):
+            self.store.complete_checkpoint(
+                checkpoint_id="checkpoint-1",
+                anchor_proof={"claim_sha256": "b" * 64},
+                result=result,
+            )
+
+    def test_competing_process_style_checkpoint_creators_share_one_call(self):
+        barrier = threading.Barrier(8)
+        results = []
+        errors = []
+        lock = threading.Lock()
+
+        def worker(index):
+            try:
+                barrier.wait(timeout=5)
+                result = self.make_checkpoint(checkpoint_id=f"candidate-{index}")
+                with lock:
+                    results.append(result["checkpoint_id"])
+            except BaseException as exc:
+                with lock:
+                    errors.append(exc)
+
+        workers = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        self.assertEqual(set(results), {"checkpoint-1"})
+
+    def test_competing_event_claims_allow_exactly_one_call(self):
+        self.store.create_or_get_run("other-run")
+        self.make_checkpoint(run_id="other-run", call_id="other-call", checkpoint_id="other-checkpoint")
+        barrier = threading.Barrier(2)
+        results = []
+        lock = threading.Lock()
+
+        def worker(checkpoint_id, run_id, call_id):
+            barrier.wait(timeout=5)
+            try:
+                self.make_prepared_claim(
+                    checkpoint_id=checkpoint_id,
+                    run_id=run_id,
+                    call_id=call_id,
+                )
+                status = "ok"
+            except CloudTrailStoreError:
+                status = "conflict"
+            with lock:
+                results.append(status)
+
+        workers = [
+            threading.Thread(target=worker, args=("checkpoint-1", RUN, CALL)),
+            threading.Thread(target=worker, args=("other-checkpoint", "other-run", "other-call")),
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertCountEqual(results, ["ok", "conflict"])
+
+    def test_rate_limit_reservations_are_shared_between_store_instances(self):
+        clock = FakeClock()
+        first = DynamoDBCloudTrailEvidenceStore(self.table, clock=clock.now, sleep=clock.sleep)
+        second = DynamoDBCloudTrailEvidenceStore(self.table, clock=clock.now, sleep=clock.sleep)
+        with first.lookup_rate_slot(
+            account_id=ACCOUNT, region=REGION, min_interval_seconds=0.5
+        ):
+            first_time = clock.now()
+        with second.lookup_rate_slot(
+            account_id=ACCOUNT, region=REGION, min_interval_seconds=0.5
+        ):
+            second_time = clock.now()
+        self.assertGreaterEqual(second_time - first_time, 0.5)
+
+    def test_pending_anchor_count_uses_table_state(self):
+        self.assertEqual(self.store.pending_anchor_count(), 0)
+        self.make_prepared_claim()
+        self.assertEqual(self.store.pending_anchor_count(), 1)
+
+
+class FakeCloudTrailClient:
+    meta = SimpleNamespace(region_name=REGION)
+
+    def lookup_events(self, **kwargs):
+        return {"Events": []}
+
+
+class FakeS3Client:
+    def put_object(self, **kwargs):
+        return {"VersionId": "version-1"}
+
+    def get_object(self, **kwargs):
+        raise AssertionError("the adapter-construction test must not access S3")
+
+
+class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
+    def test_cloudtrail_adapter_accepts_shared_dynamodb_backend(self):
+        table = FakeDynamoDBTable()
+        store = DynamoDBCloudTrailEvidenceStore(table)
+        anchor = S3ObjectLockCloudTrailAnchor(
+            FakeS3Client(),
+            bucket="ghostcap-test-anchor",
+            namespace="test",
+            retention_days=30,
+        )
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn="arn:aws:iam::123456789012:role/observer",
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient(),
+            tool_bindings={binding.tool: binding},
+            store=store,
+            anchor=anchor,
+            observer_id="observer",
+            key_id="key",
+            signer=lambda payload: b"signature",
+        )
+        capabilities = adapter.capabilities
+        self.assertIn("dynamodb_conditional_shared_checkpoint", capabilities.evidence_modes)
+        self.assertIn("dynamodb_distributed_account_region_rate_reservation", capabilities.evidence_modes)
+        self.assertIn("shared_dynamodb_checkpoint", capabilities.consistency_model)
+
+
+if __name__ == "__main__":
+    unittest.main()
