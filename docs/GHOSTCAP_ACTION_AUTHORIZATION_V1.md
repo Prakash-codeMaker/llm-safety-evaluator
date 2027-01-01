@@ -811,16 +811,21 @@ This design requires the provider to retain/query idempotency records for the
 relevant recovery window. A provider without idempotency and reliable lookup
 cannot safely be wired into this worker for non-idempotent financial actions.
 
-The library supplies no real Stripe/Razorpay/Adyen/etc. adapter because the
-target provider, account, operation semantics and credentials must be chosen
-by the operator. Provider responses and reconciliation semantics must be
-validated against that provider's official API contract. Outbox payloads may
-contain business data: store only the minimum fields needed for dispatch,
-protect the SQLite volume and backups, apply retention controls, and never put
-secrets, full card data or authentication tokens into outbox payloads. The
-worker is one-shot and returns counts; an operator must schedule it, monitor
-stale leases/NEEDS_RECONCILIATION, and define human escalation for unresolved
-provider states.
+GHOSTCAP includes a concrete Razorpay normal-refund adapter in
+ghostcap_v06/razorpay.py and a reference long-running dispatcher/reconciler in
+ghostcap_v06/deployment_worker.py. It does not include Stripe, Adyen or other
+provider adapters. The Razorpay adapter's HTTP contract is exercised with
+deterministic stubs only; no live Razorpay credentials or API calls are part
+of CI. A customer/operator must still validate the adapter against a Razorpay
+Test Mode account, confirm merchant-specific eligibility and limits, and
+complete a monitored staging review before enabling it against production
+funds. Outbox payloads may contain business data: store only the minimum
+fields needed for dispatch, protect the SQLite volume and backups, apply
+retention controls, and never put secrets, full card data or authentication
+tokens into outbox payloads. The reference Compose worker is disabled unless
+the `razorpay-worker` profile is explicitly selected. Operators must monitor
+stale leases and NEEDS_RECONCILIATION and define human escalation for
+unresolved provider states.
 
 ## MCP server action enforcement adapter
 
