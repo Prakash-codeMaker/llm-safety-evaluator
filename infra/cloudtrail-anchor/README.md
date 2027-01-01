@@ -24,6 +24,31 @@ The bucket policy grants the dedicated observer role the exact S3 actions needed
 
 The AWS CloudTrail lookup identity and the signing key should remain separate from the agent/tool caller. The Terraform-managed observer policy grants only the read-only cloudtrail:LookupEvents action; AWS requires Resource = "*" for this action because it has no resource type.
 
+## Optional source-trail digest verification permissions
+
+Set the optional `cloudtrail_digest_source` object in `terraform.tfvars` to enable the bounded signed-digest verifier. It identifies one non-organization, single-Region trail and its existing S3 log bucket. Terraform then adds only:
+- `cloudtrail:DescribeTrails` and `cloudtrail:ListPublicKeys` for the configured Region (these actions do not support resource-level scoping in the AWS Service Authorization Reference);
+- `cloudtrail:GetEventSelectors` and `cloudtrail:GetTrailStatus` on the exact configured trail ARN;
+- `s3:ListBucket` constrained to that trail's CloudTrail and CloudTrail-Digest prefixes;
+- `s3:GetObject` on those same two prefixes.
+
+An optional `kms_key_arn` adds `kms:Decrypt` scoped to that key and constrained to S3 use in the trail Region. The module does not create or modify the source trail or its source bucket. For cross-account source buckets, the bucket policy must also authorize the observer role. The observer needs no source-bucket write, delete, Object Lock bypass or trail-management permissions.
+
+Example:
+
+~~~hcl
+cloudtrail_digest_source = {
+  trail_arn     = "arn:aws:cloudtrail:us-east-1:123456789012:trail/ghostcap-staging-trail"
+  account_id    = "123456789012"
+  region        = "us-east-1"
+  bucket_arn    = "arn:aws:s3:::your-cloudtrail-source-bucket"
+  object_prefix = "audit"
+  # kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+}
+~~~
+
+The digest verifier only checks delivered-log integrity for a bounded delivery-time interval. It does not establish event completeness, finalization of a GHOSTCAP run or negative-effect proof. Backfill digest chains and advanced event selectors are currently unsupported and fail closed.
+
 ## Shared multi-host control plane
 
 The DynamoDB table is the shared checkpoint and rate-reservation backend for multi-host CloudTrail observers. It uses conditional writes for run/call checkpoints and event claims, plus conditional `UpdateItem` reservations for account/Region lookup slots. Its primary key schema is exactly `PK` (String) and `SK` (String).
