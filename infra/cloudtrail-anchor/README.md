@@ -4,7 +4,7 @@ This Terraform module provisions a dedicated general-purpose S3 bucket for the i
 
 It configures:
 - a DynamoDB on-demand shared control-plane table (PK/SK), point-in-time recovery, server-side encryption and deletion protection;
-- an inline IAM policy on the supplied observer role, scoped to that DynamoDB table for checkpoint and rate-slot operations;
+- an inline IAM policy on the supplied observer role, scoped to that DynamoDB table for checkpoint, rate-slot and transactional observer-ledger closure operations;
 - S3 versioning and Object Lock;
 - default COMPLIANCE retention;
 - public-access blocking and server-side encryption;
@@ -23,6 +23,8 @@ The S3 Object Lock anchor is intentionally difficult to reverse: COMPLIANCE-reta
 The bucket policy grants the dedicated observer role the exact S3 actions needed by the adapter. In particular, s3:GetObjectRetention is necessary because the adapter reads back and verifies the COMPLIANCE mode and retain-until date. Do not grant that role s3:DeleteObject, s3:DeleteObjectVersion, bucket administration or object-lock bypass permissions.
 
 The AWS CloudTrail lookup identity and the signing key should remain separate from the agent/tool caller. The Terraform-managed observer policy grants only the read-only cloudtrail:LookupEvents action; AWS requires Resource = "*" for this action because it has no resource type.
+
+The shared DynamoDB observer-ledger close uses strongly consistent `Query` and `TransactWriteItems`. The policy therefore includes `dynamodb:Query` and `dynamodb:ConditionCheckItem` alongside `GetItem`, `PutItem`, and `UpdateItem`. AWS authorizes transaction `Put`, `Update`, and `Get` actions through those underlying item permissions, and authorizes the transaction's `ConditionCheck` through `ConditionCheckItem`; there is no separate `TransactWriteItems` action to grant. See [AWS transaction IAM permissions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html).
 
 ## Optional source-trail digest verification permissions
 
