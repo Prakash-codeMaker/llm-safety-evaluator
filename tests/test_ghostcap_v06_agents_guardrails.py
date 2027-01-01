@@ -287,8 +287,9 @@ class OpenAIAgentsGuardrailTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("CASE-77", str(events[0]))
 
     async def test_handoff_callback_fails_closed_on_denial(self):
+        # Keep the policy structurally valid but omit an allow rule for this destination.
         guardrails = create_openai_agents_tool_guardrails(
-            ActionAuthorizationGate({"schema_version": "1.0", "policy_id": "deny-handoffs", "default_decision": "DENY", "rules": []}),
+            ActionAuthorizationGate(policy()),
             identity_resolver=lambda ctx: ctx.context,
         )
         callback = guardrails.handoff_authorization_callback("transfer_to_untrusted_agent")
