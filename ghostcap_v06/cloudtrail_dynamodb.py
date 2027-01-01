@@ -535,6 +535,12 @@ class DynamoDBCloudTrailEvidenceStore:
         }
         if resource_arn is not None:
             checkpoint["resource_arn"] = resource_arn
+        if len(canonical_json(checkpoint).encode("utf-8")) > 350_000:
+            raise CloudTrailStoreError(
+                "DynamoDB call checkpoint exceeds the bounded serialized item-size limit"
+            )
+        if run_status not in ("active", "closing"):
+            raise CloudTrailStoreError("DynamoDB run is not active or closing")
         try:
             self.table.put_item(
                 Item=checkpoint,
@@ -831,7 +837,6 @@ class DynamoDBCloudTrailEvidenceStore:
         expected_fence = {
             "close_trace_sha256": trace_sha256,
             "close_trace_call_manifest_sha256": trace_call_manifest_sha256,
-            "close_checkpoint_ids_json": ids_json,
         }
         run_status = run_item.get("status")
         if run_status == "active":
