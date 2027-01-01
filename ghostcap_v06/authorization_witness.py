@@ -866,6 +866,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_KEY_ID"))
     parser.add_argument("--host", default=os.getenv("GHOSTCAP_AUTH_WITNESS_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("GHOSTCAP_AUTH_WITNESS_PORT", "8790")))
+    parser.add_argument("--policy-bundle-file", type=Path, default=os.getenv("GHOSTCAP_AUTH_WITNESS_POLICY_BUNDLE_FILE"))
+    parser.add_argument("--policy-issuer-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_ID"))
+    parser.add_argument("--policy-issuer-key-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_KEY_ID"))
+    parser.add_argument("--policy-issuer-public-key-file", type=Path, default=os.getenv("GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_PUBLIC_KEY_FILE"))
     args = parser.parse_args(argv)
     token = os.getenv("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN")
     if args.private_key_file is None or args.witness_id is None or args.key_id is None:
@@ -876,12 +880,38 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("bind the witness to loopback and place it behind a TLS/mTLS reverse proxy")
     try:
         from uvicorn import run
+        policy_settings = (
+            args.policy_bundle_file,
+            args.policy_issuer_id,
+            args.policy_issuer_key_id,
+            args.policy_issuer_public_key_file,
+        )
+        if any(value is not None for value in policy_settings) and not all(value is not None for value in policy_settings):
+            parser.error("configure all four policy-bundle and issuer-pin settings together")
+        trusted_policy_bundles = None
+        trusted_policy_issuers = None
+        if all(value is not None for value in policy_settings):
+            if not args.policy_bundle_file.is_file() or args.policy_bundle_file.stat().st_size > 1024 * 1024:
+                parser.error("policy bundle file must exist and be at most 1 MiB")
+            if not args.policy_issuer_public_key_file.is_file() or args.policy_issuer_public_key_file.stat().st_size > 64 * 1024:
+                parser.error("policy issuer public-key file must exist and be at most 64 KiB")
+            try:
+                bundle_value = json.loads(args.policy_bundle_file.read_text(encoding="utf-8"))
+                issuer_public_key = args.policy_issuer_public_key_file.read_bytes()
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                parser.error(f"cannot load policy bundle or issuer public key: {type(exc).__name__}")
+            trusted_policy_bundles = [bundle_value]
+            trusted_policy_issuers = {
+                args.policy_issuer_id: {args.policy_issuer_key_id: issuer_public_key}
+            }
         witness = AuthorizationDecisionWitness(
             args.database,
             private_key_pem=_load_private_key_file(args.private_key_file),
             witness_id=args.witness_id,
             key_id=args.key_id,
             bearer_token=token,
+            trusted_policy_issuers=trusted_policy_issuers,
+            trusted_policy_bundles=trusted_policy_bundles,
         )
         app = create_app(witness, bearer_token=token)
     except Exception as exc:
