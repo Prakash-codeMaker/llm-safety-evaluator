@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .oidc_identity import OIDCIdentityResolver
+from .signing import AwsKmsEd25519Signer
 from .sqlite_effect_service import (
     AuthorizationWitnessReceiptVerifier,
     SQLiteEffectOperation,
@@ -103,10 +104,21 @@ def build_app_from_environment() -> Any:
         "GHOSTCAP_AUTH_WITNESS_PUBLIC_KEY_FILE",
         private=False,
     )
-    effect_private_key = _read_key_file(
-        "GHOSTCAP_EFFECT_PRIVATE_KEY_FILE",
-        private=True,
-    )
+    effect_kms_key_arn = os.getenv("GHOSTCAP_EFFECT_KMS_KEY_ARN")
+    if effect_kms_key_arn:
+        effect_signer = AwsKmsEd25519Signer.from_default_credential_chain(
+            key_arn=effect_kms_key_arn,
+            region_name=os.getenv("AWS_REGION"),
+        )
+        effect_private_key = None
+        if os.getenv("GHOSTCAP_EFFECT_KEY_ID") != effect_kms_key_arn:
+            raise RuntimeError("GHOSTCAP_EFFECT_KEY_ID must exactly match GHOSTCAP_EFFECT_KMS_KEY_ARN")
+    else:
+        effect_signer = None
+        effect_private_key = _read_key_file(
+            "GHOSTCAP_EFFECT_PRIVATE_KEY_FILE",
+            private=True,
+        )
     verifier = AuthorizationWitnessReceiptVerifier(
         trusted_public_key=witness_public_key,
         expected_witness_id=_required("GHOSTCAP_AUTH_WITNESS_ID"),
@@ -121,6 +133,7 @@ def build_app_from_environment() -> Any:
         issuer_id=_required("GHOSTCAP_EFFECT_ISSUER_ID"),
         key_id=_required("GHOSTCAP_EFFECT_KEY_ID"),
         private_key_pem=effect_private_key,
+        signer=effect_signer,
         authorization_verifier=verifier,
         timeout_seconds=float(os.getenv("GHOSTCAP_EFFECT_SQLITE_TIMEOUT_SECONDS", "10")),
     )
