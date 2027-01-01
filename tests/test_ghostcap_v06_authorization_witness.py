@@ -1,6 +1,9 @@
 """Tests for the separate durable authorization-decision witness."""
 import tempfile
 import unittest
+import urllib.parse
+from io import BytesIO
+from unittest.mock import patch
 from copy import deepcopy
 from pathlib import Path
 
@@ -11,6 +14,7 @@ from fastapi.testclient import TestClient
 from ghostcap_v06 import ActionAuthorizationGate, InstrumentedToolExecutor, ToolAuthorizationError
 from ghostcap_v06.authorization_witness import (
     AuthorizationDecisionWitness,
+    AuthorizationWitnessClient,
     AuthorizationWitnessConflict,
     create_app,
     verify_authorization_receipt,
@@ -227,6 +231,54 @@ class AuthorizationWitnessTests(unittest.TestCase):
         chain = client.get("/v1/chain", headers=headers)
         self.assertEqual(chain.status_code, 200)
         self.assertEqual(chain.json()["head_sequence"], 1)
+
+    def test_pinned_http_client_records_and_retrieves_a_receipt(self):
+        api = TestClient(create_app(self.witness, bearer_token=BEARER))
+
+        class BufferedResponse:
+            def __init__(self, response):
+                self._body = response.content
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def read(self, size=-1):
+                return self._body if size < 0 else self._body[:size]
+
+        def local_urlopen(request, timeout=5.0):
+            parsed = urllib.parse.urlparse(request.full_url)
+            response = api.request(
+                request.get_method(),
+                parsed.path + (("?" + parsed.query) if parsed.query else ""),
+                content=request.data,
+                headers=dict(request.header_items()),
+            )
+            if response.status_code >= 400:
+                raise AssertionError(f"unexpected test HTTP status: {response.status_code}")
+            return BufferedResponse(response)
+
+        client = AuthorizationWitnessClient(
+            "http://127.0.0.1:8790",
+            BEARER,
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        )
+        request = decision(decision_id="http-client-001")
+        with patch("urllib.request.urlopen", side_effect=local_urlopen):
+            receipt = client.record_decision(request)
+            fetched = client.get_receipt("http-client-001")
+        self.assertEqual(receipt, fetched)
+        self.assertTrue(verify_authorization_receipt(
+            receipt,
+            request,
+            trusted_public_key=self.public_pem,
+            expected_witness_id=WITNESS_ID,
+            expected_key_id=KEY_ID,
+        ))
 
     def test_policy_gate_attaches_witness_receipt_and_fails_closed_on_witness_outage(self):
         gate = ActionAuthorizationGate(
