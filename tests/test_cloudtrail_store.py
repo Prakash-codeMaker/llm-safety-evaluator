@@ -33,6 +33,7 @@ class FakeS3ObjectLockClient:
         self.put_count = 0
         self.tamper = False
         self.omit_lock_metadata = False
+        self.clamp_retention_days = None
 
     def put_object(self, **kwargs):
         assert kwargs["IfNoneMatch"] == "*"
@@ -46,7 +47,11 @@ class FakeS3ObjectLockClient:
             raise RuntimeError("simulated write failure")
         self.objects[identity] = {
             "body": bytes(kwargs["Body"]),
-            "retain_until": kwargs["ObjectLockRetainUntilDate"],
+            "retain_until": (
+                datetime.now(timezone.utc) + timedelta(days=self.clamp_retention_days)
+                if self.clamp_retention_days is not None
+                else kwargs["ObjectLockRetainUntilDate"]
+            ),
             "mode": kwargs["ObjectLockMode"],
             "version_id": f"v{self.put_count}",
         }
@@ -301,13 +306,9 @@ class S3ObjectLockCloudTrailAnchorTests(unittest.TestCase):
 
 
     def test_shorter_than_configured_retention_fails_closed(self):
-        proof = self.anchor.claim(self.record)
-        key = proof["event_object"]["key"]
-        self.client.objects[("ghostcap-anchor-test", key)]["retain_until"] = (
-            datetime.now(timezone.utc) + timedelta(days=1)
-        )
+        self.client.clamp_retention_days = 1
         with self.assertRaises(CloudTrailAnchorError):
-            self.anchor.verify(self.record, proof)
+            self.anchor.claim(self.record)
 
     def test_modified_proof_version_metadata_fails_verification(self):
         proof = self.anchor.claim(self.record)
