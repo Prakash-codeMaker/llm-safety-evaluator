@@ -53,7 +53,7 @@ Use the AWS SDK credential provider chain (for example, an attached workload rol
 
 ## Configure an exact tool binding
 
-The binding is trusted operator configuration. Its resource argument must resolve to the exact ResourceName value returned by CloudTrail for that event—not a guessed or display-only resource label. Verify the real event shape in your AWS account before enabling a binding.
+The binding is trusted operator configuration. Its resource argument must resolve to the exact ResourceName value returned by the LookupEvents summary—not a guessed or display-only resource label. The summary's ResourceType/ResourceName fields differ from the raw event's resources entries, which use type and ARN. Where available, configure resource_arn_argument and raw_resource_type as a second identity check. Verify the real event shape in your AWS account before enabling a binding.
 
 ~~~python
 import boto3
@@ -72,10 +72,12 @@ binding = CloudTrailToolBinding(
     tool="iam.create_role",
     event_source="iam.amazonaws.com",
     event_name="CreateRole",
-    resource_type="AWS::IAM::Role",
-    # This argument must equal CloudTrail Resources[].ResourceName. If the
-    # provider emits an ARN, normalize/provide that exact ARN at the gateway.
+    resource_type="Role",
+    raw_resource_type="AWS::IAM::Role",
+    # This argument must equal LookupEvents Resources[].ResourceName.
     resource_argument="cloudtrail_resource_name",
+    # Optional but stronger: also bind the raw event's resources[].ARN.
+    resource_arn_argument="cloudtrail_resource_arn",
     account_id="123456789012",
     region=region,
     principal_arn="arn:aws:iam::123456789012:role/ghostcap-agent-execution",
@@ -106,6 +108,7 @@ checkpoint = observer.begin_call(
     tool="iam.create_role",
     arguments={
         "cloudtrail_resource_name": expected_resource_name,
+        "cloudtrail_resource_arn": expected_resource_arn,
         "RoleName": role_name,
     },
 )
