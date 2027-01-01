@@ -547,12 +547,14 @@ class SQLiteExternalEffectOutbox:
 
     def mark_failed(
         self, *, record: ExternalEffectOutboxRecord, worker_id: str,
-        error_code: str,
+        error_code: str, expected_status: str = "IN_FLIGHT",
     ) -> None:
+        if expected_status not in {"IN_FLIGHT", "RECONCILING"}:
+            raise ValueError("failed transition must originate from IN_FLIGHT or RECONCILING")
         self._transition(
             outbox_id=record.outbox_id,
             worker_id=worker_id,
-            expected_status="IN_FLIGHT",
+            expected_status=expected_status,
             new_status="FAILED",
             error_code=error_code,
         )
