@@ -491,15 +491,20 @@ SDK's `ScriptedModel` so the real tool/guardrail pipeline runs without a
 provider API request.
 
 The adapter covers custom FunctionTools and can also authorize SDK handoffs.
-For a handoff, pass
-`on_handoff=guardrails.handoff_authorization_callback("transfer_to_refund_agent", call_id_resolver=...)`
-to the SDK's `handoff(...)` helper and use the same exact destination name
-in the GHOSTCAP policy rule (for example, with
-`tool_name_override="transfer_to_refund_agent"`). The SDK calls
-`on_handoff` before transferring control; a DENY or resolver/witness failure
-raises and stops the transfer. Tool input guardrails do not apply to handoffs.
-The host should supply a stable call-ID resolver when handoff retries must be
-recognized across attempts.
+For a handoff without a model-supplied payload, pass the one-argument
+callback returned by
+`guardrails.handoff_authorization_callback("transfer_to_refund_agent", call_id_resolver=...)`
+to the SDK's `handoff(...)` helper. When the handoff declares an
+`input_type`, set `with_input=True` on the callback factory and pass that
+two-argument callback to `handoff(..., input_type=YourPayloadModel)`. This
+matches the SDK's distinct one-parameter/no-input and two-parameter/parsed-
+input callback signatures. Use the same exact destination name in the GHOSTCAP
+policy rule (for example, with `tool_name_override="transfer_to_refund_agent"`).
+The SDK calls `on_handoff` before transferring control; a DENY or
+resolver/witness failure raises and stops the transfer. Tool input guardrails
+do not apply to handoffs. The integration suite checks both callback shapes
+with the SDK's own `handoff()` constructor. The host should supply a stable
+call-ID resolver when handoff retries must be recognized across attempts.
 
 The adapter still does not govern hosted provider tools, built-in
 computer/shell/apply-patch tools, or HostedMCPTool. For SDK-local MCP servers,
