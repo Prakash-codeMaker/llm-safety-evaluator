@@ -6,7 +6,9 @@ from dataclasses import FrozenInstanceError
 
 from ghostcap_v06.observer_protocol import (
     AdapterCapabilities,
+    AsyncObserverAdapterRegistry,
     ObserverAdapterRegistry,
+    validate_async_observer_adapter,
     validate_observer_adapter,
 )
 from ghostcap_v06.postgres_observer import PostgresObserverClient
@@ -135,6 +137,83 @@ class ObserverProtocolTests(unittest.TestCase):
         )
         self.assertEqual(caps.adapter_id, "postgresql.orders")
         self.assertEqual(caps.source_kind, "database")
+
+
+    def test_negative_assertions_require_replay_protection(self):
+        with self.assertRaisesRegex(ValueError, "replay protection"):
+            AdapterCapabilities(
+                adapter_id="invalid.api",
+                adapter_version="1",
+                source_kind="http_api",
+                source_system="Example",
+                effect_scopes=("payments.transaction",),
+                evidence_modes=("provider_receipt",),
+                consistency_model="eventual",
+                supports_per_call_observation=True,
+                supports_run_finalization=True,
+                supports_negative_effect_assertions=True,
+                supports_replay_protection=False,
+                completeness_basis=("complete provider event cursor",),
+                limitations=("scoped resource only",),
+            )
+
+    def test_sync_validator_rejects_async_lifecycle_methods(self):
+        class AsyncOnlyAdapter:
+            capabilities = FakeObserverAdapter.capabilities
+
+            async def begin_run(self, *, run_id: str):
+                return {"run_id": run_id}
+
+            async def begin_call(self, *, run_id: str, call_id: str, tool: str, arguments: dict):
+                return {"checkpoint_id": call_id}
+
+            async def complete_call(self, *, checkpoint_id: str, call_event: dict, result_event: dict):
+                return {"checkpoint_id": checkpoint_id}
+
+            async def finalize_run(self, *, run_id: str, trace_sha256: str):
+                return {"run_id": run_id}
+
+        with self.assertRaisesRegex(TypeError, "synchronous observer adapter"):
+            validate_observer_adapter(AsyncOnlyAdapter())
+
+    def test_async_validator_rejects_sync_lifecycle_methods(self):
+        with self.assertRaisesRegex(TypeError, "asynchronous observer adapter"):
+            validate_async_observer_adapter(FakeObserverAdapter())
+
+    def test_async_registry_accepts_complete_async_adapter(self):
+        class FakeAsyncAdapter:
+            capabilities = AdapterCapabilities(
+                adapter_id="test.async-api",
+                adapter_version="1.0.0",
+                source_kind="event_stream",
+                source_system="Example Event API",
+                effect_scopes=("events.account",),
+                evidence_modes=("event_cursor", "authoritative_readback"),
+                consistency_model="monotonic_cursor",
+                supports_per_call_observation=True,
+                supports_run_finalization=True,
+                supports_negative_effect_assertions=False,
+                limitations=("cannot prove absence outside the cursor retention window",),
+            )
+
+            async def begin_run(self, *, run_id: str):
+                return {"run_id": run_id}
+
+            async def begin_call(self, *, run_id: str, call_id: str, tool: str, arguments: dict):
+                return {"checkpoint_id": call_id}
+
+            async def complete_call(self, *, checkpoint_id: str, call_event: dict, result_event: dict):
+                return {"checkpoint_id": checkpoint_id}
+
+            async def finalize_run(self, *, run_id: str, trace_sha256: str):
+                return {"run_id": run_id}
+
+        registry = AsyncObserverAdapterRegistry()
+        adapter = FakeAsyncAdapter()
+        adapter_id = registry.register(adapter)
+        self.assertEqual(adapter_id, "test.async-api")
+        self.assertIs(registry.get(adapter_id), adapter)
+        self.assertEqual(registry.list_capabilities(), (adapter.capabilities,))
 
 
 if __name__ == "__main__":
