@@ -217,6 +217,10 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             issuer_id="live-postgres-effect-store",
             key_id="live-postgres-effect-key-1",
             private_key_pem=self.private_pem,
+            authorization_verifier=lambda decision: (
+                decision.get("decision") == "ALLOW"
+                and bool(decision.get("witness_receipt"))
+            ),
         )
         store.install_schema(self.connection)
         return store
@@ -238,7 +242,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
     def _effect_state_snapshot(self, connection, identity, tool, arguments):
         row = connection.execute(
             f"SELECT remaining_cents, status FROM public.{self.effect_table} "
-            "WHERE tenant_id = %s AND order_id = %s",
+            "WHERE tenant_id = %s AND order_id = %s FOR UPDATE",
             (identity.tenant_id, arguments["order_id"]),
         ).fetchone()
         if row is None:
@@ -458,6 +462,35 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
                 arguments=arguments,
                 authorization_decision=unwitnessed,
                 execute=lambda *_: self.fail("unwitnessed action must not execute"),
+                state_snapshot=self._effect_state_snapshot,
+                effect_observer=self._effect_observer,
+            )
+
+
+    def test_system_of_record_requires_its_own_witness_verifier(self):
+        identity = PostgresEffectIdentity(
+            run_id="effect-verifier-run-" + uuid.uuid4().hex,
+            principal_id="support-agent-a",
+            tenant_id="tenant-a",
+        )
+        arguments = {"order_id": "ORD-NO-WITNESS", "amount_cents": 100}
+        call_id = "effect-verifier-call-" + uuid.uuid4().hex
+        authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
+        rejecting_store = PostgresTransactionalEffectStore(
+            dsn=self.dsn,
+            issuer_id="live-postgres-effect-store",
+            key_id="live-postgres-effect-key-1",
+            private_key_pem=self.private_pem,
+            authorization_verifier=lambda _decision: False,
+        )
+        with self.assertRaises(PermissionError):
+            rejecting_store.execute_once(
+                identity=identity,
+                call_id=call_id,
+                tool="issue_refund",
+                arguments=arguments,
+                authorization_decision=authorization,
+                execute=lambda *_: self.fail("unverified authorization must not execute"),
                 state_snapshot=self._effect_state_snapshot,
                 effect_observer=self._effect_observer,
             )
