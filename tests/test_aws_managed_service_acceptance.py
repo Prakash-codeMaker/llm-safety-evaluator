@@ -1,24 +1,27 @@
 """Offline safety and arithmetic tests for the opt-in AWS acceptance harness."""
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from scripts_acceptance_helpers import rate_slots_are_serialized
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "infra" / "cloudtrail-anchor" / "scripts" / "accept-aws-managed-services.py"
+SPEC = importlib.util.spec_from_file_location("ghostcap_aws_acceptance", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+ACCEPTANCE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ACCEPTANCE)
 
 
 class AWSManagedServiceAcceptanceHarnessTests(unittest.TestCase):
     def test_rate_slots_require_spacing(self):
-        self.assertTrue(rate_slots_are_serialized([1.0, 1.2, 1.4], minimum_gap_seconds=0.15))
-        self.assertFalse(rate_slots_are_serialized([1.0, 1.1, 1.4], minimum_gap_seconds=0.15))
-        self.assertFalse(rate_slots_are_serialized([1.0], minimum_gap_seconds=0.15))
-        self.assertFalse(rate_slots_are_serialized([1.0, "bad"], minimum_gap_seconds=0.15))
+        self.assertTrue(ACCEPTANCE.rate_slots_are_serialized([1.0, 1.2, 1.4], minimum_gap_seconds=0.15))
+        self.assertFalse(ACCEPTANCE.rate_slots_are_serialized([1.0, 1.1, 1.4], minimum_gap_seconds=0.15))
+        self.assertFalse(ACCEPTANCE.rate_slots_are_serialized([1.0], minimum_gap_seconds=0.15))
+        self.assertFalse(ACCEPTANCE.rate_slots_are_serialized([1.0, "bad"], minimum_gap_seconds=0.15))
 
     def test_harness_refuses_to_run_without_persistent_artifact_acknowledgement(self):
         result = subprocess.run(
@@ -29,6 +32,7 @@ class AWSManagedServiceAcceptanceHarnessTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
         self.assertIn("--acknowledge-persistent-test-artifacts", result.stdout)
+        self.assertIn("--namespace", result.stdout)
 
 
 if __name__ == "__main__":
