@@ -311,3 +311,75 @@ skips these live tests when no disposable integration DSN is configured; the
 dedicated CI job always supplies one. This validates the PostgreSQL protocol
 and transaction behavior, not any operator's production schema, database
 permissions, TLS configuration, or identity-provider integration.
+
+
+## MCP server action enforcement adapter
+
+The optional MCP Python SDK v2 integration is in
+`ghostcap_v06/mcp_middleware.py`. It supplies
+`install_mcp_authorization_middleware(server, gate, identity_resolver=...)`.
+The installer puts GHOSTCAP at index zero of the server's inbound middleware
+chain so it sees `tools/call` before later middleware or a registered tool
+handler. A decision other than `ALLOW` returns an MCP tool error result and
+does not invoke the handler. The policy's `tool` field must match the exact
+MCP tool name.
+
+Install the optional SDK support with `pip install ".[mcp-server]"`.
+The current official SDK v2 requires Python 3.11 or newer; GHOSTCAP's core
+package continues to support Python 3.10 without importing the MCP SDK.
+
+The mandatory `identity_resolver(ctx)` receives only the server request
+context—not the tool arguments, tool metadata, or client-supplied `_meta`.
+It must derive principal, tenant, and run identifiers from the server's
+validated authentication context and host-owned run/session state, then return
+`AuthenticatedMCPIdentity(run_id, principal_id, tenant_id)`. Do not construct
+this object from unverified headers, tool arguments, model text, or client
+metadata. The default replay key is derived from the JSON-RPC request ID;
+hosts that multiplex clients or reconnect within one run should supply
+`call_id_resolver(ctx)` and return a run-unique host-generated ID.
+
+Example:
+
+    from ghostcap_v06 import (
+        ActionAuthorizationGate,
+        AuthenticatedMCPIdentity,
+        install_mcp_authorization_middleware,
+    )
+
+    gate = ActionAuthorizationGate(
+        policy,
+        decision_witness=witness.record_decision,
+        # A configured witness is required by default by the gate.
+    )
+
+    def identity_from_verified_mcp_context(ctx):
+        # Implement with the server's configured OAuth/mTLS auth context
+        # and your own authenticated run/session registry.
+        principal_id, tenant_id, run_id = resolve_verified_host_session(ctx)
+        return AuthenticatedMCPIdentity(run_id, principal_id, tenant_id)
+
+    mcp = MCPServer("Orders MCP server")
+    install_mcp_authorization_middleware(
+        mcp, gate, identity_resolver=identity_from_verified_mcp_context
+    )
+
+    @mcp.tool()
+    def issue_refund(order_id: str, amount_cents: int) -> dict:
+        # Existing side-effecting handler; reachable only after GHOSTCAP ALLOW
+        # when all requests enter through this MCPServer middleware chain.
+        ...
+
+The integration tests use the official SDK's in-memory `Client(server)`
+transport. They exercise actual middleware dispatch for ALLOW, policy DENY,
+identity-resolver failure, replayed call IDs, witness outage, and middleware
+ordering. No real network transport, OAuth provider, or customer system is
+claimed as tested.
+
+This integration guards inbound calls to this specific MCP server. It does not
+intercept a direct Python call to the underlying function, a second server
+instance without the middleware, a client-side tool, or a separate HTTP/API
+route to the same business operation. Do not expose those alternate execution
+paths. The official SDK currently marks its middleware API provisional, so
+pin and retest the SDK version used in each deployment. The adapter does not
+yet add MCP result/effect observation to the GHOSTCAP trace; use a separately
+instrumented effect observer until that adapter is implemented.
