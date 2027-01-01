@@ -36,6 +36,7 @@ class FakeDynamoDBTable:
         self.items = {}
         self.lock = threading.RLock()
         self.fail_checkpoint_update_once = False
+        self.rate_reservations = []
 
     @staticmethod
     def _key(key):
@@ -75,6 +76,7 @@ class FakeDynamoDBTable:
                     item = dict(Key)
                     self.items[key] = item
                 item["next_allowed_at"] = ExpressionAttributeValues[":next"]
+                self.rate_reservations.append(now)
                 return {"Attributes": copy.deepcopy(item)}
 
             if item is None:
@@ -385,6 +387,47 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
         ):
             second_time = clock.now()
         self.assertGreaterEqual(second_time - first_time, 0.5)
+
+
+    def test_rate_limit_reservations_are_atomic_under_competing_store_instances(self):
+        clock = FakeClock()
+        barrier = threading.Barrier(6)
+        errors = []
+        lock = threading.Lock()
+
+        def worker():
+            store = DynamoDBCloudTrailEvidenceStore(
+                self.table,
+                clock=clock.now,
+                sleep=clock.sleep,
+            )
+            try:
+                barrier.wait(timeout=5)
+                with store.lookup_rate_slot(
+                    account_id=ACCOUNT,
+                    region=REGION,
+                    min_interval_seconds=0.05,
+                ):
+                    pass
+            except BaseException as exc:
+                with lock:
+                    errors.append(exc)
+
+        workers = [threading.Thread(target=worker) for _ in range(6)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        reservations = sorted(self.table.rate_reservations)
+        self.assertEqual(len(reservations), 6)
+        # 50ms requested interval plus 100ms default clock-skew margin.
+        gaps = [
+            float(reservations[index + 1] - reservations[index])
+            for index in range(len(reservations) - 1)
+        ]
+        self.assertTrue(all(gap >= 0.15 - 0.001 for gap in gaps), gaps)
 
     def test_pending_anchor_count_uses_table_state(self):
         self.assertEqual(self.store.pending_anchor_count(), 0)
