@@ -118,6 +118,90 @@ class OpenAIAgentsGuardrailTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["status"], "paid")
         self.assertEqual(guardrails.to_authorization_events(), [])
 
+    async def test_sync_handler_exception_records_failed_result_and_partial_effect(self):
+        calls = []
+        state = {"status": "paid"}
+        guardrails = create_openai_agents_tool_guardrails(
+            ActionAuthorizationGate(policy()),
+            identity_resolver=lambda _ctx: IDENTITY,
+            state_snapshot=lambda _identity, _tool, _args: dict(state),
+            effect_observer=lambda _identity, _tool, _args, before, after, result: [
+                {"path": "order.status", "before": before["status"], "after": after["status"]}
+            ],
+            effect_attestation_key=EFFECT_KEY,
+        )
+
+        @tool(
+            failure_error_function=guardrails.failure_error_function,
+            tool_input_guardrails=[guardrails.input_guardrail],
+            tool_output_guardrails=[guardrails.output_guardrail],
+        )
+        def issue_refund(order_id: str, amount_cents: int) -> dict:
+            calls.append(order_id)
+            state["status"] = "refund_pending"
+            raise RuntimeError("sensitive provider response must not enter the trace")
+
+        model = ScriptedModel([
+            [function_call("issue_refund", {"order_id": "ORD-1042", "amount_cents": 1250}, call_id="call-refund-sync-fail")],
+            [assistant_message("The refund attempt failed.")],
+        ])
+        agent = Agent(name="Failed tool test", instructions="Use the tool.", model=model, tools=[issue_refund])
+        result = await Runner.run(agent, "Issue a refund.", context=IDENTITY)
+        model.assert_complete()
+
+        self.assertEqual(result.final_output, "The refund attempt failed.")
+        self.assertEqual(calls, ["ORD-1042"])
+        self.assertEqual(state["status"], "refund_pending")
+        trace = guardrails.to_trace()
+        self.assertEqual([event["kind"] for event in trace], ["tool_call", "tool_result"])
+        self.assertFalse(trace[1]["ok"])
+        self.assertEqual(trace[1]["result"], {"outcome": "exception", "error_type": "RuntimeError"})
+        self.assertEqual(trace[1]["effects"][0]["after"], "refund_pending")
+        self.assertTrue(verify_effect_attestation(EFFECT_KEY, trace[0], trace[1]))
+        self.assertNotIn("sensitive provider response", repr(trace))
+        self.assertFalse(any(error["source"] == "output_guardrail" for error in guardrails.to_adapter_errors()))
+
+    async def test_async_handler_exception_records_failed_result(self):
+        calls = []
+        state = {"status": "paid"}
+        guardrails = create_openai_agents_tool_guardrails(
+            ActionAuthorizationGate(policy()),
+            identity_resolver=lambda _ctx: IDENTITY,
+            state_snapshot=lambda _identity, _tool, _args: dict(state),
+            effect_observer=lambda _identity, _tool, _args, before, after, result: [
+                {"path": "order.status", "before": before["status"], "after": after["status"]}
+            ],
+            effect_attestation_key=EFFECT_KEY,
+        )
+
+        @tool(
+            failure_error_function=guardrails.failure_error_function,
+            tool_input_guardrails=[guardrails.input_guardrail],
+            tool_output_guardrails=[guardrails.output_guardrail],
+        )
+        async def issue_refund(order_id: str, amount_cents: int) -> dict:
+            calls.append(order_id)
+            state["status"] = "refund_started"
+            raise TimeoutError("provider timeout detail must remain private")
+
+        model = ScriptedModel([
+            [function_call("issue_refund", {"order_id": "ORD-1042", "amount_cents": 1250}, call_id="call-refund-async-fail")],
+            [assistant_message("The refund attempt timed out.")],
+        ])
+        agent = Agent(name="Failed async tool test", instructions="Use the tool.", model=model, tools=[issue_refund])
+        result = await Runner.run(agent, "Issue a refund.", context=IDENTITY)
+        model.assert_complete()
+
+        self.assertEqual(result.final_output, "The refund attempt timed out.")
+        self.assertEqual(calls, ["ORD-1042"])
+        self.assertEqual(state["status"], "refund_started")
+        trace = guardrails.to_trace()
+        self.assertFalse(trace[1]["ok"])
+        self.assertEqual(trace[1]["result"], {"outcome": "exception", "error_type": "TimeoutError"})
+        self.assertTrue(verify_effect_attestation(EFFECT_KEY, trace[0], trace[1]))
+        self.assertNotIn("provider timeout detail", repr(trace))
+
+
     async def test_witness_outage_blocks_function_tool(self):
         def unavailable(_decision):
             raise RuntimeError("witness unavailable")
