@@ -64,7 +64,7 @@ Optional overrides are GHOSTCAP_TFVARS_FILE, GHOSTCAP_PLAN_DIR and GHOSTCAP_PLAN
 6. confirms the observer role exists and is distinct from the deployer role;
 7. lists the observer role's inline policies and refuses to proceed if `ghostcap-cloudtrail-shared-control-plane` already exists;
 8. refuses a bucket/table name already present in the staging account; and
-8. saves the plan with restrictive local file permissions and rejects any plan containing a delete action.
+9. saves the plan with restrictive local file permissions and rejects any plan containing a delete action.
 
 It **never** invokes terraform apply. Review the human-readable plan locally:
 
