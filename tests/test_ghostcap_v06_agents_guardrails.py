@@ -11,10 +11,11 @@ from ghostcap_v06.agents_guardrails import (
 )
 
 try:
-    from agents import Agent, Runner
+    from agents import Agent, Runner, handoff
     from agents.decorators import tool
     from agents.exceptions import ToolInputGuardrailTripwireTriggered
     from agents.testing import ScriptedModel, assistant_message, function_call
+    from pydantic import BaseModel
     AGENTS_AVAILABLE = True
 except ImportError:
     AGENTS_AVAILABLE = False
@@ -273,6 +274,7 @@ class OpenAIAgentsGuardrailTests(unittest.IsolatedAsyncioTestCase):
         )
         callback = guardrails.handoff_authorization_callback(
             "transfer_to_refund_agent",
+            with_input=True,
             call_id_resolver=lambda _ctx, _tool, _args: "host-handoff-0001",
         )
         await callback(
@@ -286,13 +288,48 @@ class OpenAIAgentsGuardrailTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[0]["destination_tool"], "transfer_to_refund_agent")
         self.assertNotIn("CASE-77", str(events[0]))
 
+    async def test_handoff_callback_shapes_match_agents_sdk_input_type_contract(self):
+        class TransferPayload(BaseModel):
+            case_id: str
+
+        destination = Agent(
+            name="Refund destination",
+            instructions="Handle refund requests.",
+        )
+        guardrails = create_openai_agents_tool_guardrails(
+            ActionAuthorizationGate(policy()),
+            identity_resolver=lambda _ctx: IDENTITY,
+        )
+
+        without_input = guardrails.handoff_authorization_callback(
+            "transfer_without_payload"
+        )
+        # SDK validates that no-input callbacks take exactly one parameter.
+        handoff(
+            agent=destination,
+            tool_name_override="transfer_without_payload",
+            on_handoff=without_input,
+        )
+
+        with_input = guardrails.handoff_authorization_callback(
+            "transfer_with_payload",
+            with_input=True,
+        )
+        # SDK validates that input callbacks take context plus parsed input.
+        handoff(
+            agent=destination,
+            tool_name_override="transfer_with_payload",
+            on_handoff=with_input,
+            input_type=TransferPayload,
+        )
+
     async def test_handoff_callback_fails_closed_on_denial(self):
         # Keep the policy structurally valid but omit an allow rule for this destination.
         guardrails = create_openai_agents_tool_guardrails(
             ActionAuthorizationGate(policy()),
             identity_resolver=lambda ctx: ctx.context,
         )
-        callback = guardrails.handoff_authorization_callback("transfer_to_untrusted_agent")
+        callback = guardrails.handoff_authorization_callback("transfer_to_untrusted_agent", with_input=True)
         with self.assertRaises(PermissionError):
             await callback(SimpleNamespace(context=IDENTITY), {"reason": "sensitive"})
         self.assertEqual(guardrails.to_handoff_authorization_events()[0]["decision"], "DENY")
