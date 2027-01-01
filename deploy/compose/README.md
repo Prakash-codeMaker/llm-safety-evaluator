@@ -157,7 +157,12 @@ to `refund.processed` and `refund.failed`, and set the same webhook secret
 in the protected file `deploy/compose/secrets/razorpay-webhook-secret`.
 The file must be readable by UID 10001 and not group/world-readable. This
 secret is distinct from the API key secret and is mounted only into the
-effect service; it is never mounted into the dispatch worker.
+effect service; it is never mounted into the dispatch worker. Store the active
+webhook secret on the first line. During Razorpay secret rotation, retain up to
+three previous secrets on subsequent lines so delayed retries signed with the
+old secret still verify; remove each previous secret after the provider's
+documented 24-hour delivery retry window has elapsed. Do not add secrets to
+`.env` or commit them.
 
 The receiver checks `X-Razorpay-Signature` using HMAC-SHA256 over the exact
 raw request bytes before parsing JSON, bounds the body to 1 MiB, and requires
