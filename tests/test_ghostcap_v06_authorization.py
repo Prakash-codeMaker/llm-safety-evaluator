@@ -21,6 +21,8 @@ def policy():
                 "id": "refund-read",
                 "tool": "lookup_order",
                 "principal_ids": ["support-agent"],
+                "allowed_argument_paths": ["customer_id"],
+                "required_argument_paths": ["customer_id"],
                 "tenant_ids": ["tenant-a"],
                 "argument_equals_context": {
                     "customer_id": "verified.customer_id",
@@ -31,6 +33,8 @@ def policy():
                 "id": "refund-write",
                 "tool": "issue_refund",
                 "principal_ids": ["support-agent"],
+                "allowed_argument_paths": ["order_id", "customer_id", "amount_cents"],
+                "required_argument_paths": ["order_id", "customer_id", "amount_cents"],
                 "tenant_ids": ["tenant-a"],
                 "argument_equals_context": {
                     "order_id": "verified.order_id",
@@ -225,6 +229,8 @@ class AuthorizationPolicyTests(unittest.TestCase):
                 "id": "mode-read",
                 "tool": "read_mode",
                 "principal_ids": ["agent"],
+                "allowed_argument_paths": ["mode"],
+                "required_argument_paths": ["mode"],
                 "allowed_values": {"mode": [True]},
             }],
         }
