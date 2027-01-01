@@ -1,14 +1,15 @@
 import hashlib
 import hmac
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
+import importlib
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-
-from ghostcap_v06.razorpay_webhook_service import create_app
 
 
 class RazorpayWebhookStagingServiceTests(unittest.TestCase):
@@ -17,7 +18,16 @@ class RazorpayWebhookStagingServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.database_path = str(Path(self.temp_dir.name) / "persistent" / "orders.sqlite3")
-        self.app = create_app(database_path=self.database_path, webhook_secret=self.SECRET)
+        with patch.dict(
+            os.environ,
+            {
+                "GHOSTCAP_EFFECT_DB_PATH": self.database_path,
+                "GHOSTCAP_RAZORPAY_WEBHOOK_SECRET": self.SECRET,
+            },
+        ):
+            import ghostcap_v06.razorpay_webhook_service as service_module
+            self.service_module = importlib.reload(service_module)
+        self.app = self.service_module.app
         self.client = TestClient(self.app)
 
     def tearDown(self):
