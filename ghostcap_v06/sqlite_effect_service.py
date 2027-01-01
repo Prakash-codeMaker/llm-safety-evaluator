@@ -271,8 +271,7 @@ def create_sqlite_effect_service_app(
     def health():
         return {"status": "ok"}
 
-    @app.post("/v1/effects/execute")
-    async def execute_effect(request: Request):
+    async def execute_effect(request):
         try:
             identity = identity_resolver(request)
             if inspect.isawaitable(identity):
@@ -317,6 +316,12 @@ def create_sqlite_effect_service_app(
             "receipt": result.receipt,
             "replayed": result.replayed,
         }
+
+    # Resolve the locally imported optional Request class before FastAPI builds
+    # the endpoint dependency graph; postponed annotations otherwise become
+    # an unresolved ForwardRef and FastAPI treats request as a query parameter.
+    execute_effect.__annotations__["request"] = Request
+    app.post("/v1/effects/execute")(execute_effect)
 
     return app
 
