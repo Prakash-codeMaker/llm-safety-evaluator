@@ -230,6 +230,72 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         self.assertEqual(result.outcome, "APPLIED")
         self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
 
+    def test_two_partial_refunds_then_old_webhook_redelivery_do_not_double_debit(self):
+        first = self.signed(self.event_body(), event_id="evt_PARTIAL0001")
+        self.assertEqual(first.outcome, "APPLIED")
+        self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
+
+        second_outbox_id = "refund-outbox-0002"
+        second_refund_id = "rfnd_SECOND0001"
+        second_payload = {
+            "payment_id": self.PAYMENT_ID,
+            "amount": 7500,
+            "order_id": "ORD-0001",
+        }
+        second_payload_bytes = canonical_json(second_payload)
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                """
+                INSERT INTO ghostcap_external_effect_outbox (
+                    outbox_id, tenant_id, run_id, principal_id, call_id, tool,
+                    provider, operation, idempotency_key_sha256, payload_json,
+                    payload_sha256, status, attempt_count, next_attempt_at,
+                    created_at, updated_at
+                ) VALUES (?, 'tenant-1', 'run-2', 'support-agent', 'call-2',
+                          'issue_refund', 'razorpay', 'normal_refund', ?, ?, ?,
+                          'PENDING', 0, 0, 2, 2)
+                """,
+                (
+                    second_outbox_id,
+                    hashlib.sha256(second_outbox_id.encode()).hexdigest(),
+                    second_payload_bytes.decode("utf-8"),
+                    hashlib.sha256(second_payload_bytes).hexdigest(),
+                ),
+            )
+            connection.execute(
+                """
+                UPDATE orders
+                   SET pending_refund_id = ?
+                 WHERE tenant_id = 'tenant-1' AND order_id = 'ORD-0001'
+                   AND status = 'authorized' AND pending_refund_id IS NULL
+                """,
+                (second_outbox_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        second_event = self.event_body(
+            refund_id=second_refund_id,
+            amount=7500,
+            receipt=second_outbox_id,
+        )
+        self.assertEqual(
+            self.signed(second_event, event_id="evt_PARTIAL0002").outcome,
+            "APPLIED",
+        )
+        self.assertEqual(self.order(), (0, "refunded", None, second_refund_id, None))
+
+        # A newly delivered event ID for the already finalized first refund
+        # must not re-apply its old 2,500-cent debit or replace refund #2.
+        old_redelivery = self.signed(
+            self.event_body(),
+            event_id="evt_PARTIAL0001_RETRY",
+        )
+        self.assertEqual(old_redelivery.outcome, "APPLIED")
+        self.assertEqual(self.order(), (0, "refunded", None, second_refund_id, None))
+
     def test_failed_event_releases_pending_marker_without_debit(self):
         result = self.signed(self.event_body("refund.failed"))
         self.assertEqual(result.outcome, "APPLIED")
