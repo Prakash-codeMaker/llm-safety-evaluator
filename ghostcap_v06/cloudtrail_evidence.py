@@ -419,6 +419,7 @@ class CloudTrailManagementEventObserverAdapter:
         binding: CloudTrailToolBinding,
         resource_name: str,
         resource_arn: str | None,
+        expected_request_id: str,
         start_time: datetime,
         end_time: datetime,
     ) -> bool:
@@ -434,6 +435,8 @@ class CloudTrailManagementEventObserverAdapter:
         if event.get("eventSource") != binding.event_source or event.get("eventName") != binding.event_name:
             return False
         if event.get("awsRegion") != binding.region or event.get("recipientAccountId") != binding.account_id:
+            return False
+        if event.get("requestID") != expected_request_id:
             return False
         if event.get("readOnly") not in (False, "false"):
             return False
@@ -508,6 +511,14 @@ class CloudTrailManagementEventObserverAdapter:
             raise CloudTrailEvidenceError("call_event does not match the observer checkpoint")
         if type(result_event.get("ok")) is not bool or not isinstance(result_event.get("result"), dict):
             raise CloudTrailEvidenceError("result_event must preserve a boolean outcome and object result")
+        aws_request_id = result_event.get("aws_request_id")
+        if not isinstance(aws_request_id, str) or not _IDENTIFIER.fullmatch(aws_request_id):
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "missing_aws_request_id_correlation",
+                "receipt": None,
+            }
         if checkpoint["status"] == "completed":
             return copy.deepcopy(checkpoint["completed_result"])
 
@@ -528,6 +539,7 @@ class CloudTrailManagementEventObserverAdapter:
                     binding=checkpoint["binding"],
                     resource_name=checkpoint["resource_name"],
                     resource_arn=checkpoint["resource_arn"],
+                    expected_request_id=aws_request_id,
                     start_time=checkpoint["query_start"],
                     end_time=completed_at,
                 )
