@@ -543,7 +543,7 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
             anchor=anchor,
             observer_id="dynamodb-observer",
             key_id="dynamodb-key",
-            signer=lambda payload: b"signature",
+            signer=lambda payload: b"s" * 64,
             clock=lambda: now,
             page_delay_seconds=0,
         )
