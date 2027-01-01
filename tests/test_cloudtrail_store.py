@@ -167,9 +167,8 @@ def _process_take_lookup_rate_slot(path, worker_id, interval, barrier, output):
             account_id=ACCOUNT,
             region=REGION,
             min_interval_seconds=interval,
-        ):
-            entered_at = time.monotonic()
-            output.put(("ok", worker_id, entered_at))
+        ) as reserved_at:
+            output.put(("ok", worker_id, reserved_at))
             time.sleep(0.01)
     except BaseException as exc:
         output.put(("error", worker_id, type(exc).__name__, str(exc)))
@@ -346,7 +345,7 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
         ]
         # Scheduling jitter can shift when a worker records entry after its
         # OS lock is released; still fail if calls collapse into a burst.
-        self.assertTrue(all(gap >= interval / 2 for gap in gaps), gaps)
+        self.assertTrue(all(gap >= interval - 0.001 for gap in gaps), gaps)
 
     def test_checkpoint_persists_across_store_restart(self):
         second = SQLiteCloudTrailEvidenceStore(self.path)
