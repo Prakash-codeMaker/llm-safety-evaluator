@@ -600,6 +600,124 @@ class FakeS3Client:
         }
 
 
+    def test_admitted_call_counter_must_match_durable_string_set(self):
+        key = self.store._run_key(RUN)
+        self.table.items[self.table._key(key)]["admitted_call_ids"] = {"call-a"}
+        self.table.items[self.table._key(key)]["admission_count"] = 2
+        with self.assertRaisesRegex(CloudTrailStoreError, "count does not match"):
+            self.store.is_call_admitted(RUN, "call-a")
+
+    def test_oversized_checkpoint_is_rejected_before_call_admission(self):
+        before = self.store._get(self.store._run_key(RUN))
+        before_ids = set(before.get("admitted_call_ids", set()))
+        before_count = before.get("admission_count", 0)
+        oversized = {"RoleName": "x" * 360_000}
+        with self.assertRaisesRegex(CloudTrailStoreError, "item-size limit"):
+            self.store.create_or_get_checkpoint(
+                checkpoint_id="oversized-checkpoint",
+                run_id=RUN,
+                call_id="oversized-call",
+                tool="iam.create_role",
+                arguments=oversized,
+                binding=self.binding,
+                resource_name="x",
+                resource_arn=None,
+                query_start_time="2027-01-01T00:00:00+00:00",
+                state_before=self.state_before,
+            )
+        run_item = self.store._get(self.store._run_key(RUN))
+        self.assertEqual(run_item.get("admitted_call_ids", set()), before_ids)
+        self.assertEqual(run_item.get("admission_count", 0), before_count)
+        self.assertNotIn("oversized-call", run_item.get("admitted_call_ids", set()))
+
+    def test_pre_admitted_call_can_finish_checkpoint_after_close_fence(self):
+        run_id = "pre-admitted-close-resume"
+        call_id = "pre-admitted-call"
+        self.store.create_or_get_run(run_id)
+        self.table.update_item(
+            Key=self.store._run_key(run_id),
+            UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
+            ConditionExpression="#status = :active AND NOT contains(admitted_call_ids, :call_id)",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":active": "active",
+                ":call_ids": {call_id},
+                ":call_id": call_id,
+                ":one": 1,
+                ":max_count": 1000,
+            },
+        )
+
+        snapshot = {"cloudtrail_run": {"run_id": run_id, "registered_call_count": 0}}
+        receipt = {
+            "scheme": "test-close",
+            "finalized_at": "2027-01-01T00:00:00+00:00",
+        }
+        record = {
+            "run_id": run_id,
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "state_snapshot": snapshot,
+            "receipt": receipt,
+        }
+        with self.assertRaisesRegex(CloudTrailStoreError, "admitted-call manifest"):
+            self.store.prepare_run_close(
+                run_id=run_id,
+                trace_sha256="a" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=[],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=record,
+            )
+        self.assertEqual(self.store.get_run_status(run_id), "closing")
+        self.assertTrue(self.store.is_call_admitted(run_id, call_id))
+
+        anchor = S3ObjectLockCloudTrailAnchor(
+            FakeS3Client(),
+            bucket="ghostcap-pre-admitted-test",
+            namespace="pre-admitted",
+            retention_days=30,
+        )
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn="arn:aws:iam::123456789012:role/observer",
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient(),
+            tool_bindings={binding.tool: binding},
+            store=self.store,
+            anchor=anchor,
+            observer_id="observer",
+            key_id="key",
+            signer=lambda _payload: b"s" * 64,
+        )
+        checkpoint = adapter.begin_call(
+            run_id=run_id,
+            call_id=call_id,
+            tool=binding.tool,
+            arguments={"RoleName": "resumed-role"},
+        )
+        self.assertEqual(checkpoint["observer_id"], "observer")
+        self.assertEqual(
+            self.store.get_checkpoint_for_call(run_id, call_id)["status"],
+            "pending",
+        )
+        with self.assertRaises(CloudTrailEvidenceError):
+            adapter.begin_call(
+                run_id=run_id,
+                call_id="late-unadmitted-call",
+                tool=binding.tool,
+                arguments={"RoleName": "late-role"},
+            )
+
+
 class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
 
     def test_complete_cloudtrail_effect_with_shared_dynamodb_and_s3_anchor(self):
@@ -751,123 +869,6 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
                 run_id=run_id,
                 call_id="late-call",
                 tool="iam.create_role",
-                arguments={"RoleName": "late-role"},
-            )
-
-    def test_admitted_call_counter_must_match_durable_string_set(self):
-        key = self.store._run_key(RUN)
-        self.table.items[self.table._key(key)]["admitted_call_ids"] = {"call-a"}
-        self.table.items[self.table._key(key)]["admission_count"] = 2
-        with self.assertRaisesRegex(CloudTrailStoreError, "count does not match"):
-            self.store.is_call_admitted(RUN, "call-a")
-
-    def test_oversized_checkpoint_is_rejected_before_call_admission(self):
-        before = self.store._get(self.store._run_key(RUN))
-        before_ids = set(before.get("admitted_call_ids", set()))
-        before_count = before.get("admission_count", 0)
-        oversized = {"RoleName": "x" * 360_000}
-        with self.assertRaisesRegex(CloudTrailStoreError, "item-size limit"):
-            self.store.create_or_get_checkpoint(
-                checkpoint_id="oversized-checkpoint",
-                run_id=RUN,
-                call_id="oversized-call",
-                tool="iam.create_role",
-                arguments=oversized,
-                binding=self.binding,
-                resource_name="x",
-                resource_arn=None,
-                query_start_time="2027-01-01T00:00:00+00:00",
-                state_before=self.state_before,
-            )
-        run_item = self.store._get(self.store._run_key(RUN))
-        self.assertEqual(run_item.get("admitted_call_ids", set()), before_ids)
-        self.assertEqual(run_item.get("admission_count", 0), before_count)
-        self.assertNotIn("oversized-call", run_item.get("admitted_call_ids", set()))
-
-    def test_pre_admitted_call_can_finish_checkpoint_after_close_fence(self):
-        run_id = "pre-admitted-close-resume"
-        call_id = "pre-admitted-call"
-        self.store.create_or_get_run(run_id)
-        self.table.update_item(
-            Key=self.store._run_key(run_id),
-            UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
-            ConditionExpression="#status = :active AND NOT contains(admitted_call_ids, :call_id)",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={
-                ":active": "active",
-                ":call_ids": {call_id},
-                ":call_id": call_id,
-                ":one": 1,
-                ":max_count": 1000,
-            },
-        )
-
-        snapshot = {"cloudtrail_run": {"run_id": run_id, "registered_call_count": 0}}
-        receipt = {
-            "scheme": "test-close",
-            "finalized_at": "2027-01-01T00:00:00+00:00",
-        }
-        record = {
-            "run_id": run_id,
-            "trace_sha256": "a" * 64,
-            "trace_call_manifest_sha256": "b" * 64,
-            "state_snapshot": snapshot,
-            "receipt": receipt,
-        }
-        with self.assertRaisesRegex(CloudTrailStoreError, "admitted-call manifest"):
-            self.store.prepare_run_close(
-                run_id=run_id,
-                trace_sha256="a" * 64,
-                trace_call_manifest_sha256="b" * 64,
-                expected_checkpoint_ids=[],
-                state_snapshot=snapshot,
-                receipt=receipt,
-                anchor_record=record,
-            )
-        self.assertEqual(self.store.get_run_status(run_id), "closing")
-        self.assertTrue(self.store.is_call_admitted(run_id, call_id))
-
-        anchor = S3ObjectLockCloudTrailAnchor(
-            FakeS3Client(),
-            bucket="ghostcap-pre-admitted-test",
-            namespace="pre-admitted",
-            retention_days=30,
-        )
-        binding = CloudTrailToolBinding(
-            tool="iam.create_role",
-            event_source="iam.amazonaws.com",
-            event_name="CreateRole",
-            resource_type="Role",
-            resource_argument="RoleName",
-            account_id=ACCOUNT,
-            region=REGION,
-            principal_arn="arn:aws:iam::123456789012:role/observer",
-        )
-        adapter = CloudTrailManagementEventObserverAdapter(
-            FakeCloudTrailClient(),
-            tool_bindings={binding.tool: binding},
-            store=self.store,
-            anchor=anchor,
-            observer_id="observer",
-            key_id="key",
-            signer=lambda _payload: b"s" * 64,
-        )
-        checkpoint = adapter.begin_call(
-            run_id=run_id,
-            call_id=call_id,
-            tool=binding.tool,
-            arguments={"RoleName": "resumed-role"},
-        )
-        self.assertEqual(checkpoint["observer_id"], "observer")
-        self.assertEqual(
-            self.store.get_checkpoint_for_call(run_id, call_id)["status"],
-            "pending",
-        )
-        with self.assertRaises(CloudTrailEvidenceError):
-            adapter.begin_call(
-                run_id=run_id,
-                call_id="late-unadmitted-call",
-                tool=binding.tool,
                 arguments={"RoleName": "late-role"},
             )
 
