@@ -331,10 +331,15 @@ def build_app_from_environment() -> Any:
         jwks_timeout_seconds=float(os.getenv("GHOSTCAP_OIDC_JWKS_TIMEOUT_SECONDS", "5")),
         jwks_cache_seconds=int(os.getenv("GHOSTCAP_OIDC_JWKS_CACHE_SECONDS", "300")),
     )
-    webhook_secret = _read_secret_file("GHOSTCAP_RAZORPAY_WEBHOOK_SECRET_FILE")
+    webhook_secret_text = _read_secret_file("GHOSTCAP_RAZORPAY_WEBHOOK_SECRET_FILE")
+    webhook_secrets = tuple(
+        line for line in webhook_secret_text.splitlines() if line
+    )
+    if not webhook_secrets or len(webhook_secrets) > 4:
+        raise RuntimeError("webhook secret file must contain one to four non-empty secret lines")
     webhook_handler = RazorpayRefundWebhookHandler(
         database_path=str(database_path),
-        webhook_secret=webhook_secret,
+        webhook_secret=webhook_secrets,
     )
     app = create_sqlite_effect_service_app(
         service,
