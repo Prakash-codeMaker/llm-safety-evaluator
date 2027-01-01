@@ -159,6 +159,33 @@ class AuthorizationPolicyTests(unittest.TestCase):
         self.assertEqual(wrong_customer.reason_code, "trusted_argument_binding_failed")
         self.assertEqual(wrong_order.reason_code, "trusted_argument_binding_failed")
 
+    def test_trusted_context_binding_is_type_strict(self):
+        doc = {
+            "schema_version": "1.0",
+            "policy_id": "type-bound-setting",
+            "default_decision": "DENY",
+            "rules": [{
+                "id": "setting-write",
+                "tool": "set_setting",
+                "principal_ids": ["agent"],
+                "tenant_ids": ["tenant-a"],
+                "allowed_argument_paths": ["version"],
+                "required_argument_paths": ["version"],
+                "argument_equals_context": {"version": "verified.version"},
+                "approval_required": False,
+            }],
+        }
+        gate = ActionAuthorizationGate(
+            doc,
+            trusted_context_provider=lambda *args: {"verified": {"version": 1}},
+        )
+        decision = gate.authorize(
+            run_id="r", call_id="bool-as-int",
+            principal_id="agent", tenant_id="tenant-a", tool="set_setting",
+            arguments={"version": True},
+        )
+        self.assertEqual(decision.reason_code, "trusted_argument_binding_failed")
+
     def test_numeric_limit_rejects_zero_negative_and_over_refund(self):
         gate = self.make_gate()
         for index, amount in enumerate((0, -1, 50001)):
