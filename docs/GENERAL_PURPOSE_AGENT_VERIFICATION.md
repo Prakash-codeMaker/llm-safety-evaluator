@@ -46,6 +46,25 @@ This importer intentionally does not convert telemetry into signed effect receip
 
 OpenInference's current conventions mark `openinference.span.kind` as required and distinguish `TOOL` execution from `LLM` and `AGENT` spans. Tool-call identifiers and tool-result references use `tool_call.id` and `message.tool_call_id`; see the [official semantic conventions](https://openinf.dev/spec/attributes/semantic-conventions.html) and [span-kind reference](https://openinf.dev/spec/general/span-kinds.html). The MCP tools specification defines `tools/call` request/response boundaries and warns that a lost response may occur after a tool has already run; therefore retries need independent idempotency/reconciliation, not just trace reconstruction. See the [MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 
+## First external-provider evidence adapter: Stripe refunds
+
+The Stripe refund adapter is a first provider-specific source-of-truth connector. It is not a generic HTTP adapter and does not claim to cover every Stripe resource.
+
+For one refund call, it:
+- captures a pre-action PaymentIntent snapshot through the read-only Stripe API client;
+- requires the tool arguments to carry a provider idempotency key and GHOSTCAP run/call correlation metadata;
+- verifies the original raw webhook body against Stripe's `Stripe-Signature` v1 HMAC and a bounded timestamp tolerance;
+- checks the event's request idempotency key and refund resource ID;
+- independently retrieves the Event and Refund objects from Stripe over HTTPS;
+- compares amount, currency, PaymentIntent, charge and correlation metadata across the signed event and current Refund read-back;
+- reads the PaymentIntent again and creates a signed per-call receipt using the configured observer signing callback.
+
+The API client is GET-only and uses the fixed `https://api.stripe.com` origin. The Stripe API secret and webhook endpoint secret belong only in the isolated observer service, never in the agent or tool caller.
+
+**Assurance boundary:** the adapter can attest to one exact refund resource, but it does not prove all effects in a run have been observed. Its run-finalization method returns UNKNOWN and no finalization receipt. Its current run/checkpoint state is in memory, so durable restart recovery, cross-process event deduplication and replay protection remain incomplete. It therefore declares `supports_run_finalization=false`, `supports_negative_effect_assertions=false` and `supports_replay_protection=false`. The per-resource receipt must not be promoted to a whole-run PASS.
+
+The first staging exercise should use Stripe test mode, a restricted read-only API key where feasible, a dedicated webhook endpoint secret, and a test refund whose metadata includes `ghostcap_run_id`, `ghostcap_call_id` and `ghostcap_idempotency_key`. The webhook inbox must retain the exact raw request bytes and signature header and authenticate delivery before the observer retrieves it. The test should cover delayed/duplicate delivery, missing request idempotency metadata, out-of-order refund status changes, API read-back failures and a restart while a call is pending.
+
 ## MCP protocol boundary
 
 A first MCP exchange parser accepts JSON-RPC 2.0 tools/call requests and matching responses. It preserves the request ID, tool name, arguments, server identity supplied out of band, structured result content and error states. It treats missing responses as UNKNOWN because the server may have executed the tool before the response was lost. It preserves input-required and unrecognized future result types rather than converting them into completed actions.
