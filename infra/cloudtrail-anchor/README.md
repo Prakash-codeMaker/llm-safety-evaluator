@@ -4,7 +4,7 @@ This Terraform module provisions a dedicated general-purpose S3 bucket for the i
 
 It configures:
 - a DynamoDB on-demand shared control-plane table (PK/SK), point-in-time recovery, server-side encryption and deletion protection;
-- an inline IAM policy on the supplied observer role, scoped to that DynamoDB table for checkpoint, rate-slot and transactional observer-ledger closure operations;
+- an inline IAM policy on the supplied observer role, scoped to that DynamoDB table for checkpoint, rate-slot and single-item atomic observer-ledger closure operations;
 - S3 versioning and Object Lock;
 - default COMPLIANCE retention;
 - public-access blocking and server-side encryption;
@@ -72,7 +72,7 @@ store = DynamoDBCloudTrailEvidenceStore(
 
 Pass this `store` to `CloudTrailManagementEventObserverAdapter` in place of `SQLiteCloudTrailEvidenceStore`. All observer hosts must use the same table and keep their clocks synchronized with NTP/chrony. The default adapter pacing is 0.5 seconds per request; the DynamoDB backend adds a default 0.1-second safety margin and reserves at 0.6-second intervals. Reservations use client-supplied UTC timestamps, so keep pairwise host clock skew below the configured margin. For deployments requiring strict time authority under arbitrary host clock failures, use a server-side rate-limiter service instead.
 
-DynamoDB point-in-time recovery is enabled. The table is deletion-protected in AWS and Terraform has `prevent_destroy`; this is not a substitute for IAM separation, AWS account protection, or the external S3 Object Lock event/call claims. The observer role receives only DescribeTable, GetItem, PutItem, UpdateItem and Scan on this table. CloudTrail LookupEvents permission remains a separate read-only permission that must be granted in the configured account/Region.
+DynamoDB point-in-time recovery is enabled. The table is deletion-protected in AWS and Terraform has `prevent_destroy`; this is not a substitute for IAM separation, AWS account protection, or the external S3 Object Lock event/call claims. The observer role receives only DescribeTable, GetItem, PutItem, UpdateItem, Scan and Query on this table. CloudTrail LookupEvents permission remains a separate read-only permission that must be granted in the configured account/Region.
 
 ## DynamoDB Local integration testing
 
