@@ -60,7 +60,7 @@ jobs:
       - name: Compile GHOSTCAP package and adapter tests
         run: python -m compileall -q ghostcap_v06 tests
       - name: Smoke-test public imports
-        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding, SQLiteCloudTrailEvidenceStore, S3ObjectLockCloudTrailAnchor; print(\"GHOSTCAP interoperability imports OK\")"
+        run: python -c "from ghostcap_v06 import import_openinference_spans, parse_mcp_tool_exchange, validate_observer_adapter, validate_async_observer_adapter, StripeRefundObserverAdapter, SQLiteStripeEvidenceStore, CloudTrailManagementEventObserverAdapter, CloudTrailToolBinding, SQLiteCloudTrailEvidenceStore, DynamoDBCloudTrailEvidenceStore, S3ObjectLockCloudTrailAnchor; print(\"GHOSTCAP interoperability imports OK\")"
       - name: Run provider-neutral adapter contract tests
         run: python -m unittest discover -s tests -p "test_observer_protocol.py" -v
       - name: Run OpenInference and OTLP import tests
