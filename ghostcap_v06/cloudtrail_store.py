@@ -513,7 +513,7 @@ class SQLiteCloudTrailEvidenceStore:
 
                 stream.seek(0, os.SEEK_END)
                 if stream.tell() == 0:
-                    stream.write(b"\x00")
+                    stream.write(b"0")
                     stream.flush()
                     os.fsync(stream.fileno())
                 while not locked:
