@@ -150,6 +150,14 @@ Keep the capture-ledger signing key and observer signing key in separate trust d
 
 The repository test `tests/test_ghostcap_capture_service.py` exercises this path against a controlled SQLite orders database with trigger-maintained audit rows. It is a reproducible integration test, not a deployed independent-observer service, production database integration, customer pilot, or live commerce provider result.
 
+## Provider-neutral observer adapter contract
+
+The general-purpose adapter foundation defines a common run/call/finalize lifecycle and immutable capability descriptors for independently observing systems of record. Adapter capabilities declare the exact effect scope, evidence modes, consistency model, completeness basis and limitations. These declarations help the verifier reject unsupported requirements; they are not proof by themselves and never replace signed receipts or trusted key configuration.
+
+The PostgreSQL client now advertises its actual bounded scope, public.orders.*, through this contract. No other production source adapter is claimed yet.
+
+See the [general-purpose agent verification architecture](../docs/GENERAL_PURPOSE_AGENT_VERIFICATION.md) and [production readiness gates](../docs/PRODUCTION_READINESS_GATES.md) for the intended instrumentation, source-adapter, security, reliability and release acceptance criteria.
+
 ## Separate PostgreSQL observer sandbox
 
 For a bounded database-backed example, GHOSTCAP now includes a separate-process PostgreSQL observer. It uses a read-only PostgreSQL identity to reconcile before/after state against trigger-maintained audit rows, then signs the result with a distinct Ed25519 key. The sandbox integration test runs against an ephemeral PostgreSQL 16 service container and uses synthetic order data.
