@@ -195,6 +195,37 @@ receiving production webhooks, replace it with a publicly reachable HTTPS
 ingress on a supported port, preserve the raw body, and apply the documented
 network and TLS controls.
 
+## Manual Razorpay Test Mode smoke check
+
+After the PR is merged to main, GitHub Actions exposes the manual-only workflow
+**GHOSTCAP Razorpay Test Mode Refund Smoke Check**. It is separate from the
+Compose outbox worker and does not run in pull-request CI.
+
+Before running it, create these repository Actions secrets using Razorpay
+**Test Mode** credentials only:
+- RAZORPAY_TEST_KEY_ID — must begin with rzp_test_.
+- RAZORPAY_TEST_KEY_SECRET — the matching Test Mode secret.
+
+Then open Actions, choose the smoke-check workflow and run it from main. Supply
+the ID of a captured Test Mode payment, choose an amount from 1 to 5,000 paise
+(INR 0.01 to Rs 50.00), and explicitly confirm the Test Mode checkbox. The
+workflow rejects other branches, non-test key prefixes, invalid payment IDs
+and amounts outside the fixed ceiling. Its idempotency key is stable for that
+GitHub workflow run.
+
+The script submits at most one refund POST. For a pending or ambiguous
+response it only queries the same payment/refund receipt; it does not
+automatically issue another POST when a lookup is delayed or inconclusive.
+An unresolved outcome is not a success. Inspect the same idempotency key in
+Razorpay Test Mode before deciding on any further action. Do not repeat the
+workflow against the same payment using a new run ID/key.
+
+This workflow makes one actual refund in the Razorpay Test Mode account, so
+use a disposable captured test payment. It does not call the production
+Razorpay API and is not a production funds test. The workflow cannot be
+dispatched from this PR branch until it is merged into the trusted default
+branch. No Test Mode credentials or payment IDs have been configured here.
+
 ## Example order data
 
 The reference app creates its schema but does not seed business records. Add
