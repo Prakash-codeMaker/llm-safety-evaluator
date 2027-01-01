@@ -456,9 +456,61 @@ committed state transition and Ed25519 receipt, confirm exact retry replay
 without double mutation, reject key reuse with altered arguments, reject
 tampered effect data, and prove that an observer failure rolls back both the
 business mutation and idempotency row. This is one PostgreSQL system-of-record
-integration. A second distinct system-of-record adapter, production schema
-integration, deployment-managed key rotation/revocation, independent review
-and customer-operated pilot remain outstanding.
+integration. The SQLite adapter is the second transactional backend; production
+schema integration for both backends, deployment-managed key rotation/
+revocation, independent review and customer-operated pilots remain outstanding.
+
+## SQLite system-of-record transactional effects
+
+A second database-native system-of-record adapter is available in
+ghostcap_v06/sqlite_effect_store.py as SQLiteTransactionalEffectStore. It is
+separate from the PostgreSQL adapter and uses a durable on-disk SQLite
+database, BEGIN IMMEDIATE, and its own idempotency ledger and Ed25519 receipt
+schema. The business mutation, before/after reads, effect observation,
+idempotency marker and signed receipt commit in one SQLite transaction.
+
+The ledger enforces both (tenant, run, call) uniqueness and a hashed business
+idempotency key unique by tenant and exact tool. A retry under a new run and
+new call ID with the same exact business key/action returns the stored receipt
+without repeating the mutation. A key reused with different arguments,
+principal or tool fails closed. The raw business key is not persisted; pass
+the value selected by the GHOSTCAP policy rule's idempotency_argument path.
+
+The store requires host-authenticated SQLiteEffectIdentity, the exact GHOSTCAP
+ALLOW AuthorizationDecision, a non-empty witness receipt, and a mandatory
+authorization_verifier. That verifier must independently validate the remote
+witness signature, pinned key, audience, freshness and action bindings.
+Verifier failure blocks before the SQLite database is opened. The adapter's
+Ed25519 key and SQLite credentials must remain inside a separately operated
+system-of-record service, outside the agent runtime.
+
+The receipt binds the configured non-path database_id, tenant, run, principal,
+call ID, tool, argument and business-idempotency digests, authorization
+decision digest, a generated SQLite transaction correlation ID, ledger row
+ID, before/after state digests, result/effect digests and the SQLite-sourced
+record timestamp. SQLite does not expose a database-native transaction ID;
+sqlite_transaction_id is a random correlation identifier generated after
+BEGIN IMMEDIATE and stored in the same committed ledger row, not an engine
+transaction identifier. Verify receipts with verify_sqlite_effect_receipt and
+an out-of-band pinned public key.
+
+The callbacks receive a restricted SQLiteEffectTransaction facade rather
+than the raw sqlite3.Connection. It permits one SELECT/INSERT/UPDATE/DELETE/
+REPLACE statement per execute call and mutation-only executemany calls; it
+does not expose commit, rollback, DDL, attach/detach or PRAGMA operations.
+Callbacks remain trusted operator-owned Python code, not a sandbox. They must
+not call external APIs, publish messages, send email or perform cross-system
+effects. Empty observations, missing snapshots or callback errors roll back
+both the business mutation and ledger row.
+
+Unit integration tests run against an actual temporary on-disk SQLite
+database. They cover signature verification and tampering, same-call retry,
+cross-run business-key replay, changed-action conflicts, observer/empty-effect
+rollback, fail-closed independent witness verification, transaction-control
+rejection, and concurrent duplicate business-key requests. The SQLite backend
+does not replace testing with an operator's production schema, filesystem
+permissions, backup/restore, key lifecycle, independent review or customer
+pilot.
 
 ## MCP server action enforcement adapter
 
