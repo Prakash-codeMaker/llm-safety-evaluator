@@ -24,6 +24,7 @@ from botocore.config import Config
 from ghostcap_v06.cloudtrail_anchor import S3ObjectLockCloudTrailAnchor
 from ghostcap_v06.cloudtrail_dynamodb import DynamoDBCloudTrailEvidenceStore
 from ghostcap_v06.cloudtrail_evidence import (
+    CloudTrailEvidenceError,
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
