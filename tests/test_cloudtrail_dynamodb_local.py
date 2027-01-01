@@ -27,7 +27,11 @@ from ghostcap_v06.cloudtrail_evidence import (
     CloudTrailManagementEventObserverAdapter,
     CloudTrailToolBinding,
 )
-from ghostcap_v06.cloudtrail_store import CloudTrailStoreError, canonical_sha256
+from ghostcap_v06.cloudtrail_store import (
+    CloudTrailStoreError,
+    canonical_sha256,
+    cloudtrail_call_identity_sha256,
+)
 
 
 ACCOUNT = "123456789012"
@@ -304,7 +308,29 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             state_before={"source": "manifest-test"},
         )
         run_item = store._get(store._run_key(run_id))
+        expected_identity = cloudtrail_call_identity_sha256(
+            tool="iam.create_role",
+            arguments={"RoleName": "manifest-role"},
+            binding={
+                "tool": "iam.create_role",
+                "event_source": "iam.amazonaws.com",
+                "event_name": "CreateRole",
+                "resource_type": "Role",
+                "resource_argument": "RoleName",
+                "account_id": ACCOUNT,
+                "region": REGION,
+                "principal_arn": PRINCIPAL,
+                "resource_arn_argument": None,
+                "raw_resource_type": None,
+            },
+            resource_name="manifest-role",
+            resource_arn=None,
+        )
         self.assertEqual(run_item["admitted_call_ids"], {call_id})
+        self.assertEqual(
+            run_item["admitted_call_identity_tokens"],
+            {f"{call_id}|{expected_identity}"},
+        )
         self.assertEqual(run_item["admission_count"], 1)
         self.assertEqual(checkpoint["status"], "pending")
 
@@ -560,6 +586,27 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
     def test_pre_admitted_checkpoint_put_resumes_after_real_dynamodb_close_fence(self):
         run_id = "local-pre-admitted-resume-" + uuid.uuid4().hex
         call_id = "pre-admitted-call"
+        arguments = {"RoleName": "resumed-after-fence"}
+        binding_record = {
+            "tool": "iam.create_role",
+            "event_source": "iam.amazonaws.com",
+            "event_name": "CreateRole",
+            "resource_type": "Role",
+            "resource_argument": "RoleName",
+            "account_id": ACCOUNT,
+            "region": REGION,
+            "principal_arn": PRINCIPAL,
+            "resource_arn_argument": None,
+            "raw_resource_type": None,
+        }
+        identity_sha256 = cloudtrail_call_identity_sha256(
+            tool="iam.create_role",
+            arguments=arguments,
+            binding=binding_record,
+            resource_name=arguments["RoleName"],
+            resource_arn=None,
+        )
+        identity_token = f"{call_id}|{identity_sha256}"
         store = self.make_store()
         store.create_or_get_run(run_id)
         # Simulate a worker crash after the atomic META-item enrollment and
@@ -570,7 +617,11 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
                 "PK": {"S": f"RUN#{run_id}"},
                 "SK": {"S": "META"},
             },
-            UpdateExpression="ADD admitted_call_ids :call_ids, admission_count :one",
+            UpdateExpression=(
+                "ADD admitted_call_ids :call_ids, "
+                "admitted_call_identity_tokens :identity_tokens, "
+                "admission_count :one"
+            ),
             ConditionExpression=(
                 "#status = :active "
                 "AND (attribute_not_exists(admitted_call_ids) "
@@ -581,9 +632,10 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             ExpressionAttributeValues={
                 ":active": {"S": "active"},
                 ":call_ids": {"SS": [call_id]},
+                ":identity_tokens": {"SS": [identity_token]},
                 ":call_id": {"S": call_id},
                 ":one": {"N": "1"},
-                ":max_count": {"N": "1000"},
+                ":max_count": {"N": "800"},
             },
         )
 
@@ -610,7 +662,8 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
                 anchor_record=record,
             )
         self.assertEqual(store.get_run_status(run_id), "closing")
-        self.assertTrue(store.is_call_admitted(run_id, call_id))
+        self.assertTrue(store.is_call_admitted(run_id, call_id, identity_sha256))
+        self.assertFalse(store.is_call_admitted(run_id, call_id, "f" * 64))
 
         binding = CloudTrailToolBinding(
             tool="iam.create_role",
@@ -641,7 +694,7 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             run_id=run_id,
             call_id=call_id,
             tool=binding.tool,
-            arguments={"RoleName": "resumed-after-fence"},
+            arguments=arguments,
         )
         self.assertEqual(checkpoint["observer_id"], "dynamodb-local-pre-admitted")
         self.assertEqual(store.get_checkpoint_for_call(run_id, call_id)["status"], "pending")
