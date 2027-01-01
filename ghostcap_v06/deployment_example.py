@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .oidc_identity import OIDCIdentityResolver
+from .external_effects import install_external_effect_outbox_schema
 from .signing import AwsKmsEd25519Signer
 from .sqlite_effect_service import (
     AuthorizationWitnessReceiptVerifier,
@@ -50,6 +51,7 @@ def _initialize_reference_schema(database_path: Path) -> None:
     connection = sqlite3.connect(str(database_path), timeout=10.0)
     try:
         SQLiteTransactionalEffectStore.install_schema(connection)
+        install_external_effect_outbox_schema(connection)
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS orders (
