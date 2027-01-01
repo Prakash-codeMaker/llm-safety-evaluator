@@ -97,6 +97,26 @@ class ComposeDeploymentTemplateTests(unittest.TestCase):
         self.assertTrue(self.services["sqlite-effect-service"]["read_only"])
         self.assertTrue(self.services["tls-gateway"]["read_only"])
 
+    def test_razorpay_worker_is_separate_and_only_receives_provider_credentials(self):
+        worker = self.services["external-effect-worker"]
+        effect = self.services["sqlite-effect-service"]
+        self.assertNotIn("ports", worker)
+        self.assertEqual(worker["user"], "10001:10001")
+        self.assertTrue(worker["read_only"])
+        self.assertEqual(worker["networks"], ["ghostcap_effect"])
+        self.assertEqual(
+            worker["volumes"][0].split(":", 1)[0],
+            effect["volumes"][0].split(":", 1)[0],
+        )
+        worker_secret_targets = {item["target"] for item in worker["secrets"]}
+        self.assertEqual(
+            worker_secret_targets,
+            {"razorpay_key_id", "razorpay_key_secret"},
+        )
+        self.assertNotIn("effect_private_key", worker_secret_targets)
+        self.assertNotIn("witness_private_key", worker_secret_targets)
+        self.assertNotIn("witness_bearer_token", worker_secret_targets)
+
     def test_secret_sources_are_under_gitignored_directory(self):
         secret_dir = ROOT / "deploy" / "compose" / "secrets"
         ignore = (secret_dir / ".gitignore").read_text(encoding="utf-8")
