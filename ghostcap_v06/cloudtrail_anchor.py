@@ -150,10 +150,13 @@ class S3ObjectLockCloudTrailAnchor:
             raise CloudTrailAnchorError("external S3 anchor object has an invalid size")
         version_id = response.get("VersionId")
         etag = response.get("ETag")
+        last_modified = response.get("LastModified")
         if not isinstance(version_id, str) or not version_id or version_id == "null":
             raise CloudTrailAnchorError("external S3 anchor object is not stored in a versioned bucket")
         if not isinstance(etag, str) or not etag:
             raise CloudTrailAnchorError("external S3 anchor object has no ETag")
+        if not isinstance(last_modified, datetime) or last_modified.tzinfo is None:
+            raise CloudTrailAnchorError("external S3 anchor object has no valid LastModified timestamp")
 
         # Query retention explicitly for the exact immutable version rather
         # than relying on optional lock headers in GetObject. This is the
@@ -184,12 +187,23 @@ class S3ObjectLockCloudTrailAnchor:
         if not isinstance(retain_until, datetime) or retain_until.tzinfo is None:
             raise CloudTrailAnchorError("external S3 anchor object has no valid retention date")
         normalized_retain_until = retain_until.astimezone(timezone.utc)
+        normalized_last_modified = last_modified.astimezone(timezone.utc)
         if normalized_retain_until <= datetime.now(timezone.utc):
             raise CloudTrailAnchorError("external S3 anchor retention has expired")
+        minimum_retain_until = (
+            normalized_last_modified
+            + timedelta(days=self.retention_days)
+            - timedelta(minutes=1)
+        )
+        if normalized_retain_until < minimum_retain_until:
+            raise CloudTrailAnchorError(
+                "S3 Object Lock retention is shorter than the configured minimum from object creation"
+            )
         return {
             "body": raw,
             "version_id": version_id,
             "etag": etag,
+            "last_modified": normalized_last_modified.isoformat(),
             "retain_until": normalized_retain_until.isoformat(),
             "object_lock_mode": mode,
         }
@@ -225,16 +239,11 @@ class S3ObjectLockCloudTrailAnchor:
             raise CloudTrailAnchorConflict(
                 "an immutable S3 claim already exists with different evidence"
             )
-        requested_retention = retain_until - timedelta(minutes=1)
-        stored_retention = datetime.fromisoformat(stored["retain_until"])
-        if stored_retention < requested_retention:
-            raise CloudTrailAnchorError(
-                "S3 Object Lock retention is shorter than the configured minimum"
-            )
         return {
             "key": key,
             "version_id": stored["version_id"],
             "etag": stored["etag"],
+            "last_modified": stored["last_modified"],
             "retain_until": stored["retain_until"],
             "object_lock_mode": stored["object_lock_mode"],
         }
@@ -307,7 +316,7 @@ class S3ObjectLockCloudTrailAnchor:
             ("call_object", call_object),
         ):
             recorded = proof[proof_field]
-            for field in ("version_id", "etag", "retain_until", "object_lock_mode"):
+            for field in ("version_id", "etag", "last_modified", "retain_until", "object_lock_mode"):
                 if recorded.get(field) != actual.get(field):
                     raise CloudTrailAnchorConflict(
                         "external S3 anchor proof metadata differs from the current locked object"
@@ -364,6 +373,7 @@ class S3ObjectLockCloudTrailAnchor:
                 "key": key,
                 "version_id": existing["version_id"],
                 "etag": existing["etag"],
+                "last_modified": existing["last_modified"],
                 "retain_until": existing["retain_until"],
                 "object_lock_mode": existing["object_lock_mode"],
             }
@@ -402,7 +412,7 @@ class S3ObjectLockCloudTrailAnchor:
         if stored["body"] != body:
             raise CloudTrailAnchorConflict("external S3 run-finalization claim differs from local evidence")
         recorded = proof["run_object"]
-        for field in ("version_id", "etag", "retain_until", "object_lock_mode"):
+        for field in ("version_id", "etag", "last_modified", "retain_until", "object_lock_mode"):
             if recorded.get(field) != stored.get(field):
                 raise CloudTrailAnchorConflict("run-finalization anchor metadata differs from the locked object")
         return True
