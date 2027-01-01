@@ -17,6 +17,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
+from .cloudtrail_anchor import (
+    CloudTrailAnchorConflict,
+    CloudTrailAnchorError,
+    S3ObjectLockCloudTrailAnchor,
+)
+from .cloudtrail_store import (
+    CloudTrailStoreError,
+    SQLiteCloudTrailEvidenceStore,
+    canonical_sha256,
+)
 from .observer_protocol import AdapterCapabilities
 from .provenance import create_effect_observer_receipt
 
@@ -137,11 +147,13 @@ def _principal_arns(event: Mapping[str, Any]) -> set[str]:
 
 
 class CloudTrailManagementEventObserverAdapter:
-    """Observe positive AWS management effects through CloudTrail LookupEvents.
+    """Durable positive-effect observer backed by SQLite and S3 Object Lock.
 
-    The configured boto3-compatible client must be read-only and point at the
-    Region declared by every binding. This reference implementation keeps
-    run/call checkpoints in process memory and does not claim replay protection.
+    The local SQLite store provides WAL-backed crash recovery. An independent
+    S3 Object Lock COMPLIANCE bucket reserves each (account, Region, EventId)
+    and each (account, Region, run_id, call_id) for the configured retention
+    period. A completed call is returned as verified only while both external
+    claims can be read back and validated.
     """
 
     def __init__(
@@ -149,6 +161,8 @@ class CloudTrailManagementEventObserverAdapter:
         client: Any,
         *,
         tool_bindings: Mapping[str, CloudTrailToolBinding],
+        store: SQLiteCloudTrailEvidenceStore,
+        anchor: S3ObjectLockCloudTrailAnchor,
         observer_id: str,
         key_id: str,
         signer: Callable[[bytes], bytes],
@@ -159,6 +173,10 @@ class CloudTrailManagementEventObserverAdapter:
     ) -> None:
         if not callable(getattr(client, "lookup_events", None)):
             raise TypeError("client must expose the read-only lookup_events operation")
+        if not isinstance(store, SQLiteCloudTrailEvidenceStore):
+            raise TypeError("store must be a SQLiteCloudTrailEvidenceStore instance")
+        if not isinstance(anchor, S3ObjectLockCloudTrailAnchor):
+            raise TypeError("anchor must be an S3ObjectLockCloudTrailAnchor instance")
         if not isinstance(tool_bindings, Mapping) or not tool_bindings:
             raise ValueError("tool_bindings must be a non-empty mapping")
         if any(
@@ -188,6 +206,8 @@ class CloudTrailManagementEventObserverAdapter:
             raise ValueError("page_delay_seconds must be between 0 and 10 seconds")
 
         self.client = client
+        self.store = store
+        self.anchor = anchor
         self.tool_bindings = dict(tool_bindings)
         self.observer_id = observer_id
         self.key_id = key_id
@@ -196,11 +216,9 @@ class CloudTrailManagementEventObserverAdapter:
         self.clock_skew_seconds = clock_skew_seconds
         self.max_pages = max_pages
         self.page_delay_seconds = float(page_delay_seconds)
-        self._runs: set[str] = set()
-        self._checkpoints: dict[str, dict[str, Any]] = {}
-        self._calls: dict[tuple[str, str], str] = {}
         self._lookup_lock = threading.Lock()
         self._last_lookup_monotonic = 0.0
+
 
     @property
     def capabilities(self) -> AdapterCapabilities:
@@ -210,7 +228,7 @@ class CloudTrailManagementEventObserverAdapter:
         )
         return AdapterCapabilities(
             adapter_id="aws.cloudtrail.management-event",
-            adapter_version="0.1.0",
+            adapter_version="0.2.0",
             source_kind="cloud_audit",
             source_system="AWS CloudTrail Event History",
             effect_scopes=scopes,
@@ -218,13 +236,16 @@ class CloudTrailManagementEventObserverAdapter:
                 "aws_cloudtrail_lookup_events",
                 "regional_resource_name_filter",
                 "paginated_management_event_record",
+                "sqlite_wal_durable_checkpoint",
+                "s3_object_lock_compliance_event_claim",
+                "s3_object_lock_compliance_call_claim",
                 "ed25519_observer_receipt",
             ),
-            consistency_model="regional_event_history_eventually_consistent",
+            consistency_model="regional_event_history_plus_durable_local_checkpoint_and_external_worm_claim",
             supports_per_call_observation=True,
             supports_run_finalization=False,
             supports_negative_effect_assertions=False,
-            supports_replay_protection=False,
+            supports_replay_protection=True,
             completeness_basis=(),
             limitations=(
                 "positive evidence only: no matching event is UNKNOWN, never proof of absence",
@@ -233,9 +254,11 @@ class CloudTrailManagementEventObserverAdapter:
                 "Event History retains only the past 90 days",
                 "CloudTrail event delivery and visibility are eventually consistent",
                 "one exact tool/action/resource/principal binding is required for each supported tool",
-                "run and call checkpoints are in-memory and do not survive observer process restart",
-                "event replay protection and source-side run finalization are not implemented",
-                "the signed GHOSTCAP receipt does not turn CloudTrail Event History into a cryptographically validated log-file chain",
+                "S3 Object Lock protects unique event and run/call claims only for the configured retention period",
+                "the S3 bucket must have Object Lock and versioning enabled with a restrictive bucket policy",
+                "a local SQLite rollback can lose local state, but cannot silently reuse an anchored event or run/call during retention",
+                "run finalization and negative-effect assertions remain unsupported",
+                "the signed GHOSTCAP receipt does not validate CloudTrail S3 log-file digest/signature chains",
             ),
         )
 
@@ -253,15 +276,33 @@ class CloudTrailManagementEventObserverAdapter:
 
     def begin_run(self, *, run_id: str) -> dict[str, Any]:
         run_id = self._required_id(run_id, "run_id")
-        already_open = run_id in self._runs
-        self._runs.add(run_id)
+        try:
+            already_open = self.store.create_or_get_run(run_id)
+        except CloudTrailStoreError as exc:
+            raise CloudTrailEvidenceError(str(exc)) from exc
         return {
             "run_id": run_id,
             "status": "active",
             "already_open": already_open,
             "observer_id": self.observer_id,
             "source": "AWS CloudTrail Event History",
-            "durable": False,
+            "durable": True,
+            "external_claim_anchor": "s3_object_lock_compliance",
+        }
+
+    @staticmethod
+    def _binding_record(binding: CloudTrailToolBinding) -> dict[str, Any]:
+        return {
+            "tool": binding.tool,
+            "event_source": binding.event_source,
+            "event_name": binding.event_name,
+            "resource_type": binding.resource_type,
+            "resource_argument": binding.resource_argument,
+            "account_id": binding.account_id,
+            "region": binding.region,
+            "principal_arn": binding.principal_arn,
+            "resource_arn_argument": binding.resource_arn_argument,
+            "raw_resource_type": binding.raw_resource_type,
         }
 
     def begin_call(
@@ -274,7 +315,7 @@ class CloudTrailManagementEventObserverAdapter:
     ) -> dict[str, Any]:
         run_id = self._required_id(run_id, "run_id")
         call_id = self._required_id(call_id, "call_id")
-        if run_id not in self._runs:
+        if not self.store.has_run(run_id):
             raise CloudTrailEvidenceError("run has not been opened")
         if not isinstance(arguments, dict):
             raise TypeError("arguments must be an object")
@@ -285,17 +326,21 @@ class CloudTrailManagementEventObserverAdapter:
         if not isinstance(resource_name, str) or not _RESOURCE_TOKEN.fullmatch(resource_name):
             raise CloudTrailEvidenceError("configured resource argument is missing or invalid")
 
-        call_key = (run_id, call_id)
-        existing_id = self._calls.get(call_key)
-        if existing_id is not None:
-            existing = self._checkpoints[existing_id]
+        try:
+            existing = self.store.get_checkpoint_for_call(run_id, call_id)
+        except CloudTrailStoreError as exc:
+            raise CloudTrailEvidenceError(str(exc)) from exc
+        if existing is not None:
             if existing["tool"] != tool or existing["arguments"] != arguments:
-                raise CloudTrailEvidenceError("call ID already has a different in-memory checkpoint")
+                raise CloudTrailEvidenceError("call ID already has a different durable CloudTrail checkpoint")
+            if existing["binding"] != self._binding_record(binding):
+                raise CloudTrailEvidenceError("call checkpoint belongs to a different trusted binding")
             return {
-                "checkpoint_id": existing_id,
-                "state_before": copy.deepcopy(existing["state_before"]),
+                "checkpoint_id": existing["checkpoint_id"],
+                "state_before": existing["state_before"],
                 "observer_id": self.observer_id,
                 "already_completed": existing["status"] == "completed",
+                "anchor_pending": existing["status"] == "anchoring",
             }
 
         started_at = self._now()
@@ -322,24 +367,27 @@ class CloudTrailManagementEventObserverAdapter:
             }
         }
         checkpoint_id = secrets.token_urlsafe(24)
-        self._checkpoints[checkpoint_id] = {
-            "run_id": run_id,
-            "call_id": call_id,
-            "tool": tool,
-            "arguments": copy.deepcopy(arguments),
-            "binding": binding,
-            "resource_name": resource_name,
-            "resource_arn": resource_arn,
-            "query_start": query_start,
-            "state_before": state_before,
-            "status": "pending",
-        }
-        self._calls[call_key] = checkpoint_id
+        try:
+            stored = self.store.create_or_get_checkpoint(
+                checkpoint_id=checkpoint_id,
+                run_id=run_id,
+                call_id=call_id,
+                tool=tool,
+                arguments=arguments,
+                binding=self._binding_record(binding),
+                resource_name=resource_name,
+                resource_arn=resource_arn,
+                query_start_time=query_start.isoformat(),
+                state_before=state_before,
+            )
+        except CloudTrailStoreError as exc:
+            raise CloudTrailEvidenceError(str(exc)) from exc
         return {
-            "checkpoint_id": checkpoint_id,
-            "state_before": copy.deepcopy(state_before),
+            "checkpoint_id": stored["checkpoint_id"],
+            "state_before": stored["state_before"],
             "observer_id": self.observer_id,
-            "already_completed": False,
+            "already_completed": stored["status"] == "completed",
+            "anchor_pending": stored["status"] == "anchoring",
         }
 
     def _lookup_all(
@@ -488,6 +536,28 @@ class CloudTrailManagementEventObserverAdapter:
                     return False
         return True
 
+    def _resume_anchor(self, checkpoint: dict[str, Any]) -> dict[str, Any]:
+        """Retry an immutable two-key claim after a crash or transient S3 failure."""
+        try:
+            proof = self.anchor.claim(checkpoint["anchor_record"])
+            result = dict(checkpoint["result"])
+            result["external_anchor"] = proof
+            completed = self.store.complete_checkpoint(
+                checkpoint_id=checkpoint["checkpoint_id"],
+                anchor_proof=proof,
+                result=result,
+            )
+            return completed["result"]
+        except (CloudTrailAnchorError, CloudTrailStoreError) as exc:
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "external_anchor_pending_or_conflicting",
+                "checkpoint_status": "anchoring",
+                "diagnostic": str(exc),
+                "receipt": None,
+            }
+
     def complete_call(
         self,
         *,
@@ -497,9 +567,9 @@ class CloudTrailManagementEventObserverAdapter:
     ) -> dict[str, Any]:
         if not isinstance(checkpoint_id, str) or not checkpoint_id:
             raise CloudTrailEvidenceError("checkpoint_id is required")
-        checkpoint = self._checkpoints.get(checkpoint_id)
+        checkpoint = self.store.get_checkpoint(checkpoint_id)
         if checkpoint is None:
-            raise CloudTrailEvidenceError("checkpoint is unknown or was lost after observer restart")
+            raise CloudTrailEvidenceError("durable CloudTrail checkpoint does not exist")
         if not isinstance(call_event, dict) or not isinstance(result_event, dict):
             raise TypeError("call_event and result_event must be objects")
         if (
@@ -508,9 +578,39 @@ class CloudTrailManagementEventObserverAdapter:
             or call_event.get("arguments") != checkpoint["arguments"]
             or call_event.get("state_before") != checkpoint["state_before"]
         ):
-            raise CloudTrailEvidenceError("call_event does not match the observer checkpoint")
+            raise CloudTrailEvidenceError("call_event does not match the durable observer checkpoint")
         if type(result_event.get("ok")) is not bool or not isinstance(result_event.get("result"), dict):
             raise CloudTrailEvidenceError("result_event must preserve a boolean outcome and object result")
+
+        try:
+            call_digest = canonical_sha256(call_event)
+            result_digest = canonical_sha256(result_event)
+        except CloudTrailStoreError as exc:
+            raise CloudTrailEvidenceError(str(exc)) from exc
+
+        if checkpoint["status"] in ("anchoring", "completed"):
+            if (
+                checkpoint["call_event_sha256"] != call_digest
+                or checkpoint["result_event_sha256"] != result_digest
+            ):
+                raise CloudTrailEvidenceError("CloudTrail call/result replay differs from its prepared evidence")
+            if checkpoint["status"] == "anchoring":
+                return self._resume_anchor(checkpoint)
+            try:
+                self.anchor.verify(checkpoint["anchor_record"], checkpoint["anchor_proof"])
+            except CloudTrailAnchorError as exc:
+                return {
+                    "status": "unknown",
+                    "effect_observed": None,
+                    "reason": "external_anchor_verification_failed",
+                    "diagnostic": str(exc),
+                    "receipt": None,
+                }
+            return copy.deepcopy(checkpoint["result"])
+
+        if checkpoint["status"] != "pending":
+            raise CloudTrailEvidenceError("durable observer checkpoint has an invalid status")
+
         tool_result = result_event["result"]
         response_metadata = tool_result.get("ResponseMetadata")
         aws_request_id = (
@@ -525,28 +625,35 @@ class CloudTrailManagementEventObserverAdapter:
                 "reason": "missing_aws_request_id_correlation",
                 "receipt": None,
             }
-        if checkpoint["status"] == "completed":
-            return copy.deepcopy(checkpoint["completed_result"])
 
+        query_start = _parse_time(checkpoint["query_start_time"], "checkpoint query_start_time")
         completed_at = self._now()
-        if completed_at < checkpoint["query_start"]:
-            return {"status": "unknown", "effect_observed": None, "reason": "observer_clock_regressed", "receipt": None}
+        if completed_at < query_start:
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "observer_clock_regressed",
+                "receipt": None,
+            }
+
         try:
             records = self._lookup_all(
-                binding=checkpoint["binding"],
+                binding=self.tool_bindings[checkpoint["tool"]],
                 resource_name=checkpoint["resource_name"],
-                start_time=checkpoint["query_start"],
+                start_time=query_start,
                 end_time=completed_at,
             )
+            binding = self.tool_bindings[checkpoint["tool"]]
             matches = [
-                record for record in records
+                record
+                for record in records
                 if self._matches(
                     record,
-                    binding=checkpoint["binding"],
+                    binding=binding,
                     resource_name=checkpoint["resource_name"],
                     resource_arn=checkpoint["resource_arn"],
                     expected_request_id=aws_request_id,
-                    start_time=checkpoint["query_start"],
+                    start_time=query_start,
                     end_time=completed_at,
                 )
             ]
@@ -581,7 +688,6 @@ class CloudTrailManagementEventObserverAdapter:
         event = _strict_json_object(record["raw"], "CloudTrailEvent")
         summary = record["summary"]
         event_time = _parse_time(event["eventTime"], "CloudTrail eventTime")
-        binding = checkpoint["binding"]
         state_after = {
             "cloudtrail": {
                 "event_id": summary["EventId"],
@@ -594,6 +700,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "resource_name": checkpoint["resource_name"],
                 "resource_arn": checkpoint["resource_arn"],
                 "principal_arn": binding.principal_arn,
+                "request_id": aws_request_id,
                 "event_sha256": record["digest"],
                 "pagination_complete": True,
                 "query_completed_at": completed_at.isoformat(),
@@ -618,6 +725,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "resource_name": checkpoint["resource_name"],
                 "event_id": summary["EventId"],
                 "event_time": event_time.isoformat(),
+                "request_id": aws_request_id,
                 "event_sha256": record["digest"],
             }],
             coverage={
@@ -625,7 +733,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "source": "AWS CloudTrail LookupEvents",
                 "scope": scope,
                 "pagination_complete": True,
-                "query_start_time": checkpoint["query_start"].isoformat(),
+                "query_start_time": query_start.isoformat(),
                 "query_end_time": completed_at.isoformat(),
                 "pages_fully_consumed": True,
                 "assertion_kind": "positive_matching_management_event_only",
@@ -646,18 +754,53 @@ class CloudTrailManagementEventObserverAdapter:
                 "resource_type": binding.resource_type,
                 "resource_name": checkpoint["resource_name"],
                 "resource_arn": checkpoint["resource_arn"],
+                "request_id": aws_request_id,
                 "event_sha256": record["digest"],
             },
             "pagination_complete": True,
             "receipt": receipt,
         }
-        checkpoint["status"] = "completed"
-        checkpoint["completed_result"] = copy.deepcopy(result)
-        return result
+        anchor_record = {
+            "account_id": binding.account_id,
+            "region": binding.region,
+            "event_id": summary["EventId"],
+            "event_sha256": record["digest"],
+            "request_id": aws_request_id,
+            "run_id": checkpoint["run_id"],
+            "call_id": checkpoint["call_id"],
+            "tool": checkpoint["tool"],
+            "call_event_sha256": call_digest,
+            "result_event_sha256": result_digest,
+            "receipt": receipt,
+            "result": result,
+        }
+        try:
+            prepared = self.store.prepare_anchor_claim(
+                checkpoint_id=checkpoint_id,
+                account_id=binding.account_id,
+                region=binding.region,
+                event_id=summary["EventId"],
+                event_sha256=record["digest"],
+                request_id=aws_request_id,
+                call_event_sha256=call_digest,
+                result_event_sha256=result_digest,
+                anchor_record=anchor_record,
+                receipt=receipt,
+                result=result,
+            )
+        except CloudTrailStoreError as exc:
+            return {
+                "status": "unknown",
+                "effect_observed": None,
+                "reason": "local_event_claim_conflict",
+                "diagnostic": str(exc),
+                "receipt": None,
+            }
+        return self._resume_anchor(prepared)
 
     def finalize_run(self, *, run_id: str, trace_sha256: str) -> dict[str, Any]:
         run_id = self._required_id(run_id, "run_id")
-        if run_id not in self._runs:
+        if not self.store.has_run(run_id):
             raise CloudTrailEvidenceError("run has not been opened")
         if not isinstance(trace_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", trace_sha256):
             raise CloudTrailEvidenceError("trace_sha256 must be a lowercase SHA-256 digest")
