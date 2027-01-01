@@ -235,6 +235,16 @@ class CloudTrailManagementEventObserverAdapter:
             for tool in sorted(self.tool_bindings)
         )
         backend_id = getattr(self.store, "backend_id", "sqlite_wal")
+        close_methods = (
+            "list_run_checkpoints",
+            "get_run_closure",
+            "prepare_run_close",
+            "complete_run_close",
+        )
+        supports_ledger_close = (
+            getattr(self.store, "supports_atomic_run_close", False) is True
+            and all(callable(getattr(self.store, method, None)) for method in close_methods)
+        )
         if backend_id == "dynamodb_shared_control_plane":
             checkpoint_mode = "dynamodb_conditional_shared_checkpoint"
             rate_mode = "dynamodb_distributed_account_region_rate_reservation"
@@ -259,12 +269,19 @@ class CloudTrailManagementEventObserverAdapter:
                 "s3_object_lock_compliance_call_claim",
                 "s3_object_lock_compliance_run_closure_claim",
                 "ed25519_observer_receipt",
+                (
+                    "dynamodb_transactional_observer_ledger_close"
+                    if backend_id == "dynamodb_shared_control_plane" and supports_ledger_close
+                    else "sqlite_atomic_observer_ledger_close"
+                    if supports_ledger_close
+                    else "observer_ledger_closure_unavailable"
+                ),
                 "ed25519_trace_bound_observer_ledger_close",
             ),
             consistency_model=consistency,
             supports_per_call_observation=True,
             supports_run_finalization=False,
-            supports_observer_ledger_closure=True,
+            supports_observer_ledger_closure=supports_ledger_close,
             supports_negative_effect_assertions=False,
             supports_replay_protection=True,
             completeness_basis=(),
@@ -280,7 +297,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "DynamoDB control-plane durability and rate coordination depend on the configured table, IAM policy, region and AWS availability",
                 "the S3 bucket must have Object Lock and versioning enabled with a restrictive bucket policy",
                 "a local SQLite rollback can lose local state, but cannot silently reuse an anchored event or run/call during retention",
-                "observer-ledger closure is available only with the SQLite backend and is not a CloudTrail source-side run watermark",
+                "observer-ledger closure is serialized by SQLite BEGIN IMMEDIATE or by DynamoDB TransactWriteItems plus strongly consistent Query; it is not a CloudTrail source-side run watermark",
                 "a closed observer ledger certifies only the registered CloudTrail-bound calls present in the sealed trace; it does not prove that all AWS effects or delayed events were captured",
                 "the trace call manifest is derived from the supplied sealed trace; the verifier must independently check the close receipt against the same trace",
                 "negative-effect assertions remain unsupported",
@@ -856,7 +873,10 @@ class CloudTrailManagementEventObserverAdapter:
             "prepare_run_close",
             "complete_run_close",
         )
-        if any(not callable(getattr(self.store, method, None)) for method in close_methods):
+        if (
+            getattr(self.store, "supports_atomic_run_close", False) is not True
+            or any(not callable(getattr(self.store, method, None)) for method in close_methods)
+        ):
             return {
                 "status": "unknown",
                 "run_id": run_id,
