@@ -159,6 +159,51 @@ class FakeDynamoDBTable:
 
             if item is None:
                 raise ConditionalCheckFailedException()
+
+            # The shared close fence and call admission serialize on the
+            # same META item through DynamoDB's atomic conditional UpdateItem.
+            if "admitted_call_ids" in UpdateExpression:
+                if item.get("status") != "active":
+                    raise ConditionalCheckFailedException()
+                values = ExpressionAttributeValues
+                call_id = values[":call_id"]
+                admitted = set(item.get("admitted_call_ids", set()))
+                if call_id in admitted:
+                    raise ConditionalCheckFailedException()
+                if int(item.get("admission_count", 0)) >= int(values[":max_count"]):
+                    raise ConditionalCheckFailedException()
+                admitted.update(values[":call_ids"])
+                item["admitted_call_ids"] = admitted
+                item["admission_count"] = int(item.get("admission_count", 0)) + int(values[":one"])
+                return {"Attributes": copy.deepcopy(item)}
+
+            if "close_trace_sha256" in UpdateExpression:
+                if item.get("status") != "active":
+                    raise ConditionalCheckFailedException()
+                values = ExpressionAttributeValues
+                item["status"] = values[":closing"]
+                item["close_trace_sha256"] = values[":trace"]
+                item["close_trace_call_manifest_sha256"] = values[":manifest"]
+                item["close_checkpoint_ids_json"] = values[":ids"]
+                return {"Attributes": copy.deepcopy(item)}
+
+            if "anchor_proof_json" in UpdateExpression and Key.get("SK") == "CLOSE":
+                if item.get("status") != "anchoring":
+                    raise ConditionalCheckFailedException()
+                values = ExpressionAttributeValues
+                item["status"] = values[":closed"]
+                item["anchor_proof_json"] = values[":proof"]
+                item["closed_at"] = values[":closed_at"]
+                return {"Attributes": copy.deepcopy(item)}
+
+            if "closed_at" in UpdateExpression and Key.get("SK") == "META":
+                if item.get("status") != "closing":
+                    raise ConditionalCheckFailedException()
+                values = ExpressionAttributeValues
+                item["status"] = values[":closed"]
+                item["closed_at"] = values[":closed_at"]
+                return {"Attributes": copy.deepcopy(item)}
+
             names = ExpressionAttributeNames or {}
             status_key = names.get("#status", "status")
             if ":pending" in ExpressionAttributeValues:
