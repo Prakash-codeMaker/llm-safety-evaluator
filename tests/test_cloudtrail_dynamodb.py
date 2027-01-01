@@ -291,7 +291,10 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
         # The global event reservation exists even though the checkpoint was not
         # advanced. A retry of the exact same record finishes the state update.
         self.assertEqual(self.store.get_checkpoint("checkpoint-1")["status"], "pending")
-        self.assertEqual(self.make_prepared_claim()["status"], "anchoring")
+        alternate_receipt = {"scheme": "test", "signature": "later-worker-receipt"}
+        recovered = self.make_prepared_claim(receipt=alternate_receipt)
+        self.assertEqual(recovered["status"], "anchoring")
+        self.assertEqual(recovered["receipt"], make_claim()["receipt"])
 
     def test_changed_prepared_claim_is_rejected(self):
         self.make_prepared_claim()
