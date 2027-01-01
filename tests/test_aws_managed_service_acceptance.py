@@ -25,14 +25,24 @@ class AWSManagedServiceAcceptanceHarnessTests(unittest.TestCase):
 
     def test_harness_refuses_to_run_without_persistent_artifact_acknowledgement(self):
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--help"],
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--expected-account-id", "123456789012",
+                "--observer-role-arn", "arn:aws:iam::123456789012:role/ghostcap-staging-observer",
+                "--region", "us-east-1",
+                "--bucket", "ghostcap-staging-test-bucket",
+                "--table", "ghostcap-staging-test-table",
+                "--retention-days", "7",
+                "--namespace", "offline-test",
+            ],
             capture_output=True,
             text=True,
             check=False,
         )
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("--acknowledge-persistent-test-artifacts", result.stdout)
-        self.assertIn("--namespace", result.stdout)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--acknowledge-persistent-test-artifacts", result.stderr)
+        self.assertIn("cannot be deleted before retention expiry", result.stderr)
 
 
 if __name__ == "__main__":
