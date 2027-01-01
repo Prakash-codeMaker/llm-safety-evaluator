@@ -13,7 +13,7 @@ This runbook is the controlled bridge from the local DynamoDB Local + RustFS int
 
 ## 1. Prepare AWS roles and state storage
 
-Create or select the dedicated staging deployer role and observer runtime role through your normal AWS account-governance process. The observer role should be trusted only by the intended staging workload identity. The deployer role needs the Terraform deployment permissions, including the ability to inspect the observer role; the observer role should not receive S3 bucket administration, IAM mutation, DynamoDB table administration, Object Lock bypass, or object deletion permissions.
+Create or select the dedicated staging deployer role and observer runtime role through your normal AWS account-governance process. The observer role should be trusted only by the intended staging workload identity. The deployer role needs the Terraform deployment permissions, including `iam:GetRole` and `iam:ListRolePolicies` scoped to the observer role ARN; the observer role should not receive S3 bucket administration, IAM mutation, DynamoDB table administration, Object Lock bypass, or object deletion permissions. `ListRolePolicies` is used to check that the reserved GHOSTCAP inline-policy name is unused before planning.
 
 Create the separate Terraform state bucket first, in the Region you specify below. Enable bucket versioning, default server-side encryption and all four Block Public Access settings. Keep state-bucket administration separate from the GHOSTCAP observer role. The staging preflight verifies these controls before Terraform initializes its backend.
 
@@ -62,7 +62,8 @@ Optional overrides are GHOSTCAP_TFVARS_FILE, GHOSTCAP_PLAN_DIR and GHOSTCAP_PLAN
 4. runs terraform fmt -check, terraform validate and a Terraform plan;
 5. verifies the configured provider Region, observer-role account/ARN and staging retention ceiling;
 6. confirms the observer role exists and is distinct from the deployer role;
-7. refuses a bucket/table name already present in the staging account; and
+7. lists the observer role's inline policies and refuses to proceed if `ghostcap-cloudtrail-shared-control-plane` already exists;
+8. refuses a bucket/table name already present in the staging account; and
 8. saves the plan with restrictive local file permissions and rejects any plan containing a delete action.
 
 It **never** invokes terraform apply. Review the human-readable plan locally:
@@ -71,6 +72,8 @@ It **never** invokes terraform apply. Review the human-readable plan locally:
 terraform -chdir="infra/cloudtrail-anchor" show -no-color \
   "$(realpath infra/cloudtrail-anchor/artifacts/ghostcap-aws-staging.tfplan)"
 ~~~
+
+The inline-policy check matters because AWS `PutRolePolicy` adds **or updates** an inline policy with the supplied name. A same-name collision could therefore replace an existing permission document; the preflight now fails closed rather than treating the operation as a harmless create. See the [ListRolePolicies API](https://docs.aws.amazon.com/IAM/latest/APIReference/API_ListRolePolicies.html) and [PutRolePolicy API](https://docs.aws.amazon.com/IAM/latest/APIReference/API_PutRolePolicy.html). This is a preflight snapshot, not an atomic lock on IAM policy names: freeze changes to the dedicated observer role during the reviewed apply window and verify the resulting policy afterward.
 
 The exact saved-plan path is also printed by the script. Review every resource and permission change, then apply only that saved plan through your approved change process:
 
