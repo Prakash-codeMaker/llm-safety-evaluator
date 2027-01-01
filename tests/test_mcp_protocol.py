@@ -128,10 +128,6 @@ class MCPToolExchangeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds"):
             parse_mcp_tool_exchange(large_request, None)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_unknown_result_type_is_not_treated_as_completed(self):
         report = parse_mcp_tool_exchange(
             request(),
@@ -155,3 +151,6 @@ if __name__ == "__main__":
                 "result": {"isError": False},
                 "error": {"code": -32603, "message": "invalid"},
             })
+
+if __name__ == "__main__":
+    unittest.main()
