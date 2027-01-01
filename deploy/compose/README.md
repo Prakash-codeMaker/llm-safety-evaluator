@@ -120,7 +120,8 @@ does not move money.
   witness bearer file is a compatibility option, not a complete production
   identity architecture.
 - Use an HSM/KMS-backed signing-key lifecycle, rotation, revocation, backups
-  and disaster recovery. The current library loads PEM keys from files.
+  and disaster recovery. The library supports AWS KMS Ed25519 through a
+  workload role; local PEM signing remains available for development.
 - Protect and restore the two SQLite volumes independently; validate storage
   durability and the database locking model.
 - Replace the sample orders adapter with the actual authoritative data model.
@@ -148,6 +149,34 @@ limited to 4096 bytes; oversized receipts are rejected rather than silently
 pre-hashed. The local Compose template uses file-backed PEM keys by default.
 For a KMS deployment, remove those private-key file mounts and provide a
 workload role; do not keep a duplicate PEM secret in the service container.
+
+To switch the Compose witness from PEM to KMS, make these exact deployment
+changes in compose.yaml:
+- Remove the --private-key-file and /run/secrets/witness_private_key
+  argument pair from authorization-witness.command.
+- Add --kms-key-arn and the exact value of
+  GHOSTCAP_AUTH_WITNESS_KMS_KEY_ARN to authorization-witness.command.
+- Remove witness_private_key from the authorization-witness service's secrets
+  list and remove its top-level secrets.witness_private_key definition.
+- Set GHOSTCAP_AUTH_WITNESS_KEY_ID to exactly the same immutable KMS key ARN,
+  set GHOSTCAP_AUTH_WITNESS_KMS_KEY_ARN to that ARN, and set AWS_REGION.
+- Grant the container's workload IAM role only kms:GetPublicKey and kms:Sign
+  on that key ARN. Do not add AWS access keys to the Compose environment.
+
+For the effect service, set GHOSTCAP_EFFECT_KEY_ID and
+GHOSTCAP_EFFECT_KMS_KEY_ARN to the same immutable ARN, remove
+effect_private_key from the sqlite-effect-service secrets list and remove
+its top-level secrets definition. Ensure the workload role can sign with
+that key. If the witness and effect service use different KMS keys, grant each
+service access only to its own signing key.
+
+The reference Compose template defaults to PEM so that it can be exercised
+without AWS. The KMS switch is intentionally explicit: simply setting a KMS
+environment variable without removing the PEM argument and mount is rejected
+by the witness CLI rather than silently leaving two key sources configured.
+The Compose template does not provide an AWS role by itself. Only use KMS mode
+on a runtime where the default credential chain resolves to a short-lived
+workload identity (for example, a cloud task/pod/instance role).
 
 For external business APIs, use ghostcap_v06/external_effects.py. Enqueue the
 provider request through the active SQLiteEffectTransaction; that writes the
