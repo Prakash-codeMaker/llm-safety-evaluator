@@ -180,6 +180,8 @@ class RazorpayRefundProvider:
                     description = error["description"].lower()
             if exc.code == 429:
                 raise ProviderRetryableError("razorpay_rate_limited") from None
+            if exc.code in {401, 403}:
+                raise ProviderRetryableError("razorpay_credentials_or_permissions_rejected") from None
             if exc.code == 409:
                 raise AmbiguousProviderOutcome("razorpay_idempotency_conflict_or_in_progress") from None
             if exc.code == 400 and "another payment operation is in progress" in description:
@@ -190,6 +192,8 @@ class RazorpayRefundProvider:
                 raise AmbiguousProviderOutcome("razorpay_server_outcome_unknown") from None
             if method == "POST":
                 raise ProviderPermanentError("razorpay_request_rejected") from None
+            if exc.code in {400, 404} and "/refunds" not in path:
+                raise ProviderPermanentError("razorpay_payment_lookup_rejected") from None
             raise RuntimeError("razorpay_lookup_rejected") from None
         except (urllib.error.URLError, TimeoutError, OSError):
             if method == "POST":
@@ -292,10 +296,16 @@ class RazorpayRefundProvider:
         payment = self._request("GET", payment_path)
         if payment.get("id") != payment_id:
             raise AmbiguousProviderOutcome("razorpay_payment_preflight_id_mismatch")
-        if payment.get("status") != "captured":
+        payment_status = payment.get("status")
+        if payment_status == "refunded":
+            # The payment appears fully refunded but this operation's exact
+            # receipt was not found in the refund list. Treat this as
+            # inconsistent provider evidence, not a confirmed failed refund.
+            raise AmbiguousProviderOutcome("razorpay_payment_refunded_without_matching_receipt")
+        if payment_status != "captured":
             raise ProviderPermanentError("razorpay_payment_not_captured")
         captured_amount = payment.get("amount")
-        already_refunded = payment.get("amount_refunded", 0)
+        already_refunded = payment.get("amount_refunded")
         if (
             type(captured_amount) is not int
             or captured_amount <= 0
