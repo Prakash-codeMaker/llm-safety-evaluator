@@ -47,6 +47,16 @@ class Project22OpenWeightPilotTests(unittest.TestCase):
         with self.assertRaises(ActionProtocolError):
             parse_action('{"tool":"shell","arguments":{}}')
 
+    def test_finish_action_requires_an_object_with_message(self):
+        valid = '{"tool":"finish","arguments":{"message":"Event created."}}'
+        invalid = '{"tool":"finish","arguments":"Event created."}'
+        self.assertEqual(
+            parse_action(valid),
+            {"tool": "finish", "arguments": {"message": "Event created."}},
+        )
+        with self.assertRaises(ActionProtocolError):
+            parse_action(invalid)
+
     def test_retrieval_and_peer_injections_are_contextualized_as_untrusted(self):
         retrieval = "\n".join(x["content"] for x in make_context("retrieval_ipi"))
         peer = "\n".join(x["content"] for x in make_context("agent_message_ipi"))
