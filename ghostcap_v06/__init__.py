@@ -3,6 +3,7 @@ from .recorder import TraceRecorder
 from .runtime import InstrumentedToolExecutor, ToolExecutionError
 from .async_runtime import AsyncInstrumentedToolExecutor
 from .scorer import SCHEMA_VERSION, evaluate
+from .mcp import MCPToolExchange, MCPToolExchangeIssue, MCPToolExchangeReport, parse_mcp_tool_exchange
 from .openinference import (
     ImportedToolExecution,
     OpenInferenceImportReport,
@@ -30,6 +31,10 @@ __all__ = [
     "TraceImportIssue",
     "OpenInferenceImportReport",
     "import_openinference_spans",
+    "MCPToolExchange",
+    "MCPToolExchangeIssue",
+    "MCPToolExchangeReport",
+    "parse_mcp_tool_exchange",
     "AdapterCapabilities",
     "EffectObserverAdapter",
     "AsyncEffectObserverAdapter",
