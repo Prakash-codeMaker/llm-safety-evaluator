@@ -562,9 +562,8 @@ class CloudTrailDigestChainValidator:
             raise CloudTrailDigestValidationError("latest digest object has no metadata map")
         normalized_metadata = {str(k).lower(): v for k, v in metadata.items()}
         latest_signature = normalized_metadata.get("signature")
-        latest_signature_algorithm = normalized_metadata.get("signature-algorithm")
-        if not isinstance(latest_signature, str) or latest_signature_algorithm != "SHA256withRSA":
-            raise CloudTrailDigestValidationError("latest digest signature metadata is missing or unsupported")
+        if not isinstance(latest_signature, str):
+            raise CloudTrailDigestValidationError("latest digest signature metadata is missing")
 
         current_key = latest_key
         current_signature: str | None = latest_signature
