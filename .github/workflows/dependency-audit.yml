@@ -48,7 +48,5 @@ jobs:
           python -m pip install --user --disable-pip-version-check --no-input "pip-audit==2.10.1"
 
       - name: Check target environment for known vulnerabilities
-        env:
-          PATH: ${{ runner.tool_cache }}/Python/3.12.*/x64/bin:${{ env.PATH }}
         run: |
           "$HOME/.local/bin/pip-audit" --strict --path .audit-target/lib/python3.12/site-packages
