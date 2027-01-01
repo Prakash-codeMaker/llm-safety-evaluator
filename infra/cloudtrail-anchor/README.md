@@ -34,9 +34,9 @@ The AWS CloudTrail lookup identity and the signing key should remain separate fr
 
 ## Shared multi-host control plane
 
-The DynamoDB table is the shared checkpoint and rate-reservation backend for multi-host CloudTrail observers. It uses conditional writes for run/call checkpoints and event claims, plus conditional \`UpdateItem\` reservations for account/Region lookup slots. Its primary key schema is exactly \`PK\` (String) and \`SK\` (String).
+The DynamoDB table is the shared checkpoint and rate-reservation backend for multi-host CloudTrail observers. It uses conditional writes for run/call checkpoints and event claims, plus conditional `UpdateItem` reservations for account/Region lookup slots. Its primary key schema is exactly `PK` (String) and `SK` (String).
 
-Install the existing \`cloudtrail-observer\` extra (which includes boto3), then construct the backend from the table resource:
+Install the existing `cloudtrail-observer` extra (which includes boto3), then construct the backend from the table resource:
 
 ~~~python
 import boto3
@@ -48,9 +48,9 @@ store = DynamoDBCloudTrailEvidenceStore(
 )
 ~~~
 
-Pass this \`store\` to \`CloudTrailManagementEventObserverAdapter\` in place of \`SQLiteCloudTrailEvidenceStore\`. All observer hosts must use the same table and keep their clocks synchronized with NTP/chrony. The default adapter pacing is 0.5 seconds per request; do not set a smaller interval than the CloudTrail account/Region quota permits. The DynamoDB reservation uses client-supplied UTC timestamps, so clock skew can undermine its pacing guarantee. For deployments requiring strict time authority under arbitrary host clock failures, use a server-side rate-limiter service instead.
+Pass this `store` to `CloudTrailManagementEventObserverAdapter` in place of `SQLiteCloudTrailEvidenceStore`. All observer hosts must use the same table and keep their clocks synchronized with NTP/chrony. The default adapter pacing is 0.5 seconds per request; the DynamoDB backend adds a default 0.1-second safety margin, reserving at 0.6-second intervals. Do not set a smaller interval than the CloudTrail account/Region quota permits. The DynamoDB reservation uses client-supplied UTC timestamps and adds a default 0.1-second clock-skew margin on top of the requested interval. Keep pairwise host clock skew below that configured margin. For deployments requiring strict time authority under arbitrary host clock failures, use a server-side rate-limiter service instead.
 
-DynamoDB point-in-time recovery is enabled. The table is deletion-protected in AWS and Terraform has \`prevent_destroy\`; this is not a substitute for IAM separation, AWS account protection, or the external S3 Object Lock event/call claims. The observer role receives only DescribeTable, GetItem, PutItem, UpdateItem and Scan on this table. CloudTrail LookupEvents permission remains a separate read-only permission that must be granted in the configured account/Region.
+DynamoDB point-in-time recovery is enabled. The table is deletion-protected in AWS and Terraform has `prevent_destroy`; this is not a substitute for IAM separation, AWS account protection, or the external S3 Object Lock event/call claims. The observer role receives only DescribeTable, GetItem, PutItem, UpdateItem and Scan on this table. CloudTrail LookupEvents permission remains a separate read-only permission that must be granted in the configured account/Region.
 
 ## Runtime configuration
 
