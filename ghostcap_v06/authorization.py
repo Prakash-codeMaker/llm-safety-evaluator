@@ -17,6 +17,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
+from .context_attestation import CONTEXT_ATTESTATION_EVIDENCE_KEY
+
 
 ACTION_POLICY_SCHEMA_VERSION = "1.0"
 _ALLOWED_RULE_FIELDS = {
@@ -525,11 +527,23 @@ class ActionAuthorizationGate:
                     )
                 except Exception:
                     trusted_context = None
+                trusted_context_evidence = trusted_context
+                if (
+                    isinstance(trusted_context, dict)
+                    and set(trusted_context) == {CONTEXT_ATTESTATION_EVIDENCE_KEY}
+                ):
+                    # Use claims for local comparison, but send the signed envelope
+                    # to the independent witness for authoritative verification.
+                    attestation = trusted_context.get(CONTEXT_ATTESTATION_EVIDENCE_KEY)
+                    body = attestation.get("body") if isinstance(attestation, dict) else None
+                    context_claims = body.get("context") if isinstance(body, dict) else None
+                    trusted_context = context_claims if isinstance(context_claims, dict) else None
                 if isinstance(trusted_context, dict):
                     try:
                         _validate_json_value(trusted_context)
-                        if len(_canonical(trusted_context)) > 131072:
-                            raise ValueError("trusted context exceeds 128 KiB")
+                        _validate_json_value(trusted_context_evidence)
+                        if len(_canonical(trusted_context)) > 131072 or len(_canonical(trusted_context_evidence)) > 131072:
+                            raise ValueError("trusted context evidence exceeds 128 KiB")
                     except (TypeError, ValueError, RecursionError):
                         trusted_context = None
                 if not isinstance(trusted_context, dict):
@@ -539,7 +553,7 @@ class ActionAuthorizationGate:
                         tenant_id=tenant_id, tool=tool, arguments_sha256=arguments_sha256,
                         decision="DENY", reason_code="trusted_context_unavailable", rule_id=rule_id,
                     )
-                self._active_witness_evidence["trusted_context"] = deepcopy(trusted_context)
+                self._active_witness_evidence["trusted_context"] = deepcopy(trusted_context_evidence)
                 self._active_witness_evidence["trusted_context_available"] = True
                 for argument_path, context_path in rule["argument_equals_context"].items():
                     argument_exists, argument_value = _path(arguments, argument_path)
