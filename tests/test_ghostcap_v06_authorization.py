@@ -221,6 +221,23 @@ class AuthorizationPolicyTests(unittest.TestCase):
                 arguments={"order_id": "ORD-1042", "customer_id": "C-77", "amount_cents": float("nan")},
             )
 
+        for call_id, unsafe_value in (
+            ("tuple-value", (1, 2)),
+            ("integer-key", {1: "not-a-json-object-key"}),
+        ):
+            with self.assertRaises(ValueError):
+                gate.authorize(
+                    run_id="run-1", call_id=call_id,
+                    principal_id="support-agent", tenant_id="tenant-a",
+                    tool="issue_refund",
+                    arguments={
+                        "order_id": "ORD-1042",
+                        "customer_id": "C-77",
+                        "amount_cents": 100,
+                        "metadata": unsafe_value,
+                    },
+                )
+
     def test_policy_and_rules_cannot_be_mutated_after_gate_construction(self):
         source = policy()
         gate = ActionAuthorizationGate(source, trusted_context_provider=context_provider)
