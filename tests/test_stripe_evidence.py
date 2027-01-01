@@ -175,7 +175,6 @@ class StripeRefundObserverTests(unittest.TestCase):
         return self.adapter.ingest_webhook(
             self.raw_body if body is None else body,
             self.signature if header is None else header,
-            now=NOW,
         )
 
     def complete(self, adapter=None, checkpoint=None):
@@ -336,7 +335,7 @@ class StripeRefundObserverTests(unittest.TestCase):
         )
         self.assertEqual(resumed_checkpoint["checkpoint_id"], checkpoint_id)
         self.assertFalse(resumed_checkpoint["already_completed"])
-        self.adapter.ingest_webhook(self.raw_body, self.signature, now=NOW)
+        self.adapter.ingest_webhook(self.raw_body, self.signature)
         result = self.complete(adapter=restarted, checkpoint=resumed_checkpoint)
         self.assertEqual(result["status"], "verified_succeeded")
 
@@ -388,7 +387,7 @@ class StripeRefundObserverTests(unittest.TestCase):
         event = event_object()
         event["livemode"] = True
         body, header = signed_webhook(event)
-        self.adapter.ingest_webhook(body, header, now=NOW)
+        self.adapter.ingest_webhook(body, header)
         with self.assertRaisesRegex(StripeEvidenceError, "test/live mode"):
             self.complete()
 
