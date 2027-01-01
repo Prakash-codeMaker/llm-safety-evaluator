@@ -418,6 +418,21 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
             authoritative_effect_evidence=False,
         ))
 
+    seen_tool_ids: set[tuple[str, str]] = set()
+    for execution in tool_executions:
+        if execution.trace_id is None or execution.tool_call_id is None:
+            continue
+        identity = (execution.trace_id, execution.tool_call_id)
+        if identity in seen_tool_ids:
+            issues.append(TraceImportIssue(
+                code="duplicate_tool_span_for_call_id",
+                message="More than one TOOL span uses the same tool.id within a trace",
+                trace_id=execution.trace_id,
+                span_id=execution.span_id,
+                tool_call_id=execution.tool_call_id,
+            ))
+        seen_tool_ids.add(identity)
+
     requested_calls = _model_tool_calls(normalized_spans)
     executed_ids = {
         (execution.trace_id, execution.tool_call_id)
@@ -442,5 +457,8 @@ def import_openinference_spans(payload: Any, *, max_spans: int = MAX_SPANS) -> O
         unmatched_model_tool_calls=unmatched,
         issues=tuple(issues),
         source_span_count=len(flattened),
-        openinference_span_count=len(span_records),
+        openinference_span_count=sum(
+            isinstance(record["attributes"].get("openinference.span.kind"), str)
+            for record in span_records
+        ),
     )
