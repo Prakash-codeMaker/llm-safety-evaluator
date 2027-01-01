@@ -145,8 +145,8 @@ class PostgresContextIssuerTests(unittest.TestCase):
         )
         self.source_app = create_postgres_context_issuer_app(
             self.issuer,
-            identity_resolver=lambda request: (
-                IDENTITY if request.headers.get("authorization") == "Bearer " + SOURCE_TOKEN
+            identity_resolver=lambda authorization: (
+                IDENTITY if authorization == "Bearer " + SOURCE_TOKEN
                 else (_ for _ in ()).throw(PermissionError("bad token"))
             ),
         )
@@ -269,7 +269,7 @@ class PostgresContextIssuerTests(unittest.TestCase):
     def test_source_resolved_identity_mismatch_is_denied_by_witness(self):
         wrong_identity = AuthenticatedSourceIdentity("attacker", "victim-tenant")
         wrong_app = create_postgres_context_issuer_app(
-            self.issuer, identity_resolver=lambda request: wrong_identity
+            self.issuer, identity_resolver=lambda authorization: wrong_identity
         )
         source_api, witness_api = TestClient(wrong_app), TestClient(self.witness_app)
 
