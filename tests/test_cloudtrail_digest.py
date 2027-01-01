@@ -72,6 +72,7 @@ class FakeCloudTrail:
         }
         self.public_key_validity_start = T0 - timedelta(days=1)
         self.public_key_validity_end = T0 + timedelta(days=5)
+        self.additional_public_keys = []
         self.calls = []
 
     def describe_trails(self, **kwargs):
@@ -94,7 +95,7 @@ class FakeCloudTrail:
                 "Value": self.public_key_der,
                 "ValidityStartTime": self.public_key_validity_start,
                 "ValidityEndTime": self.public_key_validity_end,
-            }]
+            }] + copy.deepcopy(self.additional_public_keys)
         }
 
 
@@ -140,6 +141,11 @@ class CloudTrailDigestChainTests(unittest.TestCase):
     def setUpClass(cls):
         cls.private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         cls.public_key_der = cls.private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.PKCS1,
+        )
+        alternate_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        cls.alternate_public_key_der = alternate_key.public_key().public_bytes(
             encoding=serialization.Encoding.DER,
             format=serialization.PublicFormat.PKCS1,
         )
@@ -301,6 +307,32 @@ class CloudTrailDigestChainTests(unittest.TestCase):
         with self.assertRaisesRegex(
             CloudTrailDigestValidationError,
             "validity interval is empty or reversed",
+        ):
+            self.validate()
+
+    def test_overlapping_public_key_validity_windows_are_resolved_by_fingerprint(self):
+        self.cloudtrail.additional_public_keys = [{
+            "Fingerprint": "b" * 32,
+            "Value": self.alternate_public_key_der,
+            "ValidityStartTime": T0 - timedelta(days=2),
+            "ValidityEndTime": T0 + timedelta(days=6),
+        }]
+        report = self.validate()
+        self.assertEqual(
+            [item["fingerprint"] for item in report["digest_signing_keys"]],
+            [FINGERPRINT],
+        )
+
+    def test_duplicate_fingerprint_with_conflicting_validity_fails_closed(self):
+        self.cloudtrail.additional_public_keys = [{
+            "Fingerprint": FINGERPRINT,
+            "Value": self.public_key_der,
+            "ValidityStartTime": T0 - timedelta(days=2),
+            "ValidityEndTime": T0 + timedelta(days=6),
+        }]
+        with self.assertRaisesRegex(
+            CloudTrailDigestValidationError,
+            "conflicting key material or validity windows",
         ):
             self.validate()
 
