@@ -143,7 +143,7 @@ class RazorpayTestModeSmokeTests(unittest.TestCase):
                 ProviderLookupResult("UNKNOWN"),
             ],
         )
-        clock_values = iter([0, 0.1, 0.2, 0.3, 0.4, 0.5])
+        clock_values = iter([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 1.0])
         with self.assertRaises(SmokeCheckError):
             run_provider_smoke(
                 provider=provider,
