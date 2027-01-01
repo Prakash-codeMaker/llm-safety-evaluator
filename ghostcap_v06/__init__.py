@@ -11,6 +11,7 @@ from .openinference import (
     UnmatchedModelToolCall,
     import_openinference_spans,
 )
+from .cloudtrail_dynamodb import DynamoDBCloudTrailEvidenceStore
 from .cloudtrail_anchor import (
     CloudTrailAnchorConflict,
     CloudTrailAnchorError,
@@ -72,6 +73,7 @@ __all__ = [
     "S3ObjectLockCloudTrailAnchor",
     "CloudTrailStoreError",
     "SQLiteCloudTrailEvidenceStore",
+    "DynamoDBCloudTrailEvidenceStore",
     "CloudTrailManagementEventObserverAdapter",
     "CloudTrailToolBinding",
     "StripeEvidenceError",
