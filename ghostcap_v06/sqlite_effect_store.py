@@ -429,6 +429,11 @@ class SQLiteTransactionalEffectStore:
         )
         if not isinstance(connection, sqlite3.Connection):
             raise TypeError("connect_factory must return sqlite3.Connection")
+        if connection.in_transaction:
+            connection.close()
+            raise SQLiteEffectStoreError(
+                "connect_factory must return a fresh connection with no active transaction"
+            )
         connection.isolation_level = None
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
