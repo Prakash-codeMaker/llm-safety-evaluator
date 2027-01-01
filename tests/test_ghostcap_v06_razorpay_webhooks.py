@@ -191,6 +191,29 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_full_refund_marks_order_refunded_only_when_remaining_reaches_zero(self):
+        payload = {**self.payload, "amount": 10000}
+        payload_bytes = canonical_json(payload)
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE orders SET remaining_cents = 10000 WHERE tenant_id = 'tenant-1' AND order_id = 'ORD-0001'"
+            )
+            connection.execute(
+                "UPDATE ghostcap_external_effect_outbox SET payload_json = ?, payload_sha256 = ? WHERE outbox_id = ?",
+                (
+                    payload_bytes.decode("utf-8"),
+                    hashlib.sha256(payload_bytes).hexdigest(),
+                    self.OUTBOX_ID,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        result = self.signed(self.event_body(amount=10000))
+        self.assertEqual(result.outcome, "APPLIED")
+        self.assertEqual(self.order(), (0, "refunded", None, self.REFUND_ID, None))
+
     def test_same_event_id_and_same_raw_payload_is_deduplicated(self):
         body = self.event_body()
         first = self.signed(body)
