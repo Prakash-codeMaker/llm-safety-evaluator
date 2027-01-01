@@ -114,7 +114,7 @@ class CloudTrailObserverTests(unittest.TestCase):
             region=REGION,
             principal_arn=PRINCIPAL_ARN,
             resource_arn_argument="RoleArn",
-            raw_resource_type="AWS::IAM::Role",
+            raw_resource_type="Role",
         )
         self.client = FakeCloudTrailClient([{"Events": [summary_for()]}])
         self.adapter = self.make_adapter(self.client)
@@ -268,6 +268,18 @@ class CloudTrailObserverTests(unittest.TestCase):
 
     def test_wrong_action_does_not_match(self):
         self.client.pages = [{"Events": [summary_for(event_record(eventName="DeleteRole"))]}]
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "unknown")
+
+
+    def test_missing_raw_resources_fail_when_arn_check_is_configured(self):
+        event = event_record()
+        event.pop("resources")
+        self.client.pages = [{"Events": [summary_for(event)]}]
         result = self.adapter.complete_call(
             checkpoint_id=self.checkpoint["checkpoint_id"],
             call_event=self.call_event,
