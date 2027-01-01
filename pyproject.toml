@@ -25,6 +25,7 @@ classifiers = [
 [project.optional-dependencies]
 context-attestation = ["cryptography>=50.0.0,<52"]
 postgres-context-issuer = ["cryptography>=50.0.0,<52", "psycopg[binary]>=3.2,<4", "fastapi>=0.110,<1.0"]
+mcp-server = ["mcp>=2.0.0,<3.0.0; python_version >= \"3.11\""]
 
 [project.scripts]
 ghostcap = "ghostcap_v06.cli:main"
