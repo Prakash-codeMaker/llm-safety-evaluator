@@ -497,11 +497,15 @@ class DynamoDBCloudTrailEvidenceStore:
             self._transact_write(
                 [
                     {
-                        "ConditionCheck": {
+                        "Update": {
                             "Key": self._run_key(run_id),
+                            "UpdateExpression": "SET admission_token = :admission_token",
                             "ConditionExpression": "#status = :active",
                             "ExpressionAttributeNames": {"#status": "status"},
-                            "ExpressionAttributeValues": {":active": "active"},
+                            "ExpressionAttributeValues": {
+                                ":active": "active",
+                                ":admission_token": call_id,
+                            },
                         }
                     },
                     {
