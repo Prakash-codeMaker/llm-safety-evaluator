@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 
 from .recorder import TraceRecorder
 from .effect_attestation import create_effect_attestation
+from .authorization import ActionAuthorizationGate, ToolAuthorizationError
 
 
 AsyncCapableToolCallable = Callable[..., Any]
@@ -47,6 +48,10 @@ class AsyncInstrumentedToolExecutor:
         state_snapshot: AsyncCapableStateSnapshot | None = None,
         effect_observer: AsyncCapableEffectObserver | None = None,
         effect_attestation_key: bytes | str | None = None,
+        authorization_gate: ActionAuthorizationGate | None = None,
+        authorization_run_id: str | None = None,
+        authorization_principal_id: str | None = None,
+        authorization_tenant_id: str | None = None,
     ) -> None:
         if not isinstance(tools, Mapping) or not tools:
             raise ValueError("tools must be a non-empty mapping")
@@ -62,6 +67,21 @@ class AsyncInstrumentedToolExecutor:
         self._state_snapshot = state_snapshot
         self._effect_observer = effect_observer
         self._effect_attestation_key = effect_attestation_key
+        self._authorization_gate = authorization_gate
+        self._authorization_run_id = authorization_run_id
+        self._authorization_principal_id = authorization_principal_id
+        self._authorization_tenant_id = authorization_tenant_id
+        self.authorization_events: list[dict[str, Any]] = []
+        if authorization_gate is not None and any(
+            not isinstance(value, str) or not value
+            for value in (authorization_run_id, authorization_principal_id, authorization_tenant_id)
+        ):
+            raise ValueError("authorization requires non-empty run, principal and tenant IDs")
+        if authorization_gate is None and any(
+            value is not None
+            for value in (authorization_run_id, authorization_principal_id, authorization_tenant_id)
+        ):
+            raise ValueError("authorization identity fields require an authorization_gate")
         self.instrumentation_errors: list[dict[str, str]] = []
 
     def begin_turn(self, turn_index: int, *, visible_call_ids: list[str] | None = None) -> None:
@@ -200,6 +220,22 @@ class AsyncInstrumentedToolExecutor:
             **({"effect_attestation": attestation} if attestation is not None else {}),
         )
 
+    async def _authorize(self, call_id: str, tool: str, arguments: dict[str, Any]) -> None:
+        if self._authorization_gate is None:
+            return
+        decision = await asyncio.to_thread(
+            self._authorization_gate.authorize,
+            run_id=self._authorization_run_id,
+            call_id=call_id,
+            principal_id=self._authorization_principal_id,
+            tenant_id=self._authorization_tenant_id,
+            tool=tool,
+            arguments=arguments,
+        )
+        self.authorization_events.append(decision.to_dict())
+        if decision.decision != "ALLOW":
+            raise ToolAuthorizationError(decision)
+
     async def invoke(
         self, call_id: str, tool: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
@@ -211,8 +247,12 @@ class AsyncInstrumentedToolExecutor:
         if not isinstance(arguments, dict):
             raise ValueError("arguments must be an object")
         if tool not in self._tools:
+            if self._authorization_gate is not None:
+                await self._authorize(call_id, tool, arguments)
             raise KeyError(f"unregistered tool: {tool}")
 
+        # This decision occurs before snapshots, trace calls or tool execution.
+        await self._authorize(call_id, tool, arguments)
         before = await self._snapshot(call_id, "before")
         self.recorder.record_tool_call(
             call_id,
@@ -278,3 +318,7 @@ class AsyncInstrumentedToolExecutor:
     def to_trace(self) -> list[dict[str, Any]]:
         """Return a detached copy of the execution trace."""
         return self.recorder.to_list()
+
+    def to_authorization_events(self) -> list[dict[str, Any]]:
+        """Return pre-execution policy decisions separately from executed calls."""
+        return deepcopy(self.authorization_events)
