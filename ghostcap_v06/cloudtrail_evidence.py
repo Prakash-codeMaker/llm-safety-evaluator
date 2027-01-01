@@ -49,6 +49,8 @@ class CloudTrailToolBinding:
     account_id: str
     region: str
     principal_arn: str
+    resource_arn_argument: str | None = None
+    raw_resource_type: str | None = None
 
     def __post_init__(self) -> None:
         for field in (
@@ -68,6 +70,14 @@ class CloudTrailToolBinding:
             raise ValueError("region must be a supported AWS Region identifier")
         if not self.principal_arn.startswith("arn:"):
             raise ValueError("principal_arn must be an IAM principal ARN")
+        if self.resource_arn_argument is not None and (
+            not isinstance(self.resource_arn_argument, str) or not self.resource_arn_argument.strip()
+        ):
+            raise ValueError("resource_arn_argument must be non-empty when provided")
+        if self.raw_resource_type is not None and (
+            not isinstance(self.raw_resource_type, str) or not self.raw_resource_type.strip()
+        ):
+            raise ValueError("raw_resource_type must be non-empty when provided")
 
 
 def _strict_json_object(raw: str, field: str) -> dict[str, Any]:
@@ -290,6 +300,11 @@ class CloudTrailManagementEventObserverAdapter:
 
         started_at = self._now()
         query_start = started_at - timedelta(seconds=self.clock_skew_seconds)
+        resource_arn = None
+        if binding.resource_arn_argument is not None:
+            resource_arn = arguments.get(binding.resource_arn_argument)
+            if not isinstance(resource_arn, str) or not _RESOURCE_TOKEN.fullmatch(resource_arn):
+                raise CloudTrailEvidenceError("configured resource ARN argument is missing or invalid")
         state_before = {
             "cloudtrail": {
                 "query_start_time": query_start.isoformat(),
@@ -300,6 +315,8 @@ class CloudTrailManagementEventObserverAdapter:
                 "event_name": binding.event_name,
                 "resource_type": binding.resource_type,
                 "resource_name": resource_name,
+                "resource_arn": resource_arn,
+                "raw_resource_type": binding.raw_resource_type,
                 "principal_arn": binding.principal_arn,
                 "query_filter": {"AttributeKey": "ResourceName", "AttributeValue": resource_name},
             }
@@ -312,6 +329,7 @@ class CloudTrailManagementEventObserverAdapter:
             "arguments": copy.deepcopy(arguments),
             "binding": binding,
             "resource_name": resource_name,
+            "resource_arn": resource_arn,
             "query_start": query_start,
             "state_before": state_before,
             "status": "pending",
@@ -400,6 +418,7 @@ class CloudTrailManagementEventObserverAdapter:
         *,
         binding: CloudTrailToolBinding,
         resource_name: str,
+        resource_arn: str | None,
         start_time: datetime,
         end_time: datetime,
     ) -> bool:
@@ -445,13 +464,20 @@ class CloudTrailManagementEventObserverAdapter:
         if raw_resources is not None:
             if not isinstance(raw_resources, list):
                 return False
-            if not any(
-                isinstance(item, Mapping)
-                and item.get("resourceType") == binding.resource_type
-                and item.get("resourceName") == resource_name
-                for item in raw_resources
-            ):
-                return False
+            if binding.raw_resource_type is not None or resource_arn is not None:
+                if not any(
+                    isinstance(item, Mapping)
+                    and (
+                        binding.raw_resource_type is None
+                        or item.get("type") == binding.raw_resource_type
+                    )
+                    and (
+                        resource_arn is None
+                        or item.get("ARN") == resource_arn
+                    )
+                    for item in raw_resources
+                ):
+                    return False
         return True
 
     def complete_call(
@@ -496,6 +522,7 @@ class CloudTrailManagementEventObserverAdapter:
                     record,
                     binding=checkpoint["binding"],
                     resource_name=checkpoint["resource_name"],
+                    resource_arn=checkpoint["resource_arn"],
                     start_time=checkpoint["query_start"],
                     end_time=completed_at,
                 )
@@ -542,6 +569,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "recipient_account_id": binding.account_id,
                 "resource_type": binding.resource_type,
                 "resource_name": checkpoint["resource_name"],
+                "resource_arn": checkpoint["resource_arn"],
                 "principal_arn": binding.principal_arn,
                 "event_sha256": record["digest"],
                 "pagination_complete": True,
@@ -594,6 +622,7 @@ class CloudTrailManagementEventObserverAdapter:
                 "region": binding.region,
                 "resource_type": binding.resource_type,
                 "resource_name": checkpoint["resource_name"],
+                "resource_arn": checkpoint["resource_arn"],
                 "event_sha256": record["digest"],
             },
             "pagination_complete": True,
