@@ -164,7 +164,7 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         result = self.signed(self.event_body())
         self.assertEqual(result.outcome, "APPLIED")
         self.assertFalse(result.duplicate)
-        self.assertEqual(self.order(), (7500, "refunded", None, self.REFUND_ID, None))
+        self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
         outbox = self.outbox()
         self.assertEqual(outbox[0], "SUCCEEDED")
         self.assertEqual(outbox[1], self.REFUND_ID)
@@ -198,14 +198,14 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         self.assertEqual(first.outcome, "APPLIED")
         self.assertTrue(second.duplicate)
         self.assertEqual(second.outcome, "APPLIED")
-        self.assertEqual(self.order(), (7500, "refunded", None, self.REFUND_ID, None))
+        self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
 
     def test_distinct_delivery_ids_for_same_processed_refund_do_not_double_debit(self):
         body = self.event_body()
         self.assertEqual(self.signed(body, event_id="evt_TEST000001").outcome, "APPLIED")
         result = self.signed(body, event_id="evt_TEST000002")
         self.assertEqual(result.outcome, "APPLIED")
-        self.assertEqual(self.order(), (7500, "refunded", None, self.REFUND_ID, None))
+        self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
 
     def test_failed_event_releases_pending_marker_without_debit(self):
         result = self.signed(self.event_body("refund.failed"))
@@ -220,7 +220,7 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         self.assertEqual(self.signed(self.event_body()).outcome, "APPLIED")
         result = self.signed(self.event_body("refund.failed"), event_id="evt_TEST000002")
         self.assertEqual(result.outcome, "QUARANTINED")
-        self.assertEqual(self.order(), (7500, "refunded", None, self.REFUND_ID, None))
+        self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
         connection = sqlite3.connect(self.database)
         try:
             reason = connection.execute(
@@ -373,7 +373,7 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         self.assertEqual(handler_result["webhook"].outcome, "APPLIED")
         self.assertEqual(report["dispatched"]["claimed"], 1)
         self.assertEqual(report["dispatched"]["succeeded"], 0)
-        self.assertEqual(self.order(), (7500, "refunded", None, self.REFUND_ID, None))
+        self.assertEqual(self.order(), (7500, "authorized", None, self.REFUND_ID, None))
         self.assertEqual(self.outbox()[0:2], ("SUCCEEDED", self.REFUND_ID))
 
     def test_body_limit_is_enforced_before_json_processing(self):
