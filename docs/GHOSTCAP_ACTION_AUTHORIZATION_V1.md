@@ -618,6 +618,69 @@ pin its public key. The agent runtime must hold only a short-lived delegated
 client credential and the effect service's public verification key, never the
 SQLite file or effect private key.
 
+## OIDC-backed service identity
+
+The effect service includes OIDCIdentityResolver in
+ghostcap_v06/oidc_identity.py. It validates RS256 bearer JWTs using an
+operator-configured HTTPS JWKS endpoint, exact issuer and audience. The
+algorithm is pinned to RS256; token expiry and issued-at are verified; token
+lifetime is bounded (300 seconds by default); and principal, tenant and run
+claims must be non-empty bounded strings. The default claims are sub,
+tenant_id and ghostcap_run_id. The effect service ignores caller-supplied
+identity headers and request-body identity values.
+
+The OIDC audience must be specific to the effect service. Use short-lived
+tokens bound to one agent run and map the IdP's authenticated subject to the
+principal ID. The IdP must issue the tenant and run claims from its trusted
+authorization context; do not let an untrusted agent request arbitrary tenant
+or principal claims. Key rotation follows the configured JWKS endpoint's
+published keys and cache lifetime. The library does not provision the IdP,
+issue tokens, configure tenant entitlements or revoke a compromised identity
+provider. Rate limits, token revocation strategy and identity-provider
+availability need deployment-level controls.
+
+The resolver's production dependency is included in the
+sqlite-effect-service extra (PyJWT with cryptographic support). A loopback
+JWKS test server signs real RS256 tokens and tests correct identity mapping,
+caller-header spoofing, issuer/audience mismatch, wrong signing algorithm,
+expired tokens, excessive token lifetime, missing claims and invalid claim
+names.
+
+## Separate-container deployment reference
+
+A runnable reference stack is in deploy/compose:
+- Dockerfile builds the same minimal, non-root Python service image.
+- compose.yaml runs the authorization witness and SQLite effect service in
+  separate containers with separate persistent data volumes and separate
+  Ed25519 private keys.
+- authorization-witness is reachable only on the private Compose network and
+  receives its bearer credential through a mounted secret file. Its
+  0.0.0.0 bind is allowed only with the explicit
+  GHOSTCAP_AUTH_WITNESS_PRIVATE_NETWORK_BIND=true setting.
+- sqlite-effect-service loads the OIDCIdentityResolver, holds only the
+  witness public key and its own effect private key, and owns the business
+  SQLite file.
+- Caddy is the only published service and binds to 127.0.0.1:8443 for local
+  validation. Its internal CA is a development bridge; it is not a
+  production certificate authority.
+- The example app in ghostcap_v06/deployment_example.py supplies a
+  tenant-scoped SQLite orders table and issue_refund operation. It commits
+  only within the SQLite database and does not integrate with a payment
+  processor or move funds.
+
+The Compose template includes file-backed secrets, non-root service UIDs,
+read-only root filesystems, dropped Linux capabilities, no-new-privileges,
+separate volumes and health checks. Compose file-backed secret ownership and
+mode are platform-dependent and must be checked on the target host. The
+template uses a private Docker bridge and an outbound JWKS request; production
+must add explicit network egress policy, workload identity and service-to-
+service TLS/mTLS.
+
+See deploy/compose/README.md for key provisioning, OIDC claim configuration,
+the local gateway, client URL/pin setup, and production rollout requirements.
+Tests validate the YAML topology and the runnable reference app; they do not
+launch Docker or certify a production host.
+
 ## MCP server action enforcement adapter
 
 The optional MCP Python SDK v2 integration is in
