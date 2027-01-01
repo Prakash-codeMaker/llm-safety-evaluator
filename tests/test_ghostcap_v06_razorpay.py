@@ -149,6 +149,21 @@ class RazorpayRefundProviderTests(unittest.TestCase):
         self.assertEqual([item[0].method for item in opener.requests], ["GET"])
         self.assertTrue(opener.requests[0][0].full_url.endswith("/refunds?count=100&skip=0"))
 
+    def test_fully_refunded_payment_without_matching_receipt_stays_ambiguous(self):
+        payment_response = {
+            **_Opener([]).payment_response,
+            "status": "refunded",
+            "amount_refunded": 50000,
+        }
+        provider, opener = self.provider([], payment_response=payment_response)
+        with self.assertRaises(AmbiguousProviderOutcome):
+            provider.execute(
+                operation="normal_refund",
+                payload=self.PAYLOAD,
+                idempotency_key=self.IDEMPOTENCY_KEY,
+            )
+        self.assertEqual([item[0].method for item in opener.requests], ["GET", "GET"])
+
     def test_non_captured_or_wrong_currency_payment_is_rejected_before_post(self):
         for payment_response, expected_error in (
             ({**_Opener([]).payment_response, "status": "authorized"}, "razorpay_payment_not_captured"),
