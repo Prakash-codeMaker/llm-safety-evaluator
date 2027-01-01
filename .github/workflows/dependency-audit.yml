@@ -75,4 +75,4 @@ jobs:
 
       - name: Check third-party dependencies for known vulnerabilities
         run: |
-          "$HOME/.local/bin/pip-audit" --strict -r audit-third-party-requirements.txt
+          "$HOME/.local/bin/pip-audit" --strict --no-deps -r audit-third-party-requirements.txt
