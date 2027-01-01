@@ -350,10 +350,11 @@ GHOSTCAP includes PostgreSQL and SQLite transactional effect-store adapters with
 
 GHOSTCAP v0.6 also includes an authenticated HTTP boundary for a separately
 operated SQLite system of record, an OIDC/JWKS identity resolver, and a
-reference two-container deployment in deploy/compose. The deployment is
+reference multi-container deployment in deploy/compose. The deployment is
 experimental and must be adapted to the operator's real schema, identity
-provider, key management and ingress. It is not a production certification
-or a payment-provider integration.
+provider, key management and ingress. It includes an opt-in Razorpay
+normal-refund adapter and a signed refund-webhook receiver; neither the
+sample nor its tests certify a merchant deployment or move real funds.
 
 
 ### External-provider execution and reconciliation
