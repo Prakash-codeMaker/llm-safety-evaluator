@@ -856,7 +856,6 @@ class DynamoDBCloudTrailEvidenceStore:
                     UpdateExpression=(
                         "SET #status = :closing, close_trace_sha256 = :trace, "
                         "close_trace_call_manifest_sha256 = :manifest, "
-                        "close_checkpoint_ids_json = :ids"
                     ),
                     ConditionExpression="#status = :active",
                     ExpressionAttributeNames={"#status": "status"},
@@ -865,7 +864,6 @@ class DynamoDBCloudTrailEvidenceStore:
                         ":active": "active",
                         ":trace": trace_sha256,
                         ":manifest": trace_call_manifest_sha256,
-                        ":ids": ids_json,
                     },
                 )
             except Exception as exc:
