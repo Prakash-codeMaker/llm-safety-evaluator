@@ -229,10 +229,11 @@ class S3ObjectLockCloudTrailAnchor:
 
         try:
             stored = self._read_locked_object(key)
-        except CloudTrailAnchorError:
+        except CloudTrailAnchorError as read_error:
             if put_error is not None:
                 raise CloudTrailAnchorError(
-                    "external S3 anchor write/read verification failed"
+                    "external S3 anchor write failed and the existing object "
+                    f"could not be verified: {read_error}"
                 ) from put_error
             raise
         if stored["body"] != body:
