@@ -276,55 +276,37 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
             result=record["result"],
         )
 
-    def test_raw_dynamodb_transaction_conditioncheck_and_put_shapes(self):
+    def test_call_admission_is_persisted_in_the_run_metadata_item(self):
         table = self.make_table()
         store = self.make_store(table=table)
-        run_id = "local-transaction-shape-" + uuid.uuid4().hex
+        run_id = "local-admission-manifest-" + uuid.uuid4().hex
+        call_id = "manifest-call"
         store.create_or_get_run(run_id)
-        client = table.meta.client
-        serializer = __import__(
-            "boto3.dynamodb.types", fromlist=["TypeSerializer"]
-        ).TypeSerializer()
-        key = store._run_key(run_id)
-        client.transact_write_items(
-            TransactItems=[{
-                "Update": {
-                    "TableName": table.name,
-                    "Key": {name: serializer.serialize(value) for name, value in key.items()},
-                    "UpdateExpression": "SET admission_token = :admission_token",
-                    "ConditionExpression": "#status = :active",
-                    "ExpressionAttributeNames": {"#status": "status"},
-                    "ExpressionAttributeValues": {
-                        ":active": serializer.serialize("active"),
-                        ":admission_token": serializer.serialize("probe-call"),
-                    },
-                }
-            }],
+        checkpoint = store.create_or_get_checkpoint(
+            checkpoint_id="manifest-checkpoint",
+            run_id=run_id,
+            call_id=call_id,
+            tool="iam.create_role",
+            arguments={"RoleName": "manifest-role"},
+            binding={
+                "tool": "iam.create_role",
+                "event_source": "iam.amazonaws.com",
+                "event_name": "CreateRole",
+                "resource_type": "Role",
+                "resource_argument": "RoleName",
+                "account_id": ACCOUNT,
+                "region": REGION,
+                "principal_arn": PRINCIPAL,
+            },
+            resource_name="manifest-role",
+            resource_arn=None,
+            query_start_time="2027-01-01T00:00:00+00:00",
+            state_before={"source": "manifest-test"},
         )
-        item = {
-            "PK": f"RUN#{run_id}",
-            "SK": "CALL#raw-put",
-            "checkpoint_id": "raw-put-checkpoint",
-            "run_id": run_id,
-            "call_id": "raw-put",
-            "tool": "iam.create_role",
-            "arguments_json": "{}",
-            "binding_json": "{}",
-            "resource_name": "raw-role",
-            "query_start_time": "2027-01-01T00:00:00+00:00",
-            "state_before_json": "{}",
-            "status": "pending",
-        }
-        client.transact_write_items(
-            TransactItems=[{
-                "Put": {
-                    "TableName": table.name,
-                    "Item": {name: serializer.serialize(value) for name, value in item.items()},
-                    "ConditionExpression": "attribute_not_exists(PK)",
-                }
-            }],
-        )
-        self.assertIsNotNone(store.get_checkpoint_for_call(run_id, "raw-put"))
+        run_item = store._get(store._run_key(run_id))
+        self.assertEqual(run_item["admitted_call_ids"], {call_id})
+        self.assertEqual(run_item["admission_count"], 1)
+        self.assertEqual(checkpoint["status"], "pending")
 
     def test_conditional_checkpoint_creation_and_readback_use_real_dynamodb_api(self):
         store = self.make_store()
@@ -471,7 +453,7 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         # 20ms requested interval plus 100ms default clock-skew margin.
         self.assertTrue(all(gap >= 0.10 - 0.01 for gap in gaps), gaps)
 
-    def test_transactional_run_close_fences_competing_checkpoint_admission(self):
+    def test_atomic_run_metadata_update_fences_competing_checkpoint_admission(self):
         run_id = "local-close-race-" + uuid.uuid4().hex
         self.make_store().create_or_get_run(run_id)
         barrier = threading.Barrier(2)
@@ -538,8 +520,9 @@ class DynamoDBLocalIntegrationTests(unittest.TestCase):
         store = self.make_store()
         self.assertIn(store.get_run_status(run_id), ("closing", "closed"))
         # Exactly one side of the race can win admission. If the call won,
-        # the post-fence query must see it and reject the empty close manifest.
-        # If close won, the transactional call admission must be rejected.
+        # the durable admitted-ID set and post-fence query expose it, so the
+        # empty close manifest is rejected. If close won, no new call ID can
+        # enter the manifest afterward.
         admitted = store.get_checkpoint_for_call(run_id, "race-call") is not None
         self.assertEqual(outcomes["admission"][0], "accepted" if admitted else "fenced")
         if admitted:
