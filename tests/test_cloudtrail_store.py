@@ -398,6 +398,24 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
         with self.assertRaises(CloudTrailStoreError):
             self.make_prepared_claim(event_sha256="9" * 64)
 
+    def test_prepared_claim_cannot_coalesce_across_observer_key_ids(self):
+        first_receipt = {
+            "scheme": "test-observer-receipt",
+            "observer_id": "observer-a",
+            "key_id": "key-a",
+            "run_id": RUN,
+            "call_id": CALL,
+            "tool": "iam.create_role",
+            "arguments_sha256": "a" * 64,
+            "result_sha256": "b" * 64,
+            "state_before_sha256": "c" * 64,
+            "signature": "first-signature",
+        }
+        self.make_prepared_claim(receipt=first_receipt)
+        other_key_receipt = dict(first_receipt, key_id="key-b")
+        with self.assertRaises(CloudTrailStoreError):
+            self.make_prepared_claim(receipt=other_key_receipt)
+
     def test_event_can_only_be_reserved_once_in_local_store(self):
         self.make_prepared_claim()
         self.store.create_or_get_run("run-2")
