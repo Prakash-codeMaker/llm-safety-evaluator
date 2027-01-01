@@ -946,12 +946,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--policy-issuer-public-key-file", type=Path, default=os.getenv("GHOSTCAP_AUTH_WITNESS_POLICY_ISSUER_PUBLIC_KEY_FILE"))
     args = parser.parse_args(argv)
     token = os.getenv("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN")
+    token_file = os.getenv("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN_FILE")
     if args.private_key_file is None or args.witness_id is None or args.key_id is None:
         parser.error("configure GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE, GHOSTCAP_AUTH_WITNESS_ID and GHOSTCAP_AUTH_WITNESS_KEY_ID")
+    if (token is None) == (token_file is None):
+        parser.error("configure exactly one of GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN or GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN_FILE")
+    if token_file is not None:
+        token_path = Path(token_file)
+        try:
+            if not token_path.is_file() or token_path.stat().st_size > 8192:
+                parser.error("witness bearer-token file must exist and be at most 8 KiB")
+            token = token_path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError) as exc:
+            parser.error(f"cannot read witness bearer-token file: {type(exc).__name__}")
     if token is None or len(token) < 32:
-        parser.error("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN must contain at least 32 characters")
-    if args.host not in {"127.0.0.1", "::1", "localhost"}:
-        parser.error("bind the witness to loopback and place it behind a TLS/mTLS reverse proxy")
+        parser.error("witness bearer token must contain at least 32 characters")
+    private_network_bind = os.getenv("GHOSTCAP_AUTH_WITNESS_PRIVATE_NETWORK_BIND", "").lower() == "true"
+    if args.host not in {"127.0.0.1", "::1", "localhost"} and not (
+        args.host == "0.0.0.0" and private_network_bind
+    ):
+        parser.error(
+            "bind to loopback by default; 0.0.0.0 requires "
+            "GHOSTCAP_AUTH_WITNESS_PRIVATE_NETWORK_BIND=true and a private service network "
+            "behind a TLS/mTLS ingress"
+        )
     try:
         from uvicorn import run
         policy_settings = (
