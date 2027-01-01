@@ -383,3 +383,113 @@ paths. The official SDK currently marks its middleware API provisional, so
 pin and retest the SDK version used in each deployment. The adapter does not
 yet add MCP result/effect observation to the GHOSTCAP trace; use a separately
 instrumented effect observer until that adapter is implemented.
+
+
+## Outbound MCP client authorization and effect evidence
+
+The optional `ghostcap_v06/mcp_client_middleware.py` integration guards outgoing
+`tools/call` requests made by the official MCP Python SDK v2 Client. Create
+the middleware with `create_mcp_client_authorization_middleware(...)` and
+pass it in `Client(..., middleware=[middleware])`. The middleware only
+forwards a tool request after the GHOSTCAP gate returns `ALLOW`; an unknown
+tool, rejected policy decision, missing identity, invalid call ID, or witness
+failure returns an MCP tool error without sending the request to the server.
+
+The identity resolver receives only the SDK's host-owned `ClientSession`
+context, not MCP message parameters. Resolve principal, tenant and run from
+your authenticated host session or context variables. The optional call-ID
+resolver receives the host context, exact tool name and a detached argument
+copy; return the stable host-generated agent call ID when retry/replay
+detection must span multiple MCP requests. Without it, the adapter creates a
+fresh random ID, which prevents accidental local collisions but does not
+identify a retry as the same logical call.
+
+The middleware records an authorized `tool_call` before network dispatch,
+then records the raw MCP response (or a bounded error classification) after
+the call. Optional before/after snapshots and an effect observer can produce
+the existing HMAC-SHA256 effect attestation. The HMAC key must remain outside
+the trace and model-visible context. If pre-dispatch trace recording fails,
+the request is blocked; failures after a remote call are recorded as
+instrumentation errors and cannot roll back the remote side effect.
+
+Example:
+
+    from mcp import Client
+    from ghostcap_v06 import (
+        ActionAuthorizationGate,
+        AuthenticatedMCPIdentity,
+        create_mcp_client_authorization_middleware,
+    )
+
+    middleware = create_mcp_client_authorization_middleware(
+        gate,
+        identity_resolver=lambda _session: current_authenticated_identity(),
+        call_id_resolver=lambda _session, _tool, _args: current_agent_tool_call_id(),
+        state_snapshot=read_authoritative_order_state,
+        effect_observer=compare_order_state,
+        effect_attestation_key=EFFECT_SIGNING_KEY,
+    )
+    async with Client(MCP_SERVER_URL, middleware=[middleware]) as client:
+        result = await client.call_tool("issue_refund", arguments)
+        trace = middleware.to_trace()
+
+Call `middleware.begin_turn(next_turn, visible_call_ids=[...])` at actual
+model-turn boundaries when reusing the adapter across turns. The default
+internal recorder opens turn 1 on construction. The effect observer must read
+the authoritative system of record independently; a client response alone is
+not proof that a side effect occurred. The in-memory integration tests cover
+outbound blocking, host identity failure, stable call-ID replay, witness outage,
+server response recording, and a signed state-change observation. They do not
+validate a production transport, host authentication integration, or a live
+customer system.
+
+## OpenAI Agents SDK function-tool guardrails
+
+The optional `ghostcap_v06/agents_guardrails.py` adapter supplies
+`create_openai_agents_tool_guardrails(gate, identity_resolver=...)`. Attach
+its `input_guardrail` and `output_guardrail` to a custom function tool via
+the OpenAI Agents SDK's `tool_input_guardrails` and
+`tool_output_guardrails` decorator arguments. The input guardrail reads the
+SDK-provided tool name, call ID and JSON arguments, obtains authenticated
+principal/tenant/run identity from the host's run context, and calls GHOSTCAP
+before the function runs. It returns a tool tripwire on any non-ALLOW or
+integration error. The output guardrail records the returned value and, when
+configured, signs independent before/after effect evidence.
+
+Example:
+
+    from agents.decorators import tool
+    from ghostcap_v06 import create_openai_agents_tool_guardrails
+
+    guardrails = create_openai_agents_tool_guardrails(
+        gate,
+        identity_resolver=lambda tool_context: tool_context.context,
+        state_snapshot=read_authoritative_state,
+        effect_observer=compare_authoritative_state,
+        effect_attestation_key=EFFECT_SIGNING_KEY,
+    )
+
+    @tool(
+        tool_input_guardrails=[guardrails.input_guardrail],
+        tool_output_guardrails=[guardrails.output_guardrail],
+    )
+    def issue_refund(order_id: str, amount_cents: int) -> dict:
+        """Issue a refund."""
+        ...
+
+The host's run context must contain the trusted identity object (or let the
+resolver map it from an authenticated session registry). Never derive identity
+from tool arguments or the model's response. Call `guardrails.begin_turn(...)`
+as the host advances the model turn. The offline integration tests use the
+SDK's `ScriptedModel` so the real tool/guardrail pipeline runs without a
+provider API request.
+
+This adapter covers custom function tools using the Agents SDK
+`FunctionTool` pipeline. It does not govern hosted tools, built-in computer/
+shell tools, the Hosted MCP tool, or handoffs. The SDK documents those as
+separate execution paths; protect them with their own server-side controls or
+an explicit handoff authorization callback. A tool handler exception can
+bypass the output guardrail, so failed-handler result capture still requires a
+host wrapper or runner-level observation. The optional SDK dependency is
+pinned to the tested 0.30 minor series; verify SDK upgrades before changing
+that range.
