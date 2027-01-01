@@ -78,11 +78,11 @@ variable "cloudtrail_digest_source" {
       !strcontains(var.cloudtrail_digest_source.object_prefix, "..") &&
       (
         var.cloudtrail_digest_source.kms_key_arn == null ? true : can(regex(
-          "^arn:[^:]+:kms:${var.cloudtrail_digest_source.s3_bucket_region == null ? var.cloudtrail_digest_source.region : var.cloudtrail_digest_source.s3_bucket_region}:${var.cloudtrail_digest_source.account_id}:key/[A-Fa-f0-9-]+$",
+          "^arn:[^:]+:kms:${var.cloudtrail_digest_source.s3_bucket_region == null ? var.cloudtrail_digest_source.region : var.cloudtrail_digest_source.s3_bucket_region}:[0-9]{12}:key/[A-Fa-f0-9-]+$",
           var.cloudtrail_digest_source.kms_key_arn
         ))
       )
     )
-    error_message = "cloudtrail_digest_source must contain a matching trail ARN, 12-digit account, Region, S3 bucket ARN, safe optional prefix, and an optional KMS key ARN in the same account/Region."
+    error_message = "cloudtrail_digest_source must contain a matching trail ARN, account, Region, S3 bucket ARN, safe optional prefix, and an optional KMS key ARN in the source bucket Region."
   }
 }
