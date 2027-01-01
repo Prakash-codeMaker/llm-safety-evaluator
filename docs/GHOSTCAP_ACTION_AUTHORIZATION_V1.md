@@ -131,9 +131,71 @@ Decision events contain identities, tool/call identifiers, policy identifiers/di
 7. **Approval and external context callbacks currently execute within the gate's serialized decision path.** A slow remote callback can increase authorization latency and limit throughput. Production work should add bounded timeouts, cancellation semantics, rate limits, and a concurrency-safe reservation protocol.
 8. **Idempotency is scoped to this process-local gate/run.** It is not a substitute for the target system's own durable idempotency key, uniqueness constraint, or transactional action API.
 
+
+## Separate durable authorization witness
+
+The optional ghostcap_v06.authorization_witness module provides a separate-process witness for policy decisions. It is deliberately separate from the PostgreSQL effect observer identity and key: authorization evidence and database-effect evidence are different trust domains.
+
+The witness:
+- receives a decision envelope containing the decision ID, policy ID and digest, run/call IDs, authenticated principal/tenant labels supplied by the host, tool name, argument digest, decision, reason code, rule ID and decision timestamp;
+- validates the exact schema and JSON bounds;
+- assigns a monotonic sequence and service timestamp;
+- signs the complete receipt with its own Ed25519 private key;
+- persists the signed receipt in a SQLite journal with a previous-receipt hash link;
+- rejects conflicting retries using the same decision ID, while returning the original receipt for an exact idempotent retry;
+- verifies the full journal on process startup and exposes receipt retrieval and bounded chain pages.
+
+The GHOSTCAP policy engine can be configured with decision_witness=client.record_decision. When configured, it requires the remote response to be a valid receipt bound to the expected witness ID and pinned public key. A failed call, invalid signature, wrong key, malformed receipt or timeout turns an otherwise-ALLOW decision into DENY with reason code authorization_witness_unavailable, before the executor takes a state snapshot or invokes the tool.
+
+### Example wiring
+
+Run the witness as a separate service/process with its own database volume, private Ed25519 key, witness ID, key ID and a bearer token stored only in the service's secret manager:
+
+    export GHOSTCAP_AUTH_WITNESS_DB=/var/lib/ghostcap/auth-witness.sqlite3
+    export GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE=/run/secrets/auth-witness-ed25519.pem
+    export GHOSTCAP_AUTH_WITNESS_ID=production-auth-witness-01
+    export GHOSTCAP_AUTH_WITNESS_KEY_ID=auth-witness-key-2027-01
+    export GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN=[secret-from-secret-manager]
+    python -m ghostcap_v06.authorization_witness
+
+The server binds to loopback by default and should be placed behind authenticated TLS/mTLS ingress. The agent runtime gets only the URL, bearer token and an out-of-band pinned public key:
+
+    from ghostcap_v06.authorization import ActionAuthorizationGate
+    from ghostcap_v06.authorization_witness import AuthorizationWitnessClient
+
+    witness = AuthorizationWitnessClient(
+        "https://auth-witness.example.internal",
+        bearer_token_from_secret_manager,
+        trusted_public_key=PINNED_WITNESS_PUBLIC_KEY,
+        expected_witness_id="production-auth-witness-01",
+        expected_key_id="auth-witness-key-2027-01",
+    )
+
+    gate = ActionAuthorizationGate(
+        policy,
+        trusted_context_provider=load_authoritative_context,
+        decision_witness=witness.record_decision,
+    )
+
+A deployment that configures a witness must not provide an unguarded alternate executor. The witness key is not copied into the policy engine. Keep the witness database on a durable volume and back it up using a process that preserves SQLite WAL consistency.
+
+### What the signature establishes—and what it does not
+
+The receipt establishes that the configured witness service durably recorded and signed the exact decision envelope it received, in a sequence linked to the previous receipt. It binds the statement to a policy digest, principal/tenant labels, run/call IDs, tool, argument digest, decision and reason.
+
+It does not independently re-evaluate the policy or establish that the supplied principal identity, tenant identity, trusted context, or policy digest was truthful. The witness is an independent key-custody and append-only recording boundary, not an independent policy adjudicator. To make the witness independently adjudicate decisions, a future version must provision signed policy snapshots and a separate authoritative-context source to the witness and independently recompute the decision.
+
+The SQLite triggers block ordinary application UPDATE/DELETE, and signed chain verification detects record alteration, reordering and broken links. A host/root/database administrator can still delete the database, remove triggers, or restore an older volume snapshot. Consumers that need deletion/rollback detection must retain and compare a separately stored chain-head checkpoint or periodically anchor it in another independently controlled transparency service. A single local SQLite file is not a globally distributed ledger.
+
+The decision envelope does not contain raw tool arguments, only their SHA-256 digest. The witness does not store raw prompts, model content, provider credentials or tool results. The service has bearer-token authentication; production deployment additionally requires TLS/mTLS, secret rotation, rate limits, monitoring, backup/restore tests and independent operational control of the witness host.
+
+### Required adversarial coverage
+
+The added regression suite covers exact request binding, wrong-key and wrong-identity rejection, idempotent delivery, conflicting decision-ID reuse, sequence/hash-chain verification, restart recovery, ordinary UPDATE/DELETE rejection, tamper detection after simulated trigger removal, authenticated HTTP endpoints, and executor fail-closed behavior during witness outage.
+
 ## Required next work before production claims
 
-- Persist policy versions, counters, pending approvals, replay state, and idempotency reservations in a transactional shared database.
+- Move policy versions, counters, pending approvals, replay state and idempotency reservations into a transactional shared database; the witness journal persists receipts but does not yet coordinate distributed policy quotas.
 - Add policy signing, deployment attestation, key rotation, and independent policy-digest pinning.
 - Replace the approval callback contract with signed, one-time, exact-action approval receipts and expiry.
 - Add a durable decision journal plus detached Ed25519 signer and independent verifier.
