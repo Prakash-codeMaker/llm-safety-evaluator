@@ -433,6 +433,28 @@ class CloudTrailObserverTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "unknown")
 
+    def test_missing_event_category_does_not_prove_effect(self):
+        event = event_record()
+        event.pop("eventCategory")
+        self.client.pages = [{"Events": [summary_for(event)]}]
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "unknown")
+
+    def test_non_management_event_category_does_not_prove_effect(self):
+        self.client.pages = [
+            {"Events": [summary_for(event_record(eventCategory="Data"))]}
+        ]
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "unknown")
+
     def test_wrong_action_does_not_match(self):
         self.client.pages = [{"Events": [summary_for(event_record(eventName="DeleteRole"))]}]
         result = self.adapter.complete_call(
