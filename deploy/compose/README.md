@@ -138,10 +138,12 @@ stable ID as both the X-Refund-Idempotency header and refund receipt reference.
 The worker reuses that same key and identical request body for retries. It
 lists refunds for the payment and matches the exact receipt, payment ID and
 amount during reconciliation. Only an exhausted provider lookup that
-confirms NOT_FOUND permits resubmission. Pending refunds remain pending; the
-local order is marked refunded only after the provider reports processed.
-A provider-confirmed failed refund releases the local pending marker without
-debiting the order balance.
+confirms NOT_FOUND permits resubmission. Pending refunds remain pending. Once
+the provider reports processed, the local remaining balance is reduced by the
+exact refund amount; the order remains `authorized` for another permitted
+partial refund while a balance remains, and becomes `refunded` only when the
+remaining balance reaches zero. A provider-confirmed failed refund releases
+the local pending marker without debiting the order balance.
 
 The local order record must contain a Razorpay payment ID before a refund can
 be requested. The reference app queues the refund in the same SQLite
@@ -173,7 +175,16 @@ amount/refund binding, outbox terminal status and local order finalization in
 one SQLite transaction. Duplicate deliveries are idempotent. Signed events
 that cannot be tied to the stored outbox/order or conflict with a prior
 terminal state are recorded as `QUARANTINED` without mutating the order; an
-operator must monitor and investigate those records.
+operator must monitor and investigate those records. Review quarantined events
+using:
+
+    SELECT event_id, event_type, refund_id, reason_code, received_at
+      FROM ghostcap_razorpay_webhook_events
+     WHERE outcome = 'QUARANTINED'
+     ORDER BY received_at DESC;
+
+Investigate and resolve the underlying mismatch before any manual correction
+or replay. Do not mark a quarantined event as applied merely to clear it.
 
 The worker continues to poll the Refunds API as a recovery/reconciliation
 path for missed or delayed webhook deliveries. Razorpay recommends
