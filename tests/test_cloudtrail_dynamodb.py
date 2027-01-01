@@ -746,7 +746,7 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
             anchor=anchor,
             observer_id="observer",
             key_id="key",
-            signer=lambda payload: b"signature",
+            signer=lambda payload: b"s" * 64,
         )
         run_id = "ddb-close-run"
         adapter.begin_run(run_id=run_id)
