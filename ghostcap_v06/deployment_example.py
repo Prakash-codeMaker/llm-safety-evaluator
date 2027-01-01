@@ -60,7 +60,7 @@ def _read_secret_file(name: str) -> str:
     if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
         raise RuntimeError(f"{name} permissions must be 0400 or 0600")
     try:
-        secret = path.read_text(encoding="utf-8").rstrip("\\r\\n")
+        secret = path.read_text(encoding="utf-8").rstrip("\r\n")
     except (OSError, UnicodeError):
         raise RuntimeError(f"cannot read {name}") from None
     if not secret:
