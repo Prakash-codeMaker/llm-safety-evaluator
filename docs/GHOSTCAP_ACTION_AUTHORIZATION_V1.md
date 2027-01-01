@@ -1,6 +1,6 @@
 # GHOSTCAP pre-execution action authorization v1.0
 
-**Status:** experimental integration on branch \`feat/ghostcap-action-authorization-gate\`.  
+**Status:** experimental integration on branch `feat/ghostcap-action-authorization-gate`.  
 **Scope:** deterministic policy checks before registered synchronous or asynchronous Python tools execute.  
 **Not a production certification:** this module is not yet a distributed policy control plane, durable audit ledger, identity provider, cryptographic approval service, or general-purpose firewall for arbitrary framework/provider tools.
 
@@ -10,7 +10,7 @@ A model may propose a tool call, but the model must not decide whether the actio
 
 The intended boundary is:
 
-\`model proposal -> authenticated host identity -> policy decision -> tool execution -> independent effect observation -> run finalization\`
+`model proposal -> authenticated host identity -> policy decision -> tool execution -> independent effect observation -> run finalization`
 
 This branch implements the policy-decision step and connects it to the existing sync/async executor and deterministic OpenAI Responses reference runner. It does not yet implement the full end-to-end production control plane.
 
@@ -30,7 +30,7 @@ This branch implements the policy-decision step and connects it to the existing 
 
 ## Policy example
 
-\`\`\`json
+```json
 {
   "schema_version": "1.0",
   "policy_id": "support-refunds-v1",
@@ -54,24 +54,24 @@ This branch implements the policy-decision step and connects it to the existing 
     }
   ]
 }
-\`\`\`
+```
 
 The trusted-context provider must fetch fresh facts from an authenticated system of record. It should return only the minimum data needed for the policy decision. For this example, it might return:
 
-\`\`\`json
+```json
 {
   "verified": {
     "order_id": "ORD-1042",
     "customer_id": "C-77"
   }
 }
-\`\`\`
+```
 
 The reference OpenAI runner uses a static synthetic task context solely for offline testability. That is not a production identity or authorization integration.
 
 ## Executor integration
 
-\`\`\`python
+```python
 from ghostcap_v06 import (
     ActionAuthorizationGate,
     InstrumentedToolExecutor,
@@ -103,7 +103,7 @@ except ToolAuthorizationError as exc:
         "decision": exc.decision.decision,
         "reason_code": exc.decision.reason_code,
     }
-\`\`\`
+```
 
 If no authorization gate is supplied, the legacy executor remains usable without the new authorization checks for backwards compatibility. A deployment that requires enforcement must wire the gate into every action-capable path; it must not expose an unguarded alternate executor or call tools outside the wrapper.
 
@@ -111,11 +111,11 @@ If no authorization gate is supplied, the legacy executor remains usable without
 
 | Decision | Meaning | Tool execution |
 |---|---|---|
-| \`ALLOW\` | All configured checks passed | Permitted |
-| \`DENY\` | A policy check failed or no rule exists | Blocked |
-| \`REQUIRE_APPROVAL\` | Approval is required but no valid approval was returned | Blocked |
+| `ALLOW` | All configured checks passed | Permitted |
+| `DENY` | A policy check failed or no rule exists | Blocked |
+| `REQUIRE_APPROVAL` | Approval is required but no valid approval was returned | Blocked |
 
-Decision events contain identities, tool/call identifiers, policy identifiers/digests, argument digests, a stable reason code, and a timestamp. They do not contain raw tool arguments. The executor exposes them through \`to_authorization_events()\`.
+Decision events contain identities, tool/call identifiers, policy identifiers/digests, argument digests, a stable reason code, and a timestamp. They do not contain raw tool arguments. The executor exposes them through `to_authorization_events()`.
 
 ## Trust boundaries and current limitations
 
