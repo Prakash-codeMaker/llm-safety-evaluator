@@ -159,8 +159,6 @@ class S3ObjectLockLocalIntegrationTests(unittest.TestCase):
                 Key=object_proof["key"],
                 VersionId=object_proof["version_id"],
             )
-            self.assertEqual(response["ObjectLockMode"], "COMPLIANCE")
-            self.assertIsInstance(response["ObjectLockRetainUntilDate"], datetime)
             self.assertEqual(response["VersionId"], object_proof["version_id"])
             body = response["Body"].read()
             self.assertTrue(body)
@@ -170,6 +168,7 @@ class S3ObjectLockLocalIntegrationTests(unittest.TestCase):
                 VersionId=object_proof["version_id"],
             )
             self.assertEqual(retention["Retention"]["Mode"], "COMPLIANCE")
+            self.assertIsInstance(retention["Retention"]["RetainUntilDate"], datetime)
             self.assertGreater(
                 retention["Retention"]["RetainUntilDate"],
                 datetime.now(timezone.utc) + timedelta(days=1),
