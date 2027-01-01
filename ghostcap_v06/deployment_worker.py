@@ -71,7 +71,7 @@ class ReferenceRazorpayRefundWorker:
         )
         connection = self._connect()
         try:
-            connection.execute(_FINALIZATION_DDL)
+            connection.executescript(_FINALIZATION_DDL)
         finally:
             connection.close()
 
