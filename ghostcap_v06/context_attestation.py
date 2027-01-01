@@ -16,6 +16,8 @@ import uuid
 from copy import deepcopy
 from typing import Any, Mapping
 
+from .signing import Ed25519Signer, resolve_ed25519_signer, verify_signer_key_id
+
 CONTEXT_ATTESTATION_SCHEMA = "ghostcap-source-context-ed25519-v1"
 CONTEXT_ATTESTATION_EVIDENCE_KEY = "__ghostcap_context_attestation_v1__"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -102,7 +104,8 @@ def create_signed_context_attestation(
     *,
     issuer_id: str,
     key_id: str,
-    private_key_pem: str | bytes,
+    private_key_pem: str | bytes | None = None,
+    signer: Ed25519Signer | None = None,
     audience: str,
     run_id: str,
     principal_id: str,
@@ -165,7 +168,12 @@ def create_signed_context_attestation(
         "key_id": key_id,
         "body": body,
     }
-    signature = _private_key(private_key_pem).sign(canonical_json(signed))
+    resolved_signer = resolve_ed25519_signer(
+        private_key_pem=private_key_pem,
+        signer=signer,
+    )
+    verify_signer_key_id(signer=resolved_signer, key_id=key_id)
+    signature = resolved_signer.sign(canonical_json(signed))
     signed["signature"] = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
     return signed
 
