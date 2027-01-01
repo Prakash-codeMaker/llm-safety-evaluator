@@ -57,7 +57,7 @@ def event_record(**overrides):
         "recipientAccountId": ACCOUNT_ID,
         "eventCategory": "Management",
         "resources": [
-            {"resourceType": "AWS::IAM::Role", "resourceName": RESOURCE_NAME}
+            {"ARN": f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}", "accountId": ACCOUNT_ID, "type": "AWS::IAM::Role"}
         ],
     }
     event.update(overrides)
@@ -72,7 +72,7 @@ def summary_for(event=None, *, raw=None, summary_overrides=None):
         "EventSource": event.get("eventSource", "iam.amazonaws.com"),
         "EventTime": NOW,
         "Resources": [
-            {"ResourceType": "AWS::IAM::Role", "ResourceName": RESOURCE_NAME}
+            {"ResourceType": "Role", "ResourceName": RESOURCE_NAME}
         ],
         "CloudTrailEvent": raw if raw is not None else json.dumps(event, separators=(",", ":"), sort_keys=True),
     }
@@ -113,10 +113,16 @@ class CloudTrailObserverTests(unittest.TestCase):
             account_id=ACCOUNT_ID,
             region=REGION,
             principal_arn=PRINCIPAL_ARN,
+            resource_arn_argument="RoleArn",
+            raw_resource_type="AWS::IAM::Role",
         )
         self.client = FakeCloudTrailClient([{"Events": [summary_for()]}])
         self.adapter = self.make_adapter(self.client)
-        self.arguments = {"RoleName": RESOURCE_NAME, "AssumeRolePolicyDocument": {"Version": "2012-10-17"}}
+        self.arguments = {
+            "RoleName": RESOURCE_NAME,
+            "RoleArn": f"arn:aws:iam::{ACCOUNT_ID}:role/{RESOURCE_NAME}",
+            "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+        }
         self.adapter.begin_run(run_id=RUN_ID)
         self.checkpoint = self.adapter.begin_call(
             run_id=RUN_ID,
@@ -270,10 +276,30 @@ class CloudTrailObserverTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
 
     def test_wrong_resource_does_not_match(self):
-        event = event_record(resources=[{"resourceType": "AWS::IAM::Role", "resourceName": "other-role"}])
+        event = event_record(resources=[{
+            "ARN": f"arn:aws:iam::{ACCOUNT_ID}:role/other-role",
+            "accountId": ACCOUNT_ID,
+            "type": "AWS::IAM::Role",
+        }])
         summary = summary_for(event)
-        summary["Resources"] = [{"ResourceType": "AWS::IAM::Role", "ResourceName": "other-role"}]
+        summary["Resources"] = [{"ResourceType": "Role", "ResourceName": "other-role"}]
         self.client.pages = [{"Events": [summary]}]
+        result = self.adapter.complete_call(
+            checkpoint_id=self.checkpoint["checkpoint_id"],
+            call_event=self.call_event,
+            result_event=self.result_event,
+        )
+        self.assertEqual(result["status"], "unknown")
+
+
+
+    def test_raw_event_resource_arn_must_match_when_configured(self):
+        event = event_record(resources=[{
+            "ARN": f"arn:aws:iam::{ACCOUNT_ID}:role/other-role",
+            "accountId": ACCOUNT_ID,
+            "type": "AWS::IAM::Role",
+        }])
+        self.client.pages = [{"Events": [summary_for(event)]}]
         result = self.adapter.complete_call(
             checkpoint_id=self.checkpoint["checkpoint_id"],
             call_event=self.call_event,
