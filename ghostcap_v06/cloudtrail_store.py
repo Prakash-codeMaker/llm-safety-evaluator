@@ -371,6 +371,23 @@ class SQLiteCloudTrailEvidenceStore:
             if row is None:
                 db.rollback()
                 raise CloudTrailStoreError("durable CloudTrail checkpoint does not exist")
+            checkpoint_identity = {
+                "account_id": account_id,
+                "region": region,
+                "event_id": event_id,
+                "event_sha256": event_sha256,
+                "request_id": request_id,
+                "run_id": row["run_id"],
+                "call_id": row["call_id"],
+                "tool": row["tool"],
+                "call_event_sha256": call_event_sha256,
+                "result_event_sha256": result_event_sha256,
+            }
+            if any(anchor_record.get(field) != value for field, value in checkpoint_identity.items()):
+                db.rollback()
+                raise CloudTrailStoreError(
+                    "anchor record identity does not match its durable checkpoint"
+                )
             fields = (
                 ("account_id", account_id),
                 ("region", region),
