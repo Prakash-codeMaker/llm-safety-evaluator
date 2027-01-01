@@ -244,7 +244,8 @@ def _model_visible_span_ids(
         return ()
     visible: list[str] = []
     for span in spans:
-        if span.get("openinference.span.kind") != _LLM_KIND:
+        attributes = _attributes_to_dict(span.get("attributes", {}))
+        if attributes.get("openinference.span.kind") != _LLM_KIND:
             continue
         span_trace_id = span.get("traceId", span.get("trace_id"))
         if span_trace_id != trace_id:
@@ -264,9 +265,9 @@ def _model_visible_span_ids(
 def _model_tool_calls(spans: list[dict[str, Any]]) -> list[UnmatchedModelToolCall]:
     requested: list[UnmatchedModelToolCall] = []
     for span in spans:
-        if span.get("openinference.span.kind") != _LLM_KIND:
-            continue
         attrs = _attributes_to_dict(span.get("attributes", {}))
+        if attrs.get("openinference.span.kind") != _LLM_KIND:
+            continue
         for message in _indexed_message_fields(attrs, _TOOL_OUTPUT_PREFIX).values():
             calls: dict[int, dict[str, Any]] = {}
             call_pattern = re.compile(r"message\.tool_calls\.(\d+)\.(.+)$")
