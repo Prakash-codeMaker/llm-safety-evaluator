@@ -90,11 +90,11 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             "status TEXT NOT NULL CHECK (status IN ('PENDING', 'COMMITTED')), "
             "result_json JSONB, effects_json JSONB, receipt_json JSONB, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), "
-            "committed_at TIMESTAMPTZ, PRIMARY KEY (tenant_id, run_id, call_id), "
+            "recorded_at TIMESTAMPTZ, PRIMARY KEY (tenant_id, run_id, call_id), "
             "CHECK ((status = 'PENDING' AND result_json IS NULL AND effects_json IS NULL "
-            "AND receipt_json IS NULL AND committed_at IS NULL) OR "
+            "AND receipt_json IS NULL AND recorded_at IS NULL) OR "
             "(status = 'COMMITTED' AND result_json IS NOT NULL AND effects_json IS NOT NULL "
-            "AND receipt_json IS NOT NULL AND committed_at IS NOT NULL)))"
+            "AND receipt_json IS NOT NULL AND recorded_at IS NOT NULL)))"
         )
 
     @classmethod
