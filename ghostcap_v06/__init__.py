@@ -11,6 +11,7 @@ from .openinference import (
     UnmatchedModelToolCall,
     import_openinference_spans,
 )
+from .stripe_store import SQLiteStripeEvidenceStore, StripeStoreError
 from .stripe_evidence import (
     StripeEvidenceError,
     StripeReadOnlyAPI,
@@ -52,6 +53,8 @@ __all__ = [
     "ObserverAdapterRegistry",
     "AsyncObserverAdapterRegistry",
     "validate_observer_adapter",
+    "SQLiteStripeEvidenceStore",
+    "StripeStoreError",
     "StripeEvidenceError",
     "StripeReadOnlyAPI",
     "StripeRefundExpectation",
