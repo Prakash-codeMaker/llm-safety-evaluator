@@ -674,7 +674,10 @@ stored payment ID, integer minor-unit amount, refund ID and terminal status.
 Duplicate deliveries are idempotent. Unmatched, altered, or contradictory
 signed events are durably quarantined without changing the order. The webhook
 secret is a separate file-backed secret mounted only into the effect service,
-not the Razorpay API worker.
+not the Razorpay API worker. The reference example is INR-only and requires
+the event currency to be `INR`. The protected secret file accepts the active
+secret on line one and up to three previous secrets on following lines during
+rotation; remove old values after Razorpay's 24-hour delivery retry window.
 
 The sample Caddy gateway is loopback-only and is not a public webhook ingress.
 A production deployment still needs a publicly reachable HTTPS endpoint,
