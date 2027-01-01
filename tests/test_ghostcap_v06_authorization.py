@@ -292,6 +292,26 @@ class AuthorizationPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "approval_required must be explicit"):
             ActionAuthorizationGate(doc)
 
+    def test_policy_requires_explicit_required_argument_paths(self):
+        doc = deepcopy(policy())
+        del doc["rules"][0]["required_argument_paths"]
+        with self.assertRaisesRegex(ValueError, "required_argument_paths must be explicit"):
+            ActionAuthorizationGate(doc)
+
+    def test_non_json_trusted_context_fails_closed(self):
+        gate = ActionAuthorizationGate(
+            policy(),
+            trusted_context_provider=lambda *args: {
+                "verified": {
+                    "order_id": ("tuple", "not-json"),
+                    "customer_id": "C-77",
+                }
+            },
+        )
+        decision = self.authorize_refund(gate, call_id="invalid-context")
+        self.assertEqual(decision.decision, "DENY")
+        self.assertEqual(decision.reason_code, "trusted_context_unavailable")
+
     def test_idempotency_argument_must_be_in_the_allowed_argument_set(self):
         doc = deepcopy(policy())
         doc["rules"][1]["idempotency_argument"] = "unapproved_id"
