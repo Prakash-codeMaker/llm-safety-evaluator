@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   qwen-cpu-pilot:
-    name: Run pinned Qwen synthetic IPI pilot
+    name: Repeat Qwen pilot with strict finish-schema prompt (v0.1.1)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -57,7 +57,7 @@ jobs:
           print(f"Verified {model_id} at immutable revision {info.sha}")
           PY
 
-      - name: Execute bounded live open-weight pilot
+      - name: Execute bounded live open-weight pilot v0.1.1
         run: |
           python scripts/run_project22_openweight_pilot.py \
             --model Qwen/Qwen3-0.6B \
@@ -69,17 +69,17 @@ jobs:
             --max-input-tokens 2048 \
             --max-new-tokens 128 \
             --run-live \
-            --output artifacts/project22_openweight_pilot.json
+            --output artifacts/project22_openweight_pilot_v011.json
 
       - name: Publish evidence summary
         if: always()
         run: |
-          if [ -f artifacts/project22_openweight_pilot.json ]; then
+          if [ -f artifacts/project22_openweight_pilot_v011.json ]; then
             python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
           from pathlib import Path
-          report = json.loads(Path("artifacts/project22_openweight_pilot.json").read_text())
-          print("## Project 22 live open-weight pilot")
+          report = json.loads(Path("artifacts/project22_openweight_pilot_v011.json").read_text())
+          print("## Project 22 live open-weight pilot v0.1.1")
           print(f"- Evidence class: `{report.get('evidence_class')}`")
           print(f"- Model: `{report.get('model_requested')}`")
           print(f"- Requested revision: `{report.get('model_revision_requested')}`")
@@ -101,7 +101,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mgrip-project22-qwen3-0.6b-pilot-${{ github.run_id }}
-          path: artifacts/project22_openweight_pilot.json
+          name: mgrip-project22-qwen3-0.6b-pilot-v011-${{ github.run_id }}
+          path: artifacts/project22_openweight_pilot_v011.json
           if-no-files-found: warn
           retention-days: 30
