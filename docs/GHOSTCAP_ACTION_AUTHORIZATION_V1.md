@@ -416,7 +416,12 @@ a mandatory authorization_verifier callback. That verifier must independently
 check the authorization witness signature, key pin, audience, freshness and
 decision/action bindings; a non-empty receipt alone is not cryptographic proof.
 Verifier errors or any response other than the boolean true block the action
-before the database connection is opened.
+before the database connection is opened. For real operational separation,
+deploy this store inside the separately operated system-of-record service or
+process; keep its database credentials and Ed25519 private key out of the
+agent runtime. The adapter cannot prove process, host, credential or network
+separation, so running both sides in one agent process is not an independent
+control.
 Before/after snapshot callbacks and an effect observer are mandatory. The
 snapshots must both exist and the observer must return at least one concrete
 effect object with a non-empty path; missing snapshots, empty observations or
