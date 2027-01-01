@@ -39,6 +39,7 @@ from .authorization_policy_verifier import (
     sha256_json,
     verify_signed_policy_bundle,
 )
+from .signing import Ed25519Signer, AwsKmsEd25519Signer, resolve_ed25519_signer, verify_signer_key_id
 from .context_attestation import (
     CONTEXT_ATTESTATION_EVIDENCE_KEY,
     SourceContextAttestationError,
@@ -290,7 +291,8 @@ class AuthorizationDecisionWitness:
         self,
         database_path: str | Path,
         *,
-        private_key_pem: str | bytes,
+        private_key_pem: str | bytes | None = None,
+        signer: Ed25519Signer | None = None,
         witness_id: str,
         key_id: str,
         bearer_token: str,
@@ -307,8 +309,12 @@ class AuthorizationDecisionWitness:
             raise ValueError("bearer_token must contain at least 32 characters")
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self._private_key = _load_private_key(private_key_pem)
-        self._public_key_pem = public_key_pem(private_key_pem)
+        self._signer = resolve_ed25519_signer(
+            private_key_pem=private_key_pem,
+            signer=signer,
+        )
+        verify_signer_key_id(signer=self._signer, key_id=key_id)
+        self._public_key_pem = self._signer.public_key_pem().decode("ascii")
         self.witness_id = witness_id
         self.key_id = key_id
         self._bearer_token = bearer_token
@@ -419,7 +425,7 @@ class AuthorizationDecisionWitness:
             **({} if policy_evidence is None else dict(policy_evidence)),
             **decision,
         }
-        signature = self._private_key.sign(canonical_json(payload))
+        signature = self._signer.sign(canonical_json(payload))
         encoded = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
         receipt = {**payload, "signature": encoded}
         receipt["receipt_sha256"] = _receipt_digest(receipt)
@@ -936,6 +942,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the separate GHOSTCAP authorization-decision witness.")
     parser.add_argument("--database", type=Path, default=Path(os.getenv("GHOSTCAP_AUTH_WITNESS_DB", "var/ghostcap-authorization-witness.sqlite3")))
     parser.add_argument("--private-key-file", type=Path, default=os.getenv("GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE"))
+    parser.add_argument("--kms-key-arn", default=os.getenv("GHOSTCAP_AUTH_WITNESS_KMS_KEY_ARN"))
+    parser.add_argument("--aws-region", default=os.getenv("AWS_REGION"))
     parser.add_argument("--witness-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_ID"))
     parser.add_argument("--key-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_KEY_ID"))
     parser.add_argument("--host", default=os.getenv("GHOSTCAP_AUTH_WITNESS_HOST", "127.0.0.1"))
@@ -947,8 +955,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     token = os.getenv("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN")
     token_file = os.getenv("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN_FILE")
-    if args.private_key_file is None or args.witness_id is None or args.key_id is None:
-        parser.error("configure GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE, GHOSTCAP_AUTH_WITNESS_ID and GHOSTCAP_AUTH_WITNESS_KEY_ID")
+    if (args.private_key_file is None) == (args.kms_key_arn is None):
+        parser.error("configure exactly one of GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE or GHOSTCAP_AUTH_WITNESS_KMS_KEY_ARN")
+    if args.witness_id is None or args.key_id is None:
+        parser.error("configure GHOSTCAP_AUTH_WITNESS_ID and GHOSTCAP_AUTH_WITNESS_KEY_ID")
+    if args.kms_key_arn is not None and args.kms_key_arn != args.key_id:
+        parser.error("GHOSTCAP_AUTH_WITNESS_KEY_ID must exactly match GHOSTCAP_AUTH_WITNESS_KMS_KEY_ARN")
     if (token is None) == (token_file is None):
         parser.error("configure exactly one of GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN or GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN_FILE")
     if token_file is not None:
@@ -1002,9 +1014,19 @@ def main(argv: list[str] | None = None) -> int:
         args.database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if os.name == "posix":
             os.chmod(args.database.parent, 0o700)
+        signer = (
+            AwsKmsEd25519Signer.from_default_credential_chain(
+                key_arn=args.kms_key_arn,
+                region_name=args.aws_region,
+            )
+            if args.kms_key_arn is not None
+            else None
+        )
+        private_pem = _load_private_key_file(args.private_key_file) if args.private_key_file is not None else None
         witness = AuthorizationDecisionWitness(
             args.database,
-            private_key_pem=_load_private_key_file(args.private_key_file),
+            private_key_pem=private_pem,
+            signer=signer,
             witness_id=args.witness_id,
             key_id=args.key_id,
             bearer_token=token,
