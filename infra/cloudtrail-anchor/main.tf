@@ -1,5 +1,8 @@
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.11.0"
+
+  # Production/staging state must use a separately protected S3 backend.
+  backend "s3" {}
 
   required_providers {
     aws = {
@@ -67,6 +70,15 @@ data "aws_iam_policy_document" "cloudtrail_control_plane" {
     ]
 
     resources = [aws_dynamodb_table.cloudtrail_control_plane.arn]
+  }
+
+  # LookupEvents is a read-only CloudTrail API action. AWS does not define
+  # a resource type for this action, so IAM requires Resource = "*".
+  statement {
+    sid       = "AllowObserverCloudTrailEventHistoryRead"
+    effect    = "Allow"
+    actions   = ["cloudtrail:LookupEvents"]
+    resources = ["*"]
   }
 }
 
