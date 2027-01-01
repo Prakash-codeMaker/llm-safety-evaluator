@@ -491,7 +491,12 @@ class ActionAuthorizationGate:
                 for argument_path, context_path in rule["argument_equals_context"].items():
                     argument_exists, argument_value = _path(arguments, argument_path)
                     context_exists, context_value = _path(trusted_context, context_path)
-                    if not argument_exists or not context_exists or argument_value != context_value:
+                    if (
+                        not argument_exists
+                        or not context_exists
+                        or type(argument_value) is not type(context_value)
+                        or argument_value != context_value
+                    ):
                         self._call_states[request_key] = (tool, arguments_sha256, principal_id, tenant_id, "DENY")
                         return self._decision(
                             run_id=run_id, call_id=call_id, principal_id=principal_id,
