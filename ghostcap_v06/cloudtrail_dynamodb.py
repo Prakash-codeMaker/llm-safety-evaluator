@@ -855,7 +855,7 @@ class DynamoDBCloudTrailEvidenceStore:
                     Key=run_key,
                     UpdateExpression=(
                         "SET #status = :closing, close_trace_sha256 = :trace, "
-                        "close_trace_call_manifest_sha256 = :manifest, "
+                        "close_trace_call_manifest_sha256 = :manifest"
                     ),
                     ConditionExpression="#status = :active",
                     ExpressionAttributeNames={"#status": "status"},
