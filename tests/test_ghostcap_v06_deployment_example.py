@@ -39,7 +39,7 @@ class DeploymentExampleTests(unittest.TestCase):
             witness_private_path.write_bytes(witness_private)
             witness_public_path.write_bytes(witness_public)
             effect_private_path.write_bytes(effect_private)
-            webhook_secret_path.write_text("test-webhook-secret\\n", encoding="utf-8")
+            webhook_secret_path.write_text("test-webhook-secret\n", encoding="utf-8")
             witness_private_path.chmod(0o400)
             effect_private_path.chmod(0o400)
             witness_public_path.chmod(0o400)
@@ -107,14 +107,14 @@ class DeploymentExampleTests(unittest.TestCase):
                             "SELECT name FROM sqlite_master WHERE type='table'"
                         ).fetchall()
                     }
+                    order_columns = {
+                        row[1] for row in connection.execute("PRAGMA table_info(orders)").fetchall()
+                    }
                 finally:
                     connection.close()
                 self.assertIn("orders", tables)
                 self.assertIn("ghostcap_effect_idempotency", tables)
                 self.assertIn("ghostcap_external_effect_outbox", tables)
-                order_columns = {
-                    row[1] for row in connection.execute("PRAGMA table_info(orders)").fetchall()
-                }
                 self.assertTrue({
                     "payment_id",
                     "pending_refund_id",
