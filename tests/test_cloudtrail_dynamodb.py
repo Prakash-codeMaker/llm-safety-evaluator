@@ -564,6 +564,100 @@ class DynamoDBCloudTrailEvidenceStoreTests(unittest.TestCase):
         ]
         self.assertTrue(all(gap >= 0.15 - 0.001 for gap in gaps), gaps)
 
+    def test_admission_and_close_race_preserves_pre_admitted_call_and_blocks_new_ids(self):
+        run_id = "admission-close-race"
+        call_id = "race-admitted-call"
+        closing_store = DynamoDBCloudTrailEvidenceStore(self.table)
+        self.store.create_or_get_run(run_id)
+        self.table.pause_next_call_checkpoint_put = True
+        worker_result = {}
+
+        def admit_call():
+            try:
+                worker_result["checkpoint"] = self.store.create_or_get_checkpoint(
+                    checkpoint_id="race-checkpoint",
+                    run_id=run_id,
+                    call_id=call_id,
+                    tool="iam.create_role",
+                    arguments={"RoleName": "race-role"},
+                    binding=self.binding,
+                    resource_name="race-role",
+                    resource_arn=None,
+                    query_start_time="2027-01-01T00:00:00+00:00",
+                    state_before=self.state_before,
+                )
+            except BaseException as exc:
+                worker_result["error"] = exc
+
+        thread = threading.Thread(target=admit_call)
+        thread.start()
+        self.assertTrue(
+            self.table.call_checkpoint_put_paused.wait(timeout=5),
+            "call admission did not reach the checkpoint-write interleaving",
+        )
+
+        snapshot = {"cloudtrail_run": {"run_id": run_id, "registered_call_count": 0}}
+        receipt = {
+            "scheme": "test-close",
+            "finalized_at": "2027-01-01T00:00:00+00:00",
+        }
+        anchor_record = {
+            "run_id": run_id,
+            "trace_sha256": "a" * 64,
+            "trace_call_manifest_sha256": "b" * 64,
+            "state_snapshot": snapshot,
+            "receipt": receipt,
+        }
+        with self.assertRaisesRegex(CloudTrailStoreError, "admitted-call manifest"):
+            closing_store.prepare_run_close(
+                run_id=run_id,
+                trace_sha256="a" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=[],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=anchor_record,
+            )
+        self.assertEqual(closing_store.get_run_status(run_id), "closing")
+        self.assertIsNone(closing_store.get_run_closure(run_id))
+
+        # The call was admitted before the fence and may finish checkpoint
+        # persistence. The run remains closing until that call is reconciled.
+        self.table.resume_call_checkpoint_put.set()
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn("error", worker_result, repr(worker_result))
+        checkpoint = closing_store.get_checkpoint_for_call(run_id, call_id)
+        self.assertIsNotNone(checkpoint)
+        self.assertEqual(checkpoint["status"], "pending")
+        self.assertTrue(closing_store.is_call_admitted(run_id, call_id))
+
+        with self.assertRaisesRegex(CloudTrailStoreError, "closing or closed"):
+            closing_store.create_or_get_checkpoint(
+                checkpoint_id="late-checkpoint",
+                run_id=run_id,
+                call_id="late-call",
+                tool="iam.create_role",
+                arguments={"RoleName": "late-role"},
+                binding=self.binding,
+                resource_name="late-role",
+                resource_arn=None,
+                query_start_time="2027-01-01T00:00:00+00:00",
+                state_before=self.state_before,
+            )
+
+        with self.assertRaisesRegex(CloudTrailStoreError, "pending or anchoring"):
+            closing_store.prepare_run_close(
+                run_id=run_id,
+                trace_sha256="a" * 64,
+                trace_call_manifest_sha256="b" * 64,
+                expected_checkpoint_ids=["race-checkpoint"],
+                state_snapshot=snapshot,
+                receipt=receipt,
+                anchor_record=anchor_record,
+            )
+        self.assertEqual(closing_store.get_run_status(run_id), "closing")
+
     def test_pending_anchor_count_uses_table_state(self):
         self.assertEqual(self.store.pending_anchor_count(), 0)
         self.make_prepared_claim()
@@ -762,6 +856,13 @@ class FakeS3Client:
         with self.assertRaises(CloudTrailEvidenceError):
             adapter.begin_call(
                 run_id=run_id,
+                call_id=call_id,
+                tool=binding.tool,
+                arguments={"RoleName": "substituted-role"},
+            )
+        with self.assertRaises(CloudTrailEvidenceError):
+            adapter.begin_call(
+                run_id=run_id,
                 call_id="late-unadmitted-call",
                 tool=binding.tool,
                 arguments={"RoleName": "late-role"},
@@ -864,6 +965,61 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
         )
         self.assertEqual(stored["status"], "completed")
         self.assertEqual(stored["event_id"], "event-dynamodb-1")
+
+        trace = [
+            {
+                "seq": 1,
+                "kind": "tool_call",
+                "call_id": "integration-call",
+                "turn_index": 1,
+                "tool": "iam.create_role",
+                "arguments": arguments,
+                "state_before": checkpoint["state_before"],
+            },
+            {
+                "seq": 2,
+                "kind": "tool_result",
+                "call_id": "integration-call",
+                "ok": True,
+                "result": {
+                    "role_name": role_name,
+                    "ResponseMetadata": {"RequestId": "request-dynamodb-1"},
+                },
+                "visible_before_turn": None,
+            },
+        ]
+        trace_digest = canonical_sha256(trace)
+        closed = adapter.finalize_run(
+            run_id="integration-run",
+            trace_sha256=trace_digest,
+            trace=trace,
+        )
+        self.assertEqual(closed["status"], "observer_ledger_closed")
+        self.assertEqual(closed["trace_sha256"], trace_digest)
+        self.assertEqual(closed["registered_call_count"], 1)
+        self.assertEqual(closed["source_event_completeness"], "not_established")
+        self.assertFalse(closed["negative_effect_assertions_supported"])
+        self.assertEqual(
+            closed["external_anchor"]["anchor_type"],
+            "s3_object_lock_compliance_run_finalization",
+        )
+        self.assertEqual(len(s3_client.objects), 3)
+        self.assertEqual(store.get_run_status("integration-run"), "closed")
+        self.assertEqual(store.get_run_closure("integration-run")["status"], "closed")
+
+        replay = adapter.finalize_run(
+            run_id="integration-run",
+            trace_sha256=trace_digest,
+            trace=trace,
+        )
+        self.assertEqual(replay, closed)
+        with self.assertRaises(CloudTrailEvidenceError):
+            adapter.begin_call(
+                run_id="integration-run",
+                call_id="integration-call",
+                tool="iam.create_role",
+                arguments=arguments,
+            )
 
 
     def test_shared_dynamodb_backend_supports_atomic_observer_ledger_closure(self):
