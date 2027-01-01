@@ -183,6 +183,20 @@ class AWSStagingVerifierTests(unittest.TestCase):
             self.session.clients["cloudtrail"].calls,
             [("lookup_events", {"MaxResults": 1})],
         )
+        self.assertEqual(
+            self.session.clients["s3"].calls,
+            [
+                "get_bucket_location",
+                "get_bucket_versioning",
+                "get_object_lock_configuration",
+                "get_public_access_block",
+                "get_bucket_encryption",
+            ],
+        )
+        self.assertEqual(
+            self.session.clients["dynamodb"].calls,
+            ["describe_table", "describe_continuous_backups"],
+        )
         forbidden = {"put_object", "delete_object", "update_item", "put_item", "create_table"}
         all_calls = (
             self.session.clients["sts"].calls
