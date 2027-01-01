@@ -26,6 +26,8 @@ _ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
 _REGION = re.compile(r"^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$")
 _REQUIRED_TABLE_METHODS = ("get_item", "put_item", "update_item", "scan")
 _MAX_DYNAMODB_RUN_CLOSE_ITEM_BYTES = 350_000
+_MAX_DYNAMODB_ADMITTED_CALL_IDS = 2_400
+_MAX_DYNAMODB_CALL_ID_LENGTH = 128
 _CLAIM_IDENTITY_FIELDS = (
     "account_id",
     "region",
@@ -163,97 +165,38 @@ class DynamoDBCloudTrailEvidenceStore:
         if not callable(getattr(table, "query", None)):
             raise TypeError("table must expose the DynamoDB Query operation")
         self.table = table
-        transaction_client = getattr(getattr(table, "meta", None), "client", None)
-        if transaction_client is None and callable(getattr(table, "transact_write_items", None)):
-            transaction_client = table
-        self.supports_atomic_run_close = callable(
-            getattr(transaction_client, "transact_write_items", None)
-        ) and callable(getattr(table, "query", None))
+        self.supports_atomic_run_close = all(
+            callable(getattr(table, method, None))
+            for method in ("get_item", "put_item", "update_item", "query")
+        )
         self.rate_limit_wait_seconds = float(rate_limit_wait_seconds)
         self.rate_limit_clock_skew_margin_seconds = float(rate_limit_clock_skew_margin_seconds)
         self._clock = clock or time.time
         self._sleep = sleep or time.sleep
 
     @staticmethod
-    def _to_attribute_values(values: Mapping[str, Any]) -> dict[str, Any]:
-        try:
-            from boto3.dynamodb.types import TypeSerializer
-        except ImportError as exc:
-            raise CloudTrailStoreError(
-                "boto3 is required for DynamoDB transactional operations"
-            ) from exc
-        serializer = TypeSerializer()
-        return {key: serializer.serialize(value) for key, value in values.items()}
-
-    def _transact_write(self, items: list[dict[str, Any]], *, token_seed: str) -> None:
-        client = getattr(getattr(self.table, "meta", None), "client", None)
-        if client is None and callable(getattr(self.table, "transact_write_items", None)):
-            client = self.table
-        transact = getattr(client, "transact_write_items", None)
-        if not callable(transact):
-            raise CloudTrailStoreError(
-                "DynamoDB client must support TransactWriteItems for race-free checkpoint admission and run closure"
+    def _admitted_call_ids(run_item: Mapping[str, Any] | None) -> set[str]:
+        if run_item is None:
+            raise CloudTrailStoreError("DynamoDB run metadata does not exist")
+        value = run_item.get("admitted_call_ids", set())
+        if value is None:
+            raise CloudTrailStoreError("DynamoDB admitted call manifest is malformed")
+        if isinstance(value, (set, list, tuple)):
+            values = list(value)
+        else:
+            raise CloudTrailStoreError("DynamoDB admitted call manifest must be a string set")
+        if (
+            len(values) > _MAX_DYNAMODB_ADMITTED_CALL_IDS
+            or any(
+                not isinstance(call_id, str)
+                or not call_id
+                or len(call_id) > _MAX_DYNAMODB_CALL_ID_LENGTH
+                for call_id in values
             )
-        table_name = getattr(self.table, "name", None) or getattr(self.table, "table_name", None)
-        if not isinstance(table_name, str) or not table_name:
-            if self.table is client:
-                table_name = "ghostcap-test-table"
-            else:
-                raise CloudTrailStoreError("DynamoDB Table resource does not expose its table name")
-
-        serialized: list[dict[str, Any]] = []
-        for operation in items:
-            if len(operation) != 1:
-                raise CloudTrailStoreError("transaction operation must contain exactly one action")
-            action, details = next(iter(operation.items()))
-            request = dict(details)
-            request["TableName"] = table_name
-            for field in ("Key", "Item", "ExpressionAttributeValues"):
-                if field in request:
-                    values = request[field]
-                    # Omit absent optional attributes instead of emitting NULL.
-                    # DynamoDB Local has stricter attribute-value validation
-                    # around NULL values in transaction items.
-                    if field == "Item":
-                        values = {
-                            key: value for key, value in values.items()
-                            if value is not None
-                        }
-                    request[field] = self._to_attribute_values(values)
-            serialized.append({action: request})
-
-        token = __import__("hashlib").sha256(
-            f"{table_name}:{token_seed}".encode("utf-8")
-        ).hexdigest()[:36]
-        for attempt in range(5):
-            try:
-                transact(TransactItems=serialized, ClientRequestToken=token)
-                return
-            except Exception as exc:
-                response = getattr(exc, "response", None)
-                error = response.get("Error", {}) if isinstance(response, Mapping) else {}
-                code = error.get("Code")
-                reasons = response.get("CancellationReasons", []) if isinstance(response, Mapping) else []
-                has_transaction_conflict = (
-                    code in {"TransactionConflictException", "TransactionInProgressException"}
-                    or (
-                        code == "TransactionCanceledException"
-                        and isinstance(reasons, list)
-                        and any(
-                            isinstance(reason, Mapping)
-                            and reason.get("Code") == "TransactionConflict"
-                            for reason in reasons
-                        )
-                    )
-                )
-                if has_transaction_conflict and attempt < 4:
-                    time.sleep(0.02 * (2 ** attempt))
-                    continue
-                error_message = error.get("Message") if isinstance(error, Mapping) else None
-                diagnostic = f": {error_message}" if isinstance(error_message, str) and error_message else ""
-                raise CloudTrailStoreError(
-                    f"DynamoDB transactional write failed{diagnostic}"
-                ) from exc
+            or len(values) != len(set(values))
+        ):
+            raise CloudTrailStoreError("DynamoDB admitted call manifest exceeds bounds or is malformed")
+        return set(values)
 
     @staticmethod
     def _run_close_row(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
