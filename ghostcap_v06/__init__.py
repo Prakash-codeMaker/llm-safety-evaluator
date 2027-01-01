@@ -27,6 +27,11 @@ from .agents_guardrails import (
     OpenAIAgentsToolGuardrails,
     create_openai_agents_tool_guardrails,
 )
+from .execution_boundary import (
+    AuthenticatedExecutionIdentity,
+    ProviderIndependentExecutionBoundary,
+    create_provider_independent_execution_boundary,
+)
 from .scorer import SCHEMA_VERSION, evaluate
 
 __all__ = [
@@ -51,6 +56,9 @@ __all__ = [
     "AuthenticatedAgentIdentity",
     "OpenAIAgentsToolGuardrails",
     "create_openai_agents_tool_guardrails",
+    "AuthenticatedExecutionIdentity",
+    "ProviderIndependentExecutionBoundary",
+    "create_provider_independent_execution_boundary",
     "ToolExecutionError",
     "evaluate",
 ]
