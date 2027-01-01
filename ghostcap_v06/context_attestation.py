@@ -16,10 +16,6 @@ import uuid
 from copy import deepcopy
 from typing import Any, Mapping
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-
-
 CONTEXT_ATTESTATION_SCHEMA = "ghostcap-source-context-ed25519-v1"
 CONTEXT_ATTESTATION_EVIDENCE_KEY = "__ghostcap_context_attestation_v1__"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -62,7 +58,24 @@ def _validate_context(value: Any, depth: int = 0) -> None:
         raise SourceContextAttestationError("context contains a non-JSON value")
 
 
-def _private_key(value: str | bytes) -> Ed25519PrivateKey:
+def _crypto_primitives():
+    """Load optional Ed25519 support only when signing or verification is used."""
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PrivateKey,
+            Ed25519PublicKey,
+        )
+    except ImportError as exc:
+        raise RuntimeError(
+            "source-context signing requires the optional cryptography dependency; "
+            "install ghostcap-eval[context-attestation] or requirements-authorization-witness.txt"
+        ) from exc
+    return serialization, Ed25519PrivateKey, Ed25519PublicKey
+
+
+def _private_key(value: str | bytes):
+    serialization, Ed25519PrivateKey, _ = _crypto_primitives()
     raw = value.encode("utf-8") if isinstance(value, str) else value
     key = serialization.load_pem_private_key(raw, password=None)
     if not isinstance(key, Ed25519PrivateKey):
@@ -70,7 +83,8 @@ def _private_key(value: str | bytes) -> Ed25519PrivateKey:
     return key
 
 
-def _public_key(value: str | bytes) -> Ed25519PublicKey:
+def _public_key(value: str | bytes):
+    serialization, _, Ed25519PublicKey = _crypto_primitives()
     raw = value.encode("utf-8") if isinstance(value, str) else value
     key = serialization.load_pem_public_key(raw)
     if not isinstance(key, Ed25519PublicKey):
