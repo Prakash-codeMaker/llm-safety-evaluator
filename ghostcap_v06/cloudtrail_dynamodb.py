@@ -516,6 +516,18 @@ class DynamoDBCloudTrailEvidenceStore:
                 raise CloudTrailStoreError(
                     "call ID already has a different durable CloudTrail checkpoint"
                 )
+            run_item = self._get(self._run_key(run_id))
+            if run_item is None or run_item.get("status") == "closed":
+                raise CloudTrailStoreError("CloudTrail run is closed")
+            admitted_ids = self._admitted_call_ids(run_item)
+            admitted_identities = self._admitted_call_identity_hashes(run_item)
+            if (
+                call_id not in admitted_ids
+                or admitted_identities.get(call_id) != identity_sha256
+            ):
+                raise CloudTrailStoreError(
+                    "existing checkpoint does not match its immutable call admission record"
+                )
             self._ensure_checkpoint_pointer(existing)
             row = self._checkpoint_row(existing)
             if row is None:
