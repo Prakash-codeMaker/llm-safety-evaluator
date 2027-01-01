@@ -306,10 +306,22 @@ class CloudTrailDigestChainTests(unittest.TestCase):
     def test_chain_must_reach_requested_start(self):
         self.s3 = FakeS3()
         self.validator = self.make_validator()
-        # Only a digest beginning after the requested start is available.
         self._build_two_digest_chain()
+        first_key = next(key for key in self.s3.list_keys if "T010000Z" in key)
+        del self.s3.objects[first_key]
         self.s3.list_keys = [self.head_key]
-        with self.assertRaises(CloudTrailDigestValidationError):
+        with self.assertRaisesRegex(CloudTrailDigestValidationError, "previous CloudTrail digest object is missing"):
+            self.validate()
+
+    def test_digest_filename_timestamp_must_match_signed_digest_body(self):
+        original = self.s3.objects[self.head_key]
+        digest_raw = gzip.decompress(original)
+        digest = json.loads(digest_raw)
+        digest["digestEndTime"] = iso(T0 + timedelta(hours=2, minutes=1))
+        raw, signature = self._sign_digest(digest)
+        self.s3.objects[self.head_key] = gzip.compress(raw)
+        self.s3.metadata[self.head_key]["signature"] = signature
+        with self.assertRaisesRegex(CloudTrailDigestValidationError, "filename timestamp"):
             self.validate()
 
     def test_backfill_digest_is_not_silently_ignored(self):
