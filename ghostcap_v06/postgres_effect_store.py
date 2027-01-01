@@ -406,7 +406,7 @@ class PostgresTransactionalEffectStore:
                     (tenant_id, run_id, call_id, principal_id, tool, idempotency_key_sha256,
                      arguments_sha256, authorization_decision_sha256, status)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'PENDING')
-                    ON CONFLICT (tenant_id, run_id, call_id) DO NOTHING
+                    ON CONFLICT DO NOTHING
                     RETURNING call_id
                     """,
                     (
@@ -472,10 +472,10 @@ class PostgresTransactionalEffectStore:
                         result=replay_result,
                         effects=replay_effects,
                         expected_scope={
-                            "run_id": identity.run_id,
+                            "run_id": existing["run_id"],
                             "principal_id": identity.principal_id,
                             "tenant_id": identity.tenant_id,
-                            "call_id": call_id,
+                            "call_id": existing["call_id"],
                             "tool": tool,
                             "arguments_sha256": existing["arguments_sha256"],
                             "idempotency_key_sha256": existing["idempotency_key_sha256"],
