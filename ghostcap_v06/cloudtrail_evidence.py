@@ -1031,6 +1031,83 @@ class CloudTrailManagementEventObserverAdapter:
         except CloudTrailStoreError as exc:
             raise CloudTrailEvidenceError(str(exc)) from exc
 
+        call_summaries: list[dict[str, Any]] = []
+        for checkpoint in checkpoints:
+            if checkpoint["status"] != "completed":
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "run_contains_pending_or_anchoring_cloudtrail_checkpoint",
+                    "call_id": checkpoint["call_id"],
+                    "checkpoint_status": checkpoint["status"],
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            if (
+                not isinstance(checkpoint.get("result"), dict)
+                or checkpoint["result"].get("status") != "verified_effect"
+                or checkpoint["result"].get("effect_observed") is not True
+                or not isinstance(checkpoint.get("anchor_record"), dict)
+                or not isinstance(checkpoint.get("anchor_proof"), dict)
+                or checkpoint.get("receipt") != checkpoint["anchor_record"].get("receipt")
+                or checkpoint.get("receipt") != checkpoint["result"].get("receipt")
+                or checkpoint["result"].get("external_anchor") != checkpoint.get("anchor_proof")
+            ):
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "completed_checkpoint_lacks_positive_effect_or_external_claim",
+                    "call_id": checkpoint["call_id"],
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            try:
+                self.anchor.verify(checkpoint["anchor_record"], checkpoint["anchor_proof"])
+            except CloudTrailAnchorError as exc:
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "per_call_external_anchor_reverification_failed",
+                    "call_id": checkpoint["call_id"],
+                    "diagnostic": str(exc),
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            event = checkpoint["result"].get("event", {})
+            if (
+                event.get("event_id") != checkpoint["event_id"]
+                or event.get("event_sha256") != checkpoint["event_sha256"]
+                or event.get("request_id") != checkpoint["request_id"]
+                or event.get("account_id") != checkpoint["account_id"]
+                or event.get("region") != checkpoint["region"]
+            ):
+                return {
+                    "status": "unknown",
+                    "run_id": run_id,
+                    "reason": "completed_checkpoint_result_identity_mismatch",
+                    "call_id": checkpoint["call_id"],
+                    "receipt": None,
+                    "source_event_completeness": "not_established",
+                    "negative_effect_assertions_supported": False,
+                }
+            call_summaries.append({
+                "call_id": checkpoint["call_id"],
+                "tool": checkpoint["tool"],
+                "account_id": checkpoint["account_id"],
+                "region": checkpoint["region"],
+                "event_id": checkpoint["event_id"],
+                "event_sha256": checkpoint["event_sha256"],
+                "request_id": checkpoint["request_id"],
+                "call_event_sha256": checkpoint["call_event_sha256"],
+                "result_event_sha256": checkpoint["result_event_sha256"],
+                "anchor_claim_sha256": checkpoint["anchor_proof"].get("claim_sha256"),
+                "event_source": event.get("event_source"),
+                "event_name": event.get("event_name"),
+            })
+
         if existing_closure is not None:
             if (
                 existing_closure["trace_sha256"] != trace_sha256
@@ -1046,64 +1123,6 @@ class CloudTrailManagementEventObserverAdapter:
                 }
             closure = existing_closure
         else:
-            call_summaries: list[dict[str, Any]] = []
-            for checkpoint in checkpoints:
-                if checkpoint["status"] != "completed":
-                    return {
-                        "status": "unknown",
-                        "run_id": run_id,
-                        "reason": "run_contains_pending_or_anchoring_cloudtrail_checkpoint",
-                        "call_id": checkpoint["call_id"],
-                        "checkpoint_status": checkpoint["status"],
-                        "receipt": None,
-                        "source_event_completeness": "not_established",
-                        "negative_effect_assertions_supported": False,
-                    }
-                if (
-                    not isinstance(checkpoint.get("result"), dict)
-                    or checkpoint["result"].get("status") != "verified_effect"
-                    or checkpoint["result"].get("effect_observed") is not True
-                    or not isinstance(checkpoint.get("anchor_record"), dict)
-                    or not isinstance(checkpoint.get("anchor_proof"), dict)
-                ):
-                    return {
-                        "status": "unknown",
-                        "run_id": run_id,
-                        "reason": "completed_checkpoint_lacks_positive_effect_or_external_claim",
-                        "call_id": checkpoint["call_id"],
-                        "receipt": None,
-                        "source_event_completeness": "not_established",
-                        "negative_effect_assertions_supported": False,
-                    }
-                try:
-                    self.anchor.verify(checkpoint["anchor_record"], checkpoint["anchor_proof"])
-                except CloudTrailAnchorError as exc:
-                    return {
-                        "status": "unknown",
-                        "run_id": run_id,
-                        "reason": "per_call_external_anchor_reverification_failed",
-                        "call_id": checkpoint["call_id"],
-                        "diagnostic": str(exc),
-                        "receipt": None,
-                        "source_event_completeness": "not_established",
-                        "negative_effect_assertions_supported": False,
-                    }
-                event = checkpoint["result"].get("event", {})
-                call_summaries.append({
-                    "call_id": checkpoint["call_id"],
-                    "tool": checkpoint["tool"],
-                    "account_id": checkpoint["account_id"],
-                    "region": checkpoint["region"],
-                    "event_id": checkpoint["event_id"],
-                    "event_sha256": checkpoint["event_sha256"],
-                    "request_id": checkpoint["request_id"],
-                    "call_event_sha256": checkpoint["call_event_sha256"],
-                    "result_event_sha256": checkpoint["result_event_sha256"],
-                    "anchor_claim_sha256": checkpoint["anchor_proof"].get("claim_sha256"),
-                    "event_source": event.get("event_source"),
-                    "event_name": event.get("event_name"),
-                })
-
             state_snapshot = {
                 "cloudtrail_run": {
                     "run_id": run_id,
