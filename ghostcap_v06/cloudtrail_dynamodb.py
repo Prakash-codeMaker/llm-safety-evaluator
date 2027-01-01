@@ -370,14 +370,16 @@ class DynamoDBCloudTrailEvidenceStore:
         except Exception as exc:
             if not _is_conditional_failure(exc):
                 raise CloudTrailStoreError("DynamoDB prepared anchor checkpoint update failed") from exc
-            updated = self.get_checkpoint(checkpoint_id)
-            if updated is None or updated.get("status") not in ("anchoring", "completed"):
+            updated_item = self._get(
+                self._call_key(checkpoint["run_id"], checkpoint["call_id"])
+            )
+            if updated_item is None or updated_item.get("status") not in ("anchoring", "completed"):
                 raise CloudTrailStoreError("CloudTrail checkpoint is not pending") from exc
-            if any(updated.get(key) != value for key, value in fields.items()):
+            if any(updated_item.get(key) != value for key, value in fields.items()):
                 raise CloudTrailStoreError(
                     "CloudTrail checkpoint replay differs from its prepared anchor claim"
                 ) from exc
-            return updated
+            return self._checkpoint_row(updated_item)
 
         prepared = self.get_checkpoint(checkpoint_id)
         if prepared is None or prepared.get("status") != "anchoring":
