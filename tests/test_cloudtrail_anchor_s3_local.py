@@ -45,6 +45,9 @@ class FailOnceForCallClaim:
     def get_object(self, **kwargs):
         return self.client.get_object(**kwargs)
 
+    def get_object_retention(self, **kwargs):
+        return self.client.get_object_retention(**kwargs)
+
 
 class S3ObjectLockLocalIntegrationTests(unittest.TestCase):
     @classmethod
