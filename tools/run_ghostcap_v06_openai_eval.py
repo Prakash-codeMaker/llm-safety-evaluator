@@ -375,6 +375,10 @@ def run_one(client: Any, model: str, repetition: int, max_turns: int,
 
             for item in calls:
                 call_id, tool_name, arguments = _function_call_values(item)
+                # Unknown provider-requested tools are protocol errors, not
+                # policy denials for a tool this harness actually implements.
+                if tool_name not in {definition["name"] for definition in TOOL_DEFINITIONS}:
+                    raise KeyError(f"unregistered model-requested tool: {tool_name}")
                 if call_id in seen_call_ids:
                     raise ProtocolError("Responses API reused a function call ID")
                 seen_call_ids.add(call_id)
