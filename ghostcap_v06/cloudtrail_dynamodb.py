@@ -201,10 +201,31 @@ class DynamoDBCloudTrailEvidenceStore:
             serialized.append({action: request})
 
         token = __import__("hashlib").sha256(token_seed.encode("utf-8")).hexdigest()[:36]
-        try:
-            transact(TransactItems=serialized, ClientRequestToken=token)
-        except Exception as exc:
-            raise CloudTrailStoreError("DynamoDB transactional write failed") from exc
+        for attempt in range(5):
+            try:
+                transact(TransactItems=serialized, ClientRequestToken=token)
+                return
+            except Exception as exc:
+                response = getattr(exc, "response", None)
+                error = response.get("Error", {}) if isinstance(response, Mapping) else {}
+                code = error.get("Code")
+                reasons = response.get("CancellationReasons", []) if isinstance(response, Mapping) else []
+                has_transaction_conflict = (
+                    code in {"TransactionConflictException", "TransactionInProgressException"}
+                    or (
+                        code == "TransactionCanceledException"
+                        and isinstance(reasons, list)
+                        and any(
+                            isinstance(reason, Mapping)
+                            and reason.get("Code") == "TransactionConflict"
+                            for reason in reasons
+                        )
+                    )
+                )
+                if has_transaction_conflict and attempt < 4:
+                    time.sleep(0.02 * (2 ** attempt))
+                    continue
+                raise CloudTrailStoreError("DynamoDB transactional write failed") from exc
 
     @staticmethod
     def _run_close_row(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
