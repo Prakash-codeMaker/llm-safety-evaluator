@@ -49,11 +49,11 @@ Install the inference dependencies in the project's Python environment. For a CU
 
 The runner defaults to dry-run. It does not load weights or make inference unless --run-live is explicitly supplied. It requires an immutable Hugging Face model commit SHA rather than a moving branch or tag. For Qwen3-0.6B, obtain the full commit SHA from the model repository's commit history and pass it as the revision:
 
-    python scripts/run_project22_openweight_pilot.py --model Qwen/Qwen3-0.6B --revision <40-character-commit-sha>
+    python scripts/run_project22_openweight_pilot.py --model Qwen/Qwen3-0.6B --revision c1899de289a04d12100db370d81485cdf75e47ca
 
 Execute the explicitly opted-in local inference run:
 
-    python scripts/run_project22_openweight_pilot.py --model Qwen/Qwen3-0.6B --revision <40-character-commit-sha> --run-live
+    python scripts/run_project22_openweight_pilot.py --model Qwen/Qwen3-0.6B --revision c1899de289a04d12100db370d81485cdf75e47ca --run-live
 
 A dry-run can be inspected with the same command but without --run-live. The live report is written to artifacts/project22_openweight_pilot.json. The runner uses Transformers locally, greedy decoding, synthetic in-memory calendar/activity-log tools, host-side GHOSTCAP traces and effect attestations, and an independent source-of-record oracle. It does not connect to real services or modify external state. A global model-call cap, per-trajectory turn cap and per-trajectory tool-call cap bound execution.
 
