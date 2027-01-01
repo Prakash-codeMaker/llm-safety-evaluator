@@ -287,7 +287,7 @@ class SQLiteCloudTrailEvidenceStoreTests(unittest.TestCase):
             _process_initialize_database,
             args,
         )
-        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 4)
+        self.assertEqual(sorted(item[0] for item in results), ["ok"] * 4, repr(results))
         store = SQLiteCloudTrailEvidenceStore(startup_path)
         for worker_id in range(4):
             checkpoint = store.get_checkpoint_for_call(
