@@ -15,6 +15,12 @@ from ghostcap_v06.context_attestation import (
     canonical_json,
     verify_signed_context_attestation,
 )
+from ghostcap_v06.postgres_effect_store import (
+    PostgresEffectIdentity,
+    PostgresEffectIdempotencyConflict,
+    PostgresTransactionalEffectStore,
+    verify_postgres_effect_receipt,
+)
 from ghostcap_v06.postgres_context_issuer import (
     AuthenticatedSourceIdentity,
     PostgresSourceContextIssuer,
@@ -69,6 +75,27 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
         cls.issuer_id = "live-postgres-source"
         cls.key_id = "live-postgres-key-1"
         cls.audience = "live-integration-witness"
+        cls.effect_table = "ghostcap_effect_orders_" + suffix
+        cls.connection.execute(
+            f"CREATE TABLE public.{cls.effect_table} ("
+            "tenant_id TEXT NOT NULL, order_id TEXT NOT NULL, "
+            "remaining_cents BIGINT NOT NULL, status TEXT NOT NULL, "
+            "PRIMARY KEY (tenant_id, order_id))"
+        )
+        cls.connection.execute(
+            "CREATE TABLE IF NOT EXISTS public.ghostcap_effect_idempotency ("
+            "tenant_id TEXT NOT NULL, run_id TEXT NOT NULL, call_id TEXT NOT NULL, "
+            "principal_id TEXT NOT NULL, tool TEXT NOT NULL, arguments_sha256 CHAR(64) NOT NULL, "
+            "authorization_decision_sha256 CHAR(64) NOT NULL, "
+            "status TEXT NOT NULL CHECK (status IN ('PENDING', 'COMMITTED')), "
+            "result_json JSONB, effects_json JSONB, receipt_json JSONB, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), "
+            "committed_at TIMESTAMPTZ, PRIMARY KEY (tenant_id, run_id, call_id), "
+            "CHECK ((status = 'PENDING' AND result_json IS NULL AND effects_json IS NULL "
+            "AND receipt_json IS NULL AND committed_at IS NULL) OR "
+            "(status = 'COMMITTED' AND result_json IS NOT NULL AND effects_json IS NOT NULL "
+            "AND receipt_json IS NOT NULL AND committed_at IS NOT NULL)))"
+        )
 
     @classmethod
     def tearDownClass(cls):
@@ -77,6 +104,7 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             try:
                 connection.execute(f"DROP TABLE IF EXISTS public.{cls.table}")
                 connection.execute(f"DROP SEQUENCE IF EXISTS public.{cls.sequence}")
+                connection.execute(f"DROP TABLE IF EXISTS public.{cls.effect_table}")
             finally:
                 connection.close()
 
@@ -181,6 +209,258 @@ class LivePostgresContextIssuerTests(unittest.TestCase):
             f"SELECT last_value, is_called FROM public.{self.sequence}"
         ).fetchone()
         self.assertEqual(state, (100, False))
+
+
+    def _effect_store(self):
+        store = PostgresTransactionalEffectStore(
+            dsn=self.dsn,
+            issuer_id="live-postgres-effect-store",
+            key_id="live-postgres-effect-key-1",
+            private_key_pem=self.private_pem,
+        )
+        store.install_schema(self.connection)
+        return store
+
+    def _effect_authorization(self, identity, call_id, tool, arguments):
+        return {
+            "decision_id": "decision-" + call_id,
+            "decision": "ALLOW",
+            "run_id": identity.run_id,
+            "principal_id": identity.principal_id,
+            "tenant_id": identity.tenant_id,
+            "call_id": call_id,
+            "tool": tool,
+            "arguments_sha256": hashlib.sha256(canonical_json(arguments)).hexdigest(),
+            "policy_sha256": self.policy_sha256,
+            "witness_receipt": {"receipt_id": "witness-" + call_id, "signature": "synthetic-test-proof"},
+        }
+
+    def _effect_state_snapshot(self, connection, identity, tool, arguments):
+        row = connection.execute(
+            f"SELECT remaining_cents, status FROM public.{self.effect_table} "
+            "WHERE tenant_id = %s AND order_id = %s",
+            (identity.tenant_id, arguments["order_id"]),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("authoritative order row is missing")
+        return {"remaining_cents": row[0], "status": row[1]}
+
+    def _effect_executor(self, connection, identity, tool, arguments):
+        row = connection.execute(
+            f"UPDATE public.{self.effect_table} "
+            "SET remaining_cents = remaining_cents - %s, status = 'refunded' "
+            "WHERE tenant_id = %s AND order_id = %s AND status = 'authorized' "
+            "RETURNING remaining_cents",
+            (arguments["amount_cents"], identity.tenant_id, arguments["order_id"]),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("order is not refundable")
+        return {
+            "order_id": arguments["order_id"],
+            "refund_cents": arguments["amount_cents"],
+            "remaining_cents": row[0],
+        }
+
+    def _effect_observer(self, connection, identity, tool, arguments, before, after, result):
+        if before is None or after is None:
+            raise RuntimeError("authoritative snapshots are required")
+        if after["remaining_cents"] != before["remaining_cents"] - arguments["amount_cents"]:
+            raise RuntimeError("observed balance does not match the requested mutation")
+        return [{
+            "path": "orders.remaining_cents",
+            "before": before["remaining_cents"],
+            "after": after["remaining_cents"],
+            "status_after": after["status"],
+        }]
+
+    def test_transactional_effect_store_commits_once_replays_and_signs_observed_state(self):
+        store = self._effect_store()
+        identity = PostgresEffectIdentity(
+            run_id="effect-run-" + uuid.uuid4().hex,
+            principal_id="support-agent-a",
+            tenant_id="tenant-a",
+        )
+        call_id = "effect-call-" + uuid.uuid4().hex
+        order_id = "ORD-EFFECT-" + uuid.uuid4().hex
+        self.connection.execute(
+            f"INSERT INTO public.{self.effect_table} "
+            "(tenant_id, order_id, remaining_cents, status) VALUES (%s, %s, %s, %s)",
+            (identity.tenant_id, order_id, 10000, "authorized"),
+        )
+        arguments = {"order_id": order_id, "amount_cents": 2500}
+        authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
+
+        first = store.execute_once(
+            identity=identity,
+            call_id=call_id,
+            tool="issue_refund",
+            arguments=arguments,
+            authorization_decision=authorization,
+            execute=self._effect_executor,
+            state_snapshot=self._effect_state_snapshot,
+            effect_observer=self._effect_observer,
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(first.result["remaining_cents"], 7500)
+        self.assertEqual(first.effects[0]["before"], 10000)
+        self.assertEqual(first.effects[0]["after"], 7500)
+        body = verify_postgres_effect_receipt(
+            first.receipt,
+            trusted_effect_issuers={
+                "live-postgres-effect-store": {
+                    "live-postgres-effect-key-1": store.public_key_pem()
+                }
+            },
+            result=first.result,
+            effects=first.effects,
+            expected_scope={
+                "run_id": identity.run_id,
+                "principal_id": identity.principal_id,
+                "tenant_id": identity.tenant_id,
+                "call_id": call_id,
+                "tool": "issue_refund",
+            },
+        )
+        self.assertTrue(body["postgres_transaction_id"])
+        self.assertEqual(body["database_name"], "ghostcap_test")
+
+        replay = store.execute_once(
+            identity=identity,
+            call_id=call_id,
+            tool="issue_refund",
+            arguments=arguments,
+            authorization_decision=authorization,
+            execute=lambda *_: self.fail("replay must not invoke the business mutation"),
+            state_snapshot=lambda *_: self.fail("replay must use the stored committed receipt"),
+            effect_observer=lambda *_: self.fail("replay must use stored observations"),
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.result, first.result)
+        self.assertEqual(replay.receipt, first.receipt)
+        state = self.connection.execute(
+            f"SELECT remaining_cents, status FROM public.{self.effect_table} "
+            "WHERE tenant_id = %s AND order_id = %s",
+            (identity.tenant_id, order_id),
+        ).fetchone()
+        self.assertEqual(state, (7500, "refunded"))
+
+        changed_arguments = {"order_id": order_id, "amount_cents": 3000}
+        changed_authorization = self._effect_authorization(
+            identity, call_id, "issue_refund", changed_arguments
+        )
+        with self.assertRaises(PostgresEffectIdempotencyConflict):
+            store.execute_once(
+                identity=identity,
+                call_id=call_id,
+                tool="issue_refund",
+                arguments=changed_arguments,
+                authorization_decision=changed_authorization,
+                execute=self._effect_executor,
+                state_snapshot=self._effect_state_snapshot,
+                effect_observer=self._effect_observer,
+            )
+
+        tampered_effects = [{"path": "orders.remaining_cents", "before": 10000, "after": 1}]
+        with self.assertRaises(ValueError):
+            verify_postgres_effect_receipt(
+                first.receipt,
+                trusted_effect_issuers={
+                    "live-postgres-effect-store": {
+                        "live-postgres-effect-key-1": store.public_key_pem()
+                    }
+                },
+                result=first.result,
+                effects=tampered_effects,
+            )
+
+    def test_observer_failure_rolls_back_business_mutation_and_idempotency_row(self):
+        store = self._effect_store()
+        identity = PostgresEffectIdentity(
+            run_id="effect-rollback-run-" + uuid.uuid4().hex,
+            principal_id="support-agent-a",
+            tenant_id="tenant-a",
+        )
+        call_id = "effect-rollback-call-" + uuid.uuid4().hex
+        order_id = "ORD-ROLLBACK-" + uuid.uuid4().hex
+        self.connection.execute(
+            f"INSERT INTO public.{self.effect_table} "
+            "(tenant_id, order_id, remaining_cents, status) VALUES (%s, %s, %s, %s)",
+            (identity.tenant_id, order_id, 9000, "authorized"),
+        )
+        arguments = {"order_id": order_id, "amount_cents": 1000}
+        authorization = self._effect_authorization(identity, call_id, "issue_refund", arguments)
+
+        with self.assertRaisesRegex(RuntimeError, "observer unavailable"):
+            store.execute_once(
+                identity=identity,
+                call_id=call_id,
+                tool="issue_refund",
+                arguments=arguments,
+                authorization_decision=authorization,
+                execute=self._effect_executor,
+                state_snapshot=self._effect_state_snapshot,
+                effect_observer=lambda *_: (_ for _ in ()).throw(RuntimeError("observer unavailable")),
+            )
+        state = self.connection.execute(
+            f"SELECT remaining_cents, status FROM public.{self.effect_table} "
+            "WHERE tenant_id = %s AND order_id = %s",
+            (identity.tenant_id, order_id),
+        ).fetchone()
+        self.assertEqual(state, (9000, "authorized"))
+        count = self.connection.execute(
+            "SELECT count(*) FROM public.ghostcap_effect_idempotency "
+            "WHERE tenant_id = %s AND run_id = %s AND call_id = %s",
+            (identity.tenant_id, identity.run_id, call_id),
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+        committed = store.execute_once(
+            identity=identity,
+            call_id=call_id,
+            tool="issue_refund",
+            arguments=arguments,
+            authorization_decision=authorization,
+            execute=self._effect_executor,
+            state_snapshot=self._effect_state_snapshot,
+            effect_observer=self._effect_observer,
+        )
+        self.assertFalse(committed.replayed)
+        self.assertEqual(committed.result["remaining_cents"], 8000)
+
+    def test_transactional_effect_store_rejects_unwitnessed_or_non_allow_decision(self):
+        store = self._effect_store()
+        identity = PostgresEffectIdentity(
+            run_id="effect-deny-run-" + uuid.uuid4().hex,
+            principal_id="support-agent-a",
+            tenant_id="tenant-a",
+        )
+        arguments = {"order_id": "ORD-DENY", "amount_cents": 100}
+        denied = self._effect_authorization(identity, "effect-denied-call", "issue_refund", arguments)
+        denied["decision"] = "DENY"
+        with self.assertRaises(PermissionError):
+            store.execute_once(
+                identity=identity,
+                call_id="effect-denied-call",
+                tool="issue_refund",
+                arguments=arguments,
+                authorization_decision=denied,
+                execute=lambda *_: self.fail("denied action must not execute"),
+                state_snapshot=self._effect_state_snapshot,
+                effect_observer=self._effect_observer,
+            )
+        unwitnessed = self._effect_authorization(identity, "effect-no-witness-call", "issue_refund", arguments)
+        unwitnessed["witness_receipt"] = {}
+        with self.assertRaises(PermissionError):
+            store.execute_once(
+                identity=identity,
+                call_id="effect-no-witness-call",
+                tool="issue_refund",
+                arguments=arguments,
+                authorization_decision=unwitnessed,
+                execute=lambda *_: self.fail("unwitnessed action must not execute"),
+                state_snapshot=self._effect_state_snapshot,
+                effect_observer=self._effect_observer,
+            )
 
 
 if __name__ == "__main__":
