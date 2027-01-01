@@ -18,6 +18,15 @@ from .mcp_middleware import (
     create_mcp_authorization_middleware,
     install_mcp_authorization_middleware,
 )
+from .mcp_client_middleware import (
+    GHOSTCAPMCPClientMiddleware,
+    create_mcp_client_authorization_middleware,
+)
+from .agents_guardrails import (
+    AuthenticatedAgentIdentity,
+    OpenAIAgentsToolGuardrails,
+    create_openai_agents_tool_guardrails,
+)
 from .scorer import SCHEMA_VERSION, evaluate
 
 __all__ = [
@@ -37,6 +46,11 @@ __all__ = [
     "AuthenticatedMCPIdentity",
     "create_mcp_authorization_middleware",
     "install_mcp_authorization_middleware",
+    "GHOSTCAPMCPClientMiddleware",
+    "create_mcp_client_authorization_middleware",
+    "AuthenticatedAgentIdentity",
+    "OpenAIAgentsToolGuardrails",
+    "create_openai_agents_tool_guardrails",
     "ToolExecutionError",
     "evaluate",
 ]
