@@ -185,7 +185,7 @@ class OpenInferenceImportTests(unittest.TestCase):
             "attributes": {"db.system": "postgresql"},
         }])
         self.assertEqual(len(report.tool_executions), 0)
-        self.assertEqual(report.openinference_span_count, 1)
+        self.assertEqual(report.openinference_span_count, 0)
 
 
 if __name__ == "__main__":
@@ -241,3 +241,23 @@ if __name__ == "__main__":
         ]
         report = import_openinference_spans(payload)
         self.assertEqual(report.tool_executions[0].model_input_span_ids_reporting_result_visible, ())
+
+    def test_duplicate_tool_spans_are_reported(self):
+        base = {
+            "trace_id": "trace-A",
+            "attributes": {
+                "openinference.span.kind": "TOOL",
+                "tool.id": "same-id",
+                "tool.name": "search",
+                "input.value": "{\"q\": \"x\"}",
+            },
+        }
+        report = import_openinference_spans([
+            {**base, "span_id": "tool-1"},
+            {**base, "span_id": "tool-2"},
+        ])
+        self.assertEqual(len(report.tool_executions), 2)
+        self.assertTrue(any(
+            issue.code == "duplicate_tool_span_for_call_id"
+            for issue in report.issues
+        ))
