@@ -12,6 +12,7 @@ import json
 import math
 import threading
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
@@ -83,7 +84,7 @@ def _string_list(value: Any, field: str) -> list[str]:
 def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(policy, Mapping):
         raise TypeError("policy must be an object")
-    normalized = dict(policy)
+    normalized = deepcopy(dict(policy))
     if normalized.get("schema_version") != ACTION_POLICY_SCHEMA_VERSION:
         raise ValueError(f"policy schema_version must be {ACTION_POLICY_SCHEMA_VERSION}")
     policy_id = normalized.get("policy_id")
@@ -106,7 +107,7 @@ def _validate_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
         unknown = set(raw) - _ALLOWED_RULE_FIELDS
         if unknown:
             raise ValueError(f"rules[{index}] has unsupported fields: {', '.join(sorted(unknown))}")
-        rule = dict(raw)
+        rule = deepcopy(raw)
         rule_id = rule.get("id")
         tool = rule.get("tool")
         if not isinstance(rule_id, str) or not rule_id or len(rule_id) > 256:
@@ -245,10 +246,10 @@ class ActionAuthorizationGate:
         trusted_context_provider: TrustedContextProvider | None = None,
         approval_provider: ApprovalProvider | None = None,
     ) -> None:
-        self.policy = _validate_policy(policy)
-        self.policy_sha256 = hashlib.sha256(_canonical(self.policy)).hexdigest()
-        self.policy_id = self.policy["policy_id"]
-        self._rules = {rule["tool"]: rule for rule in self.policy["rules"]}
+        self._policy = _validate_policy(policy)
+        self.policy_sha256 = hashlib.sha256(_canonical(self._policy)).hexdigest()
+        self.policy_id = self._policy["policy_id"]
+        self._rules = {rule["tool"]: rule for rule in self._policy["rules"]}
         self._trusted_context_provider = trusted_context_provider
         self._approval_provider = approval_provider
         self._lock = threading.RLock()
@@ -256,6 +257,11 @@ class ActionAuthorizationGate:
         self._call_states: dict[tuple[str, str], tuple[str, str, str]] = {}
         self._rule_counts: dict[tuple[str, str], int] = {}
         self._idempotency_keys: set[tuple[str, str, str]] = set()
+
+    @property
+    def policy(self) -> dict[str, Any]:
+        """Return a detached policy copy; callers cannot mutate live decisions."""
+        return deepcopy(self._policy)
 
     def _decision(
         self,
@@ -398,7 +404,10 @@ class ActionAuthorizationGate:
 
             for argument_path, allowed_values in rule.get("allowed_values", {}).items():
                 exists, value = _path(arguments, argument_path)
-                if not exists or value not in allowed_values or type(value) not in _JSON_SCALARS:
+                if not exists or type(value) not in _JSON_SCALARS or not any(
+                    type(value) is type(allowed) and value == allowed
+                    for allowed in allowed_values
+                ):
                     self._call_states[request_key] = (tool, arguments_sha256, "DENY")
                     return self._decision(
                         run_id=run_id, call_id=call_id, principal_id=principal_id,
