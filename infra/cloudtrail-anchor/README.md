@@ -11,26 +11,18 @@ It configures:
 - a bucket policy that denies object deletion and requires If-None-Match on uploads;
 - access limited to the observer role for PutObject, GetObject, GetObjectRetention and PutObjectRetention under the configured prefix.
 
-## Apply
+## AWS staging deployment
 
-Review the bucket name, AWS account/Region, IAM role and retention period before applying. COMPLIANCE retention is intentionally difficult to reverse; locked versions cannot be overwritten or deleted until their retention period expires.
+Use [AWS_STAGING.md](AWS_STAGING.md) for the guarded non-production deployment procedure. It requires an assumed-role deployer, a separate observer role, a protected/versioned S3 state backend, an explicit account/Region match and a saved plan review. The preflight never runs `terraform apply`. Do not use an unreviewed or local-state apply path.
 
-~~~bash
-cp terraform.tfvars.example terraform.tfvars
-# Edit terraform.tfvars with your actual account, role, region and unique bucket name.
-terraform init
-terraform validate
-terraform plan
-terraform apply
-~~~
+The S3 Object Lock anchor is intentionally difficult to reverse: COMPLIANCE-retained versions cannot be deleted or have retention shortened before expiry. Begin staging with a short approved retention (for example, 7 days), not the 3,650-day default.
 
-Do not run terraform destroy as a cleanup shortcut. Object Lock may prevent deletion while retained objects exist. Keep Terraform state in a separately protected backend.
 
 ## Observer permissions
 
 The bucket policy grants the dedicated observer role the exact S3 actions needed by the adapter. In particular, s3:GetObjectRetention is necessary because the adapter reads back and verifies the COMPLIANCE mode and retain-until date. Do not grant that role s3:DeleteObject, s3:DeleteObjectVersion, bucket administration or object-lock bypass permissions.
 
-The AWS CloudTrail lookup identity and the signing key should remain separate from the agent/tool caller. The observer IAM role also needs cloudtrail:LookupEvents in the configured Region.
+The AWS CloudTrail lookup identity and the signing key should remain separate from the agent/tool caller. The Terraform-managed observer policy grants only the read-only cloudtrail:LookupEvents action; AWS requires Resource = "*" for this action because it has no resource type.
 
 ## Shared multi-host control plane
 
