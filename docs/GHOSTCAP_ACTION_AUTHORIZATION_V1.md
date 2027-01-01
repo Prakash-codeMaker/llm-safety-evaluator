@@ -417,9 +417,13 @@ check the authorization witness signature, key pin, audience, freshness and
 decision/action bindings; a non-empty receipt alone is not cryptographic proof.
 Verifier errors or any response other than the boolean true block the action
 before the database connection is opened.
-Before/after snapshot callbacks and an effect observer are mandatory. They
-receive the same database connection used by the mutation, so the observed
-state and the idempotency marker are within the transaction boundary.
+Before/after snapshot callbacks and an effect observer are mandatory. The
+snapshots must both exist and the observer must return at least one concrete
+effect object with a non-empty path; missing snapshots, empty observations or
+observer errors roll back the entire transaction. The callbacks receive the
+same database connection used by the mutation, so observed state and the
+idempotency marker are within the transaction boundary. The signed receipt
+timestamp is sourced from PostgreSQL and stored alongside the receipt.
 
 The system-of-record signs a receipt with its own Ed25519 key, distinct from
 the authorization witness key. Its mandatory authorization-verifier callback
