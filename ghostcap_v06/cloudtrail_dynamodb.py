@@ -515,6 +515,7 @@ class DynamoDBCloudTrailEvidenceStore:
                         ":now": now,
                     },
                 )
+                reserved_at = now
                 break
             except Exception as exc:
                 if not _is_conditional_failure(exc):
@@ -536,4 +537,4 @@ class DynamoDBCloudTrailEvidenceStore:
                     ) from exc
                 self._sleep(wait)
 
-        yield None
+        yield float(reserved_at)
