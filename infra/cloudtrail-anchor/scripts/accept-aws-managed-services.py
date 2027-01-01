@@ -242,6 +242,13 @@ def main() -> int:
             raise RuntimeError("AWS caller account changed after the read-only verifier")
 
         s3_result = _accept_s3_claims(args, session, args.expected_account_id)
+        print(
+            "S3 ACCEPTANCE PASSED; COMPLIANCE-retained objects remain at: "
+            + s3_result["event_object_key"]
+            + " and "
+            + s3_result["call_object_key"],
+            flush=True,
+        )
         ddb_result = _accept_dynamodb_contention(args)
         report = {
             "status": "passed",
