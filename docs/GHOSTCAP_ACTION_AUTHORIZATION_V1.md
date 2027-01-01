@@ -296,3 +296,18 @@ The identity resolver is an explicit integration seam: this package does not pre
 - Obtain independent security review and a customer-operated pilot.
 
 Do not describe this branch as a production-ready policy engine, universal enforcement layer, independent certification, or verified provider integration. The accurate claim is: **an experimental, default-deny pre-execution authorization layer has been added to GHOSTCAP's Python execution adapter and synthetic OpenAI Responses API evaluation path.**
+
+
+### Live PostgreSQL CI validation
+
+The test workflow also starts an ephemeral PostgreSQL 16 service and runs
+`tests/test_ghostcap_v06_postgres_live.py` against a real database. These tests
+verify that the issuer sees PostgreSQL's `transaction_read_only=on`, applies
+its configured statement timeout, binds tenant/principal/run/tool values to
+the source query, returns different records for two tenants sharing an order
+identifier, rejects ambiguous rows, and cannot execute a side-effecting
+`SELECT nextval(...)` inside its read-only transaction. The normal unit suite
+skips these live tests when no disposable integration DSN is configured; the
+dedicated CI job always supplies one. This validates the PostgreSQL protocol
+and transaction behavior, not any operator's production schema, database
+permissions, TLS configuration, or identity-provider integration.
