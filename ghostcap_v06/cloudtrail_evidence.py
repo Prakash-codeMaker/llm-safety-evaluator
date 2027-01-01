@@ -380,9 +380,19 @@ class CloudTrailManagementEventObserverAdapter:
             resource_arn=resource_arn,
         )
 
+        # Once a durable close intent exists, no tool invocation may be
+        # started or replayed under this run ID. A run in "closing" without a
+        # close record may still admit only its already-enrolled call IDs.
+        closure_reader = getattr(self.store, "get_run_closure", None)
+        if callable(closure_reader) and closure_reader(run_id) is not None:
+            raise CloudTrailEvidenceError("run is closing or closed; new tool invocations are fenced")
+        run_status_reader = getattr(self.store, "get_run_status", None)
+        if callable(run_status_reader) and run_status_reader(run_id) == "closed":
+            raise CloudTrailEvidenceError("run is closed; tool invocation is fenced")
+
         # Look up an existing checkpoint before requiring an active run. A
         # checkpoint admitted before the close fence must remain resumable
-        # while a shared backend is closing the observer ledger.
+        # while the run is closing, but never after a durable close intent.
         try:
             existing = self.store.get_checkpoint_for_call(run_id, call_id)
         except CloudTrailStoreError as exc:
