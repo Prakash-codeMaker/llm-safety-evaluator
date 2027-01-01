@@ -57,7 +57,7 @@ variable "cloudtrail_digest_source" {
     object_prefix    = optional(string, "")
     kms_key_arn      = optional(string)
   })
-  default = null
+  default     = null
 
   validation {
     condition     = var.cloudtrail_digest_source == null ? true : (
