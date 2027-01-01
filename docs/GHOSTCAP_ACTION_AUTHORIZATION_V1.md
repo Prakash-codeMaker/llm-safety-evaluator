@@ -396,11 +396,17 @@ The first transactional system-of-record adapter is in
 ghostcap_v06/postgres_effect_store.py. PostgresTransactionalEffectStore makes
 the business mutation, tenant/run/call idempotency key, observed state
 transition, result/effect digests and Ed25519 receipt part of one PostgreSQL
-transaction. The database unique key is (tenant_id, run_id, call_id), and a
-retry with the same key and exact authorization decision returns the stored
-result/receipt without running the business mutation again. Reusing that key
-for different arguments, principal, tool or authorization decision fails
-closed.
+transaction. The database enforces both a run-scoped call key and a hashed business key
+(unique by tenant, exact tool and policy-provided idempotency key). A retry
+with the same business key and exact action returns the stored result/receipt
+without running the business mutation again, even when the retry has a new
+tool-call ID. Reusing either key for different arguments, principal or tool
+fails closed. The raw business idempotency key is not persisted.
+
+Pass idempotency_key from the exact action argument path selected by the
+GHOSTCAP policy rule's idempotency_argument field; do not generate a fresh
+value on retry. The adapter hashes this value before persistence and includes
+the digest in the signed receipt.
 
 The operator must install POSTGRES_EFFECT_IDEMPOTENCY_DDL through a controlled
 migration and provision a least-privilege role. The effect store requires a
