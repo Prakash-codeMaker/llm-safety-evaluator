@@ -60,6 +60,7 @@ class AdapterCapabilities:
     consistency_model: str
     supports_per_call_observation: bool
     supports_run_finalization: bool
+    supports_observer_ledger_closure: bool = False
     supports_negative_effect_assertions: bool = False
     supports_replay_protection: bool = False
     completeness_basis: tuple[str, ...] = ()
@@ -77,6 +78,7 @@ class AdapterCapabilities:
         for field in (
             "supports_per_call_observation",
             "supports_run_finalization",
+            "supports_observer_ledger_closure",
             "supports_negative_effect_assertions",
             "supports_replay_protection",
         ):
