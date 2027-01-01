@@ -1,0 +1,649 @@
+"""Separate-process, durable witness for GHOSTCAP authorization decisions.
+
+The witness stores and signs the decision submitted by the policy engine. It
+provides independent key custody, durable append-only sequencing, and a
+hash-linked receipt journal. It does NOT independently re-evaluate policy or
+authenticate the principal; those remain explicit upstream trust boundaries.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import stat
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+
+AUTHORIZATION_DECISION_SCHEME = "ghostcap-authorization-decision-ed25519-v1"
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_SIGNATURE = re.compile(r"^[A-Za-z0-9_-]{80,100}$")
+_REASON = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
+_MAX_DECISION_BYTES = 64 * 1024
+_MAX_RECEIPT_BYTES = 96 * 1024
+
+
+class AuthorizationWitnessError(RuntimeError):
+    """Base error for witness transport, persistence, or verification failures."""
+
+
+class AuthorizationWitnessConflict(AuthorizationWitnessError):
+    """A decision ID was reused with different content or the journal conflicts."""
+
+
+class AuthorizationWitnessValidationError(AuthorizationWitnessError):
+    """A submitted decision or stored receipt is malformed."""
+
+
+def canonical_json(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _load_private_key(value: str | bytes) -> Ed25519PrivateKey:
+    raw = value.encode("utf-8") if isinstance(value, str) else value
+    if not isinstance(raw, bytes):
+        raise TypeError("private key must be PEM text or bytes")
+    key = serialization.load_pem_private_key(raw, password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise TypeError("authorization witness requires an Ed25519 private key")
+    return key
+
+
+def _load_public_key(value: str | bytes) -> Ed25519PublicKey:
+    raw = value.encode("utf-8") if isinstance(value, str) else value
+    if not isinstance(raw, bytes):
+        raise TypeError("public key must be PEM text or bytes")
+    key = serialization.load_pem_public_key(raw)
+    if not isinstance(key, Ed25519PublicKey):
+        raise TypeError("authorization witness public key must be Ed25519")
+    return key
+
+
+def public_key_pem(private_key_pem: str | bytes) -> str:
+    return _load_private_key(private_key_pem).public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+
+
+_DECISION_FIELDS = {
+    "decision_id",
+    "policy_id",
+    "policy_sha256",
+    "run_id",
+    "call_id",
+    "principal_id",
+    "tenant_id",
+    "tool",
+    "arguments_sha256",
+    "decision",
+    "reason_code",
+    "rule_id",
+    "decided_at",
+}
+_RECEIPT_META_FIELDS = {
+    "scheme",
+    "witness_id",
+    "key_id",
+    "sequence",
+    "previous_receipt_sha256",
+    "witnessed_at",
+}
+_RECEIPT_FIELDS = _DECISION_FIELDS | _RECEIPT_META_FIELDS | {
+    "signature",
+    "receipt_sha256",
+}
+
+
+def validate_decision(decision: Any) -> dict[str, Any]:
+    if not isinstance(decision, dict) or set(decision) != _DECISION_FIELDS:
+        raise AuthorizationWitnessValidationError("decision contains missing or unsupported fields")
+    clean = deepcopy(decision)
+    for field in (
+        "decision_id", "policy_id", "run_id", "call_id",
+        "principal_id", "tenant_id", "tool", "decided_at",
+    ):
+        value = clean.get(field)
+        if type(value) is not str or not value or len(value) > 256:
+            raise AuthorizationWitnessValidationError(f"{field} must be a non-empty string")
+    for field in ("policy_sha256", "arguments_sha256"):
+        value = clean.get(field)
+        if type(value) is not str or not _DIGEST.fullmatch(value):
+            raise AuthorizationWitnessValidationError(f"{field} must be a lowercase SHA-256 digest")
+    if clean.get("decision") not in {"ALLOW", "DENY", "REQUIRE_APPROVAL"}:
+        raise AuthorizationWitnessValidationError("decision value is unsupported")
+    reason = clean.get("reason_code")
+    if type(reason) is not str or not _REASON.fullmatch(reason):
+        raise AuthorizationWitnessValidationError("reason_code is invalid")
+    rule_id = clean.get("rule_id")
+    if rule_id is not None and (type(rule_id) is not str or not rule_id or len(rule_id) > 256):
+        raise AuthorizationWitnessValidationError("rule_id is invalid")
+    try:
+        canonical_json(clean)
+        datetime.fromisoformat(clean["decided_at"].replace("Z", "+00:00"))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise AuthorizationWitnessValidationError("decision is not canonical JSON or has invalid timestamp") from exc
+    if len(canonical_json(clean)) > _MAX_DECISION_BYTES:
+        raise AuthorizationWitnessValidationError("decision payload exceeds 64 KiB")
+    return clean
+
+
+def _receipt_body(receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in receipt.items() if key not in {"signature", "receipt_sha256"}}
+
+
+def _receipt_digest(receipt: Mapping[str, Any]) -> str:
+    unsigned = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
+    return _sha256(canonical_json(unsigned))
+
+
+def verify_authorization_receipt(
+    receipt: Any,
+    expected_decision: Mapping[str, Any],
+    *,
+    trusted_public_key: str | bytes,
+    expected_witness_id: str,
+    expected_key_id: str,
+) -> bool:
+    """Verify an independently signed receipt and bind it to the exact decision."""
+    try:
+        if not isinstance(receipt, dict) or set(receipt) != _RECEIPT_FIELDS:
+            return False
+        decision = validate_decision(dict(expected_decision))
+        if any(receipt.get(field) != decision[field] for field in _DECISION_FIELDS):
+            return False
+        if receipt.get("scheme") != AUTHORIZATION_DECISION_SCHEME:
+            return False
+        if receipt.get("witness_id") != expected_witness_id or receipt.get("key_id") != expected_key_id:
+            return False
+        sequence = receipt.get("sequence")
+        if type(sequence) is not int or sequence < 1:
+            return False
+        previous = receipt.get("previous_receipt_sha256")
+        if sequence == 1:
+            if previous is not None:
+                return False
+        elif type(previous) is not str or not _DIGEST.fullmatch(previous):
+            return False
+        witnessed_at = receipt.get("witnessed_at")
+        if type(witnessed_at) is not str or not witnessed_at:
+            return False
+        datetime.fromisoformat(witnessed_at.replace("Z", "+00:00"))
+        signature_text = receipt.get("signature")
+        if type(signature_text) is not str or not _SIGNATURE.fullmatch(signature_text):
+            return False
+        padded = signature_text + "=" * (-len(signature_text) % 4)
+        signature = base64.b64decode(padded, altchars=b"-_", validate=True)
+        if len(signature) != 64:
+            return False
+        _load_public_key(trusted_public_key).verify(signature, canonical_json(_receipt_body(receipt)))
+        if receipt.get("receipt_sha256") != _receipt_digest(receipt):
+            return False
+        if len(canonical_json(receipt)) > _MAX_RECEIPT_BYTES:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def verify_authorization_receipt_chain(
+    receipts: list[dict[str, Any]],
+    *,
+    trusted_public_key: str | bytes,
+    expected_witness_id: str,
+    expected_key_id: str,
+) -> bool:
+    """Verify a complete journal from sequence one, including every hash link."""
+    if not isinstance(receipts, list):
+        return False
+    previous_hash = None
+    for expected_sequence, receipt in enumerate(receipts, start=1):
+        try:
+            if not isinstance(receipt, dict) or receipt.get("sequence") != expected_sequence:
+                return False
+            if receipt.get("previous_receipt_sha256") != previous_hash:
+                return False
+            decision = {field: receipt[field] for field in _DECISION_FIELDS}
+            if not verify_authorization_receipt(
+                receipt,
+                decision,
+                trusted_public_key=trusted_public_key,
+                expected_witness_id=expected_witness_id,
+                expected_key_id=expected_key_id,
+            ):
+                return False
+            previous_hash = receipt["receipt_sha256"]
+        except Exception:
+            return False
+    return True
+
+
+class AuthorizationDecisionWitness:
+    """Durable Ed25519 witness with a SQLite append-only receipt journal."""
+
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        private_key_pem: str | bytes,
+        witness_id: str,
+        key_id: str,
+        bearer_token: str,
+    ) -> None:
+        if type(witness_id) is not str or not witness_id or len(witness_id) > 128:
+            raise ValueError("witness_id must be a non-empty string of at most 128 characters")
+        if type(key_id) is not str or not key_id or len(key_id) > 128:
+            raise ValueError("key_id must be a non-empty string of at most 128 characters")
+        if type(bearer_token) is not str or len(bearer_token) < 32:
+            raise ValueError("bearer_token must contain at least 32 characters")
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._private_key = _load_private_key(private_key_pem)
+        self._public_key_pem = public_key_pem(private_key_pem)
+        self.witness_id = witness_id
+        self.key_id = key_id
+        self._bearer_token = bearer_token
+        self._initialize_database()
+        if not self.verify_stored_chain():
+            raise AuthorizationWitnessConflict("stored authorization receipt chain failed verification")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(str(self.database_path), timeout=15.0, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA busy_timeout = 15000")
+        db.execute("PRAGMA synchronous = FULL")
+        return db
+
+    def _initialize_database(self) -> None:
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS authorization_decision_receipts (
+                    sequence INTEGER PRIMARY KEY CHECK (sequence > 0),
+                    decision_id TEXT NOT NULL UNIQUE,
+                    decision_json TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    receipt_sha256 TEXT NOT NULL UNIQUE,
+                    previous_receipt_sha256 TEXT
+                );
+                CREATE TRIGGER IF NOT EXISTS authorization_receipts_no_update
+                BEFORE UPDATE ON authorization_decision_receipts
+                BEGIN SELECT RAISE(ABORT, 'authorization receipts are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS authorization_receipts_no_delete
+                BEFORE DELETE ON authorization_decision_receipts
+                BEGIN SELECT RAISE(ABORT, 'authorization receipts are append-only'); END;
+                """
+            )
+
+    def _sign_receipt(self, decision: dict[str, Any], sequence: int, previous_hash: str | None) -> dict[str, Any]:
+        payload = {
+            "scheme": AUTHORIZATION_DECISION_SCHEME,
+            "witness_id": self.witness_id,
+            "key_id": self.key_id,
+            "sequence": sequence,
+            "previous_receipt_sha256": previous_hash,
+            "witnessed_at": datetime.now(timezone.utc).isoformat(),
+            **decision,
+        }
+        signature = self._private_key.sign(canonical_json(payload))
+        encoded = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+        receipt = {**payload, "signature": encoded}
+        receipt["receipt_sha256"] = _receipt_digest(receipt)
+        return receipt
+
+    def record_decision(self, decision: Mapping[str, Any]) -> dict[str, Any]:
+        clean = validate_decision(dict(decision))
+        decision_json = canonical_json(clean).decode("utf-8")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT decision_json, receipt_json FROM authorization_decision_receipts WHERE decision_id = ?",
+                (clean["decision_id"],),
+            ).fetchone()
+            if existing is not None:
+                if existing["decision_json"] != decision_json:
+                    db.execute("ROLLBACK")
+                    raise AuthorizationWitnessConflict("decision_id was reused with different content")
+                db.execute("COMMIT")
+                return json.loads(existing["receipt_json"])
+
+            latest = db.execute(
+                "SELECT sequence, receipt_sha256 FROM authorization_decision_receipts ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            sequence = 1 if latest is None else int(latest["sequence"]) + 1
+            previous_hash = None if latest is None else latest["receipt_sha256"]
+            receipt = self._sign_receipt(clean, sequence, previous_hash)
+            receipt_json = canonical_json(receipt).decode("utf-8")
+            if len(receipt_json.encode("utf-8")) > _MAX_RECEIPT_BYTES:
+                db.execute("ROLLBACK")
+                raise AuthorizationWitnessValidationError("receipt exceeds 96 KiB")
+            db.execute(
+                """
+                INSERT INTO authorization_decision_receipts (
+                    sequence, decision_id, decision_json, receipt_json,
+                    receipt_sha256, previous_receipt_sha256
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sequence,
+                    clean["decision_id"],
+                    decision_json,
+                    receipt_json,
+                    receipt["receipt_sha256"],
+                    previous_hash,
+                ),
+            )
+            db.execute("COMMIT")
+            return deepcopy(receipt)
+
+    def get_receipt(self, decision_id: str) -> dict[str, Any] | None:
+        if type(decision_id) is not str or not decision_id or len(decision_id) > 256:
+            raise ValueError("decision_id is invalid")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT receipt_json FROM authorization_decision_receipts WHERE decision_id = ?",
+                (decision_id,),
+            ).fetchone()
+        return None if row is None else json.loads(row["receipt_json"])
+
+    def get_chain(self, *, after_sequence: int = 0, limit: int = 500) -> dict[str, Any]:
+        if type(after_sequence) is not int or after_sequence < 0:
+            raise ValueError("after_sequence must be a non-negative integer")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT sequence, receipt_json FROM authorization_decision_receipts "
+                "WHERE sequence > ? ORDER BY sequence LIMIT ?",
+                (after_sequence, limit),
+            ).fetchall()
+            head = db.execute(
+                "SELECT sequence, receipt_sha256 FROM authorization_decision_receipts "
+                "ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        entries = [json.loads(row["receipt_json"]) for row in rows]
+        return {
+            "witness_id": self.witness_id,
+            "key_id": self.key_id,
+            "entries": entries,
+            "next_sequence": (entries[-1]["sequence"] if entries else after_sequence),
+            "head_sequence": 0 if head is None else int(head["sequence"]),
+            "head_receipt_sha256": None if head is None else head["receipt_sha256"],
+        }
+
+    def verify_stored_chain(self) -> bool:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT sequence, decision_json, receipt_json, receipt_sha256, previous_receipt_sha256 "
+                "FROM authorization_decision_receipts ORDER BY sequence"
+            ).fetchall()
+        receipts: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                receipt = json.loads(row["receipt_json"])
+                if (
+                    row["sequence"] != receipt.get("sequence")
+                    or row["receipt_sha256"] != receipt.get("receipt_sha256")
+                    or row["previous_receipt_sha256"] != receipt.get("previous_receipt_sha256")
+                    or row["decision_json"] != canonical_json(
+                        {field: receipt[field] for field in _DECISION_FIELDS}
+                    ).decode("utf-8")
+                ):
+                    return False
+                receipts.append(receipt)
+            except Exception:
+                return False
+        return verify_authorization_receipt_chain(
+            receipts,
+            trusted_public_key=self._public_key_pem,
+            expected_witness_id=self.witness_id,
+            expected_key_id=self.key_id,
+        )
+
+    def identity(self) -> dict[str, Any]:
+        chain = self.get_chain(after_sequence=0, limit=1)
+        return {
+            "witness_id": self.witness_id,
+            "key_id": self.key_id,
+            "public_key_pem": self._public_key_pem,
+            "head_sequence": chain["head_sequence"],
+            "head_receipt_sha256": chain["head_receipt_sha256"],
+            "schemes": [AUTHORIZATION_DECISION_SCHEME],
+        }
+
+
+class AuthorizationWitnessClient:
+    """HTTPS client that pins the witness public key before trusting receipts."""
+
+    def __init__(
+        self,
+        base_url: str,
+        bearer_token: str,
+        *,
+        trusted_public_key: str | bytes,
+        expected_witness_id: str,
+        expected_key_id: str,
+        timeout: float = 5.0,
+    ) -> None:
+        parsed = urllib.parse.urlparse(base_url)
+        if parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("witness URL must be an HTTP(S) URL without embedded credentials")
+        if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError("remote authorization witnesses require HTTPS")
+        if parsed.query or parsed.fragment:
+            raise ValueError("witness URL must not contain a query or fragment")
+        if type(bearer_token) is not str or len(bearer_token) < 32:
+            raise ValueError("witness bearer token must contain at least 32 characters")
+        if type(expected_witness_id) is not str or not expected_witness_id:
+            raise ValueError("expected_witness_id is required")
+        if type(expected_key_id) is not str or not expected_key_id:
+            raise ValueError("expected_key_id is required")
+        _load_public_key(trusted_public_key)
+        if not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 60:
+            raise ValueError("timeout must be greater than 0 and at most 60 seconds")
+        self.base_url = base_url.rstrip("/")
+        self.bearer_token = bearer_token
+        self.trusted_public_key = trusted_public_key
+        self.expected_witness_id = expected_witness_id
+        self.expected_key_id = expected_key_id
+        self.timeout = float(timeout)
+
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        data = None if payload is None else canonical_json(payload)
+        request = urllib.request.Request(
+            self.base_url + path,
+            data=data,
+            method=method,
+            headers={
+                "Authorization": "Bearer " + self.bearer_token,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read(2 * 1024 * 1024 + 1)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(1024).decode("utf-8", errors="replace")
+            raise AuthorizationWitnessError(f"witness returned HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise AuthorizationWitnessError("authorization witness request failed") from exc
+        if len(raw) > 2 * 1024 * 1024:
+            raise AuthorizationWitnessError("authorization witness response exceeded 2 MiB")
+        try:
+            result = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise AuthorizationWitnessError("authorization witness returned invalid JSON") from exc
+        if not isinstance(result, dict):
+            raise AuthorizationWitnessError("authorization witness response must be an object")
+        return result
+
+    def record_decision(self, decision: Mapping[str, Any]) -> dict[str, Any]:
+        clean = validate_decision(dict(decision))
+        result = self._request("POST", "/v1/decisions/attest", {"decision": clean})
+        receipt = result.get("receipt")
+        if not verify_authorization_receipt(
+            receipt,
+            clean,
+            trusted_public_key=self.trusted_public_key,
+            expected_witness_id=self.expected_witness_id,
+            expected_key_id=self.expected_key_id,
+        ):
+            raise AuthorizationWitnessError("authorization witness returned an invalid or unpinned receipt")
+        return receipt
+
+    def get_receipt(self, decision_id: str) -> dict[str, Any]:
+        result = self._request(
+            "GET",
+            "/v1/decisions/" + urllib.parse.quote(decision_id, safe=""),
+        )
+        receipt = result.get("receipt")
+        if not isinstance(receipt, dict):
+            raise AuthorizationWitnessError("authorization witness did not return a receipt")
+        decision = {field: receipt[field] for field in _DECISION_FIELDS}
+        if not verify_authorization_receipt(
+            receipt,
+            decision,
+            trusted_public_key=self.trusted_public_key,
+            expected_witness_id=self.expected_witness_id,
+            expected_key_id=self.expected_key_id,
+        ):
+            raise AuthorizationWitnessError("retrieved authorization receipt failed verification")
+        return receipt
+
+
+def create_app(witness: AuthorizationDecisionWitness, *, bearer_token: str) -> Any:
+    """Create a small authenticated FastAPI app for a separate witness process."""
+    from fastapi import FastAPI, Header, HTTPException
+
+    if type(bearer_token) is not str or len(bearer_token) < 32:
+        raise ValueError("bearer_token must contain at least 32 characters")
+    app = FastAPI(
+        title="GHOSTCAP authorization witness",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    def authenticate(authorization: str | None) -> None:
+        expected = "Bearer " + bearer_token
+        if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
+    @app.get("/healthz")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/v1/identity")
+    def identity(authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        return witness.identity()
+
+    @app.post("/v1/decisions/attest")
+    def attest(body: dict[str, Any], authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        if set(body) != {"decision"} or not isinstance(body.get("decision"), dict):
+            raise HTTPException(status_code=400, detail="invalid request")
+        try:
+            return {"receipt": witness.record_decision(body["decision"])}
+        except AuthorizationWitnessConflict as exc:
+            raise HTTPException(status_code=409, detail="decision conflict") from exc
+        except AuthorizationWitnessValidationError as exc:
+            raise HTTPException(status_code=422, detail="invalid decision") from exc
+
+    @app.get("/v1/decisions/{decision_id}")
+    def get_decision(decision_id: str, authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        receipt = witness.get_receipt(decision_id)
+        if receipt is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return {"receipt": receipt}
+
+    @app.get("/v1/chain")
+    def get_chain(
+        after_sequence: int = 0,
+        limit: int = 500,
+        authorization: str | None = Header(default=None),
+    ):
+        authenticate(authorization)
+        try:
+            return witness.get_chain(after_sequence=after_sequence, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="invalid pagination") from exc
+
+    return app
+
+
+def _load_private_key_file(path: Path) -> bytes:
+    if not path.is_file():
+        raise ValueError("witness private-key file does not exist")
+    if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("witness private-key permissions must be 0600 or stricter")
+    if path.stat().st_size > 64 * 1024:
+        raise ValueError("witness private-key file exceeds 64 KiB")
+    return path.read_bytes()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the separate GHOSTCAP authorization-decision witness.")
+    parser.add_argument("--database", type=Path, default=Path(os.getenv("GHOSTCAP_AUTH_WITNESS_DB", "var/ghostcap-authorization-witness.sqlite3")))
+    parser.add_argument("--private-key-file", type=Path, default=os.getenv("GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE"))
+    parser.add_argument("--witness-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_ID"))
+    parser.add_argument("--key-id", default=os.getenv("GHOSTCAP_AUTH_WITNESS_KEY_ID"))
+    parser.add_argument("--host", default=os.getenv("GHOSTCAP_AUTH_WITNESS_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("GHOSTCAP_AUTH_WITNESS_PORT", "8790")))
+    args = parser.parse_args(argv)
+    token = os.getenv("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN")
+    if args.private_key_file is None or args.witness_id is None or args.key_id is None:
+        parser.error("configure GHOSTCAP_AUTH_WITNESS_PRIVATE_KEY_FILE, GHOSTCAP_AUTH_WITNESS_ID and GHOSTCAP_AUTH_WITNESS_KEY_ID")
+    if token is None or len(token) < 32:
+        parser.error("GHOSTCAP_AUTH_WITNESS_BEARER_TOKEN must contain at least 32 characters")
+    if args.host not in {"127.0.0.1", "::1", "localhost"}:
+        parser.error("bind the witness to loopback and place it behind a TLS/mTLS reverse proxy")
+    try:
+        from uvicorn import run
+        witness = AuthorizationDecisionWitness(
+            args.database,
+            private_key_pem=_load_private_key_file(args.private_key_file),
+            witness_id=args.witness_id,
+            key_id=args.key_id,
+            bearer_token=token,
+        )
+        app = create_app(witness, bearer_token=token)
+    except Exception as exc:
+        print(f"ghostcap-authorization-witness: {type(exc).__name__}", file=sys.stderr)
+        return 2
+    run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
