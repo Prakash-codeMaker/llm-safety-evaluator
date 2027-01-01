@@ -67,10 +67,13 @@ class S3ObjectLockCloudTrailAnchor:
         prefix: str = "ghostcap/cloudtrail/v1",
         max_claim_bytes: int = _MAX_CLAIM_BYTES,
     ) -> None:
-        if not callable(getattr(client, "put_object", None)) or not callable(
-            getattr(client, "get_object", None)
+        if any(
+            not callable(getattr(client, method, None))
+            for method in ("put_object", "get_object", "get_object_retention")
         ):
-            raise TypeError("client must expose S3 put_object and get_object")
+            raise TypeError(
+                "client must expose S3 put_object, get_object and get_object_retention"
+            )
         if not isinstance(bucket, str) or not bucket.strip():
             raise ValueError("bucket must be a non-empty S3 bucket name")
         if not isinstance(namespace, str) or not _NAMESPACE.fullmatch(namespace):
@@ -133,8 +136,37 @@ class S3ObjectLockCloudTrailAnchor:
 
         if not isinstance(raw, bytes) or not raw or len(raw) > self.max_claim_bytes:
             raise CloudTrailAnchorError("external S3 anchor object has an invalid size")
-        mode = response.get("ObjectLockMode")
-        retain_until = response.get("ObjectLockRetainUntilDate")
+        version_id = response.get("VersionId")
+        etag = response.get("ETag")
+        if not isinstance(version_id, str) or not version_id or version_id == "null":
+            raise CloudTrailAnchorError("external S3 anchor object is not stored in a versioned bucket")
+        if not isinstance(etag, str) or not etag:
+            raise CloudTrailAnchorError("external S3 anchor object has no ETag")
+
+        # Query retention explicitly for the exact immutable version rather
+        # than relying on optional lock headers in GetObject. This is the
+        # dedicated S3 GetObjectRetention API and is independently auditable.
+        try:
+            retention_response = self.client.get_object_retention(
+                Bucket=self.bucket,
+                Key=key,
+                VersionId=version_id,
+            )
+        except Exception as exc:
+            raise CloudTrailAnchorError(
+                "external S3 anchor retention metadata could not be read"
+            ) from exc
+        retention = (
+            retention_response.get("Retention")
+            if isinstance(retention_response, Mapping)
+            else None
+        )
+        mode = retention.get("Mode") if isinstance(retention, Mapping) else None
+        retain_until = (
+            retention.get("RetainUntilDate")
+            if isinstance(retention, Mapping)
+            else None
+        )
         if mode != "COMPLIANCE":
             raise CloudTrailAnchorError("external S3 anchor object is not protected by COMPLIANCE retention")
         if not isinstance(retain_until, datetime) or retain_until.tzinfo is None:
@@ -142,12 +174,6 @@ class S3ObjectLockCloudTrailAnchor:
         normalized_retain_until = retain_until.astimezone(timezone.utc)
         if normalized_retain_until <= datetime.now(timezone.utc):
             raise CloudTrailAnchorError("external S3 anchor retention has expired")
-        version_id = response.get("VersionId")
-        etag = response.get("ETag")
-        if not isinstance(version_id, str) or not version_id or version_id == "null":
-            raise CloudTrailAnchorError("external S3 anchor object is not stored in a versioned bucket")
-        if not isinstance(etag, str) or not etag:
-            raise CloudTrailAnchorError("external S3 anchor object has no ETag")
         return {
             "body": raw,
             "version_id": version_id,
