@@ -46,6 +46,12 @@ This importer intentionally does not convert telemetry into signed effect receip
 
 OpenInference's current conventions mark `openinference.span.kind` as required and distinguish `TOOL` execution from `LLM` and `AGENT` spans. Tool-call identifiers and tool-result references use `tool_call.id` and `message.tool_call_id`; see the [official semantic conventions](https://openinf.dev/spec/attributes/semantic-conventions.html) and [span-kind reference](https://openinf.dev/spec/general/span-kinds.html). The MCP tools specification defines `tools/call` request/response boundaries and warns that a lost response may occur after a tool has already run; therefore retries need independent idempotency/reconciliation, not just trace reconstruction. See the [MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 
+## MCP protocol boundary
+
+A first MCP exchange parser accepts JSON-RPC 2.0 tools/call requests and matching responses. It preserves the request ID, tool name, arguments, server identity supplied out of band, structured result content and error states. It treats missing responses as UNKNOWN because the server may have executed the tool before the response was lost. It preserves input-required and unrecognized future result types rather than converting them into completed actions.
+
+The current parser consumes captured request/response objects. It is not yet a transparent MCP client/server proxy, does not terminate or validate transport authentication, and does not independently identify the server. A production MCP gateway still needs to bind transport principal, authenticated server identity, connection/session identity, request ID, retries, cancellation, and tool-list/schema version to a durable capture ledger. Tool annotations are untrusted unless obtained from an explicitly trusted server allowlist; they never substitute for authoritative effect evidence. The [official MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) describes the tools/call request/response exchange and explicitly warns that a lost response may occur after the tool has run.
+
 ## Correlation and normalization
 
 All framework-specific data is normalized into a versioned canonical model without discarding original evidence. At minimum, correlation should carry:
