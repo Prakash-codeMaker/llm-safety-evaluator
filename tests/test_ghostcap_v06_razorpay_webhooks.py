@@ -103,6 +103,7 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
         amount=None,
         receipt=None,
         status=None,
+        currency="INR",
     ):
         expected_status = "processed" if event_type == "refund.processed" else "failed"
         refund = {
@@ -112,7 +113,7 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
             "amount": self.AMOUNT if amount is None else amount,
             "receipt": self.OUTBOX_ID if receipt is None else receipt,
             "status": status or expected_status,
-            "currency": "INR",
+            "currency": currency,
         }
         return {
             "entity": "event",
@@ -241,6 +242,14 @@ class RazorpayRefundWebhookHandlerTests(unittest.TestCase):
     def test_unknown_receipt_is_quarantined_without_order_mutation(self):
         result = self.signed(
             self.event_body(receipt="refund-outbox-not-found"),
+            event_id="evt_TEST000002",
+        )
+        self.assertEqual(result.outcome, "QUARANTINED")
+        self.assertEqual(self.order(), (10000, "authorized", self.OUTBOX_ID, None, None))
+
+    def test_unsupported_currency_is_quarantined_without_order_mutation(self):
+        result = self.signed(
+            self.event_body(currency="USD"),
             event_id="evt_TEST000002",
         )
         self.assertEqual(result.outcome, "QUARANTINED")
