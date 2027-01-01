@@ -25,6 +25,27 @@ from .cloudtrail_store import CloudTrailStoreError, canonical_json
 _ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
 _REGION = re.compile(r"^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$")
 _REQUIRED_TABLE_METHODS = ("get_item", "put_item", "update_item", "scan")
+_CLAIM_IDENTITY_FIELDS = (
+    "account_id",
+    "region",
+    "event_id",
+    "event_sha256",
+    "request_id",
+    "run_id",
+    "call_id",
+    "tool",
+    "call_event_sha256",
+    "result_event_sha256",
+)
+
+
+def _same_anchor_claim_identity(left: Any, right: Any) -> bool:
+    """Compare the immutable effect identity, excluding worker-local receipt time."""
+    return (
+        isinstance(left, Mapping)
+        and isinstance(right, Mapping)
+        and all(left.get(field) == right.get(field) for field in _CLAIM_IDENTITY_FIELDS)
+    )
 
 
 def _is_conditional_failure(exc: Exception) -> bool:
@@ -301,37 +322,47 @@ class DynamoDBCloudTrailEvidenceStore:
         receipt: dict[str, Any],
         result: dict[str, Any],
     ) -> dict[str, Any]:
-        anchor_json = canonical_json(anchor_record)
-        receipt_json = canonical_json(receipt)
-        result_json = canonical_json(result)
         checkpoint = self.get_checkpoint(checkpoint_id)
         if checkpoint is None:
             raise CloudTrailStoreError("durable CloudTrail checkpoint does not exist")
 
-        # Another worker may finish the external anchor after this caller reads
-        # the original pending checkpoint. Treat an identical prepared claim as
-        # the winner's durable result; a completed checkpoint's result_json has
-        # legitimately gained external_anchor and therefore differs from the
-        # pre-anchor result passed by this slower worker.
-        identity_fields = {
+        identity = {
             "account_id": account_id,
             "region": region,
             "event_id": event_id,
             "event_sha256": event_sha256,
             "request_id": request_id,
+            "run_id": checkpoint["run_id"],
+            "call_id": checkpoint["call_id"],
+            "tool": checkpoint["tool"],
             "call_event_sha256": call_event_sha256,
             "result_event_sha256": result_event_sha256,
         }
+        if any(anchor_record.get(field) != value for field, value in identity.items()):
+            raise CloudTrailStoreError(
+                "anchor record identity does not match its durable checkpoint"
+            )
+        if anchor_record.get("receipt") != receipt or anchor_record.get("result") != result:
+            raise CloudTrailStoreError(
+                "anchor record receipt/result does not match its prepared values"
+            )
+
+        identity_fields = {
+            key: value
+            for key, value in identity.items()
+            if key not in ("run_id", "call_id", "tool")
+        }
         if checkpoint["status"] in ("anchoring", "completed"):
-            if any(checkpoint.get(key) != value for key, value in identity_fields.items()):
+            # The first worker that persists an anchor intent is canonical.
+            # Other workers may have observed the same effect at slightly
+            # different times and therefore constructed different signed
+            # receipt timestamps. Reuse the winner only when all immutable
+            # event/call/result identity fields match.
+            if not all(checkpoint.get(key) == value for key, value in identity_fields.items()):
                 raise CloudTrailStoreError(
                     "CloudTrail checkpoint replay differs from its prepared anchor claim"
                 )
-            if checkpoint.get("anchor_record") != anchor_record or checkpoint.get("receipt") != receipt:
-                raise CloudTrailStoreError(
-                    "CloudTrail checkpoint replay differs from its prepared anchor claim"
-                )
-            if checkpoint["status"] == "anchoring" and checkpoint.get("result") != result:
+            if not _same_anchor_claim_identity(checkpoint.get("anchor_record"), anchor_record):
                 raise CloudTrailStoreError(
                     "CloudTrail checkpoint replay differs from its prepared anchor claim"
                 )
@@ -340,6 +371,7 @@ class DynamoDBCloudTrailEvidenceStore:
             raise CloudTrailStoreError("CloudTrail checkpoint is not pending")
 
         event_key = self._event_key(account_id, region, event_id)
+        anchor_json = canonical_json(anchor_record)
         event_claim = {
             **event_key,
             "account_id": account_id,
@@ -349,9 +381,9 @@ class DynamoDBCloudTrailEvidenceStore:
             "anchor_record_json": anchor_json,
         }
 
-        # Reserve the event identity first. If a worker crashes after this put
-        # but before updating the checkpoint, the identical retry recognizes
-        # the same immutable reservation and completes the checkpoint update.
+        # Reserve the event identity first. If a process crashes after this
+        # put, an identical-core retry adopts the first stored record, even if
+        # its local query completion timestamp/receipt differs slightly.
         try:
             self.table.put_item(
                 Item=event_claim,
@@ -361,22 +393,33 @@ class DynamoDBCloudTrailEvidenceStore:
             if not _is_conditional_failure(exc):
                 raise CloudTrailStoreError("DynamoDB event claim reservation failed") from exc
             existing = self._get(event_key)
-            if existing is None or (
-                existing.get("anchor_record_json") != anchor_json
-                or existing.get("event_sha256") != event_sha256
-            ):
+            if existing is None or existing.get("event_sha256") != event_sha256:
                 raise CloudTrailStoreError(
                     "CloudTrail event is already reserved by a different call or evidence record"
                 ) from exc
+            existing_json = existing.get("anchor_record_json")
+            existing_record = _parse_json(existing_json, "anchor_record_json")
+            if not _same_anchor_claim_identity(existing_record, anchor_record):
+                raise CloudTrailStoreError(
+                    "CloudTrail event is already reserved by a different call or evidence record"
+                ) from exc
+            existing_receipt = existing_record.get("receipt")
+            existing_result = existing_record.get("result")
+            if not isinstance(existing_receipt, dict) or not isinstance(existing_result, dict):
+                raise CloudTrailStoreError(
+                    "DynamoDB event claim contains an incomplete prepared anchor record"
+                ) from exc
+            # The event reservation is the first durable winner. Use its
+            # exact record, receipt and result for the call checkpoint.
+            anchor_record = existing_record
+            anchor_json = existing_json
+            receipt = existing_receipt
+            result = existing_result
 
+        receipt_json = canonical_json(receipt)
+        result_json = canonical_json(result)
         fields = {
-            "account_id": account_id,
-            "region": region,
-            "event_id": event_id,
-            "event_sha256": event_sha256,
-            "request_id": request_id,
-            "call_event_sha256": call_event_sha256,
-            "result_event_sha256": result_event_sha256,
+            **identity_fields,
             "anchor_record_json": anchor_json,
             "receipt_json": receipt_json,
             "result_json": result_json,
@@ -418,25 +461,19 @@ class DynamoDBCloudTrailEvidenceStore:
             updated = self._checkpoint_row(updated_item)
             if updated is None or any(
                 updated.get(key) != value for key, value in identity_fields.items()
-            ):
-                raise CloudTrailStoreError(
-                    "CloudTrail checkpoint replay differs from its prepared anchor claim"
-                ) from exc
-            if (
-                updated.get("anchor_record") != anchor_record
-                or updated.get("receipt") != receipt
-                or (
-                    updated.get("status") == "anchoring"
-                    and updated.get("result") != result
-                )
-            ):
+            ) or not _same_anchor_claim_identity(updated.get("anchor_record"), anchor_record):
                 raise CloudTrailStoreError(
                     "CloudTrail checkpoint replay differs from its prepared anchor claim"
                 ) from exc
             return updated
 
         prepared = self.get_checkpoint(checkpoint_id)
-        if prepared is None or prepared.get("status") != "anchoring":
+        if (
+            prepared is None
+            or prepared.get("status") not in ("anchoring", "completed")
+            or any(prepared.get(key) != value for key, value in identity_fields.items())
+            or not _same_anchor_claim_identity(prepared.get("anchor_record"), anchor_record)
+        ):
             raise CloudTrailStoreError("DynamoDB prepared anchor checkpoint could not be read back")
         return prepared
 
