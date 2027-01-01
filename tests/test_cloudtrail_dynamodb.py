@@ -1022,6 +1022,76 @@ class DynamoDBCloudTrailAdapterContractTests(unittest.TestCase):
             )
 
 
+    def test_dynamodb_close_recovers_after_worm_proof_before_run_meta_closed(self):
+        table = FakeDynamoDBTable()
+        store = DynamoDBCloudTrailEvidenceStore(table)
+        anchor = S3ObjectLockCloudTrailAnchor(
+            FakeS3Client(),
+            bucket="ghostcap-test-anchor",
+            namespace="test-close-recovery",
+            retention_days=30,
+        )
+        binding = CloudTrailToolBinding(
+            tool="iam.create_role",
+            event_source="iam.amazonaws.com",
+            event_name="CreateRole",
+            resource_type="Role",
+            resource_argument="RoleName",
+            account_id=ACCOUNT,
+            region=REGION,
+            principal_arn="arn:aws:iam::123456789012:role/observer",
+        )
+        adapter = CloudTrailManagementEventObserverAdapter(
+            FakeCloudTrailClient(),
+            tool_bindings={binding.tool: binding},
+            store=store,
+            anchor=anchor,
+            observer_id="observer",
+            key_id="key",
+            signer=lambda _payload: b"s" * 64,
+        )
+        run_id = "ddb-close-interrupted-meta"
+        adapter.begin_run(run_id=run_id)
+        trace = []
+        trace_digest = canonical_sha256(trace)
+
+        # Simulate a process interruption after the immutable S3 close proof
+        # and CLOSE item have been persisted, but before RUN/META is closed.
+        table.fail_run_meta_close_once = True
+        interrupted = adapter.finalize_run(
+            run_id=run_id,
+            trace_sha256=trace_digest,
+            trace=trace,
+        )
+        self.assertEqual(interrupted["status"], "unknown")
+        self.assertEqual(
+            interrupted["reason"],
+            "observer_ledger_close_anchor_pending_or_conflicting",
+        )
+        self.assertEqual(store.get_run_closure(run_id)["status"], "closed")
+        self.assertIsNotNone(store.get_run_closure(run_id)["anchor_proof"])
+        self.assertEqual(store.get_run_status(run_id), "closing")
+        self.assertEqual(len(anchor.client.objects), 1)
+
+        recovered = adapter.finalize_run(
+            run_id=run_id,
+            trace_sha256=trace_digest,
+            trace=trace,
+        )
+        self.assertEqual(recovered["status"], "observer_ledger_closed")
+        self.assertEqual(store.get_run_status(run_id), "closed")
+        self.assertEqual(store.get_run_closure(run_id)["status"], "closed")
+        self.assertEqual(recovered["external_anchor"], store.get_run_closure(run_id)["anchor_proof"])
+        self.assertEqual(len(anchor.client.objects), 1)
+
+        with self.assertRaises(CloudTrailEvidenceError):
+            adapter.begin_call(
+                run_id=run_id,
+                call_id="after-durable-close",
+                tool=binding.tool,
+                arguments={"RoleName": "late-role"},
+            )
+
     def test_shared_dynamodb_backend_supports_atomic_observer_ledger_closure(self):
         table = FakeDynamoDBTable()
         store = DynamoDBCloudTrailEvidenceStore(table)
