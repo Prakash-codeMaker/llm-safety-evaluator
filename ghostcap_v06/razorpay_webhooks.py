@@ -95,17 +95,26 @@ class RazorpayRefundWebhookHandler:
         if type(database_path) is not str or not database_path:
             raise ValueError("database_path is required")
         if type(webhook_secret) is str:
-            secret = webhook_secret.encode("utf-8")
+            secrets = (webhook_secret.encode("utf-8"),)
         elif type(webhook_secret) is bytes:
-            secret = webhook_secret
+            secrets = (webhook_secret,)
+        elif type(webhook_secret) in (tuple, list):
+            normalized = []
+            for item in webhook_secret:
+                if type(item) is str:
+                    item = item.encode("utf-8")
+                if type(item) is not bytes or not item or len(item) > 4096:
+                    raise ValueError("each webhook secret must be non-empty and at most 4 KiB")
+                normalized.append(item)
+            secrets = tuple(normalized)
         else:
-            raise TypeError("webhook_secret must be text or bytes")
-        if not secret or len(secret) > 4096:
-            raise ValueError("webhook_secret must be non-empty and at most 4 KiB")
+            raise TypeError("webhook_secret must be text, bytes, or a sequence of them")
+        if not secrets or len(secrets) > 4:
+            raise ValueError("configure between one and four webhook secrets")
         if type(max_body_bytes) is not int or not 1024 <= max_body_bytes <= _MAX_WEBHOOK_BYTES:
             raise ValueError("max_body_bytes must be between 1 KiB and 1 MiB")
         self.database_path = database_path
-        self._webhook_secret = secret
+        self._webhook_secrets = secrets
         self.max_body_bytes = max_body_bytes
         connection = self._connect()
         try:
@@ -130,12 +139,11 @@ class RazorpayRefundWebhookHandler:
             raise RazorpayWebhookRequestError("webhook body is invalid or too large")
         if type(signature) is not str or not _SIGNATURE.fullmatch(signature):
             raise RazorpayWebhookSignatureError("invalid webhook signature")
-        expected = hmac.new(
-            self._webhook_secret,
-            raw_body,
-            hashlib.sha256,
-        ).hexdigest()
-        if not hmac.compare_digest(expected, signature.lower()):
+        matched = False
+        for secret in self._webhook_secrets:
+            expected = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+            matched = hmac.compare_digest(expected, signature.lower()) or matched
+        if not matched:
             raise RazorpayWebhookSignatureError("invalid webhook signature")
 
     @staticmethod
@@ -159,6 +167,7 @@ class RazorpayRefundWebhookHandler:
         amount = refund.get("amount")
         receipt = refund.get("receipt")
         status = refund.get("status")
+        currency = refund.get("currency")
         if type(refund_id) is not str or not _REFUND_ID.fullmatch(refund_id):
             raise RazorpayWebhookRequestError("invalid refund ID")
         if type(payment_id) is not str or not _PAYMENT_ID.fullmatch(payment_id):
@@ -169,11 +178,15 @@ class RazorpayRefundWebhookHandler:
             raise RazorpayWebhookRequestError("invalid refund receipt")
         if status != expected_status:
             raise RazorpayWebhookRequestError("refund event and resource status disagree")
+        # The reference order service stores INR minor units only.
+        if currency != "INR":
+            raise RazorpayWebhookRequestError("reference refund service accepts INR refunds only")
         return event_type, {
             "id": refund_id,
             "payment_id": payment_id,
             "amount": amount,
             "receipt": receipt,
+            "currency": currency,
             "status": status,
         }
 
