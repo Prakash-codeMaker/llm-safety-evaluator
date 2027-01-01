@@ -7,6 +7,12 @@ from .context_attestation import (
     create_signed_context_attestation,
     wrap_context_attestation,
 )
+from .postgres_context_issuer import (
+    AuthenticatedSourceIdentity,
+    PostgresContextIssuerClient,
+    PostgresSourceContextIssuer,
+    create_postgres_context_issuer_app,
+)
 from .scorer import SCHEMA_VERSION, evaluate
 
 __all__ = [
@@ -19,6 +25,10 @@ __all__ = [
     "ToolAuthorizationError",
     "create_signed_context_attestation",
     "wrap_context_attestation",
+    "AuthenticatedSourceIdentity",
+    "PostgresContextIssuerClient",
+    "PostgresSourceContextIssuer",
+    "create_postgres_context_issuer_app",
     "ToolExecutionError",
     "evaluate",
 ]
