@@ -283,8 +283,9 @@ main{border:1px solid #d8dee4;border-radius:14px;padding:24px}
 label{display:block;font-weight:600;margin:18px 0 6px}
 input,button{font:inherit;padding:10px;border:1px solid #b8c2cc;border-radius:8px;max-width:100%}
 button{margin-top:20px;background:#17202a;color:white;cursor:pointer;padding:12px 18px}
+button:disabled{opacity:.65;cursor:wait}
 small{color:#536171}
-#result{white-space:pre-wrap;margin-top:18px}
+#result{white-space:pre-wrap;margin-top:18px;min-height:1.5em}
 </style>
 </head>
 <body><main>
@@ -297,41 +298,90 @@ small{color:#536171}
 <label for="refunds">Refunds report (.csv)</label>
 <input id="refunds" type="file" accept=".csv,text/csv">
 <p><small>Customer email, phone, notes and payment instrument details are discarded. Raw CSV files are not stored.</small></p>
-<button id="submit" type="button">Import reports securely</button>
-<div id="result" role="status" aria-live="polite"></div>
+<button id="submit" type="button" onclick="window.importRazorpayReports(event)">Import reports securely</button>
+<div id="result" role="status" aria-live="polite">Select at least one report and enter your one-time code, then press Import.</div>
 </main>
 <script>
-const button=document.getElementById("submit");
-button.addEventListener("click",async()=>{
-  const token=document.getElementById("token").value;
-  const paymentFile=document.getElementById("payments").files[0];
-  const refundFile=document.getElementById("refunds").files[0];
-  const result=document.getElementById("result");
-  if(!token){result.textContent="Enter the one-time import code.";return;}
-  if(!paymentFile&&!refundFile){result.textContent="Choose at least one CSV report.";return;}
-  if((paymentFile&&paymentFile.size>5000000)||(refundFile&&refundFile.size>5000000)){
-    result.textContent="Each CSV must be 5 MB or smaller.";return;
+"use strict";
+window.importRazorpayReports = async function(event) {
+  if (event) event.preventDefault();
+  const button = document.getElementById("submit");
+  const tokenInput = document.getElementById("token");
+  const paymentsInput = document.getElementById("payments");
+  const refundsInput = document.getElementById("refunds");
+  const result = document.getElementById("result");
+  const token = tokenInput.value.trim();
+  const paymentFile = paymentsInput.files && paymentsInput.files[0];
+  const refundFile = refundsInput.files && refundsInput.files[0];
+
+  if (!token) { result.textContent = "Please enter the one-time import code."; tokenInput.focus(); return; }
+  if (!paymentFile && !refundFile) { result.textContent = "Please choose the Payments CSV, Refunds CSV, or both."; return; }
+  if ((paymentFile && paymentFile.size > 5000000) || (refundFile && refundFile.size > 5000000)) {
+    result.textContent = "Each CSV must be 5 MB or smaller."; return;
   }
-  button.disabled=true;result.textContent="Importing…";
-  try{
-    const payload={
-      payments_csv:paymentFile?await paymentFile.text():null,
-      refunds_csv:refundFile?await refundFile.text():null
-    };
-    const response=await fetch("/imports/razorpay-report",{
-      method:"POST",
-      headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},
-      body:JSON.stringify(payload),
-      cache:"no-store"
+  const readFile = function(file) {
+    return new Promise(function(resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function() { resolve(String(reader.result || "")); };
+      reader.onerror = function() { reject(new Error("The selected CSV could not be read by this browser.")); };
+      reader.readAsText(file);
     });
-    const data=await response.json();
-    result.textContent=response.ok
-      ?("Import completed. Batch: "+data.batch_id+"\nPayments: "+data.payments_imported+"\nRefunds: "+data.refunds_imported+"\nThe one-time code has been consumed.")
-      :("Import not completed: "+(data.error||"request_failed"));
-    if(response.ok){document.getElementById("token").value="";document.getElementById("payments").value="";document.getElementById("refunds").value="";}
-  }catch(e){result.textContent="Upload failed. Check the connection and try again only if the code has not been consumed.";}
-  finally{button.disabled=false;}
-});
+  };
+
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  result.textContent = "Reading the selected CSV file(s)…";
+  try {
+    const payload = {
+      payments_csv: paymentFile ? await readFile(paymentFile) : null,
+      refunds_csv: refundFile ? await readFile(refundFile) : null
+    };
+    result.textContent = "Uploading securely…";
+    const response = await fetch("/imports/razorpay-report", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+      cache: "no-store"
+    });
+    const responseText = await response.text();
+    let data = {};
+    try { data = JSON.parse(responseText); }
+    catch (_) { throw new Error("The server returned an unreadable response (HTTP " + response.status + "). Please retry once the service is healthy."); }
+
+    if (!response.ok) {
+      const messages = {
+        unauthorized: "The import code was not accepted. Check the code and try again.",
+        csv_import_code_invalid: "The import code has expired or been replaced. Ask for a fresh code.",
+        csv_import_code_already_used: "This one-time code has already been used. A new code is needed.",
+        csv_import_code_expired: "The import code has expired. A new code is needed.",
+        csv_import_not_configured: "Secure import is temporarily unavailable. Please contact the operator.",
+        upload_too_large: "The combined upload exceeds the 10 MB limit.",
+        invalid_payments_report: "The Payments file could not be read as CSV.",
+        invalid_refunds_report: "The Refunds file could not be read as CSV.",
+        csv_payment_report_has_no_rows: "The Payments CSV has a header but no transaction rows. Download the actual report, not the blank template.",
+        csv_refund_report_has_no_rows: "The Refunds CSV has a header but no transaction rows. Download the actual report, not the blank template.",
+        csv_report_empty_or_too_large: "A report is empty or exceeds the 5 MB limit."
+      };
+      const errorCode = data.error || "request_failed";
+      result.textContent = (messages[errorCode] || ("Import not completed: " + errorCode)) + " (HTTP " + response.status + ")";
+      return;
+    }
+
+    result.textContent = "Import completed successfully.\nBatch: " + data.batch_id +
+      "\nPayments imported: " + data.payments_imported +
+      "\nRefunds imported: " + data.refunds_imported +
+      "\nThe one-time code has been consumed.";
+    tokenInput.value = "";
+    paymentsInput.value = "";
+    refundsInput.value = "";
+  } catch (error) {
+    result.textContent = "Upload failed: " + (error && error.message ? error.message : "unexpected browser error") +
+      "\nYour code is not consumed unless the server confirms a successful import.";
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+};
 </script>
 </body></html>"""
 
