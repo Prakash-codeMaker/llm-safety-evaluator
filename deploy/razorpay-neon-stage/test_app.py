@@ -256,6 +256,9 @@ def test_csv_import_page_is_no_store_and_has_no_external_assets(monkeypatch):
     assert response.headers["cache-control"] == "no-store, max-age=0"
     assert "one-time import code" in response.text
     assert "payments_csv" in response.text
+    assert 'onclick="window.importRazorpayReports(event)"' in response.text
+    assert "FileReader" in response.text
+    assert "Upload failed:" in response.text
     assert "https://" not in response.text
 
 
