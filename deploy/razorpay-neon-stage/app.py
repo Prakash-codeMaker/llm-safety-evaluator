@@ -5,17 +5,23 @@ import json
 import logging
 import os
 import re
+import secrets
+import uuid
 from typing import Any
 
 import psycopg
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
+from csv_import import CsvReportError, persist_csv_reports
 from poller import RazorpayReadOnlyClient, run_poll_once
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+CSV_IMPORT_TOKEN = os.environ.get("RAZORPAY_CSV_IMPORT_TOKEN", "")
+CSV_IMPORT_EXPIRES_EPOCH = int(os.environ.get("RAZORPAY_CSV_IMPORT_EXPIRES_EPOCH", "0"))
 MAX_BODY_BYTES = 1_048_576
+MAX_CSV_IMPORT_BODY_BYTES = 10_000_000
 EVENT_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_\-]{1,200}$")
 
@@ -90,6 +96,7 @@ def _ensure_schema() -> None:
                     amount_refunded_paise BIGINT,
                     refund_status TEXT,
                     payload_sha256 CHAR(64) NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'api',
                     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     PRIMARY KEY (entity_type, entity_id)
@@ -119,6 +126,34 @@ def _ensure_schema() -> None:
                     last_refund_count INTEGER NOT NULL DEFAULT 0,
                     last_pending_refresh_count INTEGER NOT NULL DEFAULT 0,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            cur.execute(
+                """
+                ALTER TABLE ghostcap_razorpay_api_observations
+                ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'api'
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ghostcap_razorpay_csv_import_state (
+                    singleton_id SMALLINT PRIMARY KEY CHECK (singleton_id = 1),
+                    token_sha256 CHAR(64) NOT NULL,
+                    used_at TIMESTAMPTZ,
+                    batch_id TEXT
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ghostcap_razorpay_csv_import_batches (
+                    batch_id TEXT PRIMARY KEY,
+                    payments_sha256 CHAR(64),
+                    refunds_sha256 CHAR(64),
+                    payment_rows INTEGER NOT NULL,
+                    refund_rows INTEGER NOT NULL,
+                    imported_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
                 """
             )
@@ -171,9 +206,34 @@ async def _run_read_only_api_poller(key_id: str, key_secret: str) -> None:
         await asyncio.sleep(backoff)
 
 
+def _ensure_csv_import_token_state() -> None:
+    if not CSV_IMPORT_TOKEN:
+        return
+    if CSV_IMPORT_EXPIRES_EPOCH and int(__import__("time").time()) > CSV_IMPORT_EXPIRES_EPOCH:
+        return
+    token_digest = hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest()
+    with _db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ghostcap_razorpay_csv_import_state
+                    (singleton_id, token_sha256, used_at, batch_id)
+                VALUES (1, %s, NULL, NULL)
+                ON CONFLICT (singleton_id) DO UPDATE SET
+                    token_sha256 = EXCLUDED.token_sha256,
+                    used_at = NULL,
+                    batch_id = NULL
+                WHERE ghostcap_razorpay_csv_import_state.token_sha256
+                    IS DISTINCT FROM EXCLUDED.token_sha256
+                """,
+                (token_digest,),
+            )
+
+
 @app.on_event("startup")
 def startup() -> None:
     _ensure_schema()
+    _ensure_csv_import_token_state()
     status, key_id, key_secret = _polling_configuration()
     app.state.razorpay_polling_status = status
     app.state.razorpay_polling_task = None
@@ -205,7 +265,190 @@ def root() -> dict[str, Any]:
         "financial_mutations_enabled": False,
         "webhook_path": "/webhooks/razorpay",
         "health_path": "/healthz",
+        "csv_report_import_path": "/imports/razorpay",
+        "csv_report_import_available": bool(CSV_IMPORT_TOKEN),
     }
+
+
+CSV_IMPORT_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>GHOSTCAP — Razorpay report import</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 18px;line-height:1.5;color:#17202a}
+main{border:1px solid #d8dee4;border-radius:14px;padding:24px}
+label{display:block;font-weight:600;margin:18px 0 6px}
+input,button{font:inherit;padding:10px;border:1px solid #b8c2cc;border-radius:8px;max-width:100%}
+button{margin-top:20px;background:#17202a;color:white;cursor:pointer;padding:12px 18px}
+small{color:#536171}
+#result{white-space:pre-wrap;margin-top:18px}
+</style>
+</head>
+<body><main>
+<h1>Razorpay report import</h1>
+<p>Upload the Payments and/or Refunds CSV report downloaded from your Razorpay Dashboard. Imports are one-time, read-only and do not trigger refunds or update order balances.</p>
+<label for="token">One-time import code</label>
+<input id="token" type="password" autocomplete="off" spellcheck="false" style="width:100%">
+<label for="payments">Payments report (.csv)</label>
+<input id="payments" type="file" accept=".csv,text/csv">
+<label for="refunds">Refunds report (.csv)</label>
+<input id="refunds" type="file" accept=".csv,text/csv">
+<p><small>Customer email, phone, notes and payment instrument details are discarded. Raw CSV files are not stored.</small></p>
+<button id="submit" type="button">Import reports securely</button>
+<div id="result" role="status" aria-live="polite"></div>
+</main>
+<script>
+const button=document.getElementById("submit");
+button.addEventListener("click",async()=>{
+  const token=document.getElementById("token").value;
+  const paymentFile=document.getElementById("payments").files[0];
+  const refundFile=document.getElementById("refunds").files[0];
+  const result=document.getElementById("result");
+  if(!token){result.textContent="Enter the one-time import code.";return;}
+  if(!paymentFile&&!refundFile){result.textContent="Choose at least one CSV report.";return;}
+  if((paymentFile&&paymentFile.size>5000000)||(refundFile&&refundFile.size>5000000)){
+    result.textContent="Each CSV must be 5 MB or smaller.";return;
+  }
+  button.disabled=true;result.textContent="Importing…";
+  try{
+    const payload={
+      payments_csv:paymentFile?await paymentFile.text():null,
+      refunds_csv:refundFile?await refundFile.text():null
+    };
+    const response=await fetch("/imports/razorpay-report",{
+      method:"POST",
+      headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+      body:JSON.stringify(payload),
+      cache:"no-store"
+    });
+    const data=await response.json();
+    result.textContent=response.ok
+      ?("Import completed. Batch: "+data.batch_id+"\nPayments: "+data.payments_imported+"\nRefunds: "+data.refunds_imported+"\nThe one-time code has been consumed.")
+      :("Import not completed: "+(data.error||"request_failed"));
+    if(response.ok){document.getElementById("token").value="";document.getElementById("payments").value="";document.getElementById("refunds").value="";}
+  }catch(e){result.textContent="Upload failed. Check the connection and try again only if the code has not been consumed.";}
+  finally{button.disabled=false;}
+});
+</script>
+</body></html>"""
+
+
+@app.get("/imports/razorpay", response_class=HTMLResponse)
+def razorpay_csv_import_page() -> HTMLResponse:
+    response = HTMLResponse(CSV_IMPORT_HTML)
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.post("/imports/razorpay-report")
+async def razorpay_csv_import(request: Request) -> JSONResponse:
+    if not CSV_IMPORT_TOKEN:
+        return JSONResponse({"error": "csv_import_not_configured"}, status_code=503)
+    if CSV_IMPORT_EXPIRES_EPOCH and int(__import__("time").time()) > CSV_IMPORT_EXPIRES_EPOCH:
+        return JSONResponse({"error": "csv_import_code_expired"}, status_code=410)
+
+    authorization = request.headers.get("authorization", "")
+    supplied_token = authorization[7:] if authorization.startswith("Bearer ") else ""
+    if not supplied_token or not hmac.compare_digest(
+        hashlib.sha256(supplied_token.encode("utf-8")).hexdigest(),
+        hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest(),
+    ):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+    body_buffer = bytearray()
+    async for chunk in request.stream():
+        if len(body_buffer) + len(chunk) > MAX_CSV_IMPORT_BODY_BYTES:
+            return JSONResponse({"error": "upload_too_large"}, status_code=413)
+        body_buffer.extend(chunk)
+    try:
+        payload = json.loads(bytes(body_buffer).decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return JSONResponse({"error": "invalid_json"}, status_code=400)
+    if type(payload) is not dict or set(payload) != {"payments_csv", "refunds_csv"}:
+        return JSONResponse({"error": "invalid_import_payload"}, status_code=400)
+
+    payments_csv = payload["payments_csv"]
+    refunds_csv = payload["refunds_csv"]
+    if payments_csv is not None and type(payments_csv) is not str:
+        return JSONResponse({"error": "invalid_payments_report"}, status_code=400)
+    if refunds_csv is not None and type(refunds_csv) is not str:
+        return JSONResponse({"error": "invalid_refunds_report"}, status_code=400)
+
+    batch_id = uuid.uuid4().hex
+    token_digest = hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest()
+    try:
+        with _db_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT token_sha256, used_at
+                      FROM ghostcap_razorpay_csv_import_state
+                     WHERE singleton_id = 1
+                     FOR UPDATE
+                    """
+                )
+                state = cur.fetchone()
+                if not state or not hmac.compare_digest(state[0].strip(), token_digest):
+                    return JSONResponse({"error": "csv_import_code_invalid"}, status_code=401)
+                if state[1] is not None:
+                    return JSONResponse({"error": "csv_import_code_already_used"}, status_code=409)
+
+                summary = persist_csv_reports(
+                    cur,
+                    payments_csv=payments_csv,
+                    refunds_csv=refunds_csv,
+                    batch_id=batch_id,
+                )
+                cur.execute(
+                    """
+                    INSERT INTO ghostcap_razorpay_csv_import_batches (
+                        batch_id, payments_sha256, refunds_sha256,
+                        payment_rows, refund_rows
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        batch_id,
+                        summary["payments_sha256"],
+                        summary["refunds_sha256"],
+                        summary["payments_imported"],
+                        summary["refunds_imported"],
+                    ),
+                )
+                cur.execute(
+                    """
+                    UPDATE ghostcap_razorpay_csv_import_state
+                       SET used_at = now(), batch_id = %s
+                     WHERE singleton_id = 1 AND used_at IS NULL
+                    """,
+                    (batch_id,),
+                )
+        logger.info(
+            "razorpay_csv_import_completed batch_id=%s payments=%s refunds=%s",
+            batch_id,
+            summary["payments_imported"],
+            summary["refunds_imported"],
+        )
+        return JSONResponse(
+            {
+                "status": "imported",
+                "batch_id": batch_id,
+                "payments_imported": summary["payments_imported"],
+                "refunds_imported": summary["refunds_imported"],
+                "financial_mutations_enabled": False,
+            }
+        )
+    except CsvReportError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.warning("razorpay_csv_import_failed error_type=%s", type(exc).__name__)
+        return JSONResponse({"error": "csv_import_unavailable"}, status_code=503)
 
 
 @app.get("/healthz")
