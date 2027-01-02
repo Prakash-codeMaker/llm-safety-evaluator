@@ -1,13 +1,15 @@
 # GHOSTCAP Razorpay — Neon-backed staging observer
 
-This isolated staging service offers three ways to observe Razorpay account
+This isolated staging service offers four ways to observe Razorpay account
 activity without dispatching payments or refunds:
 
-1. **Dashboard CSV import:** import official Payments and Refunds report
+1. **Razorpay Technology Partner OAuth:** connect a merchant account with the
+   explicit `read_only` scope; API key secrets are not required.
+2. **Dashboard CSV import:** import official Payments and Refunds report
    exports; this does not require API keys or webhook registration.
-2. **Read-only Test Mode API polling:** optional authenticated GET-only API
+3. **Read-only Test Mode API polling:** optional authenticated GET-only API
    polling and pending-refund refresh.
-3. **Signed webhook inbox:** optional provider push notifications.
+4. **Signed webhook inbox:** optional provider push notifications.
 
 The service uses a dedicated Neon PostgreSQL database. It is **not** connected
 to GHOSTCAP's authoritative order/outbox database and is not a refund
@@ -67,6 +69,54 @@ Optional API polling variables:
 - `RAZORPAY_API_MAX_PENDING_REFRESH_PER_RUN`: defaults to `100`.
 - Set `RAZORPAY_API_POLLING_DISABLED=true` to keep API polling off.
 
+## Razorpay OAuth — no merchant API secret required
+
+OAuth is available only after GHOSTCAP is approved as a Razorpay Technology
+Partner and an application is registered in the Razorpay Partner Dashboard.
+The merchant owner must explicitly authorise the app. See Razorpay's official
+OAuth documentation before enabling it.
+
+The integration requests **only `read_only`** and uses Bearer tokens for GET
+requests to the Payments and Refunds APIs. It does not request `read_write`,
+and it does not create payments or refunds.
+
+Configure these Render environment variables after the Technology Partner
+application has been approved and created:
+
+- `RAZORPAY_OAUTH_CLIENT_ID` and `RAZORPAY_OAUTH_CLIENT_SECRET`: the
+  development or production client credentials from the Partner Dashboard.
+- `RAZORPAY_OAUTH_REDIRECT_URI`: the exact HTTPS callback URI registered in
+  the Razorpay application, for example
+  `https://<your-render-host>/oauth/callback`.
+- `RAZORPAY_OAUTH_ENCRYPTION_KEY`: a Fernet key generated with
+  `cryptography.fernet.Fernet.generate_key()`. Keep it only in Render's
+  secret environment settings; losing it makes stored OAuth tokens unreadable.
+- `RAZORPAY_OAUTH_CONNECT_TOKEN`: a separate high-entropy operator code for
+  protecting the start of the connection flow. Do not reuse a Razorpay password
+  or API secret.
+- `RAZORPAY_OAUTH_MODE`: `test` for the development client or `live` for
+  the production client (defaults to `test`).
+
+Once configured, open `/oauth/connect`, enter the operator connection code,
+and continue to Razorpay. Review the consent screen and approve read-only
+access. Razorpay returns an authorisation code to `/oauth/callback`; the
+server validates the one-time state and exchanges the code server-side.
+
+Access and refresh tokens are encrypted before being stored in Neon. The
+service refreshes tokens server-side and polls Payments and Refunds every
+five minutes by default. Access tokens are refreshed before expiry; if the
+longer-lived refresh token expires or is revoked, the connection must be
+authorised again. `GET /oauth/status` shows only account id, expiry metadata
+and connection state; it never returns tokens.
+
+The OAuth poller stores observations with source `oauth`. API-sourced
+observations remain higher priority, and later CSV uploads cannot overwrite
+existing API/OAuth observations. The connection remains strictly read-only.
+
+Razorpay OAuth requires Technology Partner approval. GHOSTCAP cannot create
+the Partner Dashboard application or grant itself access to a merchant
+account. The merchant owner controls the consent step.
+
 ## Dashboard CSV import — no API key required
 
 Razorpay's official Reports section provides Payments and Refunds CSV reports.
@@ -112,7 +162,7 @@ Without credentials, the service remains healthy and reports
 ## Storage and health
 
 - `ghostcap_razorpay_api_observations`: latest minimised provider observation;
-  includes source provenance (`api` or `dashboard_csv`).
+  includes source provenance (`api`, `oauth` or `dashboard_csv`).
 - `ghostcap_razorpay_api_poll_state`: API poll time and counts.
 - `ghostcap_razorpay_csv_import_state`: token digest and one-time consumption
   state; the token itself is not stored.
@@ -135,9 +185,10 @@ secret in Render. This is optional for CSV imports and API polling.
 
 ## Tests
 
-CI covers signed webhook intake, API polling guards and pagination, CSV field
-validation, PII exclusion, source provenance, and the one-time import
-authorization gate. Tests use synthetic fixtures; they do not call Razorpay
+CI covers signed webhook intake, API polling guards and pagination, OAuth
+read-only scope construction, token exchange/refresh, token encryption,
+Bearer GET-only requests, CSV field validation, PII exclusion, source
+provenance, and the one-time import authorization gate. Tests use synthetic fixtures; they do not call Razorpay
 or initiate refunds.
 
 **Not production refund processing.** Production use requires a separately
