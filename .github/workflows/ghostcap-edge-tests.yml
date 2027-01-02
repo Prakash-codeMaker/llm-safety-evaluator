@@ -1,0 +1,48 @@
+name: GHOSTCAP Cloudflare edge tests
+
+on:
+  pull_request:
+    paths:
+      - "deploy/razorpay-cloudflare-edge/**"
+      - "deploy/razorpay-neon-stage/**"
+      - ".github/workflows/ghostcap-edge-tests.yml"
+  push:
+    branches:
+      - "main"
+    paths:
+      - "deploy/razorpay-cloudflare-edge/**"
+      - "deploy/razorpay-neon-stage/**"
+      - ".github/workflows/ghostcap-edge-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run Worker tests
+        working-directory: deploy/razorpay-cloudflare-edge
+        run: npm test
+
+  python-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile staging receiver modules
+        run: >-
+          python -m py_compile
+          deploy/razorpay-neon-stage/app.py
+          deploy/razorpay-neon-stage/poller.py
+          deploy/razorpay-neon-stage/edge_ingest.py
+          deploy/razorpay-neon-stage/csv_import.py
+          deploy/razorpay-neon-stage/oauth.py
+          deploy/razorpay-neon-stage/oauth_extension.py
+          deploy/razorpay-neon-stage/webhook_proxy.py
