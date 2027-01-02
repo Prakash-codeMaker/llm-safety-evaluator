@@ -1,20 +1,35 @@
-# GHOSTCAP Razorpay — Neon-backed staging receiver
+# GHOSTCAP Razorpay — Neon-backed staging observer
 
-This directory contains an isolated, public webhook **intake** service intended for a free Render web-service deployment with a Neon PostgreSQL database.
+This is an isolated staging service with two independent, non-dispatching ways
+to observe Razorpay:
+
+1. A signed webhook inbox for optional provider push notifications.
+2. An optional, read-only Test Mode API poller that does not require a webhook
+   subscription.
+
+The service uses a dedicated Neon PostgreSQL database. It is **not** connected
+to GHOSTCAP's authoritative order/outbox database and is not a refund
+finalizer.
 
 ## Safety boundary
 
-- Verifies Razorpay's HMAC-SHA256 signature against the exact raw request body before parsing JSON.
-- Rejects duplicate JSON object keys.
-- Requires the Razorpay event ID header and stores a SHA-256 digest for deterministic duplicate handling.
-- Persists only event metadata and a payload digest; it does not retain raw webhook bodies.
-- Refund events are **quarantined** with `authoritative_order_binding_required`. This receiver is not connected to GHOSTCAP's authoritative order/outbox database.
-- Does not initiate refunds, mutate payment/order balances, or claim a refund is final.
-- No live credentials are required. Configure only a Razorpay **Test Mode webhook secret**.
+- The API poller accepts only Razorpay Test Mode key IDs beginning with
+  `rzp_test_`. It rejects live-mode key IDs.
+- The poller has a GET-only HTTP client. It cannot create refunds, capture
+  payments, or make financial mutations.
+- It reads recent payments and refunds, then refreshes previously observed
+  pending refunds by refund ID.
+- It stores only provider IDs, payment ID, receipt, status, amount, currency,
+  timestamps, refund status, and a SHA-256 digest of those selected fields.
+- It does not persist raw API responses, customer email/phone, notes, or
+  arbitrary provider metadata.
+- It does not update GHOSTCAP orders, mark an outbox row complete, or assert
+  that a provider refund is authoritative for a local order.
+- The webhook receiver separately verifies HMAC-SHA256 against the exact raw
+  body and quarantines refunds that cannot be bound to an authoritative
+  outbox/order.
 
-## Deploy on Render (free plan)
-
-Create a new Render Web Service from this repository:
+## Deployment
 
 - Runtime: Python
 - Branch: `feat/ghostcap-razorpay-neon-render-free`
@@ -22,30 +37,95 @@ Create a new Render Web Service from this repository:
 - Build Command: `pip install -r requirements.txt`
 - Start Command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
 - Plan: Free
-- Region: Singapore (or nearest available)
+- Region: Singapore
 - Health Check Path: `/healthz`
 
-Set these environment variables in the Render service:
+Required existing environment variables:
 
-- `DATABASE_URL`: Neon connection string for the `ghostcap_webhooks` database and `ghostcap_app` role. Use the pooled connection string and retain its SSL query parameters.
-- `RAZORPAY_WEBHOOK_SECRET`: create a webhook in Razorpay **Test Mode** and paste its webhook secret here. Do not commit or send the secret in chat.
+- `DATABASE_URL`: Neon connection string for the `ghostcap_webhooks`
+  database and `ghostcap_app` role.
+- `RAZORPAY_WEBHOOK_SECRET`: used only by the optional webhook receiver.
 
-After the first successful deploy, verify:
+Optional polling environment variables:
 
-- `GET /` returns service identity and confirms financial mutations are disabled.
-- `GET /healthz` returns database reachable.
-- Set the Razorpay Test Mode webhook URL to `https://<your-render-host>/webhooks/razorpay`.
-- Subscribe to `refund.processed` and `refund.failed`.
+- `RAZORPAY_API_POLLING_ENABLED`: set to `true` to enable the read-only
+  observer.
+- `RAZORPAY_API_KEY_ID`: Test Mode API key ID; must start with `rzp_test_`.
+- `RAZORPAY_API_KEY_SECRET`: matching Test Mode API secret. Store only in
+  Render's protected Environment page; never commit it or paste it into chat.
+- `RAZORPAY_API_POLL_INTERVAL_SECONDS`: defaults to `300` (five minutes).
+  Allowed range: 30–3600 seconds.
+- `RAZORPAY_API_LOOKBACK_DAYS`: defaults to `30`; allowed range 1–90.
+- `RAZORPAY_API_MAX_PAGES`: defaults to `100`; Razorpay returns at most 100
+  records per page.
+- `RAZORPAY_API_MAX_PENDING_REFRESH_PER_RUN`: defaults to `100`.
 
-## Responses
+When polling is enabled without credentials, the service remains healthy but
+reports `blocked_missing_api_credentials`. It also refuses a key ID that is
+not Test Mode. Once valid Test Mode credentials are added in Render and the
+service restarts, polling starts automatically.
 
-- `200 recorded`: signature valid and event persisted.
-- `200 duplicate`: same event ID and same body digest previously received.
-- `409 event_id_payload_conflict`: same event ID arrived with a different body digest.
-- `401 invalid_signature`: signature verification failed.
-- `400`: invalid event ID, duplicate JSON key, or malformed supported refund event.
-- `503`: secret/database not configured or inbox unavailable.
+## Polling algorithm
 
-Render's free service may sleep while idle. The webhook sender may need to retry during cold starts; Neon provides the durable event store independently of the web service filesystem.
+Every five minutes by default, the service:
 
-**Not production refund processing.** Production use requires a separately reviewed, atomic connection to the authoritative GHOSTCAP order and outbox state machine, including tenant/order/payment/amount/currency/receipt binding and finalization-race handling.
+1. Reads the previous successful poll time from Neon and applies a one-hour
+   overlap (or the configured initial lookback on the first run).
+2. Calls `GET /v1/payments` and `GET /v1/refunds` with `from`, `to`,
+   `count=100`, and `skip` pagination.
+3. Upserts minimised observations into
+   `ghostcap_razorpay_api_observations`.
+4. Re-fetches up to the oldest 100 known pending refunds through
+   `GET /v1/refunds/{refund_id}`, so a refund created before the current
+   lookback can still move from pending to processed or failed.
+5. Advances the poll cursor only after every page and pending-refund refresh
+   succeeds. Failures keep the previous cursor and use a bounded backoff.
+
+The read-only observation ledger is separate from the signed webhook inbox:
+
+- `ghostcap_razorpay_api_observations`: minimised latest snapshot by payment
+  or refund ID.
+- `ghostcap_razorpay_api_poll_state`: last successful poll and per-run counts.
+- `ghostcap_razorpay_staging_events`: signed webhook delivery metadata and
+  quarantine outcomes.
+
+## Health and status
+
+- `GET /` reports service identity, poller state, and that financial
+  mutations are disabled.
+- `GET /healthz` checks Neon connectivity and reports poller state plus the
+  last successful API poll epoch.
+- Poller states include `disabled`, `blocked_missing_api_credentials`,
+  `blocked_requires_test_mode_key`, `starting`, `active`, and `degraded`.
+
+## Optional webhook push path
+
+The receiver accepts:
+
+`POST https://<your-render-host>/webhooks/razorpay`
+
+Configure that URL under Razorpay Test Mode webhook settings and subscribe to
+`refund.processed` and `refund.failed` only when Dashboard access is
+available. Set the matching webhook secret in `RAZORPAY_WEBHOOK_SECRET`.
+This push path is optional when the read-only API poller is enabled.
+
+The webhook receiver:
+
+- bounds the streamed body to 1 MiB;
+- validates HMAC-SHA256 before parsing JSON;
+- rejects duplicate JSON keys;
+- requires the Razorpay event ID header;
+- stores metadata and a payload digest, never the raw body;
+- quarantines refunds pending authoritative order/outbox binding.
+
+## Tests
+
+CI runs the FastAPI receiver contract tests and isolated poller tests using
+synthetic responses. These tests do not use real Razorpay credentials, call
+Razorpay, or initiate a refund.
+
+**Not production refund processing.** Production use requires a separately
+reviewed integration with GHOSTCAP's authoritative order/outbox service,
+tenant/order/payment/amount/currency/receipt binding, finalization-race
+handling, alerting, and operational controls. Do not treat this staging
+observer as a substitute for that integration.
