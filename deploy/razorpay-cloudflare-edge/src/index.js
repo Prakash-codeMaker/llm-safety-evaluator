@@ -97,6 +97,7 @@ export function normalizeRazorpayEvent(eventType, payload) {
     minimum: 0,
     optional: true,
   });
+  if (createdAt !== null && createdAt > 9_000_000_000) throw new Error("invalid_created_at");
   const receipt = safeText(entity.receipt, "invalid_receipt", 200, true);
 
   let amountRefunded = null;
@@ -252,6 +253,30 @@ async function syncPending(env, limit = 10) {
   }
 }
 
+async function readBodyLimited(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new Error("body_too_large");
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
 async function handleWebhook(request, env, ctx) {
   if (!env.DB) return json({ error: "durable_inbox_not_configured" }, 503);
   if (!env.RAZORPAY_WEBHOOK_SECRET) return json({ error: "webhook_secret_not_configured" }, 503);
@@ -259,8 +284,13 @@ async function handleWebhook(request, env, ctx) {
   const eventId = request.headers.get("x-razorpay-event-id") ?? "";
   if (!EVENT_ID_RE.test(eventId)) return json({ error: "invalid_event_id" }, 400);
 
-  const body = new Uint8Array(await request.arrayBuffer());
-  if (body.byteLength > MAX_BODY_BYTES) return json({ error: "body_too_large" }, 413);
+  let body;
+  try {
+    body = await readBodyLimited(request);
+  } catch (error) {
+    if (error.message === "body_too_large") return json({ error: "body_too_large" }, 413);
+    return json({ error: "body_read_failed" }, 400);
+  }
 
   const valid = await verifyRazorpaySignature(
     env.RAZORPAY_WEBHOOK_SECRET,
