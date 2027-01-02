@@ -97,12 +97,18 @@ def _post_json(
     return result
 
 
-def _validate_token_response(result: dict[str, Any]) -> dict[str, Any]:
+def _validate_token_response(
+    result: dict[str, Any],
+    *,
+    fallback_account_id: str | None = None,
+) -> dict[str, Any]:
     access_token = _required_text(result.get("access_token"), "access_token", max_length=16384)
     refresh_token = _required_text(result.get("refresh_token"), "refresh_token", max_length=16384)
-    account_id = _required_text(result.get("razorpay_account_id"), "razorpay_account_id", max_length=128)
-    expires_in = result.get("expires_in")
-    if type(expires_in) is not int or not 60 <= expires_in <= 90 * 86400:
+    account_value = result.get("razorpay_account_id") or fallback_account_id
+    account_id = _required_text(account_value, "razorpay_account_id", max_length=128)
+    expires_in = result.get("expires_in", 90 * 86400)
+    # Razorpay's published sample token response uses 7,862,400 seconds.
+    if type(expires_in) is not int or not 60 <= expires_in <= 100 * 86400:
         raise RazorpayOAuthError("oauth_expiry_invalid")
     if result.get("token_type") not in (None, "Bearer"):
         raise RazorpayOAuthError("oauth_token_type_invalid")
@@ -141,7 +147,7 @@ def exchange_authorization_code(
         },
         opener=opener,
     )
-    return _validate_token_response(result)
+    return _validate_token_response(result, fallback_account_id=account_id)
 
 
 def refresh_oauth_tokens(
@@ -149,6 +155,7 @@ def refresh_oauth_tokens(
     client_id: str,
     client_secret: str,
     refresh_token: str,
+    account_id: str,
     opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     client_id = _required_text(client_id, "client_id", max_length=256)
