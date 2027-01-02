@@ -252,8 +252,8 @@ def install_oauth_extension(
         except Exception:
             return _page("Request rejected", "The connection request could not be read.", status_code=400)
         if not supplied or len(supplied) > 256 or not hmac.compare_digest(
-            hashlib.sha256(supplied.encode("utf-8")).digest(),
-            hashlib.sha256(settings["connect_token"].encode("utf-8")).digest(),
+            supplied,
+            settings["connect_token"],
         ):
             return _page("Connection code not accepted", "The one-time connection code was not accepted.", status_code=401)
         state = secrets.token_urlsafe(32)
