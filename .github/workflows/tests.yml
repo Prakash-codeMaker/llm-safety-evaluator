@@ -284,10 +284,7 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies and pip-audit
         run: python -m pip install -r requirements-test.txt pip-audit
-      - name: Verify time-boxed Pillow ImageMath advisory exception scope
+      - name: Verify fixed Pillow release
         run: python scripts/check_pillow_imagemath_advisory_scope.py
       - name: Audit declared dependency trees
-        # Only CVE-2026-137940 is temporarily accepted: the upstream fix is
-        # merged but no patched PyPI release exists yet. The preceding guard
-        # pins the exception to Pillow 13.0.0 and expires it on 2027-01-20.
-        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner=off
+        run: pip-audit -r requirements-test.txt -r backend/requirements.txt -r frontend/requirements.txt --progress-spinner=off
