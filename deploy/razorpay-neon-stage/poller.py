@@ -240,15 +240,15 @@ def normalize_refund(item: dict[str, Any]) -> Observation:
     return Observation(**safe, payload_sha256=digest)
 
 
-def _upsert_observation(cursor: Any, observation: Observation) -> None:
+def _upsert_observation(cursor: Any, observation: Observation, *, source: str = "api") -> None:
     cursor.execute(
         """
         INSERT INTO ghostcap_razorpay_api_observations (
             entity_type, entity_id, payment_id, receipt, status, amount_paise,
             currency, created_at_epoch, amount_refunded_paise, refund_status,
-            payload_sha256, first_seen_at, last_seen_at
+            payload_sha256, source, first_seen_at, last_seen_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), now())
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), now())
         ON CONFLICT (entity_type, entity_id) DO UPDATE SET
             payment_id = EXCLUDED.payment_id,
             receipt = EXCLUDED.receipt,
@@ -259,6 +259,7 @@ def _upsert_observation(cursor: Any, observation: Observation) -> None:
             amount_refunded_paise = EXCLUDED.amount_refunded_paise,
             refund_status = EXCLUDED.refund_status,
             payload_sha256 = EXCLUDED.payload_sha256,
+            source = EXCLUDED.source,
             last_seen_at = now()
         """,
         (
@@ -273,6 +274,7 @@ def _upsert_observation(cursor: Any, observation: Observation) -> None:
             observation.amount_refunded_paise,
             observation.refund_status,
             observation.payload_sha256,
+            source,
         ),
     )
 
