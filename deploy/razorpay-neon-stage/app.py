@@ -386,7 +386,7 @@ async def razorpay_csv_import(request: Request):
                     "The combined upload exceeds the 10 MB limit.",
                     status_code=413,
                 )
-            form = await request.form(max_files=2, max_fields=1)
+            form = await request.form(max_files=2, max_fields=3)
         except Exception as exc:
             logger.warning("razorpay_csv_multipart_parse_failed error_type=%s", type(exc).__name__)
             return _csv_import_html_response(
@@ -427,6 +427,10 @@ async def razorpay_csv_import(request: Request):
                 if not values:
                     return None
                 upload = values[0]
+                # Some clients encode an unselected file input as an empty
+                # text field rather than an empty UploadFile part.
+                if isinstance(upload, str) and not upload.strip():
+                    return None
                 if not isinstance(upload, UploadFile):
                     raise CsvReportError(f"invalid_{label}_report")
                 # Browsers submit empty file parts for unselected file inputs.
