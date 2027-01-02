@@ -24,8 +24,13 @@ function isObject(value) {
 function assertNoDuplicateJsonKeys(source) {
   let cursor = 0;
   const fail = () => { throw new Error("invalid_json"); };
+  const isWhitespace = (character) =>
+    character === " " ||
+    character.charCodeAt(0) === 9 ||
+    character.charCodeAt(0) === 10 ||
+    character.charCodeAt(0) === 13;
   const skipWhitespace = () => {
-    while (cursor < source.length && /\\s/.test(source[cursor])) cursor += 1;
+    while (cursor < source.length && isWhitespace(source[cursor])) cursor += 1;
   };
   const parseString = () => {
     const start = cursor;
@@ -33,13 +38,13 @@ function assertNoDuplicateJsonKeys(source) {
     cursor += 1;
     let escaped = false;
     while (cursor < source.length) {
-      const character = source[cursor];
+      const code = source.charCodeAt(cursor);
       cursor += 1;
       if (escaped) {
         escaped = false;
-      } else if (character === "\\\\") {
+      } else if (code === 92) {
         escaped = true;
-      } else if (character === '"') {
+      } else if (code === 34) {
         return JSON.parse(source.slice(start, cursor));
       }
     }
@@ -84,7 +89,13 @@ function assertNoDuplicateJsonKeys(source) {
       parseString();
     } else {
       const start = cursor;
-      while (cursor < source.length && !/[\\s,\\]}]/.test(source[cursor])) cursor += 1;
+      while (
+        cursor < source.length &&
+        !isWhitespace(source[cursor]) &&
+        source[cursor] !== "," &&
+        source[cursor] !== "}" &&
+        source[cursor] !== "]"
+      ) cursor += 1;
       if (cursor === start) fail();
       JSON.parse(source.slice(start, cursor));
     }
@@ -94,7 +105,6 @@ function assertNoDuplicateJsonKeys(source) {
   skipWhitespace();
   if (cursor !== source.length) fail();
 }
-
 function safeText(value, field, limit = 200, optional = false) {
   if (value === undefined || value === null) {
     if (optional) return null;
