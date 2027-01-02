@@ -1,11 +1,13 @@
 # GHOSTCAP Razorpay — Neon-backed staging observer
 
-This is an isolated staging service with two independent, non-dispatching ways
-to observe Razorpay:
+This isolated staging service offers three ways to observe Razorpay account
+activity without dispatching payments or refunds:
 
-1. A signed webhook inbox for optional provider push notifications.
-2. An optional, read-only Test Mode API poller that does not require a webhook
-   subscription.
+1. **Dashboard CSV import:** import official Payments and Refunds report
+   exports; this does not require API keys or webhook registration.
+2. **Read-only Test Mode API polling:** optional authenticated GET-only API
+   polling and pending-refund refresh.
+3. **Signed webhook inbox:** optional provider push notifications.
 
 The service uses a dedicated Neon PostgreSQL database. It is **not** connected
 to GHOSTCAP's authoritative order/outbox database and is not a refund
@@ -13,21 +15,21 @@ finalizer.
 
 ## Safety boundary
 
-- The API poller accepts only Razorpay Test Mode key IDs beginning with
-  `rzp_test_`. It rejects live-mode key IDs.
-- The poller has a GET-only HTTP client. It cannot create refunds, capture
-  payments, or make financial mutations.
-- It reads recent payments and refunds, then refreshes previously observed
-  pending refunds by refund ID.
-- It stores only provider IDs, payment ID, receipt, status, amount, currency,
-  timestamps, refund status, and a SHA-256 digest of those selected fields.
-- It does not persist raw API responses, customer email/phone, notes, or
-  arbitrary provider metadata.
-- It does not update GHOSTCAP orders, mark an outbox row complete, or assert
-  that a provider refund is authoritative for a local order.
-- The webhook receiver separately verifies HMAC-SHA256 against the exact raw
-  body and quarantines refunds that cannot be bound to an authoritative
-  outbox/order.
+- CSV import requires a short-lived, one-time bearer code configured in
+  Render. The code is consumed only after a successful database transaction.
+- CSV imports retain payment/refund IDs, payment binding, receipt, status,
+  amount, currency, creation timestamp, and a SHA-256 digest of the imported
+  report file. Customer email/phone, notes, VPA, card/bank information, and
+  arbitrary provider metadata are ignored.
+- Raw CSV files are not stored.
+- CSV-derived observations are marked `dashboard_csv`; API-derived
+  observations are marked `api`.
+- The API poller accepts only Test Mode API key IDs beginning with
+  `rzp_test_`. Its HTTP client exposes GET only.
+- Neither the CSV importer nor the API poller creates refunds, captures
+  payments, changes GHOSTCAP orders, or finalizes an order/outbox record.
+- The webhook receiver verifies raw-body HMAC-SHA256 and quarantines refunds
+  that cannot be bound to an authoritative order/outbox.
 
 ## Deployment
 
@@ -40,93 +42,105 @@ finalizer.
 - Region: Singapore
 - Health Check Path: `/healthz`
 
-Required existing environment variables:
+Required environment variables:
 
-- `DATABASE_URL`: Neon connection string for the `ghostcap_webhooks`
-  database and `ghostcap_app` role.
+- `DATABASE_URL`: Neon connection string for `ghostcap_webhooks` and
+  `ghostcap_app`.
 - `RAZORPAY_WEBHOOK_SECRET`: used only by the optional webhook receiver.
 
-Optional polling environment variables:
+Optional one-time CSV import variables:
 
-- Polling starts automatically when the two valid Test Mode API credentials
-  are present. Set `RAZORPAY_API_POLLING_DISABLED=true` only to opt out.
-- `RAZORPAY_API_KEY_ID`: Test Mode API key ID; must start with `rzp_test_`.
-- `RAZORPAY_API_KEY_SECRET`: matching Test Mode API secret. Store only in
-  Render's protected Environment page; never commit it or paste it into chat.
-- `RAZORPAY_API_POLL_INTERVAL_SECONDS`: defaults to `300` (five minutes).
-  Allowed range: 30–3600 seconds.
+- `RAZORPAY_CSV_IMPORT_TOKEN`: random bearer token. The import page is
+  `/imports/razorpay`; submit reports to `/imports/razorpay-report`.
+- `RAZORPAY_CSV_IMPORT_EXPIRES_EPOCH`: Unix timestamp after which the token
+  expires. A successful import consumes the token. Changing the token and
+  redeploying re-arms the one-time importer.
+
+Optional API polling variables:
+
+- `RAZORPAY_API_KEY_ID`: Test Mode key ID; must start with `rzp_test_`.
+- `RAZORPAY_API_KEY_SECRET`: matching Test Mode API secret.
+- `RAZORPAY_API_POLL_INTERVAL_SECONDS`: defaults to `300` (five minutes);
+  allowed range 30–3600 seconds.
 - `RAZORPAY_API_LOOKBACK_DAYS`: defaults to `30`; allowed range 1–90.
-- `RAZORPAY_API_MAX_PAGES`: defaults to `100`; Razorpay returns at most 100
-  records per page.
+- `RAZORPAY_API_MAX_PAGES`: defaults to `100`.
 - `RAZORPAY_API_MAX_PENDING_REFRESH_PER_RUN`: defaults to `100`.
+- Set `RAZORPAY_API_POLLING_DISABLED=true` to keep API polling off.
 
-Without API credentials, the service remains healthy but reports
-`blocked_missing_api_credentials`. It also refuses a key ID that is not Test
-Mode. Once valid Test Mode credentials are added in Render and the service
-restarts, polling starts automatically. Set `RAZORPAY_API_POLLING_DISABLED=true`
-to keep it off even when credentials are present.
+## Dashboard CSV import — no API key required
 
-## Polling algorithm
+Razorpay's official Reports section provides Payments and Refunds CSV reports.
+The Reports data schema lists the fields used by this importer:
 
-Every five minutes by default, the service:
+- Payments: Payment ID, Status, Amount, Currency, Created At, Amount Refunded
+  and Refund Status.
+- Refunds: Refund ID, Payment ID, Receipt, Amount, Currency, Created At and
+  Status.
 
-1. Reads the previous successful poll time from Neon and applies a one-hour
-   overlap (or the configured initial lookback on the first run).
-2. Calls `GET /v1/payments` and `GET /v1/refunds` with `from`, `to`,
-   `count=100`, and `skip` pagination.
-3. Upserts minimised observations into
-   `ghostcap_razorpay_api_observations`.
-4. Re-fetches up to the oldest 100 known pending refunds through
-   `GET /v1/refunds/{refund_id}`, so a refund created before the current
-   lookback can still move from pending to processed or failed.
-5. Advances the poll cursor only after every page and pending-refund refresh
-   succeeds. Failures keep the previous cursor and use a bounded backoff.
+From the Razorpay Dashboard, open **Reports**, select the Payments report and
+the Refunds report for the same period, and download them in CSV format. Then:
 
-The read-only observation ledger is separate from the signed webhook inbox:
+1. Open `https://<your-render-host>/imports/razorpay`.
+2. Enter the one-time import code supplied by the operator.
+3. Choose the Payments CSV and Refunds CSV (one file is also accepted).
+4. Submit once. The page reports the import batch ID and row counts.
 
-- `ghostcap_razorpay_api_observations`: minimised latest snapshot by payment
-  or refund ID.
-- `ghostcap_razorpay_api_poll_state`: last successful poll and per-run counts.
-- `ghostcap_razorpay_staging_events`: signed webhook delivery metadata and
-  quarantine outcomes.
+Limits: each report is at most 5 MB; the combined upload body is at most 10 MB;
+each report is limited to 50,000 rows. The one-time code is consumed only if
+the import transaction commits. A failed validation does not consume it.
 
-## Health and status
+The importer stores no raw file, PII, or arbitrary columns. It preserves an
+import batch hash and row counts for audit. A report is a point-in-time
+Dashboard export, not a real-time event feed, and cannot prove that a
+particular refund belongs to a GHOSTCAP outbox entry unless that exact binding
+exists in the authoritative order/outbox data.
 
-- `GET /` reports service identity, poller state, and that financial
-  mutations are disabled.
-- `GET /healthz` checks Neon connectivity and reports poller state plus the
-  last successful API poll epoch.
-- Poller states include `disabled`, `blocked_missing_api_credentials`,
-  `blocked_requires_test_mode_key`, `starting`, `active`, and `degraded`.
+## Read-only API polling
+
+When valid Test Mode credentials are present, the service:
+
+1. Reads the previous successful poll time from Neon with a one-hour overlap
+   (or the 30-day initial lookback on the first run).
+2. Calls `GET /v1/payments` and `GET /v1/refunds` using pagination.
+3. Upserts minimal observations into `ghostcap_razorpay_api_observations`.
+4. Refreshes known pending refunds through `GET /v1/refunds/{refund_id}`.
+5. Advances the cursor only after every page and refresh succeeds.
+
+Without credentials, the service remains healthy and reports
+`blocked_missing_api_credentials`. It refuses live-mode keys.
+
+## Storage and health
+
+- `ghostcap_razorpay_api_observations`: latest minimised provider observation;
+  includes source provenance (`api` or `dashboard_csv`).
+- `ghostcap_razorpay_api_poll_state`: API poll time and counts.
+- `ghostcap_razorpay_csv_import_state`: token digest and one-time consumption
+  state; the token itself is not stored.
+- `ghostcap_razorpay_csv_import_batches`: report hashes, row counts and import
+  time, never the raw report.
+- `ghostcap_razorpay_staging_events`: signed webhook metadata and quarantine
+  outcomes.
+
+`GET /healthz` checks Neon connectivity and reports the API poller status.
+`GET /` reports the available CSV import route and whether its one-time
+configuration is present.
 
 ## Optional webhook push path
 
-The receiver accepts:
-
 `POST https://<your-render-host>/webhooks/razorpay`
 
-Configure that URL under Razorpay Test Mode webhook settings and subscribe to
-`refund.processed` and `refund.failed` only when Dashboard access is
-available. Set the matching webhook secret in `RAZORPAY_WEBHOOK_SECRET`.
-This push path is optional when the read-only API poller is enabled.
-
-The webhook receiver:
-
-- bounds the streamed body to 1 MiB;
-- validates HMAC-SHA256 before parsing JSON;
-- rejects duplicate JSON keys;
-- requires the Razorpay event ID header;
-- stores metadata and a payload digest, never the raw body;
-- quarantines refunds pending authoritative order/outbox binding.
+When Dashboard webhook configuration is available, subscribe to
+`refund.processed` and `refund.failed` and set the corresponding webhook
+secret in Render. This is optional for CSV imports and API polling.
 
 ## Tests
 
-CI runs the FastAPI receiver contract tests and isolated poller tests using
-synthetic responses. These tests do not use real Razorpay credentials, call
-Razorpay, or initiate a refund.
+CI covers signed webhook intake, API polling guards and pagination, CSV field
+validation, PII exclusion, source provenance, and the one-time import
+authorization gate. Tests use synthetic fixtures; they do not call Razorpay
+or initiate refunds.
 
 **Not production refund processing.** Production use requires a separately
 reviewed integration with GHOSTCAP's authoritative order/outbox service,
-tenant/order/payment/amount/currency/receipt binding, finalization-race
-handling, alerting, and operational controls. Do not treat this staging
-observer as a substitute for that integration.
+tenant/order/payment/amount/currency/receipt binding, atomic finalization
+safeguards and operational monitoring.
