@@ -18,6 +18,8 @@ from starlette.datastructures import UploadFile
 from csv_import import CsvReportError, persist_csv_reports
 from poller import RazorpayReadOnlyClient, run_poll_once
 
+logger = logging.getLogger("ghostcap.razorpay.stage")
+
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
 CSV_IMPORT_TOKEN = os.environ.get("RAZORPAY_CSV_IMPORT_TOKEN", "")
@@ -384,7 +386,7 @@ async def razorpay_csv_import(request: Request):
                     "The combined upload exceeds the 10 MB limit.",
                     status_code=413,
                 )
-            form = await request.form(max_files=2, max_fields=1, max_part_size=1024)
+            form = await request.form(max_files=2, max_fields=1)
         except Exception as exc:
             logger.warning("razorpay_csv_multipart_parse_failed error_type=%s", type(exc).__name__)
             return _csv_import_html_response(
