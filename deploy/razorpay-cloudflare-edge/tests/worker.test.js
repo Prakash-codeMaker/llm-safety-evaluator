@@ -179,6 +179,19 @@ test("quarantines a reused event ID with a different signed payload", async () =
   assert.equal(db.conflicts.size, 1);
 });
 
+test("rejects duplicate JSON keys, including escaped aliases, without writing to D1", async () => {
+  const db = new FakeD1();
+  const body = '{"event":"payment.captured","ev\\u0065nt":"payment.failed"}';
+  const request = await signedRequest(body, "evt_duplicate_keys");
+  const response = await worker.fetch(request, {
+    DB: db,
+    RAZORPAY_WEBHOOK_SECRET: SECRET,
+  }, { waitUntil() {} });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "duplicate_json_key");
+  assert.equal(db.events.size, 0);
+});
+
 test("rejects bad signatures without writing to D1", async () => {
   const db = new FakeD1();
   const request = new Request("https://edge.example/webhooks/razorpay", {
