@@ -351,6 +351,34 @@ def test_native_multipart_form_imports_reports_without_javascript(monkeypatch):
     assert "private note" not in repr(db.observations)
 
 
+def test_native_multipart_form_accepts_only_one_selected_report(monkeypatch):
+    token = "one-time-test-token"
+    db = FakeCsvDatabase(token)
+    monkeypatch.setattr(receiver, "CSV_IMPORT_TOKEN", token)
+    monkeypatch.setattr(receiver, "CSV_IMPORT_EXPIRES_EPOCH", 0)
+    monkeypatch.setattr(receiver, "_db_connect", lambda: FakeCsvConnection(db))
+    client = TestClient(receiver.app)
+
+    payments_csv = (
+        "Payment ID,Status,Amount,Currency,Created At\\n"
+        "pay_test_002,captured,2500,INR,2027-01-02 10:00:00\\n"
+    )
+    response = client.post(
+        "/imports/razorpay-report",
+        data={"token": token},
+        files=[
+            ("payments_csv", ("payments.csv", payments_csv.encode(), "text/csv")),
+            ("refunds_csv", ("", b"", "application/octet-stream")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert "Payments imported: 1" in response.text
+    assert "Refunds imported: 0" in response.text
+    assert len(db.observations) == 1
+    assert db.used is True
+
+
 def test_native_multipart_form_rejects_wrong_code_before_database_access(monkeypatch):
     monkeypatch.setattr(receiver, "CSV_IMPORT_TOKEN", "expected-token")
     def forbidden_database():
