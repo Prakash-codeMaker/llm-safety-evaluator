@@ -147,7 +147,7 @@ def exchange_authorization_code(
         },
         opener=opener,
     )
-    return _validate_token_response(result, fallback_account_id=account_id)
+    return _validate_token_response(result)
 
 
 def refresh_oauth_tokens(
@@ -171,7 +171,7 @@ def refresh_oauth_tokens(
         },
         opener=opener,
     )
-    validated = _validate_token_response(result)
+    validated = _validate_token_response(result, fallback_account_id=account_id)
     return validated
 
 
