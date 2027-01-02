@@ -4,7 +4,7 @@
 **Submission posture:** select **“Submit problem statements only”**. Do not select the full Partner Project / organisation option unless the maintainer can commit to answering participant questions during 18–31 January, supporting contributors during 1–28 February, and reviewing submissions during 1–25 March 2027.  
 **This is a preparation document, not a submitted form or an accepted partner listing.**
 
-> **Important FOSS Hack AI-policy note:** this is an AI-assisted internal fact sheet, not text to paste into the partner form, an issue, a PR description or a message to organisers/maintainers. FOSS United's policy forbids AI-written issue descriptions and messages to organisers/maintainers. Use the verified facts only; personally rewrite any form response or public issue text in your own words, then check it for accuracy. For any AI-assisted February code, add the required root `AI_USAGE.md` and preserve actual prompts in `/prompts`.
+> **Important FOSS Hack AI-policy note:** this is an AI-assisted internal fact sheet, not text to paste into the partner form, an issue, a PR description or a message to organisers/maintainers. FOSS United's policy forbids AI-written issue descriptions and messages to organisers/maintainers. Use verified facts, personally write issue descriptions and maintainer/organiser messages, and verify every submission. For any AI-assisted February code, add the required root `AI_USAGE.md` and preserve actual prompts in `/prompts`.
 
 ## Official window and route
 
@@ -53,7 +53,6 @@ GHOSTCAP is an Apache-2.0 Python project that evaluates tool-using agent runs ag
 
 ## Relevant issue and supporting material
 
-- Work issue: https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/148
 - Independent reproduction call: https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/147
 - Reviewer protocol: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/grant/foss-united-maintainer-fellowship-draft/docs/grants/INDEPENDENT_REPRODUCTION_PLAN.md
 - Contribution guide: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/CONTRIBUTING.md
