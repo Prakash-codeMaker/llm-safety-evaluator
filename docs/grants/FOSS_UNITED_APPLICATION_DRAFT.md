@@ -5,28 +5,31 @@
 **Repository:** https://github.com/Prakash-codeMaker/llm-safety-evaluator  
 **Licence:** Apache-2.0
 
-## 1. Recommended route
+## 1. Recommended route — revised after checking the 2026 process
 
-**First choice: an individual maintainer fellowship.**  
-**Second choice: a small project grant after a stable public release.**  
-**Alternative: Season of Commits, if a genuine contributor/mentor relationship is established.**
+**Lowest-friction stipend route to target: Season of Commits, after joining an established FOSS project and earning maintainer support.**  
+**Second choice: an individual maintainer fellowship, once a stronger public contribution record exists.**  
+**Third choice: a project grant for GHOSTCAP, after a stable release and evidence of real downstream use.**
 
-FOSS United's fellowship programme explicitly supports individuals, including developers and students, to dedicate time to FOSS work. Its 2026 directory includes individual awards in the ₹75,000–₹2,25,000 range, among others; these are examples, not a published entitlement or funding cap. Season of Commits is a separate stipend route for people actively contributing to a FOSS project. The 2026 announcement says there is no formal application process and that FOSS United works with projects that identify an existing contributor or participants through partner programmes.
+This is a strategic recommendation, not a claim that a 2027 call is open. FOSS United's official 2026 Season of Commits announcement says there was no formal application process: the Foundation worked with projects that requested support for an existing contributor or identified participants through programmes such as FOSSHack. Participants work with a project and mentor over multiple weeks and receive a small stipend. No 2027 Season of Commits intake or partner-project list was found as of 2 January 2027.
 
-A fellowship is a better initial fit than a large project grant because the concrete need is sustained maintainer time to consolidate, document, test and support an open-source developer tool. Do not present this as a request for model/API subscriptions.
+FOSS United's fellowship programme does support individuals, including developers and students, and its 2026 directory shows a range of awarded amounts. However, its published criteria place significant weight on a person's prior FOSS participation, the project's impact on actual users, and a credible sustainability path. GHOSTCAP is too early to be the easiest standalone funding case today.
+
+A GHOSTCAP project grant is a later option. The project needs to demonstrate a reproducible release, actual users, useful feedback and meaningful participation in the wider FOSS ecosystem—not merely a large body of AI-assisted code. Do not request AI/API subscriptions.
 
 ## 2. Timing and process constraints
 
-FOSS United's 28 December 2026 update says its 2026 grant budget had been exhausted and most non-urgent requests would be deferred until **April 2027**. The same update says it is cautious about AI projects, does not fund ideas or project proposals, and places significant weight on the maintainer's contribution to the FOSS ecosystem and demonstrated impact on actual users.
+FOSS United's 28 December 2026 update says the 2026 grants budget was exhausted and most non-urgent grant requests would be deferred until **April 2027**. It also states that more than 300 applications had been received since April 2026, with fewer than 40 approved; the Foundation is cautious about AI projects, does not fund ideas or project proposals, values prior FOSS ecosystem participation and demonstrated impact on users, and says it will not reply to grant-enquiry emails. Do not send repeated email follow-ups.
 
-The current project-grant application uses a public `funding.json` manifest. Submitting that manifest makes funding needs discoverable and creates an application; it is not just a private draft. FOSS United also says project-grant enquiries are not handled by email. **Do not submit a public funding manifest or send repeated grant-enquiry emails before the readiness gates in Section 8 are met.**
+The project-grant application uses a public `funding.json` manifest. Submitting it makes the funding request discoverable and creates an application; it is not just a private draft. The current public application page does not establish a separate 2027 Season of Commits application route or deadline. Do not submit a public funding manifest until GHOSTCAP passes the readiness gates in Section 8 and the intended grant category is confirmed.
 
 Useful official references:
-- Grants thesis: https://www.fossunited.org/grants/thesis
+- Grants thesis and evaluation criteria: https://www.fossunited.org/grants/thesis
 - Fellowships directory: https://www.fossunited.org/grants/fellowships
 - Maintainers programme: https://www.fossunited.org/maintainers
 - Maintainers thesis: https://www.fossunited.org/maintainers/thesis
 - Season of Commits 2026 process note: https://forum.fossunited.org/t/season-of-commits-2026/7501
+- December 2026 grant-budget and evaluation update: https://forum.fossunited.org/t/bi-weekly-grants-updates/7202
 - Project grant manifest form: https://www.fossunited.org/grants/apply/new
 
 ## 3. Project summary
@@ -57,8 +60,9 @@ Do not claim production readiness, complete observation of arbitrary tools, univ
 
 - An independent contributor, GitHub user `latentatlas`, has opened [PR #145](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/145) addressing [issue #136](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/136). The change separates tool-result capture status from business-result fields across OpenAI Agents, Pydantic AI and Google ADK adapters. The contributor reports a 10-environment local matrix with 602 passes and 4 skips, using synthetic tools and no provider keys. These are contributor-reported local results, not maintainer CI or an independent third-party audit. The PR remains open and unmerged; no PR-head GitHub Actions runs were visible at the time of this check.
 - The latest push workflow on `main` (commit `19738a00c144c817cdb638339dd5cd09a152a23f`) showed Secret scan and CodeQL passing, but the unit-test matrix failed on Python 3.10, 3.11 and 3.12. The cause was an orphan CloudTrail digest test in `tests/`: it imported a validator module that is not present on `main` (the implementation and matching test suite are together on the feature branch for PR #142). The failure first reported a missing `cryptography` import; installing that dependency alone would not supply the missing validator module.
-- [PR #146](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/146) now removes only that orphan test file from `main`, preserving the full test suite with the feature implementation. Secret scan has passed; CodeQL and the Python test matrix are still running as of this evidence snapshot. Do not describe the default branch as CI-clean until those checks complete and the correction is merged.
-- Repository metadata at this check showed 0 stars and 2 forks. This is evidence of early ecosystem reach, not adoption. No independent end-user pilot or stable tagged release is claimed.
+- [PR #146](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/146) was merged into `main` (merge commit `e657d1a392516ec1be32af3c5baca77af15266f0`). Its pull-request CI passed the Secret scan, CodeQL, dependency audit and Python 3.10/3.11/3.12 unit-test matrix. On the post-merge push, Secret scan passed and the three Python unit-test jobs also passed; the post-merge dependency audit and CodeQL jobs were still running at the time of the latest check. This repairs the default-branch test baseline, but it does not validate unmerged feature branches.
+- [Issue #147](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/147) is now a public call for two independent clean-checkout and synthetic adversarial reproductions. No independent user response or reproduction has been received yet.
+- Repository metadata at this check showed 0 stars and 2 forks. Stars are not the principal grant criterion, but this does not establish downstream adoption. No independent end-user pilot or stable tagged release is claimed.
 
 ## 5. Why this matters to the Indian FOSS ecosystem
 
