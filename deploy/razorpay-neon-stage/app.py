@@ -16,7 +16,13 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.datastructures import UploadFile
 
 from csv_import import CsvReportError, persist_csv_reports
-from poller import RazorpayReadOnlyClient, run_poll_once
+from poller import (
+    RazorpayReadOnlyClient,
+    _upsert_observation,
+    normalize_payment,
+    normalize_refund,
+    run_poll_once,
+)
 from oauth_extension import install_oauth_extension
 
 logger = logging.getLogger("ghostcap.razorpay.stage")
@@ -72,6 +78,19 @@ def _ensure_schema() -> None:
                     reason_code TEXT NOT NULL,
                     received_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
+                """
+            )
+            cur.execute(
+                """
+                ALTER TABLE ghostcap_razorpay_staging_events
+                DROP CONSTRAINT IF EXISTS ghostcap_razorpay_staging_events_outcome_check
+                """
+            )
+            cur.execute(
+                """
+                ALTER TABLE ghostcap_razorpay_staging_events
+                ADD CONSTRAINT ghostcap_razorpay_staging_events_outcome_check
+                CHECK (outcome IN ('QUARANTINED', 'IGNORED', 'OBSERVED'))
                 """
             )
             cur.execute(
@@ -274,6 +293,7 @@ def root() -> dict[str, Any]:
         "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
         "financial_mutations_enabled": False,
         "webhook_path": "/webhooks/razorpay",
+        "razorpay_webhook_configured": bool(WEBHOOK_SECRET),
         "health_path": "/healthz",
         "csv_report_import_path": "/imports/razorpay",
         "csv_report_import_available": bool(CSV_IMPORT_TOKEN),
@@ -646,6 +666,7 @@ def healthz() -> JSONResponse:
                 "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
                 "last_api_poll_success_epoch": poll_state[0] if poll_state else None,
                 "razorpay_oauth_polling": getattr(app.state, "razorpay_oauth_polling_status", "not_configured"),
+                "razorpay_webhook_configured": bool(WEBHOOK_SECRET),
                 "financial_mutations_enabled": False,
             }
         )
@@ -664,8 +685,8 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
             status_code=503,
         )
 
-    # Enforce the limit while streaming so an oversized body is not buffered
-    # completely before the size check.
+    # Verify exactly the raw bytes Razorpay signed. Do not parse or re-serialise
+    # the JSON before HMAC validation.
     body_buffer = bytearray()
     async for chunk in request.stream():
         if len(body_buffer) + len(chunk) > MAX_BODY_BYTES:
@@ -688,65 +709,70 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
         payload = json.loads(body, object_pairs_hook=_reject_duplicate_keys)
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return JSONResponse({"error": "invalid_json"}, status_code=400)
-
-    if not isinstance(payload, dict):
+    if type(payload) is not dict:
         return JSONResponse({"error": "invalid_payload"}, status_code=400)
 
     event_type = payload.get("event")
-    if not isinstance(event_type, str) or not event_type or len(event_type) > 128:
+    if type(event_type) is not str or not event_type or len(event_type) > 128:
         return JSONResponse({"error": "invalid_event_type"}, status_code=400)
 
+    entity = None
+    observation = None
     refund_id = None
     payment_id = None
     receipt = None
     amount_paise = None
     currency = None
 
-    if event_type in ("refund.processed", "refund.failed"):
-        try:
+    try:
+        if event_type in ("payment.authorized", "payment.captured", "payment.failed", "order.paid"):
+            entity = payload["payload"]["payment"]["entity"]
+            if type(entity) is not dict:
+                raise ValueError("invalid_payment_entity")
+            observation = normalize_payment(entity)
+            payment_id = observation.payment_id
+            receipt = observation.receipt
+            amount_paise = observation.amount_paise
+            currency = observation.currency
+            outcome = "OBSERVED"
+            reason_code = "payment_snapshot_observed"
+        elif event_type in ("refund.created", "refund.processed", "refund.failed", "refund.speed_changed"):
             entity = payload["payload"]["refund"]["entity"]
-        except (KeyError, TypeError):
-            return JSONResponse({"error": "missing_refund_entity"}, status_code=400)
-
-        if not isinstance(entity, dict):
-            return JSONResponse({"error": "invalid_refund_entity"}, status_code=400)
-
-        refund_id = entity.get("id")
-        payment_id = entity.get("payment_id")
-        receipt = entity.get("receipt")
-        amount_paise = entity.get("amount")
-        currency = entity.get("currency")
-
-        if not isinstance(refund_id, str) or not IDENTIFIER_RE.fullmatch(refund_id):
-            return JSONResponse({"error": "invalid_refund_id"}, status_code=400)
-        if not isinstance(payment_id, str) or not IDENTIFIER_RE.fullmatch(payment_id):
-            return JSONResponse({"error": "invalid_payment_id"}, status_code=400)
-        if receipt is not None and (
-            not isinstance(receipt, str) or len(receipt) > 200
-        ):
-            return JSONResponse({"error": "invalid_receipt"}, status_code=400)
-        if (
-            not isinstance(amount_paise, int)
-            or isinstance(amount_paise, bool)
-            or amount_paise <= 0
-        ):
-            return JSONResponse({"error": "invalid_amount"}, status_code=400)
-        if not isinstance(currency, str) or len(currency) != 3:
-            return JSONResponse({"error": "invalid_currency"}, status_code=400)
-
-        outcome = "QUARANTINED"
-        reason_code = (
-            "authoritative_order_binding_required"
-            if currency == "INR"
-            else "unsupported_currency"
-        )
-    else:
-        outcome = "IGNORED"
-        reason_code = "unsupported_event_type"
+            if type(entity) is not dict:
+                raise ValueError("invalid_refund_entity")
+            observation = normalize_refund(entity)
+            refund_id = observation.entity_id
+            payment_id = observation.payment_id
+            receipt = observation.receipt
+            amount_paise = observation.amount_paise
+            currency = observation.currency
+            outcome = "OBSERVED"
+            reason_code = "refund_snapshot_only_not_refund_finalization"
+        else:
+            outcome = "IGNORED"
+            reason_code = "unsupported_event_type"
+    except (KeyError, TypeError, ValueError) as exc:
+        # Never return provider payload fragments or customer data.
+        reason = str(exc)
+        if reason not in {
+            "invalid_payment_entity",
+            "invalid_refund_entity",
+            "razorpay_payment_id_invalid",
+            "razorpay_payment_status_invalid",
+            "razorpay_observation_integer_invalid",
+            "razorpay_observation_currency_invalid",
+            "razorpay_refund_id_invalid",
+            "razorpay_refund_payment_id_invalid",
+            "razorpay_refund_status_invalid",
+            "razorpay_observation_text_invalid",
+        }:
+            reason = "invalid_webhook_entity"
+        return JSONResponse({"error": reason}, status_code=400)
 
     payload_digest = hashlib.sha256(body).hexdigest()
-
     try:
+        # Event idempotency and the minimised observation are committed in one
+        # transaction. A retry cannot create a second observation.
         with _db_connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -774,12 +800,15 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
                 )
                 inserted = cur.fetchone()
                 if inserted:
+                    if observation is not None:
+                        _upsert_observation(cur, observation, source="webhook")
                     return JSONResponse(
                         {
                             "status": "recorded",
                             "event_id": event_id,
                             "outcome": outcome,
                             "reason_code": reason_code,
+                            "observation_type": observation.entity_type if observation else None,
                             "financial_mutations_enabled": False,
                         },
                         status_code=200,
@@ -805,8 +834,9 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
                     {"error": "event_id_payload_conflict", "event_id": event_id},
                     status_code=409,
                 )
-    except Exception:
-        # Do not expose SQL, credentials, request bodies, or provider data.
+    except Exception as exc:
+        # Provider retries non-2xx responses. Do not expose SQL, secrets, or data.
+        logger.warning("razorpay_webhook_persist_failed error_type=%s", type(exc).__name__)
         return JSONResponse({"error": "inbox_unavailable"}, status_code=503)
 
 
