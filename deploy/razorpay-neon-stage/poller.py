@@ -1,8 +1,7 @@
 """Read-only Razorpay API polling for the GHOSTCAP staging observer.
 
-This module only issues GET requests. It records a minimised snapshot of
-payments/refunds in the dedicated Neon staging database. It never creates a
-refund, captures a payment, or mutates GHOSTCAP order balances.
+Only GET requests are issued. This module records minimised payment/refund
+snapshots and never creates a refund, captures a payment, or mutates orders.
 """
 from __future__ import annotations
 
@@ -57,25 +56,12 @@ def require_test_key_id(key_id: str) -> None:
         raise ValueError("Razorpay polling accepts Test Mode key IDs only")
 
 
-class RazorpayReadOnlyClient:
-    """Small Basic-auth client with a GET-only surface."""
+class _ReadOnlyApiClient:
+    """Shared GET-only implementation; auth is supplied by a subclass."""
 
-    def __init__(
-        self,
-        *,
-        key_id: str,
-        key_secret: str,
-        timeout_seconds: float = 10.0,
-        opener: Callable[..., Any] | None = None,
-    ) -> None:
-        require_test_key_id(key_id)
-        if type(key_secret) is not str or not key_secret.strip():
-            raise ValueError("Razorpay API secret is required")
+    def __init__(self, *, timeout_seconds: float, opener: Callable[..., Any] | None):
         if type(timeout_seconds) not in (int, float) or not 0.1 <= timeout_seconds <= 60:
             raise ValueError("timeout_seconds must be between 0.1 and 60")
-        self._authorization = "Basic " + base64.b64encode(
-            (key_id + ":" + key_secret).encode("utf-8")
-        ).decode("ascii")
         self.timeout_seconds = float(timeout_seconds)
         self._opener = opener or urllib.request.urlopen
 
@@ -152,6 +138,42 @@ class RazorpayReadOnlyClient:
         if type(refund_id) is not str or not refund_id.startswith("rfnd_"):
             raise ValueError("invalid refund ID")
         return self.get_json("/v1/refunds/" + urllib.parse.quote(refund_id, safe=""))
+
+
+class RazorpayReadOnlyClient(_ReadOnlyApiClient):
+    """Basic-auth client restricted to Test Mode key IDs and GET requests."""
+
+    def __init__(
+        self,
+        *,
+        key_id: str,
+        key_secret: str,
+        timeout_seconds: float = 10.0,
+        opener: Callable[..., Any] | None = None,
+    ) -> None:
+        require_test_key_id(key_id)
+        if type(key_secret) is not str or not key_secret.strip():
+            raise ValueError("Razorpay API secret is required")
+        super().__init__(timeout_seconds=timeout_seconds, opener=opener)
+        self._authorization = "Basic " + base64.b64encode(
+            (key_id + ":" + key_secret).encode("utf-8")
+        ).decode("ascii")
+
+
+class RazorpayOAuthReadOnlyClient(_ReadOnlyApiClient):
+    """Bearer-auth client used only with a separately granted OAuth read_only token."""
+
+    def __init__(
+        self,
+        *,
+        access_token: str,
+        timeout_seconds: float = 10.0,
+        opener: Callable[..., Any] | None = None,
+    ) -> None:
+        if type(access_token) is not str or not access_token.strip() or len(access_token) > 16384:
+            raise ValueError("Razorpay OAuth access token is required")
+        super().__init__(timeout_seconds=timeout_seconds, opener=opener)
+        self._authorization = "Bearer " + access_token.strip()
 
 
 def _optional_text(value: Any, *, limit: int = 256) -> str | None:
@@ -241,6 +263,8 @@ def normalize_refund(item: dict[str, Any]) -> Observation:
 
 
 def _upsert_observation(cursor: Any, observation: Observation, *, source: str = "api") -> None:
+    if source not in ("api", "oauth", "dashboard_csv"):
+        raise ValueError("invalid observation source")
     cursor.execute(
         """
         INSERT INTO ghostcap_razorpay_api_observations (
@@ -261,8 +285,9 @@ def _upsert_observation(cursor: Any, observation: Observation, *, source: str = 
             payload_sha256 = EXCLUDED.payload_sha256,
             source = EXCLUDED.source,
             last_seen_at = now()
-        WHERE ghostcap_razorpay_api_observations.source <> 'api'
-           OR EXCLUDED.source = 'api'
+        WHERE EXCLUDED.source = 'api'
+           OR (EXCLUDED.source = 'oauth'
+               AND ghostcap_razorpay_api_observations.source <> 'api')
         """,
         (
             observation.entity_type,
@@ -284,13 +309,16 @@ def _upsert_observation(cursor: Any, observation: Observation, *, source: str = 
 def run_poll_once(
     *,
     db_connect: Callable[[], Any],
-    client: RazorpayReadOnlyClient,
+    client: _ReadOnlyApiClient,
     lookback_days: int = 30,
     overlap_seconds: int = 3600,
     max_pages: int = 100,
     max_pending_refunds: int = 100,
     now_epoch: int | None = None,
+    source: str = "api",
 ) -> dict[str, int]:
+    if source not in ("api", "oauth"):
+        raise ValueError("poll source must be api or oauth")
     if type(lookback_days) is not int or not 1 <= lookback_days <= 90:
         raise ValueError("lookback_days must be between 1 and 90")
     if type(overlap_seconds) is not int or not 0 <= overlap_seconds <= 86400:
@@ -304,8 +332,6 @@ def run_poll_once(
     lookback_start = now_value - lookback_days * 86400
     counts = {"payments_seen": 0, "refunds_seen": 0, "pending_refunds_refreshed": 0}
 
-    # One database transaction: the scan cursor advances only if every API
-    # page and every targeted pending-refund refresh succeeds.
     with db_connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -323,8 +349,7 @@ def run_poll_once(
                 to_epoch=now_value,
                 max_pages=max_pages,
             ):
-                observation = normalize_payment(item)
-                _upsert_observation(cur, observation)
+                _upsert_observation(cur, normalize_payment(item), source=source)
                 counts["payments_seen"] += 1
 
             for item in client.iter_collection(
@@ -333,8 +358,7 @@ def run_poll_once(
                 to_epoch=now_value,
                 max_pages=max_pages,
             ):
-                observation = normalize_refund(item)
-                _upsert_observation(cur, observation)
+                _upsert_observation(cur, normalize_refund(item), source=source)
                 counts["refunds_seen"] += 1
 
             cur.execute(
@@ -353,7 +377,7 @@ def run_poll_once(
                 observation = normalize_refund(item)
                 if observation.entity_id != refund_id:
                     raise RazorpayResponseError("razorpay_refund_lookup_id_mismatch")
-                _upsert_observation(cur, observation)
+                _upsert_observation(cur, observation, source=source)
                 counts["pending_refunds_refreshed"] += 1
 
             cur.execute(
