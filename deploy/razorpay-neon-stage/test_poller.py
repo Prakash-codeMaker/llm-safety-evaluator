@@ -10,6 +10,7 @@ from poller import (
     normalize_payment,
     normalize_refund,
     require_test_key_id,
+    require_api_key_id,
     RazorpayResponseError,
 )
 
@@ -43,10 +44,34 @@ class QueueOpener:
         return FakeResponse(payload, request.full_url)
 
 
-def test_only_test_mode_key_ids_are_accepted():
+def test_test_and_live_key_ids_require_explicit_matching_mode():
     require_test_key_id("rzp_test_example")
+    require_api_key_id("rzp_test_example", mode="test")
+    require_api_key_id("rzp_live_example", mode="live")
     with pytest.raises(ValueError):
         require_test_key_id("rzp_live_example")
+    with pytest.raises(ValueError):
+        require_api_key_id("rzp_live_example", mode="test")
+    with pytest.raises(ValueError):
+        require_api_key_id("rzp_test_example", mode="live")
+    with pytest.raises(ValueError):
+        require_api_key_id("rzp_live_example", mode="unknown")
+
+
+def test_live_mode_client_still_uses_get_only_basic_auth():
+    opener = QueueOpener([{"entity": "collection", "items": []}])
+    client = RazorpayReadOnlyClient(
+        key_id="rzp_live_example",
+        key_secret="live-secret",
+        mode="live",
+        opener=opener,
+    )
+    result = client.get_json("/v1/payments")
+    request, _ = opener.calls[0]
+    assert result["items"] == []
+    assert request.get_method() == "GET"
+    expected = base64.b64encode(b"rzp_live_example:live-secret").decode("ascii")
+    assert request.get_header("Authorization") == f"Basic {expected}"
 
 
 def test_client_is_get_only_and_uses_basic_auth():
