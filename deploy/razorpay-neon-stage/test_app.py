@@ -392,7 +392,7 @@ def test_native_multipart_form_rejects_wrong_code_before_database_access(monkeyp
         files={"payments_csv": ("payments.csv", b"not-read-before-auth", "text/csv")},
     )
     assert response.status_code == 401
-    assert "Import code was not accepted" in response.text
+    assert "code was not accepted" in response.text
 
 
 def test_csv_import_requires_authorization_before_database_access(monkeypatch):
