@@ -9,6 +9,7 @@ from poller import (
     normalize_payment,
     normalize_refund,
     require_test_key_id,
+    RazorpayResponseError,
 )
 
 
@@ -137,7 +138,7 @@ def test_refund_snapshot_validates_payment_binding_and_preserves_receipt():
 
 
 def test_invalid_refund_identifier_is_rejected():
-    with pytest.raises(ValueError):
+    with pytest.raises(RazorpayResponseError):
         normalize_refund({
             "id": "not-a-refund",
             "payment_id": "pay_12345",
