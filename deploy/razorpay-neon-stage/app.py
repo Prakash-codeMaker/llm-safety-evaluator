@@ -492,7 +492,7 @@ async def razorpay_csv_import(request: Request):
                     "The combined report files exceed the 10 MB limit.",
                     status_code=413,
                 )
-        except CsvReportError as exc:
+        except CsvReportError:
             return _csv_import_html_response(
                 "Report could not be read",
                 "Please check that you selected the original Razorpay CSV export, not an empty template.",
