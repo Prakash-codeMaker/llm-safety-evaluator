@@ -360,8 +360,8 @@ def test_native_multipart_form_accepts_only_one_selected_report(monkeypatch):
     client = TestClient(receiver.app)
 
     payments_csv = (
-        "Payment ID,Status,Amount,Currency,Created At\\n"
-        "pay_test_002,captured,2500,INR,2027-01-02 10:00:00\\n"
+        "Payment ID,Status,Amount,Currency,Created At\n"
+        "pay_test_002,captured,2500,INR,2027-01-02 10:00:00\n"
     )
     response = client.post(
         "/imports/razorpay-report",
