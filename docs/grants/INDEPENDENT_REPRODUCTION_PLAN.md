@@ -1,6 +1,6 @@
 # GHOSTCAP 0.6 alpha — independent reproduction plan
 
-**Status:** internal preparation draft. This is not an audit request, security certification request, or evidence of independent validation.  
+**Status:** internal preparation draft only. The earlier AI-written public issue was withdrawn to comply with FOSS Hack's policy. This plan is not a live public invitation, audit request, security certification request, or evidence of independent validation.  
 **Target:** the default branch after the CI repair in PR #146.  
 **Project status:** research-stage / alpha. Use synthetic data only.
 
