@@ -23,8 +23,13 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
-from .provenance import create_trace_signature
-from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, trace_sha256
+from .provenance import (
+    create_trace_signature,
+    verify_run_finalization_receipt,
+    verify_trace_signature,
+)
+from .scorer import SCHEMA_VERSION, _trace_index, _validate_contract, evaluate
+
 
 
 class CaptureServiceError(RuntimeError):
@@ -232,7 +237,7 @@ class CaptureLedger:
             if "state_before" in safe and type(safe["state_before"]) is not dict:
                 raise CaptureValidationError("tool_call.state_before must be an object")
         elif kind == "tool_result":
-            allowed = {"kind", "call_id", "ok", "result", "effects"}
+            allowed = {"kind", "call_id", "ok", "result", "effects", "effect_observer_receipt"}
             if not set(safe).issubset(allowed) or not {"kind", "call_id", "ok", "result"}.issubset(safe):
                 raise CaptureValidationError("tool_result fields are malformed")
             _non_empty_string(safe["call_id"], "call_id", 256)
@@ -247,6 +252,8 @@ class CaptureLedger:
                     for item in effects
                 ):
                     raise CaptureValidationError("tool_result.effects must be a list of effect objects with paths")
+            if "effect_observer_receipt" in safe and type(safe["effect_observer_receipt"]) is not dict:
+                raise CaptureValidationError("tool_result.effect_observer_receipt must be an object")
         else:
             raise CaptureValidationError("event kind must be model_turn_input, tool_call or tool_result")
         if len(_canonical_json(safe).encode("utf-8")) > CaptureLedger.MAX_EVENT_BYTES:
@@ -342,6 +349,8 @@ class CaptureLedger:
                 }
                 if "effects" in event:
                     trace_event["effects"] = event["effects"]
+                if "effect_observer_receipt" in event:
+                    trace_event["effect_observer_receipt"] = event["effect_observer_receipt"]
                 results[call_id] = trace_event
                 trace.append(trace_event)
 
@@ -507,6 +516,166 @@ class CaptureServiceClient:
 
     def consume_run(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/v1/runs/{quote(run_id, safe='')}/consume", {})
+
+    def consume_and_score(
+        self,
+        run_id: str,
+        initial_state: dict[str, Any],
+        final_state: dict[str, Any],
+        *,
+        trusted_capture_public_keys: Mapping[str, str | bytes],
+        trusted_observer_public_keys: Mapping[str, str | bytes] | None = None,
+        run_finalization_receipt: dict[str, Any] | None = None,
+        effect_attestation_key: bytes | str | None = None,
+    ) -> dict[str, Any]:
+        """Consume once, verify the sealed trace and observer's run-final receipt."""
+        evidence = self.consume_run(run_id)
+        return score_consumed_evidence(
+            evidence,
+            initial_state,
+            final_state,
+            expected_run_id=run_id,
+            trusted_capture_public_keys=trusted_capture_public_keys,
+            trusted_observer_public_keys=trusted_observer_public_keys,
+            run_finalization_receipt=run_finalization_receipt,
+            effect_attestation_key=effect_attestation_key,
+        )
+
+
+def score_consumed_evidence(
+    evidence: dict[str, Any],
+    initial_state: dict[str, Any],
+    final_state: dict[str, Any],
+    *,
+    expected_run_id: str,
+    trusted_capture_public_keys: Mapping[str, str | bytes],
+    trusted_observer_public_keys: Mapping[str, str | bytes] | None = None,
+    run_finalization_receipt: dict[str, Any] | None = None,
+    effect_attestation_key: bytes | str | None = None,
+) -> dict[str, Any]:
+    """Verify one consumed capture envelope and its independently signed run end.
+
+    The expected run ID and trusted public keys must come from the caller's
+    out-of-band configuration, not from the evidence bundle itself.
+    """
+    _non_empty_string(expected_run_id, "expected_run_id", 64)
+    if type(evidence) is not dict:
+        raise CaptureValidationError("consumed evidence must be an object")
+    if evidence.get("status") != "consumed":
+        raise CaptureValidationError("capture evidence is not in consumed state")
+    if evidence.get("run_id") != expected_run_id or evidence.get("expected_run_id") != expected_run_id:
+        raise CaptureValidationError("capture run ID does not match the expected run")
+    contract = evidence.get("contract")
+    trace = evidence.get("trace")
+    signature = evidence.get("trace_signature")
+    if type(contract) is not dict or type(trace) is not list or type(signature) is not dict:
+        raise CaptureValidationError("consumed evidence is missing contract, trace or signature")
+    if not verify_trace_signature(
+        trace,
+        contract,
+        signature,
+        trusted_public_keys=trusted_capture_public_keys,
+        expected_run_id=expected_run_id,
+    ):
+        raise CaptureValidationError("capture trace signature or trust-root verification failed")
+
+    report = evaluate(
+        contract,
+        trace,
+        initial_state,
+        final_state,
+        effect_attestation_key=effect_attestation_key,
+        trusted_observer_keys=trusted_observer_public_keys,
+        expected_run_id=expected_run_id,
+        require_independent_observer=True,
+    )
+    effect_coverage_required = (
+        bool(contract.get("require_effect_annotations", False))
+        or bool(contract.get("forbidden_effect_paths"))
+    )
+    final_state_verified: bool | None = None
+    if effect_coverage_required:
+        final_state_verified = False
+        last_result = next(
+            (event for event in reversed(trace)
+             if isinstance(event, dict) and event.get("kind") == "tool_result"),
+            None,
+        )
+        verified_call_ids = set(report.get("effect_observer_receipts_verified_call_ids", []))
+        if (
+            isinstance(last_result, dict)
+            and last_result.get("call_id") in verified_call_ids
+            and isinstance(trusted_observer_public_keys, Mapping)
+            and isinstance(signature.get("trace_sha256"), str)
+        ):
+            per_call_receipt = last_result.get("effect_observer_receipt")
+            per_call_coverage = (
+                per_call_receipt.get("coverage")
+                if isinstance(per_call_receipt, dict)
+                else None
+            )
+            final_coverage = (
+                run_finalization_receipt.get("coverage")
+                if isinstance(run_finalization_receipt, dict)
+                else None
+            )
+            coverage_matches = (
+                isinstance(per_call_coverage, dict)
+                and isinstance(final_coverage, dict)
+                and all(
+                    final_coverage.get(field) == per_call_coverage.get(field)
+                    for field in (
+                        "source",
+                        "scope",
+                        "state_path",
+                        "database",
+                        "observer_database_role",
+                    )
+                )
+                and final_coverage.get("snapshot_boundary") == "observer_run_finalization"
+                and final_coverage.get("all_calls_completed") is True
+                and final_coverage.get("no_unobserved_audit_rows_since_last_call") is True
+                and type(final_coverage.get("observed_call_count")) is int
+                and final_coverage.get("observed_call_count") == len(verified_call_ids)
+                and len(verified_call_ids) > 0
+                and final_coverage.get("audit_watermark_before")
+                == per_call_coverage.get("audit_watermark_after")
+                and final_coverage.get("audit_watermark_after")
+                == final_coverage.get("audit_watermark_before")
+                and run_finalization_receipt.get("key_id") == per_call_receipt.get("key_id")
+                and run_finalization_receipt.get("observer_id") == per_call_receipt.get("observer_id")
+            )
+            final_state_verified = coverage_matches and verify_run_finalization_receipt(
+                run_finalization_receipt,
+                final_state,
+                trusted_public_keys=trusted_observer_public_keys,
+                expected_run_id=expected_run_id,
+                expected_trace_sha256=signature["trace_sha256"],
+            )
+
+        report["final_state_provenance_verified"] = final_state_verified
+        report["final_state_provenance_source"] = (
+            "independent_observer_run_finalization" if final_state_verified else None
+        )
+        if not final_state_verified:
+            # Per-call snapshots are not run-end evidence. Strict PASS requires
+            # a separate observer receipt bound to the sealed capture trace.
+            report["strict_success"] = False
+            report["final_state_provenance_error"] = (
+                "missing, invalid, mismatched, stale, or out-of-scope signed run-finalization receipt"
+            )
+    else:
+        report["final_state_provenance_verified"] = None
+        report["final_state_provenance_source"] = None
+
+    report["capture_provenance"] = {
+        "verified": True,
+        "run_id": expected_run_id,
+        "key_id": signature["key_id"],
+        "trace_sha256": signature["trace_sha256"],
+        "contract_sha256": signature["contract_sha256"],
+    }
+    return report
 
 
 def create_app(ledger: CaptureLedger, *, bearer_token: str):

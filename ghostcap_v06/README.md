@@ -114,6 +114,52 @@ report = evaluate(
 
 The receipt binds the call ID, tool name, arguments, result, observed effects and before/after snapshot digests. Editing the call/result or replacing a non-empty effect list with `[]` invalidates the signature. The key must remain outside the trace and outside the trust domain of an untrusted model/tool caller. HMAC provides keyed integrity, not independent proof against compromise of the observer process or leakage of the secret; for stronger isolation, run the observer in a separately controlled service and protect/rotate its signing key. The scorer deliberately fails closed when effect evidence is required but no verification key or valid receipt is available.
 
+## Standalone capture ledger and independent observers
+
+The optional capture service is installed with:
+
+```bash
+python -m pip install ".[capture-service]"
+```
+
+The service stores an append-only event stream, derives model-result visibility from captured model-input events, seals the trace with an Ed25519 capture-ledger signature, and permits one-time consumption. Before scoring, verify the sealed envelope using a capture public key pinned outside the evidence bundle:
+
+```python
+from ghostcap_v06.capture_service import CaptureServiceClient
+
+client = CaptureServiceClient(
+    "https://capture.example.internal",
+    bearer_token=load_capture_service_token(),
+)
+report = client.consume_and_score(
+    run_id,
+    initial_state,
+    final_state,
+    trusted_capture_public_keys={
+        "capture-ledger-prod-v1": load_capture_ledger_public_key(),
+    },
+    trusted_observer_public_keys={
+        "orders-db-observer-v1": load_orders_observer_public_key(),
+    },
+)
+```
+
+The capture-ledger signature proves that the returned contract and trace match the sealed bytes. It does **not** prove that the caller supplied complete or truthful side-effect observations. The `consume_and_score` path requires an `effect_observer_receipt` for every tool result when effect coverage is part of the contract; it never falls back to the local HMAC receipt mode. The ordinary in-process `evaluate()` API retains HMAC support for backward-compatible local instrumentation. Independent strict effect coverage in the capture-service path uses a receipt signed by a separately trusted observer. The receipt binds the run ID, call ID, tool, argument and result digests, observed effects, before/after state digests, and an explicit coverage declaration. GHOSTCAP accepts the receipt only when its key ID is present in the externally configured observer public-key map. An invalid, missing, replayed, or untrusted receipt leaves effect absence unknown and prevents strict success.
+
+Keep the capture-ledger signing key and observer signing key in separate trust domains. The agent/tool caller must not have access to the observer private key. Configure the observer to read the authoritative system of record (for example, database audit/CDC records or provider mutation receipts); do not sign an effect list derived only from tool narration or caller-supplied JSON. The capture service itself preserves and seals receipts but does not manufacture observer evidence.
+
+The repository test `tests/test_ghostcap_capture_service.py` exercises this path against a controlled SQLite orders database with trigger-maintained audit rows. It is a reproducible integration test, not a deployed independent-observer service, production database integration, customer pilot, or live commerce provider result.
+
+## Separate PostgreSQL observer sandbox
+
+For a bounded database-backed example, GHOSTCAP now includes a separate-process PostgreSQL observer. It uses a read-only PostgreSQL identity to reconcile before/after state against trigger-maintained audit rows, then signs the result with a distinct Ed25519 key. The sandbox integration test runs against an ephemeral PostgreSQL 16 service container and uses synthetic order data.
+
+See [the PostgreSQL observer sandbox guide](../docs/POSTGRES_OBSERVER_SANDBOX.md) for the trust model, two-phase checkpoint protocol, supported schema, CI evidence, and deployment limitations. The adapter covers only the declared `public.orders.*` effect surface; it is not a generic CDC implementation or a live payment-provider integration.
+
+### Final-state provenance in capture-service scoring
+
+In the standalone capture-service path, the scorer also compares the caller-supplied final-state subtree named by the last verified observer receipt's signed `coverage.state_path` against its signed `state_after_sha256`. For the PostgreSQL orders observer, this path is `orders`. A mismatch, missing receipt, or unverified receipt makes `final_state_provenance_verified` false and forces `strict_success` false. This authenticates only the observer's declared state scope, not arbitrary application state.
+
 ## Wrap actual Python tool calls
 
 For synchronous Python agent runtimes, use `InstrumentedToolExecutor` to wrap the functions the agent actually invokes. The adapter records the call immediately before execution, captures a state snapshot on both sides when supplied, records the real return value, and invokes an optional effect observer.
