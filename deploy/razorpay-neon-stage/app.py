@@ -177,7 +177,7 @@ def _polling_configuration() -> tuple[str, str, str]:
         return "blocked_invalid_api_key_mode", "", ""
     expected_prefix = "rzp_test_" if mode == "test" else "rzp_live_"
     if not key_id.startswith(expected_prefix):
-        return f"blocked_{mode}_mode_key_required", "", ""
+        return f"blocked_requires_{mode}_mode_key", "", ""
     return "ready", key_id, key_secret
 
 
