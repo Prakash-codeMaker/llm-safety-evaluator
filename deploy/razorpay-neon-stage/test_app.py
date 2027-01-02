@@ -98,6 +98,8 @@ def make_refund_payload(amount=500):
                     "receipt": "ghostcap-test-receipt",
                     "amount": amount,
                     "currency": "INR",
+                    "status": "processed",
+                    "created_at": 1798870000,
                 }
             }
         },
