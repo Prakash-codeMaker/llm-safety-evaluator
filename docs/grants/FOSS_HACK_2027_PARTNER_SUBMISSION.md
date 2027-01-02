@@ -55,6 +55,7 @@ GHOSTCAP is an Apache-2.0 Python project that evaluates tool-using agent runs ag
 
 - Independent reproduction call: https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/147
 - Reviewer protocol: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/grant/foss-united-maintainer-fellowship-draft/docs/grants/INDEPENDENT_REPRODUCTION_PLAN.md
+- February execution plan: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/grant/foss-united-maintainer-fellowship-draft/docs/grants/FOSS_HACK_2027_FEBRUARY_EXECUTION_PLAN.md
 - Contribution guide: https://github.com/Prakash-codeMaker/llm-safety-evaluator/blob/main/CONTRIBUTING.md
 
 ## Maintainer commitments
