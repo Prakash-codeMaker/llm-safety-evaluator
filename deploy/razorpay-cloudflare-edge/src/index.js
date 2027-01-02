@@ -21,6 +21,80 @@ function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function assertNoDuplicateJsonKeys(source) {
+  let cursor = 0;
+  const fail = () => { throw new Error("invalid_json"); };
+  const skipWhitespace = () => {
+    while (cursor < source.length && /\\s/.test(source[cursor])) cursor += 1;
+  };
+  const parseString = () => {
+    const start = cursor;
+    if (source[cursor] !== '"') fail();
+    cursor += 1;
+    let escaped = false;
+    while (cursor < source.length) {
+      const character = source[cursor];
+      cursor += 1;
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\\\") {
+        escaped = true;
+      } else if (character === '"') {
+        return JSON.parse(source.slice(start, cursor));
+      }
+    }
+    fail();
+  };
+  const parseValue = () => {
+    skipWhitespace();
+    const character = source[cursor];
+    if (character === "{") {
+      cursor += 1;
+      skipWhitespace();
+      const keys = new Set();
+      if (source[cursor] === "}") { cursor += 1; return; }
+      while (cursor < source.length) {
+        skipWhitespace();
+        const key = parseString();
+        if (keys.has(key)) throw new Error("duplicate_json_key");
+        keys.add(key);
+        skipWhitespace();
+        if (source[cursor] !== ":") fail();
+        cursor += 1;
+        parseValue();
+        skipWhitespace();
+        if (source[cursor] === "}") { cursor += 1; return; }
+        if (source[cursor] !== ",") fail();
+        cursor += 1;
+      }
+      fail();
+    } else if (character === "[") {
+      cursor += 1;
+      skipWhitespace();
+      if (source[cursor] === "]") { cursor += 1; return; }
+      while (cursor < source.length) {
+        parseValue();
+        skipWhitespace();
+        if (source[cursor] === "]") { cursor += 1; return; }
+        if (source[cursor] !== ",") fail();
+        cursor += 1;
+      }
+      fail();
+    } else if (character === '"') {
+      parseString();
+    } else {
+      const start = cursor;
+      while (cursor < source.length && !/[\\s,\\]}]/.test(source[cursor])) cursor += 1;
+      if (cursor === start) fail();
+      JSON.parse(source.slice(start, cursor));
+    }
+  };
+
+  parseValue();
+  skipWhitespace();
+  if (cursor !== source.length) fail();
+}
+
 function safeText(value, field, limit = 200, optional = false) {
   if (value === undefined || value === null) {
     if (optional) return null;
@@ -301,9 +375,11 @@ async function handleWebhook(request, env, ctx) {
 
   let payload;
   try {
-    payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    return json({ error: "invalid_json" }, 400);
+    const rawJson = new TextDecoder("utf-8", { fatal: true }).decode(body);
+    assertNoDuplicateJsonKeys(rawJson);
+    payload = JSON.parse(rawJson);
+  } catch (error) {
+    return json({ error: error?.message === "duplicate_json_key" ? "duplicate_json_key" : "invalid_json" }, 400);
   }
   if (!isObject(payload)) return json({ error: "invalid_payload" }, 400);
 
