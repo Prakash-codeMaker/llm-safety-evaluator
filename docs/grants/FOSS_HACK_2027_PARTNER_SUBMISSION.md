@@ -4,6 +4,8 @@
 **Submission posture:** select **“Submit problem statements only”**. Do not select the full Partner Project / organisation option unless the maintainer can commit to answering participant questions during 18–31 January, supporting contributors during 1–28 February, and reviewing submissions during 1–25 March 2027.  
 **This is a preparation document, not a submitted form or an accepted partner listing.**
 
+> **Important FOSS Hack AI-policy note:** this is an AI-assisted internal fact sheet, not text to paste into the partner form, an issue, a PR description or a message to organisers/maintainers. FOSS United's policy forbids AI-written issue descriptions and messages to organisers/maintainers. Use the verified facts only; personally rewrite any form response or public issue text in your own words, then check it for accuracy. For any AI-assisted February code, add the required root `AI_USAGE.md` and preserve actual prompts in `/prompts`.
+
 ## Official window and route
 
 - FOSS Hack 2027 work period: 1–28 February 2027.
