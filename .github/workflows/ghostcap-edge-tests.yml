@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - "feat/ghostcap-cloudflare-razorpay-edge"
+      - "feat/ghostcap-razorpay-neon-render-free"
     paths:
       - "deploy/razorpay-cloudflare-edge/**"
       - "deploy/razorpay-neon-stage/app.py"
