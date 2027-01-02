@@ -5,6 +5,25 @@
 **Repository:** https://github.com/Prakash-codeMaker/llm-safety-evaluator  
 **Licence:** Apache-2.0
 
+## 1A. Near-term FOSS Hack 2027 route (competition, not a grant)
+
+FOSS Hack 2027 runs **1–28 February 2027**. Registrations open **15 January 2027**; each team member must register by **15 February**; final submission closes **28 February at 6:00 PM IST**. Solo participation is allowed, and the published eligibility is Indian nationals with a valid Indian bank account and PAN. The total prize pool is **₹5 lakh**, divided across tracks and problem statements; individual award amounts had not been published at the time of preparation.
+
+GHOSTCAP can be submitted as an existing FOSS project, but only work completed in February is evaluated. The strongest bounded scope is a local, synthetic, reproducible agent-evidence challenge suite—not further speculative integrations. FOSS Hack is a competition with uncertain prize outcomes, not a project grant, fellowship or guaranteed stipend.
+
+The partner-project/problem-statement intake is open until **15 January 2027**. There are two options:
+- Full partner-project/organisation route: nominates a point of contact who is available during the 18–31 January preparation period, the February event and the 1–25 March review period.
+- Problem-statements-only route: suitable if the maintainer cannot commit to the full point-of-contact responsibilities; list scoped tasks and links to issues for participants to pick up independently.
+
+For this project, the problem-statements-only route is safer unless the maintainer explicitly confirms availability for the full partner obligations. Official form: https://fossunited.org/fosshack/2026/partner-project-poc/new
+
+**Mandatory AI-policy caution:** FOSS United permits AI assistance but requires an `AI_USAGE.md` file and actual coding prompt logs in `/prompts`. It also prohibits using AI to write or auto-send issue descriptions, PR descriptions, review replies or messages to maintainers, mentors, organisers or participants. The issue and problem-statement material prepared with AI in this branch is an internal planning aid only; do not paste it verbatim into the FOSS Hack form or treat the AI-authored issue #148 as a final participant-facing statement. Rewrite any issue/form/message yourself, understand and verify all implementation work, and preserve actual prompts for any AI-assisted February code.
+
+Official rules and policy:
+- FOSS Hack 2027 announcement: https://forum.fossunited.org/t/foss-hack-2027-is-coming-in-february-2027/9757
+- FOSS Hack 2027 rules: https://www.fossunited.org/fosshack/rules
+- FOSS Hack AI usage policy: https://docs.fossunited.org/fosshack-ai-usage/
+
 ## 1. Recommended route — revised after checking the 2026 process
 
 **Lowest-friction stipend route to target: Season of Commits, after joining an established FOSS project and earning maintainer support.**  
