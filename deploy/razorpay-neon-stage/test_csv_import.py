@@ -98,3 +98,5 @@ rfnd_test_001,pay_test_001,receipt-1,50,INR,2027-01-02 10:01:00,processed
     upserts = [params for sql, params in cursor.calls if "INSERT INTO ghostcap_razorpay_api_observations" in sql]
     assert len(upserts) == 2
     assert all(values[-1] == "dashboard_csv" for values in upserts)
+    upsert_sql = [sql for sql, params in cursor.calls if "INSERT INTO ghostcap_razorpay_api_observations" in sql]
+    assert all("EXCLUDED.source = 'api'" in sql for sql in upsert_sql)
