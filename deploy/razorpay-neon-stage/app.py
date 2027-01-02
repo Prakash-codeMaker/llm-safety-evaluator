@@ -402,6 +402,15 @@ async def razorpay_csv_import(request: Request):
                     "Enter the one-time import code and submit again.",
                     status_code=401,
                 )
+            if not hmac.compare_digest(
+                hashlib.sha256(supplied_token.encode("utf-8")).hexdigest(),
+                hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest(),
+            ):
+                return _csv_import_html_response(
+                    "Import code not accepted",
+                    "The one-time import code was not accepted. Check it and submit again.",
+                    status_code=401,
+                )
 
             payment_values = form.getlist("payments_csv")
             refund_values = form.getlist("refunds_csv")
@@ -418,6 +427,9 @@ async def razorpay_csv_import(request: Request):
                 upload = values[0]
                 if not isinstance(upload, UploadFile):
                     raise CsvReportError(f"invalid_{label}_report")
+                # Browsers submit empty file parts for unselected file inputs.
+                if not upload.filename and upload.size in (None, 0):
+                    return None
                 if upload.size is not None and upload.size > 5_000_000:
                     raise CsvReportError("csv_report_empty_or_too_large")
                 raw = await upload.read(5_000_001)
