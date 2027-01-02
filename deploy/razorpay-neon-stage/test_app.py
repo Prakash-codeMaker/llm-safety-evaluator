@@ -225,10 +225,11 @@ def test_unsupported_event_is_durably_ignored(monkeypatch):
 
 
 
-def test_read_only_api_polling_is_opt_in_and_requires_test_credentials(monkeypatch):
+def test_read_only_api_polling_is_opt_in_and_requires_matching_mode_credentials(monkeypatch):
     monkeypatch.delenv("RAZORPAY_API_POLLING_DISABLED", raising=False)
     monkeypatch.delenv("RAZORPAY_API_KEY_ID", raising=False)
     monkeypatch.delenv("RAZORPAY_API_KEY_SECRET", raising=False)
+    monkeypatch.delenv("RAZORPAY_API_KEY_MODE", raising=False)
     assert receiver._polling_configuration() == (
         "blocked_missing_api_credentials", "", ""
     )
@@ -242,6 +243,23 @@ def test_read_only_api_polling_is_opt_in_and_requires_test_credentials(monkeypat
     monkeypatch.setenv("RAZORPAY_API_KEY_ID", "rzp_test_example")
     assert receiver._polling_configuration() == (
         "ready", "rzp_test_example", "test-secret"
+    )
+
+    monkeypatch.setenv("RAZORPAY_API_KEY_MODE", "live")
+    monkeypatch.setenv("RAZORPAY_API_KEY_ID", "rzp_live_example")
+    assert receiver._polling_configuration() == (
+        "ready", "rzp_live_example", "test-secret"
+    )
+
+    monkeypatch.setenv("RAZORPAY_API_KEY_ID", "rzp_test_example")
+    assert receiver._polling_configuration() == (
+        "blocked_requires_live_mode_key", "", ""
+    )
+
+    monkeypatch.setenv("RAZORPAY_API_KEY_MODE", "unknown")
+    monkeypatch.setenv("RAZORPAY_API_KEY_ID", "rzp_test_example")
+    assert receiver._polling_configuration() == (
+        "blocked_invalid_api_key_mode", "", ""
     )
 
     monkeypatch.setenv("RAZORPAY_API_POLLING_DISABLED", "true")

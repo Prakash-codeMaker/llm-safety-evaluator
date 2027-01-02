@@ -51,9 +51,18 @@ class Observation:
     payload_sha256: str
 
 
+def require_api_key_id(key_id: str, *, mode: str = "test") -> None:
+    """Validate a merchant API key against an explicit Test or Live mode."""
+    prefixes = {"test": "rzp_test_", "live": "rzp_live_"}
+    if mode not in prefixes:
+        raise ValueError("Razorpay API key mode must be test or live")
+    if type(key_id) is not str or not key_id.startswith(prefixes[mode]):
+        raise ValueError(f"Razorpay {mode.title()} Mode key ID is required")
+
+
 def require_test_key_id(key_id: str) -> None:
-    if type(key_id) is not str or not key_id.startswith("rzp_test_"):
-        raise ValueError("Razorpay polling accepts Test Mode key IDs only")
+    """Backwards-compatible strict Test Mode validator."""
+    require_api_key_id(key_id, mode="test")
 
 
 class _ReadOnlyApiClient:
@@ -141,17 +150,18 @@ class _ReadOnlyApiClient:
 
 
 class RazorpayReadOnlyClient(_ReadOnlyApiClient):
-    """Basic-auth client restricted to Test Mode key IDs and GET requests."""
+    """Basic-auth client for an explicitly selected mode; exposes GET only."""
 
     def __init__(
         self,
         *,
         key_id: str,
         key_secret: str,
+        mode: str = "test",
         timeout_seconds: float = 10.0,
         opener: Callable[..., Any] | None = None,
     ) -> None:
-        require_test_key_id(key_id)
+        require_api_key_id(key_id, mode=mode)
         if type(key_secret) is not str or not key_secret.strip():
             raise ValueError("Razorpay API secret is required")
         super().__init__(timeout_seconds=timeout_seconds, opener=opener)
