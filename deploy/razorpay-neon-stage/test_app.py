@@ -61,6 +61,8 @@ class FakeCursor:
         elif sql.startswith("INSERT INTO ghostcap_razorpay_api_observations"):
             self.db.observations.append(params)
             self.row = None
+        elif sql == "SELECT 1":
+            self.row = (1,)
         elif sql.startswith("SELECT payload_sha256"):
             record = self.db.events.get(params[0])
             self.row = (record["payload_sha256"],) if record else None
