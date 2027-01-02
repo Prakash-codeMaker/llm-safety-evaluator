@@ -58,6 +58,8 @@ class FakeCursor:
         elif sql.startswith("SELECT payload_sha256"):
             record = self.db.events.get(params[0])
             self.row = (record["payload_sha256"],) if record else None
+        elif sql.startswith("SELECT last_success_at"):
+            self.row = None
         else:
             raise AssertionError(f"Unexpected SQL statement: {sql}")
 
@@ -218,3 +220,27 @@ def test_unsupported_event_is_durably_ignored(monkeypatch):
     assert response.status_code == 200
     assert response.json()["outcome"] == "IGNORED"
     assert db.events["evt_unsupported_001"]["reason_code"] == "unsupported_event_type"
+
+
+
+def test_read_only_api_polling_is_opt_in_and_requires_test_credentials(monkeypatch):
+    monkeypatch.delenv("RAZORPAY_API_POLLING_ENABLED", raising=False)
+    monkeypatch.delenv("RAZORPAY_API_KEY_ID", raising=False)
+    monkeypatch.delenv("RAZORPAY_API_KEY_SECRET", raising=False)
+    assert receiver._polling_configuration() == ("disabled", "", "")
+
+    monkeypatch.setenv("RAZORPAY_API_POLLING_ENABLED", "true")
+    assert receiver._polling_configuration() == (
+        "blocked_missing_api_credentials", "", ""
+    )
+
+    monkeypatch.setenv("RAZORPAY_API_KEY_ID", "rzp_live_not_allowed")
+    monkeypatch.setenv("RAZORPAY_API_KEY_SECRET", "test-secret")
+    assert receiver._polling_configuration() == (
+        "blocked_requires_test_mode_key", "", ""
+    )
+
+    monkeypatch.setenv("RAZORPAY_API_KEY_ID", "rzp_test_example")
+    assert receiver._polling_configuration() == (
+        "ready", "rzp_test_example", "test-secret"
+    )
