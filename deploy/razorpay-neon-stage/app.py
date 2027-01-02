@@ -294,7 +294,8 @@ def root() -> dict[str, Any]:
         "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
         "financial_mutations_enabled": False,
         "webhook_path": "/webhooks/razorpay",
-        "razorpay_webhook_configured": bool(WEBHOOK_SECRET),
+        "razorpay_webhook_secret_set": bool(WEBHOOK_SECRET),
+                "razorpay_webhook_dashboard_registration": "not_verifiable_from_server",
         "health_path": "/healthz",
         "csv_report_import_path": "/imports/razorpay",
         "csv_report_import_available": bool(CSV_IMPORT_TOKEN),
@@ -660,6 +661,11 @@ def healthz() -> JSONResponse:
                     ("razorpay_read_only",),
                 )
                 poll_state = cur.fetchone()
+                cur.execute(
+                    "SELECT count(*) FROM ghostcap_razorpay_staging_events"
+                )
+                webhook_count_row = cur.fetchone()
+                webhook_event_count = int(webhook_count_row[0]) if webhook_count_row else 0
         return JSONResponse(
             {
                 "status": "ok",
@@ -667,7 +673,9 @@ def healthz() -> JSONResponse:
                 "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
                 "last_api_poll_success_epoch": poll_state[0] if poll_state else None,
                 "razorpay_oauth_polling": getattr(app.state, "razorpay_oauth_polling_status", "not_configured"),
-                "razorpay_webhook_configured": bool(WEBHOOK_SECRET),
+                "razorpay_webhook_secret_set": bool(WEBHOOK_SECRET),
+                "razorpay_webhook_dashboard_registration": "not_verifiable_from_server",
+                "webhook_event_count": webhook_event_count,
                 "financial_mutations_enabled": False,
             }
         )
