@@ -202,7 +202,18 @@ configuration is present.
 
 ## Webhook-first connection — no API key or OAuth approval required
 
-`POST https://ghostcap-razorpay-neon-stage.onrender.com/webhooks/razorpay`
+`POST https://ghostcap-events-collector.onrender.com/hooks/incoming`
+
+The merchant-facing webhook URL is the neutral relay:
+`https://ghostcap-events-collector.onrender.com/hooks/incoming`.
+It forwards the unchanged request body and only the Razorpay signature and
+event-ID headers to the fixed internal GHOSTCAP receiver. It does not accept
+caller-supplied destinations or expose an open proxy. The relay's service
+uses the same repository with start command
+`uvicorn webhook_proxy:app --host 0.0.0.0 --port $PORT` and health path
+`/healthz`. Deploy it as a separate Render Free web service named
+`ghostcap-events-collector`, in Singapore, rooted at
+`deploy/razorpay-neon-stage`; no environment secrets are needed on the relay.
 
 The webhook receiver supports these payment events:
 `payment.authorized`, `payment.captured`, `payment.failed`, and
@@ -212,17 +223,17 @@ The webhook receiver supports these payment events:
 To connect a merchant account, add a Live Mode webhook in the Razorpay
 Dashboard at **Account & Settings → Webhooks**:
 
-1. Set the endpoint URL to the HTTPS address above.
+1. Set the endpoint URL to `https://ghostcap-events-collector.onrender.com/hooks/incoming`.
 2. Set a new, unique webhook secret (this is not an API key or API key secret).
 3. Subscribe to the eight payment/refund events listed above.
 4. Save the webhook.
-5. Store that exact webhook secret in Render as `RAZORPAY_WEBHOOK_SECRET`.
+5. Store that exact webhook secret in the receiver service's Render environment as `RAZORPAY_WEBHOOK_SECRET`. The current receiver already has this variable set; verify that it matches the new Dashboard secret.
 
 The endpoint validates the HMAC-SHA256 signature against the raw request
 bytes before parsing JSON. It uses `x-razorpay-event-id` for duplicate
 protection and stores each event and its minimised observation atomically.
 The `razorpay_webhook_secret_set` health field confirms only that a secret is
-present on the server; it cannot prove that a webhook is registered in the
+present on the receiver; it cannot prove that a webhook is registered in the
 merchant Dashboard or that the secret matches. `webhook_event_count` remains
 zero until a valid delivery is received.
 It returns 2xx for recorded and duplicate events. No payment/refund API
