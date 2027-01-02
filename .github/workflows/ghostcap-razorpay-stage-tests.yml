@@ -33,6 +33,7 @@ jobs:
         run: python -m pip install -r requirements-test.txt
       - name: Run receiver tests
         run: python -m pytest -q
+
   live-staging-contract:
     runs-on: ubuntu-latest
     steps:
@@ -40,7 +41,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify live receiver and reject unauthenticated probes
+      - name: Verify neutral public ingress and receiver authentication boundaries
         run: |
           python - <<'PY'
           import json
@@ -48,9 +49,10 @@ jobs:
           import urllib.error
           import urllib.request
 
-          base = "https://ghostcap-razorpay-neon-stage.onrender.com"
+          ingress = "https://ghostcap-events-collector.onrender.com"
+          receiver = "https://ghostcap-razorpay-neon-stage.onrender.com"
 
-          def request(path, *, method="GET", body=None, headers=None):
+          def request(base, path, *, method="GET", body=None, headers=None):
               req = urllib.request.Request(
                   base + path,
                   data=body,
@@ -63,20 +65,27 @@ jobs:
               except urllib.error.HTTPError as exc:
                   return exc.code, exc.read()
 
-          last_error = None
-          for attempt in range(5):
-              try:
-                  status, raw = request("/healthz")
-                  if status != 200:
-                      raise RuntimeError(f"health HTTP {status}")
-                  before = json.loads(raw)
-                  break
-              except Exception as exc:
-                  last_error = exc
-                  if attempt == 4:
-                      raise
-                  time.sleep(5)
+          def get_health(base):
+              last_error = None
+              for attempt in range(5):
+                  try:
+                      status, raw = request(base, "/healthz")
+                      if status != 200:
+                          raise RuntimeError(f"health HTTP {status}")
+                      return json.loads(raw)
+                  except Exception as exc:
+                      last_error = exc
+                      if attempt == 4:
+                          raise
+                      time.sleep(5)
+              raise last_error
 
+          ingress_health = get_health(ingress)
+          assert ingress_health.get("status") == "ok", ingress_health
+          assert ingress_health.get("proxy_target") == "fixed", ingress_health
+          assert ingress_health.get("financial_mutations_enabled") is False, ingress_health
+
+          before = get_health(receiver)
           assert before.get("status") == "ok", before
           assert before.get("database") == "reachable", before
           assert before.get("razorpay_webhook_secret_set") is True, before
@@ -85,7 +94,8 @@ jobs:
 
           body = b'{"event":"payment.captured"}'
           status, _ = request(
-              "/webhooks/razorpay",
+              ingress,
+              "/hooks/incoming",
               method="POST",
               body=body,
               headers={
@@ -94,9 +104,13 @@ jobs:
                   "X-Razorpay-Signature": "0" * 64,
               },
           )
-          assert status == 401, f"invalid signature must be rejected; got HTTP {status}"
+          assert status == 401, (
+              "neutral ingress must preserve receiver signature rejection; "
+              f"got HTTP {status}"
+          )
 
           status, _ = request(
+              receiver,
               "/internal/ingest-edge-event",
               method="POST",
               body=b"{}",
@@ -104,13 +118,11 @@ jobs:
           )
           assert status == 401, f"private ingestion must reject unauthenticated requests; got HTTP {status}"
 
-          status, raw = request("/healthz")
-          assert status == 200, f"health after probes returned HTTP {status}"
-          after = json.loads(raw)
+          after = get_health(receiver)
           assert after.get("webhook_event_count") == before.get("webhook_event_count"), {
               "before": before.get("webhook_event_count"),
               "after": after.get("webhook_event_count"),
           }
           assert after.get("financial_mutations_enabled") is False, after
-          print("Live staging health and authentication-boundary checks passed.")
+          print("Neutral ingress, forwarded signature rejection, Neon health, and private auth checks passed.")
           PY
