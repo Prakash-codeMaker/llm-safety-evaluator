@@ -26,8 +26,14 @@ finalizer.
   report file. Customer email/phone, notes, VPA, card/bank information, and
   arbitrary provider metadata are ignored.
 - Raw CSV files are not stored.
-- CSV-derived observations are marked `dashboard_csv`; API-derived
-  observations are marked `api`.
+- CSV-derived observations are marked `dashboard_csv`; merchant API
+  observations are marked `api`; OAuth observations are marked `oauth`;
+  signed webhook observations are marked `webhook`.
+- The webhook observer persists only minimised payment/refund snapshots and
+  a payload digest. Customer email, phone, VPA, card/bank information, notes,
+  and arbitrary provider metadata are discarded.
+- Source priority is API, OAuth, webhook, then CSV. Lower-priority webhook
+  events do not overwrite API/OAuth snapshots.
 - The API poller requires an explicit `RAZORPAY_API_KEY_MODE` selection
   (`test` by default or `live`) and validates the matching key-ID prefix.
   Its HTTP client exposes GET only. Razorpay Basic Auth keys themselves are
@@ -36,8 +42,10 @@ finalizer.
   GET requests.
 - Neither the CSV importer nor the API poller creates refunds, captures
   payments, changes GHOSTCAP orders, or finalizes an order/outbox record.
-- The webhook receiver verifies raw-body HMAC-SHA256 and quarantines refunds
-  that cannot be bound to an authoritative order/outbox.
+- The webhook receiver verifies raw-body HMAC-SHA256 and event-ID
+  idempotency. It records payment/refund observations but never finalizes a
+  refund or changes an order. Refund observations are evidence only; they
+  still require authoritative order/outbox binding before any business action.
 
 ## Deployment
 
@@ -158,7 +166,7 @@ exists in the authoritative order/outbox data.
 
 ## Read-only API polling
 
-When valid Test Mode credentials are present, the service:
+When valid Test or Live Mode credentials are present, the service:
 
 1. Reads the previous successful poll time from Neon with a one-hour overlap
    (or the 30-day initial lookback on the first run).
@@ -178,26 +186,49 @@ completed first.
 ## Storage and health
 
 - `ghostcap_razorpay_api_observations`: latest minimised provider observation;
-  includes source provenance (`api`, `oauth` or `dashboard_csv`).
+  includes source provenance (`api`, `oauth`, `webhook` or
+  `dashboard_csv`).
 - `ghostcap_razorpay_api_poll_state`: API poll time and counts.
 - `ghostcap_razorpay_csv_import_state`: token digest and one-time consumption
   state; the token itself is not stored.
 - `ghostcap_razorpay_csv_import_batches`: report hashes, row counts and import
   time, never the raw report.
-- `ghostcap_razorpay_staging_events`: signed webhook metadata and quarantine
-  outcomes.
+- `ghostcap_razorpay_staging_events`: signed webhook event ledger, event
+  digests, idempotency and observation/ignore outcomes.
 
 `GET /healthz` checks Neon connectivity and reports the API poller status.
 `GET /` reports the available CSV import route and whether its one-time
 configuration is present.
 
-## Optional webhook push path
+## Webhook-first connection — no API key or OAuth approval required
 
-`POST https://<your-render-host>/webhooks/razorpay`
+`POST https://ghostcap-razorpay-neon-stage.onrender.com/webhooks/razorpay`
 
-When Dashboard webhook configuration is available, subscribe to
-`refund.processed` and `refund.failed` and set the corresponding webhook
-secret in Render. This is optional for CSV imports and API polling.
+The webhook receiver supports these payment events:
+`payment.authorized`, `payment.captured`, `payment.failed`, and
+`order.paid`; and these refund events: `refund.created`,
+`refund.processed`, `refund.failed`, and `refund.speed_changed`.
+
+To connect a merchant account, add a Live Mode webhook in the Razorpay
+Dashboard at **Account & Settings → Webhooks**:
+
+1. Set the endpoint URL to the HTTPS address above.
+2. Set a new, unique webhook secret (this is not an API key or API key secret).
+3. Subscribe to the eight payment/refund events listed above.
+4. Save the webhook.
+5. Store that exact webhook secret in Render as `RAZORPAY_WEBHOOK_SECRET`.
+
+The endpoint validates the HMAC-SHA256 signature against the raw request
+bytes before parsing JSON. It uses `x-razorpay-event-id` for duplicate
+protection and stores each event and its minimised observation atomically.
+It returns 2xx for recorded and duplicate events. No payment/refund API
+credentials or Technology Partner OAuth are needed for ongoing event intake.
+
+Razorpay requires a public HTTPS endpoint and retries failed deliveries;
+configure an alert email in the Dashboard. Webhooks are push-based and do
+not backfill transactions from before the webhook was created. Use a report
+export once for historical reconciliation if a starting balance/history is
+required.
 
 ## Tests
 
