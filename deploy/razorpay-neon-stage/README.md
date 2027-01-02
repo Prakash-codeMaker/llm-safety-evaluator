@@ -211,9 +211,17 @@ event-ID headers to the fixed internal GHOSTCAP receiver. It does not accept
 caller-supplied destinations or expose an open proxy. The relay's service
 uses the same repository with start command
 `uvicorn webhook_proxy:app --host 0.0.0.0 --port $PORT` and health path
-`/healthz`. Deploy it as a separate Render Free web service named
-`ghostcap-events-collector`, in Singapore, rooted at
+`/healthz`. It is deployed as the separate Render Free web service
+`ghostcap-events-collector` in Singapore, rooted at
 `deploy/razorpay-neon-stage`; no environment secrets are needed on the relay.
+
+**Current staging deployment (2 January 2027):** the neutral relay is already
+deployed at `https://ghostcap-events-collector.onrender.com` in the same
+Render workspace as the Neon-backed receiver. A hosted end-to-end contract
+check has confirmed that an invalid signature sent to
+`/hooks/incoming` is forwarded to the receiver and rejected with HTTP 401,
+and that the event count remains unchanged. This proves forwarding and the
+signature boundary; it is not proof of a genuine Razorpay delivery.
 
 The webhook receiver supports these payment events:
 `payment.authorized`, `payment.captured`, `payment.failed`, and
