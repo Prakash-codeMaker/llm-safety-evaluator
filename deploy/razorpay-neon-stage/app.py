@@ -25,6 +25,7 @@ from poller import (
     run_poll_once,
 )
 from oauth_extension import install_oauth_extension
+from edge_ingest import install_edge_ingest_extension
 
 logger = logging.getLogger("ghostcap.razorpay.stage")
 
@@ -850,4 +851,5 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
 
 
 # OAuth is opt-in and requests the Razorpay read_only scope only.
+install_edge_ingest_extension(app, _db_connect, logger)
 install_oauth_extension(app, _db_connect, logger)
