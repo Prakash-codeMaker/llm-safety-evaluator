@@ -53,6 +53,13 @@ The following is grounded in the repository state inspected on 2 January 2027:
 
 Do not claim production readiness, complete observation of arbitrary tools, universal absence-of-effect proofs, customer adoption, a third-party audit, or broad provider acceptance unless new evidence independently supports those statements.
 
+## 4A. Updated technical and community evidence — 2 January 2027
+
+- An independent contributor, GitHub user `latentatlas`, has opened [PR #145](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/145) addressing [issue #136](https://github.com/Prakash-codeMaker/llm-safety-evaluator/issues/136). The change separates tool-result capture status from business-result fields across OpenAI Agents, Pydantic AI and Google ADK adapters. The contributor reports a 10-environment local matrix with 602 passes and 4 skips, using synthetic tools and no provider keys. These are contributor-reported local results, not maintainer CI or an independent third-party audit. The PR remains open and unmerged; no PR-head GitHub Actions runs were visible at the time of this check.
+- The latest push workflow on `main` (commit `19738a00c144c817cdb638339dd5cd09a152a23f`) showed Secret scan and CodeQL passing, but the unit-test matrix failed on Python 3.10, 3.11 and 3.12. The cause was an orphan CloudTrail digest test in `tests/`: it imported a validator module that is not present on `main` (the implementation and matching test suite are together on the feature branch for PR #142). The failure first reported a missing `cryptography` import; installing that dependency alone would not supply the missing validator module.
+- [PR #146](https://github.com/Prakash-codeMaker/llm-safety-evaluator/pull/146) now removes only that orphan test file from `main`, preserving the full test suite with the feature implementation. Secret scan has passed; CodeQL and the Python test matrix are still running as of this evidence snapshot. Do not describe the default branch as CI-clean until those checks complete and the correction is merged.
+- Repository metadata at this check showed 0 stars and 2 forks. This is evidence of early ecosystem reach, not adoption. No independent end-user pilot or stable tagged release is claimed.
+
 ## 5. Why this matters to the Indian FOSS ecosystem
 
 GHOSTCAP is an Indian-origin, openly licensed developer tool aimed at a growing software-engineering problem: how to test claims made by AI agents that interact with real systems. The public value is not another general chatbot or model wrapper. It is a reusable, inspectable set of contracts, reference adapters, fixtures and tests that other developers can run, fork and improve.
