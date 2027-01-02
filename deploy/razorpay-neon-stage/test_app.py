@@ -5,6 +5,7 @@ import json
 import pytest
 
 import app as receiver
+import webhook_proxy as public_proxy
 from fastapi.testclient import TestClient
 
 
@@ -125,6 +126,84 @@ def setup_client(monkeypatch):
     monkeypatch.setattr(receiver, "_ensure_schema", lambda: None)
     monkeypatch.setattr(receiver, "_db_connect", lambda: FakeConnection(db))
     return TestClient(receiver.app), db
+
+
+def test_neutral_public_proxy_forwards_raw_body_and_only_signature_headers(monkeypatch):
+    captured = {}
+
+    def fake_forward(body, signature, event_id):
+        captured["body"] = body
+        captured["signature"] = signature
+        captured["event_id"] = event_id
+        return 200, "application/json; charset=utf-8", b'{"status":"recorded"}'
+
+    monkeypatch.setattr(public_proxy, "_forward_to_receiver", fake_forward)
+    body = b'{"event":"payment.captured","payload":{}}'
+    with TestClient(public_proxy.app) as client:
+        response = client.post(
+            "/hooks/incoming",
+            content=body,
+            headers={
+                "content-type": "application/json",
+                "x-razorpay-signature": "signed-test-value",
+                "x-razorpay-event-id": "evt_proxy_test",
+                "authorization": "must-not-be-forwarded",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "recorded"}
+    assert captured == {
+        "body": body,
+        "signature": "signed-test-value",
+        "event_id": "evt_proxy_test",
+    }
+
+
+def test_neutral_public_proxy_rejects_oversized_body_before_forwarding(monkeypatch):
+    called = {"value": False}
+
+    def fake_forward(*args):
+        called["value"] = True
+        return 200, "application/json", b"{}"
+
+    monkeypatch.setattr(public_proxy, "_forward_to_receiver", fake_forward)
+    with TestClient(public_proxy.app) as client:
+        response = client.post(
+            "/hooks/incoming",
+            content=b"x" * (public_proxy.MAX_BODY_BYTES + 1),
+            headers={
+                "x-razorpay-signature": "signature",
+                "x-razorpay-event-id": "evt_oversized_proxy",
+            },
+        )
+    assert response.status_code == 413
+    assert called["value"] is False
+
+
+def test_neutral_public_proxy_returns_retryable_status_when_backend_unavailable(monkeypatch):
+    monkeypatch.setattr(
+        public_proxy,
+        "_forward_to_receiver",
+        lambda *args: (503, "application/json", b'{"error":"upstream_unavailable"}'),
+    )
+    with TestClient(public_proxy.app) as client:
+        response = client.post(
+            "/hooks/incoming",
+            content=b"{}",
+            headers={
+                "x-razorpay-signature": "signature",
+                "x-razorpay-event-id": "evt_retry_proxy",
+            },
+        )
+    assert response.status_code == 503
+    assert response.json()["error"] == "upstream_unavailable"
+
+
+def test_neutral_public_proxy_has_no_arbitrary_target_configuration():
+    assert public_proxy.UPSTREAM_URL == (
+        "https://ghostcap-razorpay-neon-stage.onrender.com/webhooks/razorpay"
+    )
 
 
 def test_health_distinguishes_server_secret_from_dashboard_registration(monkeypatch):
