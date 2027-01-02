@@ -257,3 +257,116 @@ or initiate refunds.
 reviewed integration with GHOSTCAP's authoritative order/outbox service,
 tenant/order/payment/amount/currency/receipt binding, atomic finalization
 safeguards and operational monitoring.
+
+
+## Reliability assessment and next free-tier route (reviewed 2027-01-02)
+
+### Finding: the current Render Free webhook path is staging-only
+
+Render documents that a Free web service spins down after 15 minutes without inbound
+traffic and typically needs about one minute to start again. Razorpay's webhook
+delivery contract expects a 2xx response within five seconds; timeouts and other
+non-2xx responses count as failed deliveries and are retried at progressive
+intervals. The current relay also gives its Render receiver only 3.25 seconds
+to answer. Therefore, a cold receiver can cause a relay 503 even when the
+receiver is otherwise healthy. The retry mechanism is a recovery path, not a
+substitute for dependable five-second acknowledgement.
+
+Do not label the two Render Free services production-ready. Keep them for
+staging and controlled verification only. Do not add periodic "keep-alive"
+pings as a production fix: they do not remove platform quotas, deployment
+interruptions, or the need to prove durable receipt.
+
+References:
+- Render Free instance limits: https://render.com/docs/free
+- Razorpay webhook delivery and retry behaviour: https://razorpay.com/docs/webhooks
+- Razorpay Technology Partner webhook response window: https://razorpay.com/docs/partners/technology-partners/onboard-businesses/integrate-oauth/subscribe-to-webhooks
+
+### Recommended alternative: edge-acknowledged durable inbox
+
+The best free-tier candidate to evaluate next is a Cloudflare Worker with a
+Cloudflare D1 inbox, with Neon synchronization performed asynchronously:
+
+1. The Worker receives the original request and verifies HMAC-SHA256 against
+   the unchanged raw body before parsing it.
+2. It extracts only the allowlisted payment/refund fields and the provider
+   event ID, computes a body digest, and inserts the event into D1 using a
+   unique event-ID constraint.
+3. It returns 2xx only after the D1 transaction commits. A duplicate with the
+   same digest is acknowledged idempotently; a conflicting event ID/digest is
+   durably recorded for investigation and is never applied as a financial action.
+4. A scheduled drain retries delivery of committed inbox rows to Neon through
+   Neon's supported `@neondatabase/serverless` HTTP driver. Each row carries
+   the same event ID so the Neon write is idempotent. A sync failure leaves the
+   D1 row pending; it must not change the already-acknowledged event into a
+   lost event.
+5. The existing Neon observer remains evidence storage only. Refund finalization
+   and order/outbox mutation remain disabled until authoritative GHOSTCAP
+   binding and atomic reconciliation are separately implemented and reviewed.
+
+Why this is a better candidate:
+- Cloudflare Workers automatically scale across its network and use isolates
+  designed for fast startup, instead of relying on a Render Free container
+  that intentionally sleeps while idle.
+- The Workers Free plan currently lists 100,000 requests/day and 10 ms CPU per
+  HTTP request. D1 Free currently lists 100,000 rows written/day, 5 million
+  rows read/day and 5 GB total storage. These are quotas, not an uptime SLA;
+  traffic and storage must be monitored and the code must fail closed when
+  it cannot durably write an event.
+- Neon's official serverless driver supports Cloudflare Workers over HTTP,
+  so the edge worker can sync to the existing Postgres observer without
+  opening a long-lived TCP pool.
+
+This route has **not** been implemented or deployed yet. It requires a
+Cloudflare account, a D1 database, Worker deployment and protected Worker
+secrets. Before using it, add tests for raw-body signature verification,
+concurrent duplicate delivery, conflicting event IDs, D1 write failure,
+Neon outage/retry, and the five-second acknowledgement budget.
+
+References:
+- Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits/
+- Cloudflare D1 free-tier quotas: https://developers.cloudflare.com/d1/platform/pricing/
+- Cloudflare Workers isolate architecture: https://developers.cloudflare.com/learning-paths/workers/concepts/workers-concepts/
+- Neon serverless driver and Workers support: https://neon.com/docs/serverless/serverless-driver
+
+### Provider-side boundary: no zero-authorisation shortcut exists
+
+Changing the hosting provider does not register a webhook inside the merchant's
+Razorpay account. Razorpay's standard documentation directs merchants to
+configure payment webhooks from the Dashboard; the callback URL used by Checkout
+is explicitly not a substitute for server-to-server webhooks. OAuth requires
+Technology Partner onboarding and merchant consent. API polling requires
+merchant API credentials. Historical CSV import requires an authorised report
+export. Each method still needs an authorised merchant-side action.
+
+For an ongoing feed, the simplest supported path remains a Dashboard webhook
+subscription pointing to the final receiver, with a fresh unique webhook
+secret configured on both sides. The initial historical backfill remains a
+separate CSV export or authorised API/OAuth read. No implementation should
+claim a real merchant connection until a genuine signed event is persisted
+and independently counted.
+
+References:
+- Razorpay webhook setup and webhook-versus-callback distinction: https://razorpay.com/docs/webhooks
+- Razorpay Dashboard webhook setup: https://axisbank-docs.razorpay.com/webhooks/setup-edit-payments
+- Razorpay read-only OAuth webhook configuration: https://razorpay.com/docs/partners/technology-partners/onboard-businesses/integrate-oauth/subscribe-to-webhooks
+
+### Activation acceptance criteria
+
+The integration is not connected until all of the following are independently
+verified:
+
+- The merchant-side webhook exists in the correct mode (Test or Live) and has
+  the intended event subscriptions.
+- The configured webhook secret matches the receiver secret; the previously
+  exposed test secret must not be reused.
+- A genuine Razorpay delivery passes signature verification and creates one
+  durable event row.
+- A replay of that event is acknowledged without a second observation.
+- The health view reports a non-zero event count and the database row can be
+  read back by event ID.
+- A historical backfill, when required, is separately labelled by source and
+  reconciled to authoritative GHOSTCAP order/outbox records.
+
+Until those checks pass, keep all financial mutations disabled and describe
+this component as a staging observer only.
