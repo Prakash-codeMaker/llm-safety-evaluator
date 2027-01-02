@@ -249,17 +249,122 @@ def test_read_only_api_polling_is_opt_in_and_requires_test_credentials(monkeypat
 
 
 
-def test_csv_import_page_is_no_store_and_has_no_external_assets(monkeypatch):
+def test_csv_import_page_is_no_store_and_uses_native_browser_form(monkeypatch):
     client, _ = setup_client(monkeypatch)
     response = client.get("/imports/razorpay")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store, max-age=0"
     assert "one-time import code" in response.text
-    assert "payments_csv" in response.text
-    assert 'onclick="window.importRazorpayReports(event)"' in response.text
-    assert "FileReader" in response.text
-    assert "Upload failed:" in response.text
-    assert "https://" not in response.text
+    assert 'method="post"' in response.text
+    assert 'enctype="multipart/form-data"' in response.text
+    assert 'name="payments_csv"' in response.text
+    assert 'name="refunds_csv"' in response.text
+    assert '<button type="submit">Import reports securely</button>' in response.text
+    assert "<script" not in response.text
+    assert "onclick=" not in response.text
+
+
+class FakeCsvDatabase:
+    def __init__(self, token):
+        self.token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        self.used = False
+        self.observations = []
+        self.batches = []
+
+
+class FakeCsvCursor:
+    def __init__(self, db):
+        self.db = db
+        self.row = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, statement, params=None):
+        sql = " ".join(statement.split())
+        if sql.startswith("SELECT token_sha256"):
+            self.row = (self.db.token_digest, "used" if self.db.used else None)
+        elif sql.startswith("INSERT INTO ghostcap_razorpay_api_observations"):
+            self.db.observations.append(params)
+        elif sql.startswith("INSERT INTO ghostcap_razorpay_csv_import_batches"):
+            self.db.batches.append(params)
+        elif sql.startswith("UPDATE ghostcap_razorpay_csv_import_state"):
+            self.db.used = True
+        else:
+            raise AssertionError(f"Unexpected CSV import SQL statement: {sql}")
+
+    def fetchone(self):
+        return self.row
+
+
+class FakeCsvConnection:
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def cursor(self):
+        return FakeCsvCursor(self.db)
+
+
+def test_native_multipart_form_imports_reports_without_javascript(monkeypatch):
+    token = "one-time-test-token"
+    db = FakeCsvDatabase(token)
+    monkeypatch.setattr(receiver, "CSV_IMPORT_TOKEN", token)
+    monkeypatch.setattr(receiver, "CSV_IMPORT_EXPIRES_EPOCH", 0)
+    monkeypatch.setattr(receiver, "_db_connect", lambda: FakeCsvConnection(db))
+    client = TestClient(receiver.app)
+
+    payments_csv = (
+        "Payment ID,Status,Amount,Currency,Created At,Amount Refunded,Refund Status,Customer Email\\n"
+        "pay_test_001,captured,12000,INR,2027-01-02 10:00:00,0,,private@example.invalid\\n"
+    )
+    refunds_csv = (
+        "Refund ID,Payment ID,Receipt,Amount,Currency,Created At,Status,Notes\\n"
+        "rfnd_test_001,pay_test_001,ghostcap-receipt-01,3000,INR,2027-01-02 10:01:00,processed,private note\\n"
+    )
+    response = client.post(
+        "/imports/razorpay-report",
+        data={"token": token},
+        files=[
+            ("payments_csv", ("payments.csv", payments_csv.encode(), "text/csv")),
+            ("refunds_csv", ("refunds.csv", refunds_csv.encode(), "text/csv")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert "Import completed successfully" in response.text
+    assert "Payments imported: 1" in response.text
+    assert "Refunds imported: 1" in response.text
+    assert db.used is True
+    assert len(db.observations) == 2
+    assert all(params[-1] == "dashboard_csv" for params in db.observations)
+    assert len(db.batches) == 1
+    assert "private@example.invalid" not in repr(db.observations)
+    assert "private note" not in repr(db.observations)
+
+
+def test_native_multipart_form_rejects_wrong_code_before_database_access(monkeypatch):
+    monkeypatch.setattr(receiver, "CSV_IMPORT_TOKEN", "expected-token")
+    def forbidden_database():
+        raise AssertionError("invalid import code must not access the database")
+    monkeypatch.setattr(receiver, "_db_connect", forbidden_database)
+    client = TestClient(receiver.app)
+
+    response = client.post(
+        "/imports/razorpay-report",
+        data={"token": "wrong-token"},
+        files={"payments_csv": ("payments.csv", b"not-read-before-auth", "text/csv")},
+    )
+    assert response.status_code == 401
+    assert "Import code was not accepted" in response.text
 
 
 def test_csv_import_requires_authorization_before_database_access(monkeypatch):
