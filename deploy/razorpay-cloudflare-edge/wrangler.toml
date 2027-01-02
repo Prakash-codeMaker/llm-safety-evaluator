@@ -1,0 +1,15 @@
+name = "ghostcap-razorpay-edge"
+main = "src/index.js"
+compatibility_date = "2027-01-02"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ghostcap-razorpay-edge"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/1 * * * *"]
