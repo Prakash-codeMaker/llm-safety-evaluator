@@ -33,84 +33,84 @@ jobs:
         run: python -m pip install -r requirements-test.txt
       - name: Run receiver tests
         run: python -m pytest -q
-live-staging-contract:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Verify live receiver and reject unauthenticated probes
-        run: |
-          python - <<'PY'
-          import json
-          import time
-          import urllib.error
-          import urllib.request
+  live-staging-contract:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - uses: actions/setup-python@v5
+          with:
+            python-version: "3.12"
+        - name: Verify live receiver and reject unauthenticated probes
+          run: |
+            python - <<'PY'
+            import json
+            import time
+            import urllib.error
+            import urllib.request
 
-          base = "https://ghostcap-razorpay-neon-stage.onrender.com"
+            base = "https://ghostcap-razorpay-neon-stage.onrender.com"
 
-          def request(path, *, method="GET", body=None, headers=None):
-              req = urllib.request.Request(
-                  base + path,
-                  data=body,
-                  headers=headers or {},
-                  method=method,
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=20) as response:
-                      return response.status, response.read()
-              except urllib.error.HTTPError as exc:
-                  return exc.code, exc.read()
+            def request(path, *, method="GET", body=None, headers=None):
+                req = urllib.request.Request(
+                    base + path,
+                    data=body,
+                    headers=headers or {},
+                    method=method,
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=20) as response:
+                        return response.status, response.read()
+                except urllib.error.HTTPError as exc:
+                    return exc.code, exc.read()
 
-          last_error = None
-          for attempt in range(5):
-              try:
-                  status, raw = request("/healthz")
-                  if status != 200:
-                      raise RuntimeError(f"health HTTP {status}")
-                  before = json.loads(raw)
-                  break
-              except Exception as exc:
-                  last_error = exc
-                  if attempt == 4:
-                      raise
-                  time.sleep(5)
+            last_error = None
+            for attempt in range(5):
+                try:
+                    status, raw = request("/healthz")
+                    if status != 200:
+                        raise RuntimeError(f"health HTTP {status}")
+                    before = json.loads(raw)
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    if attempt == 4:
+                        raise
+                    time.sleep(5)
 
-          assert before.get("status") == "ok", before
-          assert before.get("database") == "reachable", before
-          assert before.get("razorpay_webhook_secret_set") is True, before
-          assert before.get("financial_mutations_enabled") is False, before
-          assert isinstance(before.get("webhook_event_count"), int), before
+            assert before.get("status") == "ok", before
+            assert before.get("database") == "reachable", before
+            assert before.get("razorpay_webhook_secret_set") is True, before
+            assert before.get("financial_mutations_enabled") is False, before
+            assert isinstance(before.get("webhook_event_count"), int), before
 
-          body = b'{"event":"payment.captured"}'
-          status, _ = request(
-              "/webhooks/razorpay",
-              method="POST",
-              body=body,
-              headers={
-                  "Content-Type": "application/json",
-                  "X-Razorpay-Event-Id": "evt_ghostcap_ci_invalid_signature",
-                  "X-Razorpay-Signature": "0" * 64,
-              },
-          )
-          assert status == 401, f"invalid signature must be rejected; got HTTP {status}"
+            body = b'{"event":"payment.captured"}'
+            status, _ = request(
+                "/webhooks/razorpay",
+                method="POST",
+                body=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Razorpay-Event-Id": "evt_ghostcap_ci_invalid_signature",
+                    "X-Razorpay-Signature": "0" * 64,
+                },
+            )
+            assert status == 401, f"invalid signature must be rejected; got HTTP {status}"
 
-          status, _ = request(
-              "/internal/ingest-edge-event",
-              method="POST",
-              body=b"{}",
-              headers={"Content-Type": "application/json"},
-          )
-          assert status == 401, f"private ingestion must reject unauthenticated requests; got HTTP {status}"
+            status, _ = request(
+                "/internal/ingest-edge-event",
+                method="POST",
+                body=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            assert status == 401, f"private ingestion must reject unauthenticated requests; got HTTP {status}"
 
-          status, raw = request("/healthz")
-          assert status == 200, f"health after probes returned HTTP {status}"
-          after = json.loads(raw)
-          assert after.get("webhook_event_count") == before.get("webhook_event_count"), {
-              "before": before.get("webhook_event_count"),
-              "after": after.get("webhook_event_count"),
-          }
-          assert after.get("financial_mutations_enabled") is False, after
-          print("Live staging health and authentication-boundary checks passed.")
-          PY
+            status, raw = request("/healthz")
+            assert status == 200, f"health after probes returned HTTP {status}"
+            after = json.loads(raw)
+            assert after.get("webhook_event_count") == before.get("webhook_event_count"), {
+                "before": before.get("webhook_event_count"),
+                "after": after.get("webhook_event_count"),
+            }
+            assert after.get("financial_mutations_enabled") is False, after
+            print("Live staging health and authentication-boundary checks passed.")
+            PY
