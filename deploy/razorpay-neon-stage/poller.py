@@ -273,7 +273,7 @@ def normalize_refund(item: dict[str, Any]) -> Observation:
 
 
 def _upsert_observation(cursor: Any, observation: Observation, *, source: str = "api") -> None:
-    if source not in ("api", "oauth", "dashboard_csv"):
+    if source not in ("api", "oauth", "webhook", "dashboard_csv"):
         raise ValueError("invalid observation source")
     cursor.execute(
         """
@@ -298,6 +298,9 @@ def _upsert_observation(cursor: Any, observation: Observation, *, source: str = 
         WHERE EXCLUDED.source = 'api'
            OR (EXCLUDED.source = 'oauth'
                AND ghostcap_razorpay_api_observations.source <> 'api')
+           OR (EXCLUDED.source = 'webhook'
+               AND ghostcap_razorpay_api_observations.source
+                   NOT IN ('api', 'oauth'))
         """,
         (
             observation.entity_type,
