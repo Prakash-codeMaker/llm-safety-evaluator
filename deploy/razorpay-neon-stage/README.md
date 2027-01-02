@@ -7,8 +7,10 @@ activity without dispatching payments or refunds:
    explicit `read_only` scope; API key secrets are not required.
 2. **Dashboard CSV import:** import official Payments and Refunds report
    exports; this does not require API keys or webhook registration.
-3. **Read-only Test Mode API polling:** optional authenticated GET-only API
-   polling and pending-refund refresh.
+3. **Read-only merchant API polling:** optional authenticated GET-only API
+   polling in explicitly selected Test or Live Mode, including backfill and
+   pending-refund refresh. No Technology Partner OAuth approval is required
+   for this standard merchant API route.
 4. **Signed webhook inbox:** optional provider push notifications.
 
 The service uses a dedicated Neon PostgreSQL database. It is **not** connected
@@ -26,8 +28,12 @@ finalizer.
 - Raw CSV files are not stored.
 - CSV-derived observations are marked `dashboard_csv`; API-derived
   observations are marked `api`.
-- The API poller accepts only Test Mode API key IDs beginning with
-  `rzp_test_`. Its HTTP client exposes GET only.
+- The API poller requires an explicit `RAZORPAY_API_KEY_MODE` selection
+  (`test` by default or `live`) and validates the matching key-ID prefix.
+  Its HTTP client exposes GET only. Razorpay Basic Auth keys themselves are
+  merchant credentials, not provider-issued read-only tokens; protect the
+  secret as a high-privilege credential even though this service only sends
+  GET requests.
 - Neither the CSV importer nor the API poller creates refunds, captures
   payments, changes GHOSTCAP orders, or finalizes an order/outbox record.
 - The webhook receiver verifies raw-body HMAC-SHA256 and quarantines refunds
@@ -60,8 +66,13 @@ Optional one-time CSV import variables:
 
 Optional API polling variables:
 
-- `RAZORPAY_API_KEY_ID`: Test Mode key ID; must start with `rzp_test_`.
-- `RAZORPAY_API_KEY_SECRET`: matching Test Mode API secret.
+- `RAZORPAY_API_KEY_ID`: merchant key ID. Must start with `rzp_test_`
+  when mode is `test`, or `rzp_live_` when mode is `live`.
+- `RAZORPAY_API_KEY_SECRET`: matching merchant API secret. Store it only
+  as a protected Render environment variable; never put it in source control
+  or chat.
+- `RAZORPAY_API_KEY_MODE`: `test` (default) or `live`. Live mode must be
+  selected explicitly; a key/mode mismatch keeps polling blocked.
 - `RAZORPAY_API_POLL_INTERVAL_SECONDS`: defaults to `300` (five minutes);
   allowed range 30–3600 seconds.
 - `RAZORPAY_API_LOOKBACK_DAYS`: defaults to `30`; allowed range 1–90.
@@ -157,7 +168,12 @@ When valid Test Mode credentials are present, the service:
 5. Advances the cursor only after every page and refresh succeeds.
 
 Without credentials, the service remains healthy and reports
-`blocked_missing_api_credentials`. It refuses live-mode keys.
+`blocked_missing_api_credentials`. It accepts Live Mode keys only when
+`RAZORPAY_API_KEY_MODE=live` is explicitly configured. The poller still
+sends only GET requests and records only minimised payment/refund fields.
+Generating an API key requires access to the merchant's Razorpay Dashboard.
+For a Live Mode key, Razorpay may require the account's website details to be
+completed first.
 
 ## Storage and health
 
