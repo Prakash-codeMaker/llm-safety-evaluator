@@ -261,6 +261,8 @@ def _upsert_observation(cursor: Any, observation: Observation, *, source: str = 
             payload_sha256 = EXCLUDED.payload_sha256,
             source = EXCLUDED.source,
             last_seen_at = now()
+        WHERE ghostcap_razorpay_api_observations.source <> 'api'
+           OR EXCLUDED.source = 'api'
         """,
         (
             observation.entity_type,
