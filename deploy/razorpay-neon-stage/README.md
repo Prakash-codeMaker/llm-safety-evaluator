@@ -48,8 +48,8 @@ Required existing environment variables:
 
 Optional polling environment variables:
 
-- `RAZORPAY_API_POLLING_ENABLED`: set to `true` to enable the read-only
-  observer.
+- Polling starts automatically when the two valid Test Mode API credentials
+  are present. Set `RAZORPAY_API_POLLING_DISABLED=true` only to opt out.
 - `RAZORPAY_API_KEY_ID`: Test Mode API key ID; must start with `rzp_test_`.
 - `RAZORPAY_API_KEY_SECRET`: matching Test Mode API secret. Store only in
   Render's protected Environment page; never commit it or paste it into chat.
@@ -60,10 +60,11 @@ Optional polling environment variables:
   records per page.
 - `RAZORPAY_API_MAX_PENDING_REFRESH_PER_RUN`: defaults to `100`.
 
-When polling is enabled without credentials, the service remains healthy but
-reports `blocked_missing_api_credentials`. It also refuses a key ID that is
-not Test Mode. Once valid Test Mode credentials are added in Render and the
-service restarts, polling starts automatically.
+Without API credentials, the service remains healthy but reports
+`blocked_missing_api_credentials`. It also refuses a key ID that is not Test
+Mode. Once valid Test Mode credentials are added in Render and the service
+restarts, polling starts automatically. Set `RAZORPAY_API_POLLING_DISABLED=true`
+to keep it off even when credentials are present.
 
 ## Polling algorithm
 
