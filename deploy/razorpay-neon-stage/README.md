@@ -83,7 +83,7 @@ the Refunds report for the same period, and download them in CSV format. Then:
 1. Open `https://<your-render-host>/imports/razorpay`.
 2. Enter the one-time import code supplied by the operator.
 3. Choose the Payments CSV and Refunds CSV (one file is also accepted).
-4. Submit once. The page reports the import batch ID and row counts.
+4. Submit the standard browser form. No JavaScript or API key is needed; the server reads the multipart upload and returns an import result page.
 
 Limits: each report is at most 5 MB; the combined upload body is at most 10 MB;
 each report is limited to 50,000 rows. The one-time code is consumed only if
