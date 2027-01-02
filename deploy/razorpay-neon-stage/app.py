@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-import secrets
+import time
 import uuid
 from typing import Any
 
@@ -209,7 +209,7 @@ async def _run_read_only_api_poller(key_id: str, key_secret: str) -> None:
 def _ensure_csv_import_token_state() -> None:
     if not CSV_IMPORT_TOKEN:
         return
-    if CSV_IMPORT_EXPIRES_EPOCH and int(__import__("time").time()) > CSV_IMPORT_EXPIRES_EPOCH:
+    if CSV_IMPORT_EXPIRES_EPOCH and int(time.time()) > CSV_IMPORT_EXPIRES_EPOCH:
         return
     token_digest = hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest()
     with _db_connect() as conn:
