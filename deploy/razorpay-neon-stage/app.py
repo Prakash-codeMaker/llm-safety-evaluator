@@ -21,6 +21,7 @@ from poller import (
     _upsert_observation,
     normalize_payment,
     normalize_refund,
+    RazorpayResponseError,
     run_poll_once,
 )
 from oauth_extension import install_oauth_extension
@@ -751,7 +752,7 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
         else:
             outcome = "IGNORED"
             reason_code = "unsupported_event_type"
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, RazorpayResponseError) as exc:
         # Never return provider payload fragments or customer data.
         reason = str(exc)
         if reason not in {
