@@ -244,3 +244,28 @@ def test_read_only_api_polling_is_opt_in_and_requires_test_credentials(monkeypat
 
     monkeypatch.setenv("RAZORPAY_API_POLLING_DISABLED", "true")
     assert receiver._polling_configuration() == ("disabled", "", "")
+
+
+
+def test_csv_import_page_is_no_store_and_has_no_external_assets():
+    client, _ = setup_client(__import__("pytest").MonkeyPatch())
+    response = client.get("/imports/razorpay")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store, max-age=0"
+    assert "one-time import code" in response.text
+    assert "payments_csv" in response.text
+    assert "https://" not in response.text
+
+
+def test_csv_import_requires_authorization_before_database_access(monkeypatch):
+    monkeypatch.setattr(receiver, "CSV_IMPORT_TOKEN", "one-time-test-token")
+    def forbidden_database():
+        raise AssertionError("unauthorized upload must not access the database")
+    monkeypatch.setattr(receiver, "_db_connect", forbidden_database)
+    client = TestClient(receiver.app)
+    response = client.post(
+        "/imports/razorpay-report",
+        json={"payments_csv": None, "refunds_csv": None},
+    )
+    assert response.status_code == 401
+    assert response.json()["error"] == "unauthorized"
