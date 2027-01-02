@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from poller import Observation, _upsert_observation
 
-EVENT_ID_RE = re.compile(r"^[\\x21-\\x7e]{1,128}$")
+EVENT_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
 HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 STATUS_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 
