@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import html
 import hmac
 import json
 import logging
@@ -12,6 +13,7 @@ from typing import Any
 import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from starlette.datastructures import UploadFile
 
 from csv_import import CsvReportError, persist_csv_reports
 from poller import RazorpayReadOnlyClient, run_poll_once
@@ -270,12 +272,49 @@ def root() -> dict[str, Any]:
     }
 
 
+def _csv_import_html_response(
+    title: str,
+    message: str,
+    *,
+    status_code: int = 200,
+    details: str = "",
+) -> HTMLResponse:
+    content = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>GHOSTCAP — {html.escape(title)}</title>
+<style>
+body{{font:16px system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 18px;line-height:1.5;color:#17202a}}
+main{{border:1px solid #d8dee4;border-radius:14px;padding:24px}}
+.result{{white-space:pre-wrap;border:1px solid #d8dee4;border-radius:10px;padding:14px;margin:18px 0}}
+a{{color:#164e9b}}
+</style>
+</head>
+<body><main>
+<h1>{html.escape(title)}</h1>
+<div class="result">{html.escape(message)}{html.escape(details)}</div>
+<p><a href="/imports/razorpay">Return to secure report import</a></p>
+<p><small>Imports are read-only. GHOSTCAP does not create refunds or change order balances.</small></p>
+</main></body></html>"""
+    response = HTMLResponse(content, status_code=status_code)
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 CSV_IMPORT_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
 <title>GHOSTCAP — Razorpay report import</title>
 <style>
 body{font:16px system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 18px;line-height:1.5;color:#17202a}
@@ -283,107 +322,23 @@ main{border:1px solid #d8dee4;border-radius:14px;padding:24px}
 label{display:block;font-weight:600;margin:18px 0 6px}
 input,button{font:inherit;padding:10px;border:1px solid #b8c2cc;border-radius:8px;max-width:100%}
 button{margin-top:20px;background:#17202a;color:white;cursor:pointer;padding:12px 18px}
-button:disabled{opacity:.65;cursor:wait}
 small{color:#536171}
-#result{white-space:pre-wrap;margin-top:18px;min-height:1.5em}
 </style>
 </head>
 <body><main>
 <h1>Razorpay report import</h1>
-<p>Upload the Payments and/or Refunds CSV report downloaded from your Razorpay Dashboard. Imports are one-time, read-only and do not trigger refunds or update order balances.</p>
+<p>This is a standard browser form. Select the Payments and/or Refunds CSV report downloaded from your Razorpay Dashboard, enter the one-time import code, and submit.</p>
+<form method="post" action="/imports/razorpay-report" enctype="multipart/form-data" accept-charset="UTF-8">
 <label for="token">One-time import code</label>
-<input id="token" type="password" autocomplete="off" spellcheck="false" style="width:100%">
-<label for="payments">Payments report (.csv)</label>
-<input id="payments" type="file" accept=".csv,text/csv">
-<label for="refunds">Refunds report (.csv)</label>
-<input id="refunds" type="file" accept=".csv,text/csv">
-<p><small>Customer email, phone, notes and payment instrument details are discarded. Raw CSV files are not stored.</small></p>
-<button id="submit" type="button" onclick="window.importRazorpayReports(event)">Import reports securely</button>
-<div id="result" role="status" aria-live="polite">Select at least one report and enter your one-time code, then press Import.</div>
-</main>
-<script>
-"use strict";
-window.importRazorpayReports = async function(event) {
-  if (event) event.preventDefault();
-  const button = document.getElementById("submit");
-  const tokenInput = document.getElementById("token");
-  const paymentsInput = document.getElementById("payments");
-  const refundsInput = document.getElementById("refunds");
-  const result = document.getElementById("result");
-  const token = tokenInput.value.trim();
-  const paymentFile = paymentsInput.files && paymentsInput.files[0];
-  const refundFile = refundsInput.files && refundsInput.files[0];
-
-  if (!token) { result.textContent = "Please enter the one-time import code."; tokenInput.focus(); return; }
-  if (!paymentFile && !refundFile) { result.textContent = "Please choose the Payments CSV, Refunds CSV, or both."; return; }
-  if ((paymentFile && paymentFile.size > 5000000) || (refundFile && refundFile.size > 5000000)) {
-    result.textContent = "Each CSV must be 5 MB or smaller."; return;
-  }
-  const readFile = function(file) {
-    return new Promise(function(resolve, reject) {
-      const reader = new FileReader();
-      reader.onload = function() { resolve(String(reader.result || "")); };
-      reader.onerror = function() { reject(new Error("The selected CSV could not be read by this browser.")); };
-      reader.readAsText(file);
-    });
-  };
-
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  result.textContent = "Reading the selected CSV file(s)…";
-  try {
-    const payload = {
-      payments_csv: paymentFile ? await readFile(paymentFile) : null,
-      refunds_csv: refundFile ? await readFile(refundFile) : null
-    };
-    result.textContent = "Uploading securely…";
-    const response = await fetch("/imports/razorpay-report", {
-      method: "POST",
-      headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-      body: JSON.stringify(payload),
-      cache: "no-store"
-    });
-    const responseText = await response.text();
-    let data = {};
-    try { data = JSON.parse(responseText); }
-    catch (_) { throw new Error("The server returned an unreadable response (HTTP " + response.status + "). Please retry once the service is healthy."); }
-
-    if (!response.ok) {
-      const messages = {
-        unauthorized: "The import code was not accepted. Check the code and try again.",
-        csv_import_code_invalid: "The import code has expired or been replaced. Ask for a fresh code.",
-        csv_import_code_already_used: "This one-time code has already been used. A new code is needed.",
-        csv_import_code_expired: "The import code has expired. A new code is needed.",
-        csv_import_not_configured: "Secure import is temporarily unavailable. Please contact the operator.",
-        upload_too_large: "The combined upload exceeds the 10 MB limit.",
-        invalid_payments_report: "The Payments file could not be read as CSV.",
-        invalid_refunds_report: "The Refunds file could not be read as CSV.",
-        csv_payment_report_has_no_rows: "The Payments CSV has a header but no transaction rows. Download the actual report, not the blank template.",
-        csv_refund_report_has_no_rows: "The Refunds CSV has a header but no transaction rows. Download the actual report, not the blank template.",
-        csv_report_empty_or_too_large: "A report is empty or exceeds the 5 MB limit."
-      };
-      const errorCode = data.error || "request_failed";
-      result.textContent = (messages[errorCode] || ("Import not completed: " + errorCode)) + " (HTTP " + response.status + ")";
-      return;
-    }
-
-    result.textContent = "Import completed successfully.\nBatch: " + data.batch_id +
-      "\nPayments imported: " + data.payments_imported +
-      "\nRefunds imported: " + data.refunds_imported +
-      "\nThe one-time code has been consumed.";
-    tokenInput.value = "";
-    paymentsInput.value = "";
-    refundsInput.value = "";
-  } catch (error) {
-    result.textContent = "Upload failed: " + (error && error.message ? error.message : "unexpected browser error") +
-      "\nYour code is not consumed unless the server confirms a successful import.";
-  } finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
-  }
-};
-</script>
-</body></html>"""
+<input id="token" name="token" type="password" autocomplete="off" spellcheck="false" required maxlength="256" style="width:100%">
+<label for="payments_csv">Payments report (.csv)</label>
+<input id="payments_csv" name="payments_csv" type="file" accept=".csv,text/csv">
+<label for="refunds_csv">Refunds report (.csv)</label>
+<input id="refunds_csv" name="refunds_csv" type="file" accept=".csv,text/csv">
+<p><small>Each report must be 5 MB or smaller. Customer email, phone, notes and payment instrument details are discarded. Raw CSV files are not stored.</small></p>
+<button type="submit">Import reports securely</button>
+</form>
+</main></body></html>"""
 
 
 @app.get("/imports/razorpay", response_class=HTMLResponse)
@@ -397,38 +352,146 @@ def razorpay_csv_import_page() -> HTMLResponse:
 
 
 @app.post("/imports/razorpay-report")
-async def razorpay_csv_import(request: Request) -> JSONResponse:
+async def razorpay_csv_import(request: Request):
     if not CSV_IMPORT_TOKEN:
+        if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            return _csv_import_html_response(
+                "Import unavailable",
+                "Secure report import is not configured on the server.",
+                status_code=503,
+            )
         return JSONResponse({"error": "csv_import_not_configured"}, status_code=503)
-    if CSV_IMPORT_EXPIRES_EPOCH and int(__import__("time").time()) > CSV_IMPORT_EXPIRES_EPOCH:
+    if CSV_IMPORT_EXPIRES_EPOCH and int(time.time()) > CSV_IMPORT_EXPIRES_EPOCH:
+        if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            return _csv_import_html_response(
+                "Import code expired",
+                "The one-time import code has expired. A new code must be configured.",
+                status_code=410,
+            )
         return JSONResponse({"error": "csv_import_code_expired"}, status_code=410)
 
-    authorization = request.headers.get("authorization", "")
-    supplied_token = authorization[7:] if authorization.startswith("Bearer ") else ""
+    content_type = request.headers.get("content-type", "").lower()
+    html_mode = content_type.startswith("multipart/form-data")
+    payments_csv = None
+    refunds_csv = None
+
+    if html_mode:
+        try:
+            content_length = request.headers.get("content-length", "")
+            if content_length and (not content_length.isdigit() or int(content_length) > MAX_CSV_IMPORT_BODY_BYTES):
+                return _csv_import_html_response(
+                    "Upload too large",
+                    "The combined upload exceeds the 10 MB limit.",
+                    status_code=413,
+                )
+            form = await request.form(max_files=2, max_fields=1, max_part_size=1024)
+        except Exception as exc:
+            logger.warning("razorpay_csv_multipart_parse_failed error_type=%s", type(exc).__name__)
+            return _csv_import_html_response(
+                "Could not read upload",
+                "The browser form could not be read. Reload the page and select the CSV files again.",
+                status_code=400,
+            )
+
+        try:
+            token_values = form.getlist("token")
+            supplied_token = token_values[0].strip() if len(token_values) == 1 and isinstance(token_values[0], str) else ""
+            if not supplied_token or len(supplied_token) > 256:
+                return _csv_import_html_response(
+                    "Import code missing",
+                    "Enter the one-time import code and submit again.",
+                    status_code=401,
+                )
+
+            payment_values = form.getlist("payments_csv")
+            refund_values = form.getlist("refunds_csv")
+            if len(payment_values) > 1 or len(refund_values) > 1:
+                return _csv_import_html_response(
+                    "Invalid file selection",
+                    "Choose no more than one Payments CSV and one Refunds CSV.",
+                    status_code=400,
+                )
+
+            async def read_csv_upload(values: list[Any], label: str) -> str | None:
+                if not values:
+                    return None
+                upload = values[0]
+                if not isinstance(upload, UploadFile):
+                    raise CsvReportError(f"invalid_{label}_report")
+                if upload.size is not None and upload.size > 5_000_000:
+                    raise CsvReportError("csv_report_empty_or_too_large")
+                raw = await upload.read(5_000_001)
+                if len(raw) > 5_000_000:
+                    raise CsvReportError("csv_report_empty_or_too_large")
+                try:
+                    return raw.decode("utf-8-sig")
+                except UnicodeDecodeError as exc:
+                    raise CsvReportError(f"invalid_{label}_report_encoding") from exc
+
+            payments_csv = await read_csv_upload(payment_values, "payments")
+            refunds_csv = await read_csv_upload(refund_values, "refunds")
+            total_size = sum(len(value.encode("utf-8")) for value in (payments_csv, refunds_csv) if value is not None)
+            if total_size > MAX_CSV_IMPORT_BODY_BYTES:
+                return _csv_import_html_response(
+                    "Upload too large",
+                    "The combined report files exceed the 10 MB limit.",
+                    status_code=413,
+                )
+        except CsvReportError as exc:
+            return _csv_import_html_response(
+                "Report could not be read",
+                "Please check that you selected the original Razorpay CSV export, not an empty template.",
+                status_code=400,
+                details=f"\nReason: {exc}",
+            )
+        finally:
+            await form.close()
+    elif content_type.startswith("application/json"):
+        authorization = request.headers.get("authorization", "")
+        supplied_token = authorization[7:] if authorization.startswith("Bearer ") else ""
+        body_buffer = bytearray()
+        async for chunk in request.stream():
+            if len(body_buffer) + len(chunk) > MAX_CSV_IMPORT_BODY_BYTES:
+                return JSONResponse({"error": "upload_too_large"}, status_code=413)
+            body_buffer.extend(chunk)
+        try:
+            payload = json.loads(bytes(body_buffer).decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            return JSONResponse({"error": "invalid_json"}, status_code=400)
+        if type(payload) is not dict or set(payload) != {"payments_csv", "refunds_csv"}:
+            return JSONResponse({"error": "invalid_import_payload"}, status_code=400)
+        payments_csv = payload["payments_csv"]
+        refunds_csv = payload["refunds_csv"]
+        if payments_csv is not None and type(payments_csv) is not str:
+            return JSONResponse({"error": "invalid_payments_report"}, status_code=400)
+        if refunds_csv is not None and type(refunds_csv) is not str:
+            return JSONResponse({"error": "invalid_refunds_report"}, status_code=400)
+    else:
+        return JSONResponse({"error": "unsupported_content_type"}, status_code=415)
+
+    if not html_mode:
+        authorization = request.headers.get("authorization", "")
+        supplied_token = authorization[7:] if authorization.startswith("Bearer ") else ""
     if not supplied_token or not hmac.compare_digest(
         hashlib.sha256(supplied_token.encode("utf-8")).hexdigest(),
         hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest(),
     ):
+        if html_mode:
+            return _csv_import_html_response(
+                "Import code not accepted",
+                "The one-time import code was not accepted. Check it and submit again.",
+                status_code=401,
+            )
         return JSONResponse({"error": "unauthorized"}, status_code=401)
 
-    body_buffer = bytearray()
-    async for chunk in request.stream():
-        if len(body_buffer) + len(chunk) > MAX_CSV_IMPORT_BODY_BYTES:
-            return JSONResponse({"error": "upload_too_large"}, status_code=413)
-        body_buffer.extend(chunk)
-    try:
-        payload = json.loads(bytes(body_buffer).decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return JSONResponse({"error": "invalid_json"}, status_code=400)
-    if type(payload) is not dict or set(payload) != {"payments_csv", "refunds_csv"}:
-        return JSONResponse({"error": "invalid_import_payload"}, status_code=400)
-
-    payments_csv = payload["payments_csv"]
-    refunds_csv = payload["refunds_csv"]
-    if payments_csv is not None and type(payments_csv) is not str:
-        return JSONResponse({"error": "invalid_payments_report"}, status_code=400)
-    if refunds_csv is not None and type(refunds_csv) is not str:
-        return JSONResponse({"error": "invalid_refunds_report"}, status_code=400)
+    if payments_csv is None and refunds_csv is None:
+        if html_mode:
+            return _csv_import_html_response(
+                "No report selected",
+                "Choose the Payments CSV, the Refunds CSV, or both, then submit again.",
+                status_code=400,
+            )
+        return JSONResponse({"error": "at_least_one_report_required"}, status_code=400)
 
     batch_id = uuid.uuid4().hex
     token_digest = hashlib.sha256(CSV_IMPORT_TOKEN.encode("utf-8")).hexdigest()
@@ -445,8 +508,20 @@ async def razorpay_csv_import(request: Request) -> JSONResponse:
                 )
                 state = cur.fetchone()
                 if not state or not hmac.compare_digest(state[0].strip(), token_digest):
+                    if html_mode:
+                        return _csv_import_html_response(
+                            "Import code is no longer valid",
+                            "The configured code has changed. Request a fresh import code.",
+                            status_code=401,
+                        )
                     return JSONResponse({"error": "csv_import_code_invalid"}, status_code=401)
                 if state[1] is not None:
+                    if html_mode:
+                        return _csv_import_html_response(
+                            "Import code already used",
+                            "This one-time code has already been used successfully. A new code is required for another import.",
+                            status_code=409,
+                        )
                     return JSONResponse({"error": "csv_import_code_already_used"}, status_code=409)
 
                 summary = persist_csv_reports(
@@ -485,6 +560,11 @@ async def razorpay_csv_import(request: Request) -> JSONResponse:
             summary["payments_imported"],
             summary["refunds_imported"],
         )
+        if html_mode:
+            return _csv_import_html_response(
+                "Import completed successfully",
+                f"Batch: {batch_id}\nPayments imported: {summary['payments_imported']}\nRefunds imported: {summary['refunds_imported']}\nThe one-time code has been consumed.",
+            )
         return JSONResponse(
             {
                 "status": "imported",
@@ -495,9 +575,22 @@ async def razorpay_csv_import(request: Request) -> JSONResponse:
             }
         )
     except CsvReportError as exc:
+        if html_mode:
+            return _csv_import_html_response(
+                "Report validation failed",
+                "No records were imported. Download the actual Razorpay report and retry.",
+                status_code=400,
+                details=f"\nReason: {exc}",
+            )
         return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
         logger.warning("razorpay_csv_import_failed error_type=%s", type(exc).__name__)
+        if html_mode:
+            return _csv_import_html_response(
+                "Import service unavailable",
+                "The import could not be committed. No success was recorded. Please retry after checking service health.",
+                status_code=503,
+            )
         return JSONResponse({"error": "csv_import_unavailable"}, status_code=503)
 
 
