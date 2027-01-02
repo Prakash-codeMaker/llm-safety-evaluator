@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - "main"
+      - "feat/ghostcap-razorpay-observer-mainline"
     paths:
       - "deploy/razorpay-cloudflare-edge/**"
       - "deploy/razorpay-neon-stage/**"
