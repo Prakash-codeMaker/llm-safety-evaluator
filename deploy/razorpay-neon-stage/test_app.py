@@ -323,6 +323,27 @@ def test_invalid_supported_event_entity_is_rejected(monkeypatch):
     assert db.observations == []
 
 
+def test_webhook_does_not_expose_provider_exception_text(monkeypatch):
+    client, db = setup_client(monkeypatch)
+
+    def fail_with_private_detail(_entity):
+        raise receiver.RazorpayResponseError("private-provider-fragment")
+
+    monkeypatch.setattr(receiver, "normalize_refund", fail_with_private_detail)
+    body = json.dumps(make_refund_payload(), separators=(",", ":")).encode()
+    response = client.post(
+        "/webhooks/razorpay",
+        content=body,
+        headers=signed_headers(body, "evt_private_exception"),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_webhook_entity"
+    assert "private-provider-fragment" not in response.text
+    assert db.events == {}
+    assert db.observations == []
+
+
 def test_same_event_id_with_changed_body_is_conflict(monkeypatch):
     client, db = setup_client(monkeypatch)
     original = json.dumps(make_refund_payload(500), separators=(",", ":")).encode()
