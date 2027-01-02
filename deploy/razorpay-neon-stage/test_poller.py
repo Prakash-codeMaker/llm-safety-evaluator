@@ -6,6 +6,7 @@ import pytest
 
 from poller import (
     RazorpayReadOnlyClient,
+    RazorpayOAuthReadOnlyClient,
     normalize_payment,
     normalize_refund,
     require_test_key_id,
@@ -146,3 +147,23 @@ def test_invalid_refund_identifier_is_rejected():
             "amount": 100,
             "currency": "INR",
         })
+
+
+
+def test_oauth_client_uses_bearer_auth_and_get_only():
+    opener = QueueOpener([{"id": "pay_12345", "items": []}])
+    client = RazorpayOAuthReadOnlyClient(
+        access_token="oauth-access-token",
+        opener=opener,
+    )
+    result = client.get_json("/v1/payments")
+    request, timeout = opener.calls[0]
+    assert request.get_method() == "GET"
+    assert request.get_header("Authorization") == "Bearer oauth-access-token"
+    assert result["id"] == "pay_12345"
+    assert timeout == 10.0
+
+
+def test_oauth_client_rejects_empty_access_token():
+    with pytest.raises(ValueError):
+        RazorpayOAuthReadOnlyClient(access_token="")
