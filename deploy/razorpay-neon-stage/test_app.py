@@ -318,7 +318,7 @@ def test_invalid_supported_event_entity_is_rejected(monkeypatch):
         headers=signed_headers(body, "evt_payment_invalid"),
     )
     assert response.status_code == 400
-    assert response.json()["error"] == "razorpay_payment_status_invalid"
+    assert response.json()["error"] == "invalid_webhook_entity"
     assert db.events == {}
     assert db.observations == []
 
