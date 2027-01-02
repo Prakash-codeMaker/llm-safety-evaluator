@@ -144,25 +144,9 @@ def install_edge_ingest_extension(app, db_connect, logger) -> None:
 
         try:
             observation = _edge_observation(payload.get("observation"))
-        except (TypeError, ValueError) as exc:
-            reason = str(exc)
-            if reason not in {
-                "edge_observation_invalid",
-                "edge_observation_type_invalid",
-                "edge_observation_id_invalid",
-                "edge_observation_payment_id_invalid",
-                "edge_observation_status_invalid",
-                "edge_observation_amount_invalid",
-                "edge_observation_currency_invalid",
-                "edge_observation_created_at_invalid",
-                "edge_observation_refunded_invalid",
-                "edge_observation_refund_status_invalid",
-                "edge_observation_payment_binding_invalid",
-                "edge_observation_refund_binding_invalid",
-                "edge_observation_text_invalid",
-            }:
-                reason = "edge_observation_invalid"
-            return JSONResponse({"error": reason}, status_code=400)
+        except (TypeError, ValueError):
+            # Do not expose exception text from untrusted edge payload fields.
+            return JSONResponse({"error": "edge_observation_invalid"}, status_code=400)
 
         if (outcome == "OBSERVED") != (observation is not None):
             return JSONResponse({"error": "outcome_observation_mismatch"}, status_code=400)
