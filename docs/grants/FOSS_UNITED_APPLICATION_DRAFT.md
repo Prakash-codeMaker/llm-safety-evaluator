@@ -45,7 +45,7 @@ The following is grounded in the repository state inspected on 2 January 2027:
 
 - The repository is public and Apache-2.0 licensed.
 - The package metadata describes GHOSTCAP as alpha software and declares Python 3.10 or later.
-- The changelog still labels its work as **Unreleased**. No GitHub release or tag was present when checked.
+- The changelog still labels its work as **Unreleased**. No GitHub Release was present when checked.
 - The general-purpose observer work remains in open pull requests; PR #142 is still a draft and unmerged. The code should not be described as an integrated stable release.
 - The PR records a focused adapter-contract test matrix that passed on Python 3.10, 3.11 and 3.12 at a specific implementation commit. A later documentation/workflow-only update and subsequent branch activity mean the exact proposed release head must be rerun before publishing a release claim.
 - The code and design notes describe bounded reference paths for PostgreSQL, Stripe and AWS CloudTrail. Each has explicit limits. For example, the Stripe reference connector does not currently establish run finalization or negative-effect assertions; the CloudTrail work still requires real AWS managed-service staging and source-completeness evidence.
