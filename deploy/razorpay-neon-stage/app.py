@@ -1,6 +1,8 @@
+import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -8,6 +10,8 @@ from typing import Any
 import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+
+from poller import RazorpayReadOnlyClient, run_poll_once
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
@@ -72,10 +76,123 @@ def _ensure_schema() -> None:
                 """
             )
 
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ghostcap_razorpay_api_observations (
+                    entity_type TEXT NOT NULL CHECK (entity_type IN ('payment', 'refund')),
+                    entity_id TEXT NOT NULL,
+                    payment_id TEXT NOT NULL,
+                    receipt TEXT,
+                    status TEXT NOT NULL,
+                    amount_paise BIGINT NOT NULL CHECK (amount_paise >= 0),
+                    currency CHAR(3) NOT NULL,
+                    created_at_epoch BIGINT,
+                    amount_refunded_paise BIGINT,
+                    refund_status TEXT,
+                    payload_sha256 CHAR(64) NOT NULL,
+                    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    PRIMARY KEY (entity_type, entity_id)
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS ghostcap_razorpay_api_pending_refunds_idx
+                ON ghostcap_razorpay_api_observations (last_seen_at ASC, entity_id)
+                WHERE entity_type = 'refund' AND status = 'pending'
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS ghostcap_razorpay_api_payment_created_idx
+                ON ghostcap_razorpay_api_observations (created_at_epoch DESC)
+                WHERE entity_type = 'payment'
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ghostcap_razorpay_api_poll_state (
+                    poll_name TEXT PRIMARY KEY,
+                    last_success_at BIGINT,
+                    last_payment_count INTEGER NOT NULL DEFAULT 0,
+                    last_refund_count INTEGER NOT NULL DEFAULT 0,
+                    last_pending_refresh_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+
+
+def _polling_configuration() -> tuple[str, str, str]:
+    enabled = os.environ.get("RAZORPAY_API_POLLING_ENABLED", "false").lower() == "true"
+    key_id = os.environ.get("RAZORPAY_API_KEY_ID", "")
+    key_secret = os.environ.get("RAZORPAY_API_KEY_SECRET", "")
+    if not enabled:
+        return "disabled", "", ""
+    if not key_id or not key_secret:
+        return "blocked_missing_api_credentials", "", ""
+    if not key_id.startswith("rzp_test_"):
+        return "blocked_requires_test_mode_key", "", ""
+    return "ready", key_id, key_secret
+
+
+async def _run_read_only_api_poller(key_id: str, key_secret: str) -> None:
+    client = RazorpayReadOnlyClient(key_id=key_id, key_secret=key_secret)
+    interval = int(os.environ.get("RAZORPAY_API_POLL_INTERVAL_SECONDS", "300"))
+    lookback = int(os.environ.get("RAZORPAY_API_LOOKBACK_DAYS", "30"))
+    max_pages = int(os.environ.get("RAZORPAY_API_MAX_PAGES", "100"))
+    max_pending = int(os.environ.get("RAZORPAY_API_MAX_PENDING_REFRESH_PER_RUN", "100"))
+    if not 30 <= interval <= 3600:
+        raise ValueError("RAZORPAY_API_POLL_INTERVAL_SECONDS must be 30..3600")
+    if not 1 <= lookback <= 90:
+        raise ValueError("RAZORPAY_API_LOOKBACK_DAYS must be 1..90")
+    backoff = interval
+    while True:
+        try:
+            counts = await asyncio.to_thread(
+                run_poll_once,
+                db_connect=_db_connect,
+                client=client,
+                lookback_days=lookback,
+                max_pages=max_pages,
+                max_pending_refunds=max_pending,
+            )
+            app.state.razorpay_polling_status = "active"
+            logger.info("read_only_api_poll_completed %s", counts)
+            backoff = interval
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            app.state.razorpay_polling_status = "degraded"
+            # Exception text and provider response bodies may contain secrets.
+            logger.warning("read_only_api_poll_failed error_type=%s", type(exc).__name__)
+            backoff = min(max(interval, backoff * 2), 1800)
+        await asyncio.sleep(backoff)
+
 
 @app.on_event("startup")
 def startup() -> None:
     _ensure_schema()
+    status, key_id, key_secret = _polling_configuration()
+    app.state.razorpay_polling_status = status
+    app.state.razorpay_polling_task = None
+    if status == "ready":
+        app.state.razorpay_polling_status = "starting"
+        app.state.razorpay_polling_task = asyncio.create_task(
+            _run_read_only_api_poller(key_id, key_secret)
+        )
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    task = getattr(app.state, "razorpay_polling_task", None)
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 @app.get("/")
@@ -83,7 +200,8 @@ def root() -> dict[str, Any]:
     return {
         "service": "ghostcap-razorpay-neon-stage",
         "status": "ok",
-        "mode": "signature-verified-inbox-only",
+        "mode": "signature-verified-inbox-and-read-only-api-observer",
+        "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
         "financial_mutations_enabled": False,
         "webhook_path": "/webhooks/razorpay",
         "health_path": "/healthz",
@@ -97,10 +215,17 @@ def healthz() -> JSONResponse:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 cur.fetchone()
+                cur.execute(
+                    "SELECT last_success_at FROM ghostcap_razorpay_api_poll_state WHERE poll_name = %s",
+                    ("razorpay_read_only",),
+                )
+                poll_state = cur.fetchone()
         return JSONResponse(
             {
                 "status": "ok",
                 "database": "reachable",
+                "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
+                "last_api_poll_success_epoch": poll_state[0] if poll_state else None,
                 "financial_mutations_enabled": False,
             }
         )
