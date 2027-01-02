@@ -125,10 +125,10 @@ def _ensure_schema() -> None:
 
 
 def _polling_configuration() -> tuple[str, str, str]:
-    enabled = os.environ.get("RAZORPAY_API_POLLING_ENABLED", "false").lower() == "true"
+    disabled = os.environ.get("RAZORPAY_API_POLLING_DISABLED", "false").lower() == "true"
     key_id = os.environ.get("RAZORPAY_API_KEY_ID", "")
     key_secret = os.environ.get("RAZORPAY_API_KEY_SECRET", "")
-    if not enabled:
+    if disabled:
         return "disabled", "", ""
     if not key_id or not key_secret:
         return "blocked_missing_api_credentials", "", ""
