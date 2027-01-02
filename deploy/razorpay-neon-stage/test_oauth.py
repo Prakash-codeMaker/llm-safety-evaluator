@@ -103,6 +103,7 @@ def test_refresh_rotates_both_tokens():
         client_id="client_123",
         client_secret="client-secret",
         refresh_token="old-refresh-token",
+        account_id="acc_123456789",
         opener=opener,
     )
     payload = json.loads(opener.calls[0][0].data.decode("utf-8"))
