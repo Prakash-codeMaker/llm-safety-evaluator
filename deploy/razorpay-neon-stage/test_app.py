@@ -14,6 +14,7 @@ TEST_SECRET = "local-test-secret-only"
 class FakeDatabase:
     def __init__(self):
         self.events = {}
+        self.observations = []
 
 
 class FakeCursor:
@@ -57,6 +58,9 @@ class FakeCursor:
                     "reason_code": reason_code,
                 }
                 self.row = (event_id,)
+        elif sql.startswith("INSERT INTO ghostcap_razorpay_api_observations"):
+            self.db.observations.append(params)
+            self.row = None
         elif sql.startswith("SELECT payload_sha256"):
             record = self.db.events.get(params[0])
             self.row = (record["payload_sha256"],) if record else None
@@ -94,6 +98,8 @@ def make_refund_payload(amount=500):
                     "receipt": "ghostcap-test-receipt",
                     "amount": amount,
                     "currency": "INR",
+                    "status": "processed",
+                    "created_at": 1798870000,
                 }
             }
         },
@@ -117,9 +123,16 @@ def setup_client(monkeypatch):
     return TestClient(receiver.app), db
 
 
-def test_valid_signed_refund_is_quarantined_and_duplicate_is_idempotent(monkeypatch):
+def test_valid_signed_refund_is_observed_and_duplicate_is_idempotent(monkeypatch):
     client, db = setup_client(monkeypatch)
-    body = json.dumps(make_refund_payload(), separators=(",", ":")).encode()
+    payload = make_refund_payload()
+    payload["payload"]["refund"]["entity"].update({
+        "email": "private@example.invalid",
+        "contact": "+910000000000",
+        "vpa": "private@upi",
+        "notes": {"customer": "Private Person"},
+    })
+    body = json.dumps(payload, separators=(",", ":")).encode()
 
     first = client.post(
         "/webhooks/razorpay",
@@ -134,14 +147,86 @@ def test_valid_signed_refund_is_quarantined_and_duplicate_is_idempotent(monkeypa
 
     assert first.status_code == 200
     assert first.json()["status"] == "recorded"
-    assert first.json()["outcome"] == "QUARANTINED"
+    assert first.json()["outcome"] == "OBSERVED"
+    assert first.json()["observation_type"] == "refund"
     assert first.json()["financial_mutations_enabled"] is False
     assert second.status_code == 200
     assert second.json()["status"] == "duplicate"
     assert len(db.events) == 1
     stored = db.events["evt_test_001"]
-    assert stored["reason_code"] == "authoritative_order_binding_required"
+    assert stored["reason_code"] == "refund_snapshot_only_not_refund_finalization"
     assert stored["amount_paise"] == 500
+    assert len(db.observations) == 1
+    assert db.observations[0][0:7] == (
+        "refund", "rfnd_test_001", "pay_test_001", "ghostcap-test-receipt",
+        "processed", 500, "INR"
+    )
+    assert db.observations[0][-1] == "webhook"
+    assert "private@example.invalid" not in repr(db.observations)
+    assert "+910000000000" not in repr(db.observations)
+    assert "private@upi" not in repr(db.observations)
+    assert "Private Person" not in repr(db.observations)
+
+
+def test_signed_payment_captured_event_is_minimised_and_stored(monkeypatch):
+    client, db = setup_client(monkeypatch)
+    payload = {
+        "event": "payment.captured",
+        "payload": {
+            "payment": {
+                "entity": {
+                    "id": "pay_test_002",
+                    "status": "captured",
+                    "amount": 12500,
+                    "currency": "INR",
+                    "created_at": 1798870000,
+                    "amount_refunded": 0,
+                    "refund_status": None,
+                    "email": "private-payment@example.invalid",
+                    "contact": "+911111111111",
+                    "vpa": "private@upi",
+                    "card": {"last4": "1234"},
+                    "notes": {"internal": "sensitive-note"},
+                }
+            }
+        },
+    }
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    response = client.post(
+        "/webhooks/razorpay",
+        content=body,
+        headers=signed_headers(body, "evt_payment_002"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "OBSERVED"
+    assert response.json()["observation_type"] == "payment"
+    assert len(db.observations) == 1
+    observation = db.observations[0]
+    assert observation[0:7] == (
+        "payment", "pay_test_002", "pay_test_002", None,
+        "captured", 12500, "INR"
+    )
+    assert observation[-1] == "webhook"
+    assert "private-payment@example.invalid" not in repr(observation)
+    assert "+911111111111" not in repr(observation)
+    assert "private@upi" not in repr(observation)
+    assert "sensitive-note" not in repr(observation)
+    assert "1234" not in repr(observation)
+
+
+def test_invalid_supported_event_entity_is_rejected(monkeypatch):
+    client, db = setup_client(monkeypatch)
+    body = b'{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_test_invalid"}}}}'
+    response = client.post(
+        "/webhooks/razorpay",
+        content=body,
+        headers=signed_headers(body, "evt_payment_invalid"),
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "razorpay_payment_status_invalid"
+    assert db.events == {}
+    assert db.observations == []
 
 
 def test_same_event_id_with_changed_body_is_conflict(monkeypatch):
@@ -211,7 +296,7 @@ def test_streamed_body_limit_is_enforced(monkeypatch):
 
 def test_unsupported_event_is_durably_ignored(monkeypatch):
     client, db = setup_client(monkeypatch)
-    body = b'{"event":"payment.authorized"}'
+    body = b'{"event":"payout.processed"}'
 
     response = client.post(
         "/webhooks/razorpay",
@@ -222,6 +307,7 @@ def test_unsupported_event_is_durably_ignored(monkeypatch):
     assert response.status_code == 200
     assert response.json()["outcome"] == "IGNORED"
     assert db.events["evt_unsupported_001"]["reason_code"] == "unsupported_event_type"
+    assert db.observations == []
 
 
 
