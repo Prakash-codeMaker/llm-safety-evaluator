@@ -217,7 +217,7 @@ def test_signed_payment_captured_event_is_minimised_and_stored(monkeypatch):
 
 def test_invalid_supported_event_entity_is_rejected(monkeypatch):
     client, db = setup_client(monkeypatch)
-    body = b'{"event":"payment.captured","payload":{"payment":{"entity":{"id":"bad"}}}}'
+    body = b'{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_test_invalid"}}}}'
     response = client.post(
         "/webhooks/razorpay",
         content=body,
@@ -307,7 +307,7 @@ def test_unsupported_event_is_durably_ignored(monkeypatch):
     assert response.status_code == 200
     assert response.json()["outcome"] == "IGNORED"
     assert db.events["evt_unsupported_001"]["reason_code"] == "unsupported_event_type"
-    assert db.observations == {}
+    assert db.observations == []
 
 
 
