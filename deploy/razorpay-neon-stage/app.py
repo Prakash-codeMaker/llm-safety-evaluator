@@ -17,6 +17,7 @@ from starlette.datastructures import UploadFile
 
 from csv_import import CsvReportError, persist_csv_reports
 from poller import RazorpayReadOnlyClient, run_poll_once
+from oauth_extension import install_oauth_extension
 
 logger = logging.getLogger("ghostcap.razorpay.stage")
 
@@ -271,6 +272,9 @@ def root() -> dict[str, Any]:
         "health_path": "/healthz",
         "csv_report_import_path": "/imports/razorpay",
         "csv_report_import_available": bool(CSV_IMPORT_TOKEN),
+        "razorpay_oauth_available": bool(os.environ.get("RAZORPAY_OAUTH_CLIENT_ID")),
+        "razorpay_oauth_connect_path": "/oauth/connect",
+        "razorpay_oauth_polling": getattr(app.state, "razorpay_oauth_polling_status", "not_configured"),
     }
 
 
@@ -636,6 +640,7 @@ def healthz() -> JSONResponse:
                 "database": "reachable",
                 "razorpay_api_polling": getattr(app.state, "razorpay_polling_status", "starting"),
                 "last_api_poll_success_epoch": poll_state[0] if poll_state else None,
+                "razorpay_oauth_polling": getattr(app.state, "razorpay_oauth_polling_status", "not_configured"),
                 "financial_mutations_enabled": False,
             }
         )
@@ -798,3 +803,7 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
     except Exception:
         # Do not expose SQL, credentials, request bodies, or provider data.
         return JSONResponse({"error": "inbox_unavailable"}, status_code=503)
+
+
+# OAuth is opt-in and requests the Razorpay read_only scope only.
+install_oauth_extension(app, _db_connect, logger)
