@@ -372,7 +372,7 @@ def test_native_multipart_form_accepts_only_one_selected_report(monkeypatch):
         ],
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert "Payments imported: 1" in response.text
     assert "Refunds imported: 0" in response.text
     assert len(db.observations) == 1
