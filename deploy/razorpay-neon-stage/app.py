@@ -311,7 +311,6 @@ def _csv_import_html_response(
     message: str,
     *,
     status_code: int = 200,
-    details: str = "",
 ) -> HTMLResponse:
     content = f"""<!doctype html>
 <html lang="en">
@@ -330,7 +329,7 @@ a{{color:#164e9b}}
 </head>
 <body><main>
 <h1>{html.escape(title)}</h1>
-<div class="result">{html.escape(message)}{html.escape(details)}</div>
+<div class="result">{html.escape(message)}</div>
 <p><a href="/imports/razorpay">Return to secure report import</a></p>
 <p><small>Imports are read-only. GHOSTCAP does not create refunds or change order balances.</small></p>
 </main></body></html>"""
@@ -636,9 +635,8 @@ async def razorpay_csv_import(request: Request):
                 "Report validation failed",
                 "No records were imported. Download the actual Razorpay report and retry.",
                 status_code=400,
-                details=f"\nReason: {exc}",
             )
-        return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse({"error": "csv_report_invalid"}, status_code=400)
     except Exception as exc:
         logger.warning("razorpay_csv_import_failed error_type=%s", type(exc).__name__)
         if html_mode:
@@ -761,23 +759,10 @@ async def razorpay_webhook(request: Request) -> JSONResponse:
         else:
             outcome = "IGNORED"
             reason_code = "unsupported_event_type"
-    except (KeyError, TypeError, ValueError, RazorpayResponseError) as exc:
-        # Never return provider payload fragments or customer data.
-        reason = str(exc)
-        if reason not in {
-            "invalid_payment_entity",
-            "invalid_refund_entity",
-            "razorpay_payment_id_invalid",
-            "razorpay_payment_status_invalid",
-            "razorpay_observation_integer_invalid",
-            "razorpay_observation_currency_invalid",
-            "razorpay_refund_id_invalid",
-            "razorpay_refund_payment_id_invalid",
-            "razorpay_refund_status_invalid",
-            "razorpay_observation_text_invalid",
-        }:
-            reason = "invalid_webhook_entity"
-        return JSONResponse({"error": reason}, status_code=400)
+    except (KeyError, TypeError, ValueError, RazorpayResponseError):
+        # Exception messages may contain untrusted provider fields. Return a
+        # stable public error code and keep details out of the HTTP response.
+        return JSONResponse({"error": "invalid_webhook_entity"}, status_code=400)
 
     payload_digest = hashlib.sha256(body).hexdigest()
     try:
