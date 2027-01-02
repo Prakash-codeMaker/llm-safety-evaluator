@@ -388,11 +388,17 @@ async def razorpay_csv_import(request: Request):
                 )
             form = await request.form(max_files=2, max_fields=3)
         except Exception as exc:
-            logger.warning("razorpay_csv_multipart_parse_failed error_type=%s", type(exc).__name__)
+            detail = getattr(exc, "detail", type(exc).__name__)
+            logger.warning(
+                "razorpay_csv_multipart_parse_failed error_type=%s detail=%s",
+                type(exc).__name__,
+                str(detail)[:160],
+            )
             return _csv_import_html_response(
                 "Could not read upload",
                 "The browser form could not be read. Reload the page and select the CSV files again.",
                 status_code=400,
+                details=f"\\nParser detail: {detail}",
             )
 
         try:
