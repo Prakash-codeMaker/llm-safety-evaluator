@@ -66,6 +66,8 @@ class FakeCursor:
             self.row = (record["payload_sha256"],) if record else None
         elif sql.startswith("SELECT last_success_at"):
             self.row = None
+        elif sql.startswith("SELECT count(*) FROM ghostcap_razorpay_staging_events"):
+            self.row = (len(self.db.events),)
         else:
             raise AssertionError(f"Unexpected SQL statement: {sql}")
 
@@ -121,6 +123,17 @@ def setup_client(monkeypatch):
     monkeypatch.setattr(receiver, "_ensure_schema", lambda: None)
     monkeypatch.setattr(receiver, "_db_connect", lambda: FakeConnection(db))
     return TestClient(receiver.app), db
+
+
+def test_health_distinguishes_server_secret_from_dashboard_registration(monkeypatch):
+    client, db = setup_client(monkeypatch)
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["database"] == "reachable"
+    assert payload["razorpay_webhook_secret_set"] is True
+    assert payload["razorpay_webhook_dashboard_registration"] == "not_verifiable_from_server"
+    assert payload["webhook_event_count"] == 0
 
 
 def test_valid_signed_refund_is_observed_and_duplicate_is_idempotent(monkeypatch):
