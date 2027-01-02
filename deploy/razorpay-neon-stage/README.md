@@ -221,6 +221,10 @@ Dashboard at **Account & Settings → Webhooks**:
 The endpoint validates the HMAC-SHA256 signature against the raw request
 bytes before parsing JSON. It uses `x-razorpay-event-id` for duplicate
 protection and stores each event and its minimised observation atomically.
+The `razorpay_webhook_secret_set` health field confirms only that a secret is
+present on the server; it cannot prove that a webhook is registered in the
+merchant Dashboard or that the secret matches. `webhook_event_count` remains
+zero until a valid delivery is received.
 It returns 2xx for recorded and duplicate events. No payment/refund API
 credentials or Technology Partner OAuth are needed for ongoing event intake.
 
