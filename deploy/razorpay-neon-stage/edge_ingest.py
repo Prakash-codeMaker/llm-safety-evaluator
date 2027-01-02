@@ -139,7 +139,7 @@ def install_edge_ingest_extension(app, db_connect, logger) -> None:
             "refund_snapshot_only_not_refund_finalization",
             "unsupported_event_type",
         }
-        if reason_code not in allowed_reasons:
+        if type(reason_code) is not str or reason_code not in allowed_reasons:
             return JSONResponse({"error": "invalid_reason_code"}, status_code=400)
 
         try:
