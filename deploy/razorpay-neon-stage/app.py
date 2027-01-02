@@ -168,17 +168,22 @@ def _polling_configuration() -> tuple[str, str, str]:
     disabled = os.environ.get("RAZORPAY_API_POLLING_DISABLED", "false").lower() == "true"
     key_id = os.environ.get("RAZORPAY_API_KEY_ID", "")
     key_secret = os.environ.get("RAZORPAY_API_KEY_SECRET", "")
+    mode = os.environ.get("RAZORPAY_API_KEY_MODE", "test").strip().lower()
     if disabled:
         return "disabled", "", ""
     if not key_id or not key_secret:
         return "blocked_missing_api_credentials", "", ""
-    if not key_id.startswith("rzp_test_"):
-        return "blocked_requires_test_mode_key", "", ""
+    if mode not in ("test", "live"):
+        return "blocked_invalid_api_key_mode", "", ""
+    expected_prefix = "rzp_test_" if mode == "test" else "rzp_live_"
+    if not key_id.startswith(expected_prefix):
+        return f"blocked_{mode}_mode_key_required", "", ""
     return "ready", key_id, key_secret
 
 
 async def _run_read_only_api_poller(key_id: str, key_secret: str) -> None:
-    client = RazorpayReadOnlyClient(key_id=key_id, key_secret=key_secret)
+    mode = os.environ.get("RAZORPAY_API_KEY_MODE", "test").strip().lower()
+    client = RazorpayReadOnlyClient(key_id=key_id, key_secret=key_secret, mode=mode)
     interval = int(os.environ.get("RAZORPAY_API_POLL_INTERVAL_SECONDS", "300"))
     lookback = int(os.environ.get("RAZORPAY_API_LOOKBACK_DAYS", "30"))
     max_pages = int(os.environ.get("RAZORPAY_API_MAX_PAGES", "100"))
