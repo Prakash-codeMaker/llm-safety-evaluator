@@ -323,12 +323,12 @@ def test_native_multipart_form_imports_reports_without_javascript(monkeypatch):
     client = TestClient(receiver.app)
 
     payments_csv = (
-        "Payment ID,Status,Amount,Currency,Created At,Amount Refunded,Refund Status,Customer Email\\n"
-        "pay_test_001,captured,12000,INR,2027-01-02 10:00:00,0,,private@example.invalid\\n"
+        "Payment ID,Status,Amount,Currency,Created At,Amount Refunded,Refund Status,Customer Email\n"
+        "pay_test_001,captured,12000,INR,2027-01-02 10:00:00,0,,private@example.invalid\n"
     )
     refunds_csv = (
-        "Refund ID,Payment ID,Receipt,Amount,Currency,Created At,Status,Notes\\n"
-        "rfnd_test_001,pay_test_001,ghostcap-receipt-01,3000,INR,2027-01-02 10:01:00,processed,private note\\n"
+        "Refund ID,Payment ID,Receipt,Amount,Currency,Created At,Status,Notes\n"
+        "rfnd_test_001,pay_test_001,ghostcap-receipt-01,3000,INR,2027-01-02 10:01:00,processed,private note\n"
     )
     response = client.post(
         "/imports/razorpay-report",
