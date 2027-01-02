@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import json
 
+import pytest
+
 import app as receiver
 from fastapi.testclient import TestClient
 
@@ -247,8 +249,8 @@ def test_read_only_api_polling_is_opt_in_and_requires_test_credentials(monkeypat
 
 
 
-def test_csv_import_page_is_no_store_and_has_no_external_assets():
-    client, _ = setup_client(__import__("pytest").MonkeyPatch())
+def test_csv_import_page_is_no_store_and_has_no_external_assets(monkeypatch):
+    client, _ = setup_client(monkeypatch)
     response = client.get("/imports/razorpay")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store, max-age=0"
